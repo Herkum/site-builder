@@ -1,0 +1,258 @@
+import json
+import os
+import re
+import time
+import uuid
+from decimal import Decimal
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+dynamodb = boto3.resource("dynamodb")
+sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
+pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
+slugs_table = dynamodb.Table(os.environ["SLUGS_TABLE_NAME"])
+staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
+seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
+teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+SITES_BUCKET = os.environ["SITES_BUCKET"]
+
+# A slug is the club's top-level folder on the sites distribution, so it
+# can't collide with the folders the platform itself serves from.
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
+RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
+THEME_KEYS = ("primary", "background", "text", "fonts")
+
+
+class DecimalEncoder(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, Decimal):
+            return int(o) if o % 1 == 0 else float(o)
+        return super().default(o)
+
+
+def _response(status, body):
+    return {
+        "statusCode": status,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(body, cls=DecimalEncoder),
+    }
+
+
+def _caller_email(event):
+    # Club access is granted by email (see the Staff table), so only a
+    # verified email counts. HTTP API passes JWT claims as strings.
+    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    email = (claims.get("email") or "").strip().lower()
+    if not email or str(claims.get("email_verified")).lower() != "true":
+        return None
+    return email
+
+
+def _body(event):
+    # parse_float=Decimal: DynamoDB rejects Python floats.
+    return json.loads(event.get("body") or "{}", parse_float=Decimal)
+
+
+def _now():
+    return int(time.time() * 1000)
+
+
+def _query_all(table, site_id, **extra):
+    items, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id), **extra}
+    while True:
+        result = table.query(**kwargs)
+        items.extend(result.get("Items", []))
+        if "LastEvaluatedKey" not in result:
+            return items
+        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+
+
+def _clean_theme(theme):
+    if not isinstance(theme, dict):
+        return {}
+    return {k: theme[k][:32] for k in THEME_KEYS if isinstance(theme.get(k), str)}
+
+
+def _block(block_type, **props):
+    return {"id": str(uuid.uuid4()), "type": block_type, "props": props}
+
+
+def _club_template(site_id, name, slug):
+    """The pages every new club starts with. Schedule, News & Events, and
+    Sponsors hold placeholder text until their data blocks exist (TODO.md
+    step 2)."""
+    link = lambda path: f"/{slug}/{path}/"  # noqa: E731
+    pages = [
+        ("Home", "", [
+            _block("hero", heading=name, subheading="Building players, teams, and community.",
+                   buttonText="Register now", buttonUrl=link("register"), image="", align="center"),
+            _block("features", heading="Why play with us", items=[
+                {"title": "Player development", "text": "Coaching focused on skills, confidence, and love of the game."},
+                {"title": "Teamwork", "text": "Every player learns to compete, support teammates, and win together."},
+                {"title": "Community", "text": "Families, volunteers, and sponsors who make the season possible."},
+            ]),
+            _block("cta", heading="Join us this season", text="Registration is open for players of all levels.",
+                   buttonText="Register", buttonUrl=link("register")),
+        ]),
+        ("About Us", "about", [
+            _block("text", heading="About us",
+                   body="Tell families who you are: when the club started, who it serves, and what makes it special."
+                        "\n\nAdd your coaching philosophy and the age groups you offer."),
+            _block("contact", heading="Contact", email="", phone="", address=""),
+        ]),
+        ("Schedule", "schedule", [
+            _block("text", heading="Schedule", body="Game and practice schedules will appear here."),
+        ]),
+        ("News & Events", "news", [
+            _block("text", heading="News & events", body="Club news, tournaments, and upcoming events will appear here."),
+        ]),
+        ("Sponsors", "sponsors", [
+            _block("text", heading="Our sponsors", body="Thank you to the businesses and families who support our players."),
+            _block("cta", heading="Become a sponsor", text="Sponsorships help cover uniforms, gym time, and tournament fees.",
+                   buttonText="Get in touch", buttonUrl=link("about")),
+        ]),
+        ("Team Store", "store", [
+            _block("cta", heading="Team store", text="Uniforms, warm-ups, and fan gear.",
+                   buttonText="Visit the store", buttonUrl="#"),
+        ]),
+        ("Donate", "donate", [
+            _block("cta", heading="Support the club", text="Donations keep fees low and help every player take part.",
+                   buttonText="Donate", buttonUrl="#"),
+        ]),
+        ("Register", "register", [
+            _block("text", heading="Player registration",
+                   body="Online registration is coming soon. In the meantime, contact us to sign up for the season."),
+        ]),
+    ]
+    return [
+        {"site_id": site_id, "page_id": str(uuid.uuid4()), "title": title, "path": path,
+         "order": i, "showInNav": True, "blocks": blocks}
+        for i, (title, path, blocks) in enumerate(pages)
+    ]
+
+
+def _list_clubs(email):
+    memberships = staff_table.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+    clubs = []
+    for member in memberships:
+        site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
+        if site:
+            clubs.append({**site, "role": member["role"]})
+    clubs.sort(key=lambda s: s.get("updated_at", 0), reverse=True)
+    return _response(200, clubs)
+
+
+def _create_club(email, body):
+    name = str(body.get("name") or "").strip()[:100]
+    slug = str(body.get("slug") or "").strip().lower()
+    if not name:
+        return _response(400, {"error": "Give your club a name."})
+    if not SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
+        return _response(400, {"error": "Addresses use 1-40 lowercase letters, numbers, and dashes."})
+
+    site_id = str(uuid.uuid4())
+    try:
+        slugs_table.put_item(Item={"slug": slug, "site_id": site_id}, ConditionExpression="attribute_not_exists(slug)")
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return _response(409, {"error": f"The address '{slug}' is already taken."})
+        raise
+
+    now = _now()
+    site = {
+        "site_id": site_id,
+        "name": name,
+        "slug": slug,
+        "description": "",
+        "theme": _clean_theme(body.get("theme")),
+        "created_by": email,
+        "created_at": now,
+        "updated_at": now,
+    }
+    member = {"site_id": site_id, "email": email, "role": "admin", "name": "", "added_at": now, "added_by": email}
+    pages = _club_template(site_id, name, slug)
+    sites_table.put_item(Item=site)
+    staff_table.put_item(Item=member)
+    with pages_table.batch_writer() as batch:
+        for page in pages:
+            batch.put_item(Item=page)
+    return _response(201, {"site": site, "role": "admin", "pages": pages, "seasons": [], "teams": [], "staff": [member]})
+
+
+def _update_club(site, body):
+    # slug is fixed at creation: changing it would move every published URL.
+    if "name" in body:
+        name = str(body.get("name") or "").strip()[:100]
+        if not name:
+            return _response(400, {"error": "Give your club a name."})
+        site["name"] = name
+    if "description" in body:
+        site["description"] = str(body.get("description") or "")[:300]
+    if "theme" in body:
+        site["theme"] = _clean_theme(body.get("theme"))
+    site["updated_at"] = _now()
+    sites_table.put_item(Item=site)
+    return _response(200, site)
+
+
+def _delete_prefix(prefix):
+    paginator = s3.get_paginator("list_objects_v2")
+    for result in paginator.paginate(Bucket=SITES_BUCKET, Prefix=prefix):
+        objects = [{"Key": o["Key"]} for o in result.get("Contents", [])]
+        if objects:
+            s3.delete_objects(Bucket=SITES_BUCKET, Delete={"Objects": objects, "Quiet": True})
+
+
+def _delete_club(site):
+    site_id = site["site_id"]
+    _delete_prefix(f"{site['slug']}/")
+    for table, sort_key in ((pages_table, "page_id"), (seasons_table, "season_id"), (teams_table, "team_id"), (staff_table, "email")):
+        with table.batch_writer() as batch:
+            for item in _query_all(table, site_id):
+                batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
+    slugs_table.delete_item(Key={"slug": site["slug"]})
+    sites_table.delete_item(Key={"site_id": site_id})
+    return _response(204, {})
+
+
+def handler(event, context):
+    email = _caller_email(event)
+    if not email:
+        return _response(401, {"error": "unauthorized"})
+
+    method = event["requestContext"]["http"]["method"]
+    site_id = (event.get("pathParameters") or {}).get("site_id")
+
+    if not site_id:
+        if method == "GET":
+            return _list_clubs(email)
+        if method == "POST":
+            return _create_club(email, _body(event))
+        return _response(400, {"error": "unsupported request"})
+
+    # Not on the club's staff looks the same as no such club.
+    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
+    if site is None:
+        return _response(404, {"error": "not found"})
+
+    if method == "GET":
+        return _response(200, {
+            "site": site,
+            "role": member["role"],
+            "pages": _query_all(pages_table, site_id),
+            "seasons": _query_all(seasons_table, site_id),
+            "teams": _query_all(teams_table, site_id),
+            "staff": _query_all(staff_table, site_id),
+        })
+
+    if member["role"] != "admin":
+        return _response(403, {"error": "Only club admins can do that."})
+    if method == "PUT":
+        return _update_club(site, _body(event))
+    if method == "DELETE":
+        return _delete_club(site)
+    return _response(400, {"error": "unsupported request"})

@@ -1,0 +1,232 @@
+locals {
+  logs_statement = {
+    Effect   = "Allow"
+    Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
+    Resource = "arn:aws:logs:${var.aws_region}:${local.account_id}:*"
+  }
+
+  # One function per resource, each packaged independently from
+  # backend/functions/<key>/. `statements` are added to the function's role
+  # on top of CloudWatch Logs.
+  # Every function checks the caller's row in Staff before touching a club.
+  staff_read_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:GetItem", "dynamodb:Query"]
+    Resource = [aws_dynamodb_table.staff.arn, "${aws_dynamodb_table.staff.arn}/index/*"]
+  }
+
+  club_tables_env = {
+    SITES_TABLE_NAME   = aws_dynamodb_table.sites.name
+    PAGES_TABLE_NAME   = aws_dynamodb_table.pages.name
+    STAFF_TABLE_NAME   = aws_dynamodb_table.staff.name
+    SEASONS_TABLE_NAME = aws_dynamodb_table.seasons.name
+    TEAMS_TABLE_NAME   = aws_dynamodb_table.teams.name
+  }
+
+  # One function per resource, each packaged independently from
+  # backend/functions/<key>/. `statements` are added to the function's role
+  # on top of CloudWatch Logs and the Staff read above.
+  functions = {
+    sites = {
+      env = merge(local.club_tables_env, {
+        SLUGS_TABLE_NAME = aws_dynamodb_table.slugs.name
+        SITES_BUCKET     = aws_s3_bucket.sites.id
+      })
+      statements = [
+        # Creates and deletes clubs, so it writes every club table.
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
+          Resource = [
+            aws_dynamodb_table.sites.arn,
+            aws_dynamodb_table.slugs.arn,
+            aws_dynamodb_table.pages.arn,
+            aws_dynamodb_table.staff.arn,
+            aws_dynamodb_table.seasons.arn,
+            aws_dynamodb_table.teams.arn,
+          ]
+        },
+        # Deleting a club also removes its published files.
+        {
+          Effect   = "Allow"
+          Action   = ["s3:ListBucket"]
+          Resource = aws_s3_bucket.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:DeleteObject"]
+          Resource = "${aws_s3_bucket.sites.arn}/*"
+        },
+      ]
+    }
+
+    pages = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+          Resource = aws_dynamodb_table.pages.arn
+        },
+      ]
+    }
+
+    publish = {
+      timeout = 60
+      env = merge(local.club_tables_env, {
+        SITES_BUCKET = aws_s3_bucket.sites.id
+        SITES_ORIGIN = local.sites_origin
+      })
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.pages.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:ListBucket"]
+          Resource = aws_s3_bucket.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:PutObject", "s3:DeleteObject"]
+          Resource = "${aws_s3_bucket.sites.arn}/*"
+        },
+      ]
+    }
+
+    staff = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.staff.arn
+        },
+        # Removing someone unassigns them from the teams they coached.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.teams.arn
+        },
+      ]
+    }
+
+    seasons = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.seasons.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.teams.arn
+        },
+      ]
+    }
+
+    teams = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.teams.arn
+        },
+      ]
+    }
+
+    uploads = {
+      env = {
+        SITES_BUCKET = aws_s3_bucket.sites.id
+        SITES_ORIGIN = local.sites_origin
+      }
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["s3:PutObject"]
+          Resource = "${aws_s3_bucket.sites.arn}/uploads/*"
+        },
+      ]
+    }
+  }
+}
+
+data "archive_file" "function_zip" {
+  for_each    = local.functions
+  type        = "zip"
+  source_dir  = "${path.module}/../backend/functions/${each.key}"
+  output_path = "${path.module}/build/${each.key}.zip"
+  excludes    = ["__pycache__"]
+}
+
+resource "aws_iam_role" "function_role" {
+  for_each = local.functions
+  name     = "${var.project_name}-${each.key}"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "function_policy" {
+  for_each = local.functions
+  name     = "${var.project_name}-${each.key}-policy"
+  role     = aws_iam_role.function_role[each.key].id
+
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = concat([local.logs_statement, local.staff_read_statement], each.value.statements)
+  })
+}
+
+resource "aws_lambda_function" "function" {
+  for_each = local.functions
+
+  function_name    = "${var.project_name}-${each.key}"
+  role             = aws_iam_role.function_role[each.key].arn
+  handler          = "handler.handler"
+  runtime          = "python3.12"
+  filename         = data.archive_file.function_zip[each.key].output_path
+  source_code_hash = data.archive_file.function_zip[each.key].output_base64sha256
+  timeout          = lookup(each.value, "timeout", 10)
+  memory_size      = 256
+
+  environment {
+    variables = each.value.env
+  }
+}

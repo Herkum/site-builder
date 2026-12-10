@@ -1,0 +1,99 @@
+resource "aws_apigatewayv2_api" "api" {
+  name          = "${var.project_name}-api"
+  protocol_type = "HTTP"
+
+  cors_configuration {
+    allow_origins = [local.app_origin, local.local_dev_origin]
+    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allow_headers = ["authorization", "content-type"]
+  }
+}
+
+resource "aws_apigatewayv2_stage" "default" {
+  api_id      = aws_apigatewayv2_api.api.id
+  name        = "$default"
+  auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = 100
+    throttling_rate_limit  = 50
+  }
+}
+
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  api_id           = aws_apigatewayv2_api.api.id
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+  name             = "${var.project_name}-cognito-authorizer"
+
+  jwt_configuration {
+    audience = [aws_cognito_user_pool_client.editor.id]
+    issuer   = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.users.id}"
+  }
+}
+
+locals {
+  # There are no GET routes for staff/seasons/teams: GET /sites/{site_id}
+  # returns them along with the club's pages.
+  #
+  # Every route requires a signed-in user: the editor's data is private, and
+  # published sites are static files on the sites distribution, so nothing
+  # here needs to be public.
+  #
+  # Declared per real method, never ANY: HTTP API answers CORS preflight
+  # automatically only when no route swallows OPTIONS, and ANY would send
+  # preflight through the JWT authorizer and break CORS.
+  routes = {
+    "GET /sites"                                  = "sites"
+    "POST /sites"                                 = "sites"
+    "GET /sites/{site_id}"                        = "sites"
+    "PUT /sites/{site_id}"                        = "sites"
+    "DELETE /sites/{site_id}"                     = "sites"
+    "POST /sites/{site_id}/pages"                 = "pages"
+    "PUT /sites/{site_id}/pages/{page_id}"        = "pages"
+    "DELETE /sites/{site_id}/pages/{page_id}"     = "pages"
+    "POST /sites/{site_id}/publish"               = "publish"
+    "DELETE /sites/{site_id}/publish"             = "publish"
+    "POST /uploads"                               = "uploads"
+    "POST /sites/{site_id}/staff"                 = "staff"
+    "PUT /sites/{site_id}/staff/{email}"          = "staff"
+    "DELETE /sites/{site_id}/staff/{email}"       = "staff"
+    "POST /sites/{site_id}/seasons"               = "seasons"
+    "PUT /sites/{site_id}/seasons/{season_id}"    = "seasons"
+    "DELETE /sites/{site_id}/seasons/{season_id}" = "seasons"
+    "POST /sites/{site_id}/teams"                 = "teams"
+    "PUT /sites/{site_id}/teams/{team_id}"        = "teams"
+    "DELETE /sites/{site_id}/teams/{team_id}"     = "teams"
+  }
+}
+
+resource "aws_apigatewayv2_integration" "function" {
+  for_each               = local.functions
+  api_id                 = aws_apigatewayv2_api.api.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.function[each.key].invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_lambda_permission" "allow_apigw_invoke" {
+  for_each      = local.functions
+  statement_id  = "AllowAPIGatewayInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function[each.key].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/*"
+}
+
+resource "aws_apigatewayv2_route" "route" {
+  for_each  = local.routes
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = each.key
+
+  target             = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+output "api_base_url" {
+  value = aws_apigatewayv2_stage.default.invoke_url
+}

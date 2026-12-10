@@ -1,0 +1,14 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+infra/build/
+tfplan*
+__pycache__/
+*.pyc
+.idea/
+.venv/
+.DS_Store
+node_modules/
+frontend/dist/
+frontend/public/config.js

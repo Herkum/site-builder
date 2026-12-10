@@ -1,0 +1,40 @@
+# Gotchas
+
+Carried over from basketball-website, plus this project's own.
+
+- **Change both renderers together.** `render.js` and `renderer.py` must
+  match byte for byte; run the parity test after touching either. Pass
+  only strings in block props - `String(true)` and `str(True)` differ,
+  which is why both treat non-string props as empty.
+- **Never serve user content from the editor's origin** or add
+  `allow-same-origin` to the preview iframe (see "Two origins").
+- **CSS `url()` needs its own encoding.** In a `style` attribute, HTML-
+  escaping isn't enough: the parser decodes `&#39;` before CSS runs.
+  `cssUrl()`/`_css_url()` percent-encode quotes, parens, backslashes, and
+  whitespace instead.
+- **API routes per real method, never `ANY`.** HTTP API handles CORS
+  preflight only when no route swallows `OPTIONS`.
+- **S3 presigning needs an explicit region and SigV4** (`uploads`
+  Lambda), or the browser hits a redirect it can't follow on a signed
+  request. Uploads are presigned POSTs so S3 enforces the 10 MB cap;
+  SVG is refused because it can carry script.
+- **Keep `Cache-Control: no-cache` on anything that's overwritten in
+  place** (editor `index.html`/`config.js`, published pages,
+  `_assets/*`). The sites distribution's `min_ttl = 0` is what lets
+  CloudFront honor it without invalidations.
+- **`config.js` is never built into the bundle.** It's loaded by a plain
+  `<script>` so Terraform can inject deployed values without a rebuild;
+  Vite's "can't be bundled" warning about it is expected.
+- **No `alert()`/`confirm()`/`prompt()`.** They block the tab, including
+  for browser automation; use `Modal`/`ConfirmModal`.
+- **Slug prefixes.** Always list/delete S3 keys with the trailing slash
+  (`f"{slug}/"`), or publishing `shop` would delete `shop-two`'s pages.
+- **Set all three CloudFront TTLs together.** Setting `default_ttl` without
+  `max_ttl` in a legacy `forwarded_values` cache behavior sends max 0 and
+  fails with `InvalidTTLOrder` (this broke the first apply).
+- **Google sign-in must map `email_verified`.** Club access is granted by
+  verified email; without `email_verified` in the Google IdP's
+  `attribute_mapping` (`infra/cognito.tf`), Google users arrive unverified
+  and every club returns 404 for them.
+- **Staff emails in URLs are encoded** (`encodeURIComponent` in `api.js`,
+  `unquote` in the staff Lambda). Keep both sides if either changes.

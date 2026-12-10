@@ -1,0 +1,129 @@
+import json
+import os
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+import boto3
+from boto3.dynamodb.conditions import Key
+
+dynamodb = boto3.resource("dynamodb")
+sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
+staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
+seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
+teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+
+DATE_FIELDS = ("start_date", "end_date", "registration_opens", "registration_closes")
+
+
+class DecimalEncoder(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, Decimal):
+            return int(o) if o % 1 == 0 else float(o)
+        return super().default(o)
+
+
+def _response(status, body):
+    return {
+        "statusCode": status,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(body, cls=DecimalEncoder),
+    }
+
+
+def _caller_email(event):
+    # Club access is granted by email (see the Staff table), so only a
+    # verified email counts. HTTP API passes JWT claims as strings.
+    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    email = (claims.get("email") or "").strip().lower()
+    if not email or str(claims.get("email_verified")).lower() != "true":
+        return None
+    return email
+
+
+def _club_for_admin(event, site_id):
+    """(site, error_response): the club, if the caller is one of its admins."""
+    email = _caller_email(event)
+    if not email:
+        return None, _response(401, {"error": "unauthorized"})
+    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
+    if site is None:
+        return None, _response(404, {"error": "not found"})
+    if member["role"] != "admin":
+        return None, _response(403, {"error": "Only club admins can do that."})
+    return site, None
+
+
+def _body(event):
+    return json.loads(event.get("body") or "{}", parse_float=Decimal)
+
+
+def _valid_date(value):
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _apply_fields(season, body):
+    """Copies editable fields from body onto season; returns an error or None."""
+    if "name" in body:
+        season["name"] = str(body.get("name") or "").strip()[:100]
+    for field in DATE_FIELDS:
+        if field in body:
+            value = body.get(field) or ""
+            if value and not _valid_date(value):
+                return "Dates must be YYYY-MM-DD."
+            season[field] = value
+    if not season.get("name"):
+        return "Give the season a name."
+    if not season.get("start_date") or not season.get("end_date"):
+        return "A season needs a start and end date."
+    # ISO dates compare correctly as strings.
+    if season["end_date"] < season["start_date"]:
+        return "The season ends before it starts."
+    opens, closes = season.get("registration_opens"), season.get("registration_closes")
+    if opens and closes and closes < opens:
+        return "Registration closes before it opens."
+    return None
+
+
+def handler(event, context):
+    method = event["requestContext"]["http"]["method"]
+    params = event.get("pathParameters") or {}
+    site_id, season_id = params.get("site_id"), params.get("season_id")
+
+    site, error = _club_for_admin(event, site_id)
+    if error:
+        return error
+
+    if method == "POST" and not season_id:
+        season = {"site_id": site_id, "season_id": str(uuid.uuid4())}
+        error = _apply_fields(season, _body(event))
+        if error:
+            return _response(400, {"error": error})
+        seasons_table.put_item(Item=season)
+        return _response(201, season)
+
+    season = seasons_table.get_item(Key={"site_id": site_id, "season_id": season_id}).get("Item") if season_id else None
+    if season is None:
+        return _response(404, {"error": "not found"})
+
+    if method == "PUT":
+        error = _apply_fields(season, _body(event))
+        if error:
+            return _response(400, {"error": error})
+        seasons_table.put_item(Item=season)
+        return _response(200, season)
+
+    if method == "DELETE":
+        teams = teams_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+        in_use = [t["name"] for t in teams if t.get("season_id") == season_id]
+        if in_use:
+            return _response(400, {"error": f"Move or delete this season's teams first ({', '.join(in_use)})."})
+        seasons_table.delete_item(Key={"site_id": site_id, "season_id": season_id})
+        return _response(204, {})
+
+    return _response(400, {"error": "unsupported request"})

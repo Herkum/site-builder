@@ -1,0 +1,68 @@
+import { getIdToken, logout } from "./auth.js";
+
+async function apiFetch(path, { method = "GET", body } = {}) {
+  const response = await fetch(`${window.APP_CONFIG.apiBase}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${getIdToken()}`,
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  if (response.status === 401) {
+    logout();
+    throw new Error("Your session has ended.");
+  }
+  if (response.status === 204) return null;
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+export const api = {
+  listSites: () => apiFetch("/sites"),
+  createSite: (site) => apiFetch("/sites", { method: "POST", body: site }),
+  getSite: (siteId) => apiFetch(`/sites/${siteId}`),
+  updateSite: (siteId, fields) => apiFetch(`/sites/${siteId}`, { method: "PUT", body: fields }),
+  deleteSite: (siteId) => apiFetch(`/sites/${siteId}`, { method: "DELETE" }),
+
+  createPage: (siteId, page) => apiFetch(`/sites/${siteId}/pages`, { method: "POST", body: page }),
+  updatePage: (siteId, pageId, fields) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "PUT", body: fields }),
+  deletePage: (siteId, pageId) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "DELETE" }),
+
+  addStaff: (siteId, member) => apiFetch(`/sites/${siteId}/staff`, { method: "POST", body: member }),
+  updateStaff: (siteId, email, fields) =>
+    apiFetch(`/sites/${siteId}/staff/${encodeURIComponent(email)}`, { method: "PUT", body: fields }),
+  removeStaff: (siteId, email) => apiFetch(`/sites/${siteId}/staff/${encodeURIComponent(email)}`, { method: "DELETE" }),
+
+  createSeason: (siteId, season) => apiFetch(`/sites/${siteId}/seasons`, { method: "POST", body: season }),
+  updateSeason: (siteId, seasonId, fields) => apiFetch(`/sites/${siteId}/seasons/${seasonId}`, { method: "PUT", body: fields }),
+  deleteSeason: (siteId, seasonId) => apiFetch(`/sites/${siteId}/seasons/${seasonId}`, { method: "DELETE" }),
+
+  createTeam: (siteId, team) => apiFetch(`/sites/${siteId}/teams`, { method: "POST", body: team }),
+  updateTeam: (siteId, teamId, fields) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "PUT", body: fields }),
+  deleteTeam: (siteId, teamId) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "DELETE" }),
+
+  publish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "POST" }),
+  unpublish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "DELETE" }),
+
+  // Presigned POST straight to S3 (the uploads Lambda never sees the file);
+  // resolves to the image's public URL on the sites distribution.
+  async uploadImage(file) {
+    const { upload, url } = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type } });
+    const form = new FormData();
+    Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
+    form.append("file", file);
+    const response = await fetch(upload.url, { method: "POST", body: form });
+    if (!response.ok) {
+      throw new Error(response.status === 400 ? "That image is too large (10 MB max)." : `Upload failed (${response.status})`);
+    }
+    return url;
+  },
+};
+
+export function publishedUrl(site) {
+  return `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;
+}

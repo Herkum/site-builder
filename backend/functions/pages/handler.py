@@ -1,0 +1,186 @@
+import json
+import os
+import re
+import time
+import uuid
+from decimal import Decimal
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+dynamodb = boto3.resource("dynamodb")
+sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
+pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
+staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
+
+# A page's path becomes a folder under the site's slug; the home page is
+# the only one with an empty path.
+PATH_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$")
+MAX_PAGES = 50
+MAX_BLOCKS = 200
+
+
+class DecimalEncoder(json.JSONEncoder):
+    def default(self, o):
+        if isinstance(o, Decimal):
+            return int(o) if o % 1 == 0 else float(o)
+        return super().default(o)
+
+
+def _response(status, body):
+    return {
+        "statusCode": status,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(body, cls=DecimalEncoder),
+    }
+
+
+def _caller_email(event):
+    # Club access is granted by email (see the Staff table), so only a
+    # verified email counts. HTTP API passes JWT claims as strings.
+    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    email = (claims.get("email") or "").strip().lower()
+    if not email or str(claims.get("email_verified")).lower() != "true":
+        return None
+    return email
+
+
+def _club_for_admin(event, site_id):
+    """(site, error_response): the club, if the caller is one of its admins."""
+    email = _caller_email(event)
+    if not email:
+        return None, _response(401, {"error": "unauthorized"})
+    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
+    if site is None:
+        return None, _response(404, {"error": "not found"})
+    if member["role"] != "admin":
+        return None, _response(403, {"error": "Only club admins can do that."})
+    return site, None
+
+
+def _body(event):
+    # parse_float=Decimal: DynamoDB rejects Python floats.
+    return json.loads(event.get("body") or "{}", parse_float=Decimal)
+
+
+def _site_pages(site_id):
+    pages, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
+    while True:
+        result = pages_table.query(**kwargs)
+        pages.extend(result.get("Items", []))
+        if "LastEvaluatedKey" not in result:
+            return pages
+        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
+
+
+def _clean_blocks(blocks):
+    """Checks the block envelope only. Props are free-form per block type;
+    the renderer treats anything unexpected in them as empty."""
+    if not isinstance(blocks, list) or len(blocks) > MAX_BLOCKS:
+        raise ValueError(f"A page can hold up to {MAX_BLOCKS} blocks.")
+    cleaned = []
+    for block in blocks:
+        if not (
+            isinstance(block, dict)
+            and isinstance(block.get("id"), str)
+            and isinstance(block.get("type"), str)
+            and isinstance(block.get("props", {}), dict)
+        ):
+            raise ValueError("Invalid block.")
+        cleaned.append({"id": block["id"][:64], "type": block["type"][:32], "props": block.get("props") or {}})
+    return cleaned
+
+
+def _apply_fields(page, body, siblings):
+    """Copies editable fields from body onto page, returning an error
+    message or None. siblings: the site's other pages."""
+    if "title" in body:
+        page["title"] = str(body.get("title") or "").strip()[:100] or "Untitled"
+    if "path" in body and page.get("path") != "":
+        path = str(body.get("path") or "").strip().lower()
+        if not PATH_RE.match(path):
+            return "Page addresses use lowercase letters, numbers, and dashes."
+        if any(p.get("path") == path for p in siblings):
+            return f"Another page already uses the address '{path}'."
+        page["path"] = path
+    if "description" in body:
+        page["description"] = str(body.get("description") or "")[:300]
+    if "showInNav" in body:
+        page["showInNav"] = bool(body.get("showInNav"))
+    if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
+        page["order"] = body["order"]
+    if "blocks" in body:
+        page["blocks"] = _clean_blocks(body.get("blocks"))
+    return None
+
+
+def _save(site, page):
+    try:
+        pages_table.put_item(Item=page)
+    except ClientError as e:
+        # DynamoDB's 400KB item limit is the effective page size limit.
+        if e.response["Error"]["Code"] == "ValidationException":
+            return _response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
+        raise
+    sites_table.update_item(
+        Key={"site_id": site["site_id"]},
+        UpdateExpression="SET updated_at = :now",
+        ExpressionAttributeValues={":now": int(time.time() * 1000)},
+    )
+    return None
+
+
+def handler(event, context):
+    method = event["requestContext"]["http"]["method"]
+    params = event.get("pathParameters") or {}
+    site_id, page_id = params.get("site_id"), params.get("page_id")
+
+    site, error = _club_for_admin(event, site_id)
+    if error:
+        return error
+
+    pages = _site_pages(site_id)
+
+    if method == "POST" and not page_id:
+        if len(pages) >= MAX_PAGES:
+            return _response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
+        body = _body(event)
+        page = {
+            "site_id": site_id,
+            "page_id": str(uuid.uuid4()),
+            "title": "Untitled",
+            "order": max([int(p.get("order", 0)) for p in pages] + [0]) + 1,
+            "showInNav": True,
+            "blocks": [],
+        }
+        try:
+            error = _apply_fields(page, {**body, "path": body.get("path", "")}, pages)
+        except ValueError as e:
+            error = str(e)
+        if error:
+            return _response(400, {"error": error})
+        return _save(site, page) or _response(201, page)
+
+    page = next((p for p in pages if p["page_id"] == page_id), None)
+    if page is None:
+        return _response(404, {"error": "not found"})
+
+    if method == "PUT":
+        siblings = [p for p in pages if p["page_id"] != page_id]
+        try:
+            error = _apply_fields(page, _body(event), siblings)
+        except ValueError as e:
+            error = str(e)
+        if error:
+            return _response(400, {"error": error})
+        return _save(site, page) or _response(200, page)
+
+    if method == "DELETE":
+        if page.get("path") == "":
+            return _response(400, {"error": "The home page can't be deleted."})
+        pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id})
+        return _response(204, {})
+
+    return _response(400, {"error": "unsupported request"})
