@@ -12,6 +12,9 @@ sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
+PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # Fields a coach may edit on a team they coach. Name, season, and who
 # coaches it stay with admins.
@@ -79,6 +82,17 @@ def _apply_fields(team, body, site_id, fields):
     return None
 
 
+def _refresh_site(site_id):
+    """Asks the publish Lambda to bring the club's live site up to date. It
+    runs async and republishes only if what the site shows has changed, so
+    calling it after every save is cheap. A failure must not fail the save:
+    the nightly check catches up."""
+    try:
+        lambda_client.invoke(FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site_id}))
+    except Exception as e:  # noqa: BLE001
+        print(f"refresh request failed for {site_id}: {e!r}")
+
+
 def handler(event, context):
     email = _caller_email(event)
     if not email:
@@ -108,6 +122,7 @@ def handler(event, context):
         if error:
             return _response(400, {"error": error})
         teams_table.put_item(Item=team)
+        _refresh_site(site_id)
         return _response(201, team)
 
     team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item") if team_id else None
@@ -128,12 +143,18 @@ def handler(event, context):
         if "order" in fields and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
             team["order"] = body["order"]
         teams_table.put_item(Item=team)
+        _refresh_site(site_id)
         return _response(200, team)
 
     if method == "DELETE":
         if not is_admin:
             return _response(403, {"error": "Only club admins can delete teams."})
+        games = schedule_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+        count = sum(1 for g in games if g.get("team_id") == team_id)
+        if count:
+            return _response(400, {"error": f"“{team['name']}” has {count} scheduled item(s). Delete those first."})
         teams_table.delete_item(Key={"site_id": site_id, "team_id": team_id})
+        _refresh_site(site_id)
         return _response(204, {})
 
     return _response(400, {"error": "unsupported request"})

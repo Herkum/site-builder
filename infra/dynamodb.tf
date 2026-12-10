@@ -127,3 +127,69 @@ resource "aws_dynamodb_table" "teams" {
     enabled = true
   }
 }
+
+resource "aws_dynamodb_table" "news" {
+  name         = "${var.project_name}-News"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "post_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "post_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+resource "aws_dynamodb_table" "schedule" {
+  name         = "${var.project_name}-Schedule"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "game_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "game_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# A copy of each club's pages as of its last manual Publish. Automatic
+# updates (club data saves, nightly) render from these, so draft page
+# edits never go live without Publish.
+resource "aws_dynamodb_table" "published_pages" {
+  name         = "${var.project_name}-PublishedPages"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "page_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "page_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}

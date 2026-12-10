@@ -16,6 +16,9 @@ slugs_table = dynamodb.Table(os.environ["SLUGS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
+schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
 
@@ -23,7 +26,7 @@ SITES_BUCKET = os.environ["SITES_BUCKET"]
 # can't collide with the folders the platform itself serves from.
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
-THEME_KEYS = ("primary", "background", "text", "fonts")
+THEME_KEYS = ("primary", "background", "text", "fonts", "nav")
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -81,9 +84,8 @@ def _block(block_type, **props):
 
 
 def _club_template(site_id, name, slug):
-    """The pages every new club starts with. Schedule, News & Events, and
-    Sponsors hold placeholder text until their data blocks exist (TODO.md
-    step 2)."""
+    """The pages every new club starts with. Sponsors holds placeholder
+    text until its data block exists (TODO.md step 2)."""
     link = lambda path: f"/{slug}/{path}/"  # noqa: E731
     pages = [
         ("Home", "", [
@@ -94,6 +96,10 @@ def _club_template(site_id, name, slug):
                 {"title": "Teamwork", "text": "Every player learns to compete, support teammates, and win together."},
                 {"title": "Community", "text": "Families, volunteers, and sponsors who make the season possible."},
             ]),
+            _block("schedule", heading="Upcoming games", team="", show="upcoming", layout="cards", limit="3",
+                   moreText="Full schedule", moreUrl=link("schedule")),
+            _block("news", heading="Latest news", show="both", layout="featured", limit="4",
+                   moreText="All news & events", moreUrl=link("news")),
             _block("cta", heading="Join us this season", text="Registration is open for players of all levels.",
                    buttonText="Register", buttonUrl=link("register")),
         ]),
@@ -101,13 +107,14 @@ def _club_template(site_id, name, slug):
             _block("text", heading="About us",
                    body="Tell families who you are: when the club started, who it serves, and what makes it special."
                         "\n\nAdd your coaching philosophy and the age groups you offer."),
-            _block("contact", heading="Contact", email="", phone="", address=""),
+            _block("contact", heading="Contact", email="", phone="", address="", staff="all"),
         ]),
         ("Schedule", "schedule", [
-            _block("text", heading="Schedule", body="Game and practice schedules will appear here."),
+            _block("schedule", heading="Schedule", team="", show="all", layout="table", limit="",
+                   moreText="", moreUrl=""),
         ]),
         ("News & Events", "news", [
-            _block("text", heading="News & events", body="Club news, tournaments, and upcoming events will appear here."),
+            _block("news", heading="News & events", show="both", layout="list", limit="", moreText="", moreUrl=""),
         ]),
         ("Sponsors", "sponsors", [
             _block("text", heading="Our sponsors", body="Thank you to the businesses and families who support our players."),
@@ -167,6 +174,7 @@ def _create_club(email, body):
         "name": name,
         "slug": slug,
         "description": "",
+        "logo": "",
         "theme": _clean_theme(body.get("theme")),
         "created_by": email,
         "created_at": now,
@@ -179,7 +187,7 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "role": "admin", "pages": pages, "seasons": [], "teams": [], "staff": [member]})
+    return _response(201, {"site": site, "role": "admin", "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "staff": [member]})
 
 
 def _update_club(site, body):
@@ -191,6 +199,8 @@ def _update_club(site, body):
         site["name"] = name
     if "description" in body:
         site["description"] = str(body.get("description") or "")[:300]
+    if "logo" in body:
+        site["logo"] = str(body.get("logo") or "").strip()[:1000]
     if "theme" in body:
         site["theme"] = _clean_theme(body.get("theme"))
     site["updated_at"] = _now()
@@ -209,7 +219,16 @@ def _delete_prefix(prefix):
 def _delete_club(site):
     site_id = site["site_id"]
     _delete_prefix(f"{site['slug']}/")
-    for table, sort_key in ((pages_table, "page_id"), (seasons_table, "season_id"), (teams_table, "team_id"), (staff_table, "email")):
+    tables = (
+        (pages_table, "page_id"),
+        (seasons_table, "season_id"),
+        (teams_table, "team_id"),
+        (news_table, "post_id"),
+        (schedule_table, "game_id"),
+        (published_table, "page_id"),
+        (staff_table, "email"),
+    )
+    for table, sort_key in tables:
         with table.batch_writer() as batch:
             for item in _query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
@@ -246,6 +265,8 @@ def handler(event, context):
             "pages": _query_all(pages_table, site_id),
             "seasons": _query_all(seasons_table, site_id),
             "teams": _query_all(teams_table, site_id),
+            "news": _query_all(news_table, site_id),
+            "schedule": _query_all(schedule_table, site_id),
             "staff": _query_all(staff_table, site_id),
         })
 

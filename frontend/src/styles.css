@@ -860,6 +860,21 @@ textarea {
   max-width: 640px;
 }
 
+.record-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
 .table-wrap {
   background: var(--surface);
   border: 1px solid var(--border);

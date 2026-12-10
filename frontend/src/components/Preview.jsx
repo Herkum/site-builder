@@ -24,6 +24,12 @@ function previewScript(scrollY) {
 </script>`;
 }
 
+// Today in the editor's own time zone, as YYYY-MM-DD.
+function localIsoDate() {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+
 function selectionStyle(blockId) {
   const selected = blockId
     ? `[data-block-id="${CSS.escape(blockId)}"]{outline:3px solid #2f5bea;outline-offset:-3px}`
@@ -31,7 +37,7 @@ function selectionStyle(blockId) {
   return `<style>[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}</style>`;
 }
 
-export default function Preview({ site, pages, page, selectedBlockId, device, onSelectBlock, onSelectPage }) {
+export default function Preview({ site, pages, page, news, staff, schedule, teams, selectedBlockId, device, onSelectBlock, onSelectPage }) {
   const iframeRef = useRef(null);
   const scrollRef = useRef({ pageId: page?.page_id, y: 0 });
   const [html, setHtml] = useState("");
@@ -39,9 +45,19 @@ export default function Preview({ site, pages, page, selectedBlockId, device, on
   const rendered = useMemo(
     () =>
       page
-        ? renderPage(site, pages, page, { basePath: "/", inlineCss: siteCss, preview: true, year: new Date().getFullYear() })
+        ? renderPage(site, pages, page, {
+            basePath: "/",
+            inlineCss: siteCss,
+            preview: true,
+            year: new Date().getFullYear(),
+            today: localIsoDate(),
+            news,
+            staff,
+            schedule,
+            teams,
+          })
         : "",
-    [site, pages, page]
+    [site, pages, page, news, staff, schedule, teams]
   );
 
   // Rewriting srcdoc reloads the iframe, so batch fast typing into one

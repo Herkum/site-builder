@@ -31,6 +31,9 @@ class Key:
     def eq(self, value):
         return (self.name, value)
 
+    def exists(self):
+        return ("exists", self.name)
+
 
 class FakeTable:
     def __init__(self, name, keys):
@@ -52,12 +55,20 @@ class FakeTable:
         self.items.pop(self._key(Key), None)
 
     def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None):
+        # Handles "SET a = :x, b = :y" and "REMOVE a, b".
         item = self.items[self._key(Key)]
+        values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=str))
         if UpdateExpression.startswith("SET "):
-            field = UpdateExpression[4:].split(" = ")[0]
-            item[field] = list(ExpressionAttributeValues.values())[0]
+            for assignment in UpdateExpression[4:].split(", "):
+                field, placeholder = assignment.split(" = ")
+                item[field] = values[placeholder]
         elif UpdateExpression.startswith("REMOVE "):
-            item.pop(UpdateExpression[7:], None)
+            for field in UpdateExpression[7:].split(", "):
+                item.pop(field, None)
+
+    def scan(self, **kwargs):
+        # FilterExpression is ignored; callers re-check what they need.
+        return {"Items": [json.loads(json.dumps(i)) for i in self.items.values()]}
 
     def query(self, KeyConditionExpression, IndexName=None, **kwargs):
         # Index queries filter on the index's key attribute, same as a
@@ -92,6 +103,14 @@ class FakePaginator:
         yield {"Contents": [{"Key": k} for k in sorted(self.s3.objects) if k.startswith(Prefix)]}
 
 
+class FakeLambda:
+    def __init__(self):
+        self.invocations = []
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        self.invocations.append((FunctionName, InvocationType, json.loads(Payload)))
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}
@@ -117,18 +136,23 @@ TABLE_KEYS = {
     "Staff": ("site_id", "email"),
     "Seasons": ("site_id", "season_id"),
     "Teams": ("site_id", "team_id"),
+    "News": ("site_id", "post_id"),
+    "Schedule": ("site_id", "game_id"),
+    "PublishedPages": ("site_id", "page_id"),
 }
 
 
 def install_fakes():
     tables = {name: FakeTable(name, keys) for name, keys in TABLE_KEYS.items()}
     s3 = FakeS3()
+    lambda_client = FakeLambda()
 
     boto3 = types.ModuleType("boto3")
     boto3.resource = lambda service: types.SimpleNamespace(Table=lambda name: tables[name])
-    boto3.client = lambda service, **kwargs: s3
+    boto3.client = lambda service, **kwargs: lambda_client if service == "lambda" else s3
     conditions = types.ModuleType("boto3.dynamodb.conditions")
     conditions.Key = Key
+    conditions.Attr = Key
     botocore_exceptions = types.ModuleType("botocore.exceptions")
     botocore_exceptions.ClientError = ClientError
     botocore_client = types.ModuleType("botocore.client")
@@ -153,11 +177,15 @@ def install_fakes():
             "STAFF_TABLE_NAME": "Staff",
             "SEASONS_TABLE_NAME": "Seasons",
             "TEAMS_TABLE_NAME": "Teams",
+            "NEWS_TABLE_NAME": "News",
+            "SCHEDULE_TABLE_NAME": "Schedule",
+            "PUBLISHED_PAGES_TABLE_NAME": "PublishedPages",
+            "PUBLISH_FUNCTION_NAME": "publish-fn",
             "SITES_BUCKET": "bucket",
             "SITES_ORIGIN": "https://sites.example",
         }
     )
-    return tables, s3
+    return tables, s3, lambda_client
 
 
 def load_handler(name):
@@ -193,14 +221,19 @@ def call(handler, *args, **kwargs):
 
 class HandlerTest(unittest.TestCase):
     def setUp(self):
-        self.tables, self.s3 = install_fakes()
+        self.tables, self.s3, self.lambda_client = install_fakes()
         self.sites = load_handler("sites")
         self.pages = load_handler("pages")
         self.publish = load_handler("publish")
         self.uploads = load_handler("uploads")
         self.staff = load_handler("staff")
         self.seasons = load_handler("seasons")
+        # Season dates are checked against today; pin it so the tests'
+        # 2027 dates stay "in the future".
+        self.seasons._earliest_today = lambda: "2026-12-10"
         self.teams = load_handler("teams")
+        self.news = load_handler("news")
+        self.schedule = load_handler("schedule")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -217,7 +250,7 @@ class HandlerTest(unittest.TestCase):
     # Access
 
     def test_requires_signed_in_verified_user(self):
-        for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams):
+        for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule):
             self.assertEqual(call(module, "GET", user=None, site_id="x")[0], 401)
             self.assertEqual(call(module, "GET", verified="false", site_id="x")[0], 401)
 
@@ -282,15 +315,19 @@ class HandlerTest(unittest.TestCase):
     def test_update_club_ignores_slug_and_cleans_theme(self):
         sid, _ = self.create_club()
         status, body = call(self.sites, "PUT", site_id=sid,
-                            body={"name": "Renamed", "slug": "hijack", "theme": {"primary": "#000000", "evil": "x"}})
-        self.assertEqual((status, body["name"], body["slug"]), (200, "Renamed", "my-club"))
-        self.assertEqual(body["theme"], {"primary": "#000000"})
+                            body={"name": "Renamed", "slug": "hijack", "logo": " /uploads/u/x.png ",
+                                  "theme": {"primary": "#000000", "nav": "side", "evil": "x"}})
+        self.assertEqual((status, body["name"], body["slug"], body["logo"]), (200, "Renamed", "my-club", "/uploads/u/x.png"))
+        self.assertEqual(body["theme"], {"primary": "#000000", "nav": "side"})
 
     def test_delete_club_removes_everything(self):
         sid, _ = self.create_club()
         self.add_staff(sid, CAROL, "coach")
         _, season = call(self.seasons, "POST", body={"name": "2027", "start_date": "2027-01-01", "end_date": "2027-03-01"}, site_id=sid)
         call(self.teams, "POST", body={"name": "Varsity", "season_id": season["season_id"]}, site_id=sid)
+        call(self.news, "POST", body={"title": "Hello", "date": "2026-01-01"}, site_id=sid)
+        team_id = call(self.teams, "POST", body={"name": "JV"}, site_id=sid)[1]["team_id"]
+        call(self.schedule, "POST", body={"team_id": team_id, "date": "2026-01-01", "opponent": "X"}, site_id=sid)
         call(self.publish, "POST", site_id=sid)
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
@@ -385,10 +422,266 @@ class HandlerTest(unittest.TestCase):
             self.assertEqual(call(self.seasons, "POST", body=body, site_id=sid)[0], 400, body)
         status, season = call(self.seasons, "POST", site_id=sid, body={
             "name": "Winter 2027", "start_date": "2027-01-01", "end_date": "2027-03-01",
-            "registration_opens": "2026-11-01", "registration_closes": "2026-12-15"})
+            "registration_opens": "2026-12-10", "registration_closes": "2026-12-15"})
         self.assertEqual(status, 201)
         status, season = call(self.seasons, "PUT", body={"name": "Winter 27"}, site_id=sid, season_id=season["season_id"])
         self.assertEqual((status, season["name"], season["start_date"]), (200, "Winter 27", "2027-01-01"))
+
+    def test_staff_profile(self):
+        sid, _ = self.create_club()
+        self.assertEqual(call(self.staff, "POST", site_id=sid, body={"email": BOB, "role": "coach", "show_on_site": True})[0], 400)
+        status, member = call(self.staff, "POST", site_id=sid, body={
+            "email": BOB, "role": "coach", "name": "Bob", "show_on_site": True, "title": " Head Coach ",
+            "bio": "Hi", "phone": "555", "show_email": "yes", "evil": "x"})
+        self.assertEqual(status, 201)
+        self.assertEqual((member["title"], member["show_on_site"], member["show_email"]), ("Head Coach", True, False))
+        self.assertNotIn("evil", member)
+        status, member = call(self.staff, "PUT", site_id=sid, email=BOB, body={"show_email": True, "photo": "/x.png"})
+        self.assertEqual((status, member["show_email"], member["bio"], member["role"]), (200, True, "Hi", "coach"))
+        self.assertEqual(call(self.staff, "PUT", site_id=sid, email=BOB, body={"name": ""})[0], 400)
+        call(self.publish, "POST", site_id=sid)
+        about = self.s3.objects["my-club/about/index.html"].decode()
+        self.assertIn("Head Coach", about)
+        self.assertIn(f"mailto:{BOB}", about)
+        self.assertNotIn(ALICE, about)
+
+    # Schedule
+
+    def test_schedule_validation(self):
+        sid, _ = self.create_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]
+        ok = {"team_id": team["team_id"], "date": "2026-12-12", "opponent": "Rivals"}
+        bad = [
+            dict(ok, team_id="nope"),
+            dict(ok, date="12/12/2026"),
+            dict(ok, date="2026-02-30"),
+            dict(ok, opponent=""),
+            dict(ok, kind="scrimmage"),
+            dict(ok, home_away="space"),
+            dict(ok, our_score="1.5"),
+            dict(ok, kind="event", title=""),
+        ]
+        for body in bad:
+            self.assertEqual(call(self.schedule, "POST", body=body, site_id=sid)[0], 400, body)
+        status, game = call(self.schedule, "POST", site_id=sid, body=dict(ok, time=" 6 PM ", evil="x"))
+        self.assertEqual((status, game["time"], game["kind"], game["home_away"]), (201, "6 PM", "game", "home"))
+        self.assertNotIn("evil", game)
+        status, game = call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"our_score": 50, "opponent_score": "48"})
+        self.assertEqual((status, game["our_score"], game["opponent"]), (200, "50", "Rivals"))
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["schedule"], [game])
+        # A team with games can't be deleted.
+        status, body = call(self.teams, "DELETE", site_id=sid, team_id=team["team_id"])
+        self.assertEqual(status, 400)
+        self.assertIn("Varsity", body["error"])
+        self.assertEqual(call(self.schedule, "DELETE", site_id=sid, game_id=game["game_id"])[0], 204)
+        self.assertEqual(call(self.teams, "DELETE", site_id=sid, team_id=team["team_id"])[0], 204)
+
+    def test_coaches_schedule_only_their_teams(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
+        other = call(self.teams, "POST", body={"name": "Other"}, site_id=sid)[1]["team_id"]
+        game = {"date": "2026-12-12", "opponent": "X"}
+        self.assertEqual(call(self.schedule, "POST", user=BOB, body=dict(game, team_id=other), site_id=sid)[0], 403)
+        status, mine_game = call(self.schedule, "POST", user=BOB, body=dict(game, team_id=mine), site_id=sid)
+        self.assertEqual(status, 201)
+        other_game = call(self.schedule, "POST", body=dict(game, team_id=other), site_id=sid)[1]
+        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"our_score": "1"}, site_id=sid, game_id=other_game["game_id"])[0], 403)
+        self.assertEqual(call(self.schedule, "DELETE", user=BOB, site_id=sid, game_id=other_game["game_id"])[0], 403)
+        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"team_id": other}, site_id=sid, game_id=mine_game["game_id"])[0], 403)
+        status, scored = call(self.schedule, "PUT", user=BOB, body={"our_score": "3", "opponent_score": "1"},
+                              site_id=sid, game_id=mine_game["game_id"])
+        self.assertEqual((status, scored["our_score"]), (200, "3"))
+        self.assertEqual(call(self.schedule, "POST", user=CAROL, body=dict(game, team_id=mine), site_id=sid)[0], 404)
+
+    def test_published_schedule_page(self):
+        sid, _ = self.create_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]
+        call(self.schedule, "POST", site_id=sid, body={"team_id": team["team_id"], "date": "2999-01-02", "opponent": "Future U"})
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn("vs Future U", self.s3.objects["my-club/schedule/index.html"].decode())
+        self.assertIn("vs Future U", self.s3.objects["my-club/index.html"].decode())
+
+    # Automatic updates
+
+    def at(self, day):
+        """Makes the publish Lambda think it's `day` (YYYY-MM-DD, UTC)."""
+        real = self.publish.datetime
+
+        class FrozenDatetime(real):
+            @classmethod
+            def now(cls, tz=None):
+                return real.fromisoformat(f"{day}T12:00:00+00:00")
+
+        self.publish.datetime = FrozenDatetime
+
+    def refresh(self, sid):
+        """Runs the refresh a save would have requested, as Lambda would."""
+        return self.publish.handler({"site_id": sid}, None)["refresh"]
+
+    def published_club(self):
+        self.at("2026-12-10")
+        sid, _ = self.create_club()
+        self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 200)
+        return sid
+
+    def test_saves_request_a_refresh(self):
+        sid, _ = self.create_club()
+        call(self.news, "POST", body={"title": "Hi", "date": "2026-12-01"}, site_id=sid)
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]
+        call(self.schedule, "POST", body={"team_id": team["team_id"], "date": "2026-12-12", "opponent": "X"}, site_id=sid)
+        call(self.staff, "POST", body={"email": BOB, "role": "coach"}, site_id=sid)
+        self.assertEqual(self.lambda_client.invocations, [("publish-fn", "Event", {"site_id": sid})] * 4)
+        # Failed saves don't.
+        call(self.news, "POST", body={"title": ""}, site_id=sid)
+        self.assertEqual(len(self.lambda_client.invocations), 4)
+
+    def test_refresh_skips_unpublished_clubs(self):
+        sid, _ = self.create_club()
+        call(self.news, "POST", body={"title": "Hi", "date": "2026-12-01"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "not published")
+        self.assertEqual(self.s3.objects, {})
+
+    def test_refresh_republishes_only_when_shown_data_changes(self):
+        sid = self.published_club()
+        self.assertEqual(self.refresh(sid), "unchanged")
+        # A story scheduled for later isn't on the site yet...
+        call(self.news, "POST", body={"title": "Coming soon", "date": "2026-12-15"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "unchanged")
+        # ...until its day comes (the nightly check).
+        self.at("2026-12-15")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Coming soon", self.s3.objects["my-club/news/index.html"].decode())
+        self.assertEqual(self.refresh(sid), "unchanged")
+
+    def test_refresh_when_a_game_becomes_a_result(self):
+        sid = self.published_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]
+        self.assertEqual(self.refresh(sid), "unchanged")  # a team shows only through its games
+        call(self.schedule, "POST", body={"team_id": team["team_id"], "date": "2026-12-12", "opponent": "Rivals"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.at("2026-12-11")
+        self.assertEqual(self.refresh(sid), "unchanged")
+        self.at("2026-12-13")  # the game moves from upcoming to results
+        self.assertEqual(self.refresh(sid), "republished")
+        call(self.teams, "PUT", body={"name": "Varsity Boys"}, site_id=sid, team_id=team["team_id"])
+        self.assertEqual(self.refresh(sid), "republished")
+
+    def test_refresh_ignores_hidden_staff(self):
+        sid = self.published_club()
+        call(self.staff, "POST", body={"email": BOB, "role": "coach", "name": "Bob"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "unchanged")
+        call(self.staff, "PUT", body={"show_on_site": True}, site_id=sid, email=BOB)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Bob", self.s3.objects["my-club/about/index.html"].decode())
+        call(self.staff, "PUT", body={"phone": "555-0100"}, site_id=sid, email=BOB)
+        self.assertEqual(self.refresh(sid), "republished")
+        call(self.staff, "PUT", body={"show_email": False}, site_id=sid, email=BOB)
+        self.assertEqual(self.refresh(sid), "unchanged")
+
+    def test_refresh_never_publishes_draft_page_edits(self):
+        sid = self.published_club()
+        home = self.home_page(sid)
+        call(self.pages, "PUT", body={"blocks": [{"id": "x", "type": "text", "props": {"body": "DRAFT TEXT"}}]},
+             site_id=sid, page_id=home["page_id"])
+        call(self.sites, "PUT", body={"name": "Draft Name"}, site_id=sid)
+        call(self.news, "POST", body={"title": "Real news", "date": "2026-12-01"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "republished")
+        live_home = self.s3.objects["my-club/index.html"].decode()
+        self.assertNotIn("DRAFT TEXT", live_home)
+        self.assertNotIn("Draft Name", live_home)
+        self.assertIn("Real news", self.s3.objects["my-club/news/index.html"].decode())
+        # Publishing puts the drafts live.
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn("DRAFT TEXT", self.s3.objects["my-club/index.html"].decode())
+
+    def test_nightly_checks_each_published_club(self):
+        published = self.published_club()
+        self.create_club(slug="draft-club")
+        self.lambda_client.invocations.clear()
+        self.assertEqual(self.publish.handler({"nightly": True}, None), {"checked": 1})
+        self.assertEqual(self.lambda_client.invocations, [("publish-fn", "Event", {"site_id": published})])
+
+    def test_unpublish_clears_the_snapshot(self):
+        sid = self.published_club()
+        self.assertTrue(self.tables["PublishedPages"].items)
+        call(self.publish, "DELETE", site_id=sid)
+        self.assertEqual(self.tables["PublishedPages"].items, {})
+        self.assertEqual(self.refresh(sid), "not published")
+
+    # News
+
+    def test_news_validation_and_access(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 403)
+        self.assertEqual(call(self.news, "POST", user=CAROL, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 404)
+        bad = [
+            {"title": "", "date": "2026-12-01"},
+            {"title": "x"},
+            {"title": "x", "date": "12/01/2026"},
+            {"title": "x", "date": "2026-12-05", "end_date": "2026-12-01"},
+            {"title": "x", "date": "2026-12-01", "kind": "rumour"},
+        ]
+        for body in bad:
+            self.assertEqual(call(self.news, "POST", body=body, site_id=sid)[0], 400, body)
+        status, post = call(self.news, "POST", site_id=sid, body={
+            "kind": "event", "title": " Tournament ", "date": "2026-12-20", "end_date": "2026-12-22",
+            "time": "9 AM", "location": "Gym", "body": "Bring water", "evil": "x"})
+        self.assertEqual(status, 201)
+        self.assertEqual((post["title"], post["kind"], post["image"]), ("Tournament", "event", ""))
+        self.assertNotIn("evil", post)
+        status, post = call(self.news, "PUT", body={"title": "Big tournament"}, site_id=sid, post_id=post["post_id"])
+        self.assertEqual((status, post["title"], post["location"]), (200, "Big tournament", "Gym"))
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["news"], [post])
+        self.assertEqual(call(self.news, "DELETE", site_id=sid, post_id=post["post_id"])[0], 204)
+        self.assertEqual(call(self.news, "DELETE", site_id=sid, post_id=post["post_id"])[0], 404)
+
+    def test_published_news_page_lists_current_posts(self):
+        sid, _ = self.create_club()
+        call(self.news, "POST", site_id=sid, body={"title": "Old news", "date": "2000-01-01", "end_date": "2000-01-02"})
+        call(self.news, "POST", site_id=sid, body={"title": "Season kicks off", "date": "2000-01-01"})
+        call(self.news, "POST", site_id=sid, body={"kind": "event", "title": "Banquet", "date": "2999-06-01"})
+        call(self.publish, "POST", site_id=sid)
+        news_page = self.s3.objects["my-club/news/index.html"].decode()
+        self.assertIn("Season kicks off", news_page)
+        self.assertIn("Banquet", news_page)
+        self.assertNotIn("Old news", news_page)
+        self.assertIn("Season kicks off", self.s3.objects["my-club/index.html"].decode())
+
+    def test_new_seasons_are_in_the_future(self):
+        sid, _ = self.create_club()
+        ok = {"name": "S", "start_date": "2026-12-11", "end_date": "2027-02-01"}
+        past = [
+            dict(ok, start_date="2026-12-10"),  # today isn't the future
+            dict(ok, start_date="2026-01-01", end_date="2026-06-01"),
+            dict(ok, registration_opens="2026-12-09"),
+            dict(ok, registration_closes="2026-12-01"),
+        ]
+        for body in past:
+            status, error = call(self.seasons, "POST", body=body, site_id=sid)
+            self.assertEqual(status, 400, body)
+            self.assertIn("future" if "registration_opens" not in body and "registration_closes" not in body else "past",
+                          error["error"])
+        status, season = call(self.seasons, "POST", site_id=sid, body=dict(ok, registration_opens="2026-12-10"))
+        self.assertEqual(status, 201)
+        # Editing a season that's already under way isn't blocked.
+        self.seasons._earliest_today = lambda: "2027-01-15"
+        status, season = call(self.seasons, "PUT", site_id=sid, season_id=season["season_id"], body={"end_date": "2027-03-01"})
+        self.assertEqual((status, season["end_date"]), (200, "2027-03-01"))
+
+    def test_earliest_today_allows_for_time_zones(self):
+        seasons = load_handler("seasons")  # unpinned
+        real = seasons.datetime
+
+        class FrozenDatetime(real):
+            @classmethod
+            def now(cls, tz=None):
+                # 8pm Pacific on Dec 10 is already Dec 11 in UTC.
+                return real.fromisoformat("2026-12-11T04:00:00+00:00")
+
+        seasons.datetime = FrozenDatetime
+        self.assertEqual(seasons._earliest_today(), "2026-12-10")
 
     def test_season_with_teams_cannot_be_deleted(self):
         sid, _ = self.create_club()

@@ -119,7 +119,7 @@ function Field({ field, value, onChange }) {
     case "list":
       return <ListField field={field} value={value} onChange={onChange} />;
     case "date":
-      return <input type="date" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+      return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
       if (field.options.length === 0) return <p className="muted small">{field.emptyText}</p>;
@@ -140,6 +140,13 @@ function Field({ field, value, onChange }) {
         </div>
       );
     }
+    case "checkbox":
+      return (
+        <label className="checkbox">
+          <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
+          {field.text}
+        </label>
+      );
     case "url":
       return <input value={value || ""} placeholder="https://… or /page/" onChange={(e) => onChange(e.target.value)} />;
     default:

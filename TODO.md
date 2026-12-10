@@ -60,11 +60,28 @@ block types backed by data the admin manages.
 
 - [ ] **About Us**: works today with Text, Image, and Features blocks. Ship
       it as a starter page template.
-- [ ] **Events / News**: new data type (title, date, body, photo, event
-      start/end + location) and a block that lists upcoming events and
-      recent news.
-- [ ] **Schedule**: new data type (games/practices: team, date/time,
-      opponent, location, home/away, result) and a list/calendar block.
+- [x] **Events / News**: News table + News tab, and a News & Events block
+      with list / cards / featured / compact layouts (basketball-website's
+      model: news shows in a date window, events until their last day).
+- [x] Republish automatically when club data is saved and nightly, only
+      when what the site shows changed (fingerprint of current news/events,
+      game results, public staff, scheduled teams). Drafts still need
+      Publish.
+- [ ] Club time zone: "today" is UTC, so date windows roll over at
+      4-5pm Pacific. Store a zone per club and run the nightly check per
+      zone.
+- [ ] News photo albums and a full-story page per post (basketball-website
+      links albums to posts and opens stories in a modal).
+- [x] **Staff on the site**: public profile per staff member (show on site,
+      title, photo, profile, phone, opt-in email), listed by Contact blocks.
+- [ ] Let staff edit their own profile (today only admins can).
+- [x] **Schedule**: Schedule table + Schedule tab (coaches manage their own
+      teams' games and scores) and a Schedule block: table by month /
+      cards / compact, upcoming / results / all, one team or all with a
+      team filter on the page.
+- [ ] Schedule calendar view (basketball-website has List and Calendar),
+      a Locations list so venues aren't retyped, and a CSV import for a
+      season's games.
 - [ ] **Sponsors**: new data type (name, logo, link, tier, order) and a logo
       grid block.
 - [ ] **Team Store**: decide between an embed/link to an outside store
@@ -88,6 +105,22 @@ block types backed by data the admin manages.
       contact flag).
 - [ ] Parents can edit their own family's details; admins can edit everyone.
 - [ ] SMS/email opt-in captured per contact (required for §5).
+
+## 2a. Game scouting reports (team members only)
+
+- [ ] **Scouting report per scheduled game**: a coach of the team uploads
+      a report (PDF, or images) and/or writes notes on a game from the
+      Schedule (§1). Admins can too.
+- [ ] **Players on that team can view it** after signing in to the club
+      site (needs §0 sign-in and §2 rosters). Decide whether parents see
+      it too.
+- [ ] **Private, not published.** Reports never go into the static site
+      or the public sites bucket (today's uploads are public and
+      image-only). Store them in a private bucket and serve them through
+      a short-lived presigned GET, issued only after checking the caller
+      is on that team's roster or staff.
+- [ ] Coaches can replace or delete a report; optionally notify the team
+      when one is posted (§5).
 
 ## 3. Parent billing statement page
 
@@ -162,6 +195,7 @@ block types backed by data the admin manages.
 2. Public content that needs no login: About, Events/News, Schedule,
    Sponsors, Store/Donate embeds.
 3. Member sign-in + profiles (§2). Start the 10DLC registration here.
+   Scouting reports (§2a) follow once players can sign in.
 4. Registration + Stripe + discount codes.
 5. Billing statements + admin bills/recurring (§3, §4).
 6. Messaging (§5).

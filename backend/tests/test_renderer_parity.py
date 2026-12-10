@@ -62,7 +62,113 @@ PAGES = [
     {"page_id": "same-order", "title": "", "path": "aaa", "order": 2, "blocks": [{"id": "x", "type": "cta", "props": {}}]},
 ]
 
-SITE = {"name": NASTY, "description": "A site", "theme": {"primary": "#ff0000", "background": "red", "text": "#000000"}}
+TODAY = "2026-12-10"
+
+NEWS = [
+    {"post_id": "n1", "kind": "news", "title": NASTY, "date": "2026-12-01", "body": "First para\nline\n\nSecond", "image": "/uploads/n1.jpg"},
+    {"post_id": "n2", "kind": "news", "title": "Same day", "date": "2026-12-01", "end_date": "", "body": ""},
+    {"post_id": "n3", "kind": "news", "title": "Expired", "date": "2026-11-01", "end_date": "2026-12-09"},
+    {"post_id": "n4", "kind": "news", "title": "Future", "date": "2026-12-11"},
+    {"post_id": "n5", "title": "No kind = news", "date": "2026-12-10", "end_date": "2026-12-10", "image": "javascript:x"},
+    {"post_id": "e1", "kind": "event", "title": "Tournament", "date": "2026-12-20", "end_date": "2026-12-22", "time": "9:00 AM", "location": "Main Gym", "body": "Bring 😀 water"},
+    {"post_id": "e2", "kind": "event", "title": "Today", "date": "2026-12-10", "end_date": "2026-12-10"},
+    {"post_id": "e3", "kind": "event", "title": "Past", "date": "2026-12-01"},
+    {"post_id": "e4", "kind": "event", "title": "Ongoing", "date": "2026-12-01", "end_date": "2026-12-15", "time": NASTY},
+    {"post_id": "bad", "kind": "event", "title": "Bad date", "date": "2026-13-45"},
+    "junk",
+    None,
+]
+
+NEWS_PAGE = {
+    "page_id": "news",
+    "title": "News",
+    "path": "news",
+    "order": 3,
+    "blocks": [
+        {"id": f"n-{layout}-{show}", "type": "news",
+         "props": {"heading": "News", "layout": layout, "show": show, "limit": limit, "moreText": more, "moreUrl": url}}
+        for layout, show, limit, more, url in [
+            ("list", "both", "", "", ""),
+            ("cards", "both", "2", "All news", "/s/news/"),
+            ("featured", "news", "3", "", "/s/news/"),
+            ("featured", "events", "1", "", ""),
+            ("compact", "both", "99", "More", "javascript:x"),
+            ("compact", "events", "", "", "/s/news/"),
+            ("bogus", "bogus", "0", "", ""),
+            ("list", "news", " 2", "", ""),
+            ("cards", "both", 3, "", ""),
+        ]
+    ],
+}
+
+STAFF = [
+    {"email": "coach@x.com", "role": "coach", "name": "Zed Coach", "show_on_site": True, "show_email": True,
+     "title": "", "photo": "/uploads/z.jpg", "bio": "Ten years.\n\nLoves defense.", "phone": "(555) 010-1234"},
+    {"email": "secret@x.com", "role": "admin", "name": NASTY, "show_on_site": True, "show_email": False, "title": "President"},
+    {"email": "hidden@x.com", "role": "admin", "name": "Hidden", "show_on_site": False, "show_email": True},
+    {"email": "noname@x.com", "role": "coach", "name": "", "show_on_site": True},
+    {"email": "truthy@x.com", "role": "coach", "name": "Truthy", "show_on_site": "yes", "show_email": "yes"},
+    {"email": "odd@x.com", "role": "toString", "name": "Odd role", "show_on_site": True, "photo": "javascript:x"},
+    {"email": "amy@x.com", "role": "coach", "name": "Amy", "show_on_site": True},
+    "junk",
+]
+
+STAFF_PAGE = {
+    "page_id": "contact",
+    "title": "Contact",
+    "path": "contact",
+    "blocks": [
+        {"id": f"c-{which}", "type": "contact", "props": {"heading": "Contact", "email": "a@b.c", "staff": which}}
+        for which in ("all", "coaches", "admins", "", "bogus", None)
+    ],
+}
+
+TEAMS = [
+    {"team_id": "t2", "name": "Varsity", "order": 2},
+    {"team_id": "t1", "name": NASTY, "order": 1},
+    {"team_id": "t3", "name": "", "order": True},
+    "junk",
+]
+
+SCHEDULE = [
+    {"game_id": "g1", "team_id": "t1", "kind": "game", "date": "2026-12-12", "time": "6:00 PM", "opponent": NASTY,
+     "home_away": "home", "title": "League", "location": "", "address": "1 Main St, Town", "notes": "Wear white"},
+    {"game_id": "g2", "team_id": "t2", "kind": "game", "date": "2026-12-10", "opponent": "Rivals", "home_away": "away",
+     "location": "Their Gym", "address": "Café ☕ 😀 (x)'s", "our_score": "50", "opponent_score": "48"},
+    {"game_id": "g3", "team_id": "t2", "kind": "game", "date": "2026-11-28", "opponent": "Old", "home_away": "neutral",
+     "our_score": "40", "opponent_score": "52"},
+    {"game_id": "g4", "team_id": "t1", "kind": "practice", "date": "2027-01-05", "time": "TBA", "our_score": "1", "opponent_score": "0"},
+    {"game_id": "g5", "team_id": "t1", "kind": "event", "date": "2027-01-05", "title": "Banquet", "location": "Hall"},
+    {"game_id": "g6", "team_id": "t3", "kind": "event", "date": "2026-11-28"},
+    {"game_id": "g7", "team_id": "gone", "date": "2026-12-20", "opponent": "Tie team", "our_score": "3", "opponent_score": "3"},
+    {"game_id": "g8", "team_id": "t1", "date": "2027-02-30", "opponent": "Bad date"},
+    {"game_id": "g9", "team_id": "t1", "date": "0099-01-01", "opponent": "Tiny year"},
+    {"game_id": "g10", "team_id": "t1", "date": "2026-12-12", "opponent": "Score text", "our_score": "1.5", "opponent_score": "2"},
+    "junk",
+]
+
+SCHEDULE_PAGE = {
+    "page_id": "schedule",
+    "title": "Schedule",
+    "path": "schedule",
+    "blocks": [
+        {"id": f"s-{i}", "type": "schedule",
+         "props": {"heading": "Games", "team": team, "show": show, "layout": layout, "limit": limit, "moreText": more, "moreUrl": "/s/schedule/"}}
+        for i, (team, show, layout, limit, more) in enumerate([
+            ("", "all", "table", "", ""),
+            ("", "upcoming", "cards", "3", "Full schedule"),
+            ("", "results", "compact", "", ""),
+            ("t1", "all", "table", "", ""),
+            ("t2", "upcoming", "compact", "", ""),
+            ("", "all", "cards", "", ""),
+            ("", "all", "compact", "", ""),
+            ("nope", "bogus", "bogus", "x", ""),
+            ("", "results", "table", "1", ""),
+        ])
+    ],
+}
+
+SITE = {"name": NASTY, "description": "A site", "logo": "/uploads/u/logo.png?a=1&b='\"", "theme": {"primary": "#ff0000", "background": "red", "text": "#000000"}}
 
 
 def _render_js(site, pages, ctx):
@@ -78,6 +184,9 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
+    for key in ("today", "news", "staff", "schedule", "teams"):
+        if key in ctx:
+            py_ctx[key] = ctx[key]
     if "inlineCss" in ctx:
         py_ctx["inline_css"] = ctx["inlineCss"]
     else:
@@ -104,6 +213,31 @@ class RendererParityTest(unittest.TestCase):
             site = dict(SITE, theme={"fonts": fonts})
             self.assert_same(site, PAGES[1:2], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
 
+    def test_news_block(self):
+        pages = PAGES[:1] + [NEWS_PAGE]
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS}
+        self.assert_same(SITE, pages, ctx)
+        self.assert_same(SITE, pages, dict(ctx, news=[]))
+        self.assert_same(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": True, "year": 2026})
+
+    def test_contact_staff(self):
+        pages = [STAFF_PAGE]
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "staff": STAFF}
+        self.assert_same(SITE, pages, ctx)
+        self.assert_same(SITE, pages, dict(ctx, preview=True, staff=[]))
+
+    def test_schedule_block(self):
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY,
+               "schedule": SCHEDULE, "teams": TEAMS}
+        self.assert_same(SITE, [SCHEDULE_PAGE], ctx)
+        self.assert_same(SITE, [SCHEDULE_PAGE], dict(ctx, schedule=[], teams=[]))
+        self.assert_same(SITE, [SCHEDULE_PAGE], {"basePath": "/", "inlineCss": "", "preview": True, "year": 2026})
+
+    def test_every_nav_layout(self):
+        for nav in list(renderer.NAV_LAYOUTS) + ["bogus", None]:
+            site = dict(SITE, theme={"nav": nav})
+            self.assert_same(site, PAGES[:2], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
+
     def test_empty_site(self):
         self.assert_same({}, [{}], {"basePath": "/s/", "cssHref": "/c.css", "preview": True, "year": 2026})
 
@@ -115,7 +249,7 @@ class RendererSafetyTest(unittest.TestCase):
 
     def test_user_text_is_escaped(self):
         html = self.render([{"id": "b", "type": "text", "props": {"body": "<script>alert(1)</script>"}}])
-        self.assertNotIn("<script>", html)
+        self.assertEqual(html.count("<script"), 1)  # only the menu script
         self.assertIn("&lt;script&gt;", html)
 
     def test_javascript_urls_are_neutralised(self):
@@ -129,8 +263,76 @@ class RendererSafetyTest(unittest.TestCase):
 
     def test_theme_values_are_validated(self):
         html = self.render([], site={"name": "S", "theme": {"primary": "red;}</style><script>", "fonts": "__proto__"}})
-        self.assertNotIn("<script>", html)
+        self.assertEqual(html.count("<script"), 1)  # only the menu script
         self.assertIn("--sb-primary:#2f5bea", html)
+
+    def test_news_windows(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "b", "type": "news", "props": {"layout": "compact", "show": "both"}}]}
+        html = renderer.render_page({"name": "S"}, [page], page,
+                                    {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "news": NEWS})
+        titles = [t for t in ("Tom &amp; Jerry", "Same day", "No kind = news", "Tournament", "Today", "Ongoing") if t in html]
+        self.assertEqual(len(titles), 6)
+        for hidden in ("Expired", "Future", "Past"):
+            self.assertNotIn(hidden, html)
+        # Events soonest first, then news newest first.
+        titles = ("Ongoing", "Today", "Tournament", "No kind = news", "Tom &amp; Jerry", "Same day")
+        order = [html.index(f'<span class="sb-post-title">{t}') for t in titles]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("Dec 20, 2026 – Dec 22, 2026 · 9:00 AM · Main Gym", html)
+
+    def test_contact_staff_privacy(self):
+        page = STAFF_PAGE
+        html = renderer.render_page({"name": "S"}, [page], page,
+                                    {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "staff": STAFF})
+        self.assertIn("coach@x.com", html)
+        for private in ("secret@x.com", "hidden@x.com", "Hidden", "truthy@x.com", "Truthy", "noname@x.com"):
+            self.assertNotIn(private, html)
+        self.assertIn('<p class="sb-person-title">President</p>', html)
+        self.assertIn('<p class="sb-person-title">Coach</p>', html)
+        # Admins first, then by name.
+        first = html.index("sb-people")
+        order = [html.index(n, first) for n in ("President", "Amy", "Odd role", "Zed Coach")]
+        self.assertEqual(order, sorted(order))
+
+    def test_schedule_content(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "b", "type": "schedule", "props": {"show": "all", "layout": "table"}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {
+            "base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "schedule": SCHEDULE, "teams": TEAMS})
+        self.assertNotIn("Bad date", html)
+        self.assertNotIn("Tiny year", html)
+        self.assertIn("<h3 class=\"sb-month\">November 2026</h3>", html)
+        self.assertIn("Sat, Dec 12", html)  # 2026-12-12 is a Saturday
+        self.assertIn("at Rivals", html)
+        self.assertIn('<span class="sb-result sb-result-win">W 50–48</span>', html)
+        self.assertIn('<span class="sb-result sb-result-loss">L 40–52</span>', html)
+        self.assertIn('<span class="sb-result sb-result-tie">T 3–3</span>', html)
+        self.assertNotIn("W 1–0", html)  # practices have no result
+        self.assertIn("query=1%20Main%20St%2C%20Town", html)
+        # Filter buttons in team order, only for teams on the schedule.
+        self.assertIn('data-filter="t1"', html)
+        self.assertLess(html.index('data-filter="t1"'), html.index('data-filter="t2"'))
+        self.assertNotIn('data-filter="gone"', html)
+
+    def test_club_icon(self):
+        html = self.render([], site={"name": "S", "logo": "https://x/logo.png"})
+        self.assertIn('<link rel="icon" href="https://x/logo.png">', html)
+        self.assertIn('<img class="sb-logo" src="https://x/logo.png" alt="">S</a>', html)
+        html = self.render([], site={"name": "S", "logo": "javascript:alert(1)"})
+        self.assertNotIn("sb-logo", html)
+        self.assertNotIn('rel="icon"', html)
+
+    def test_phone_menu(self):
+        html = self.render([])
+        self.assertIn('<button type="button" class="sb-menu-button" aria-controls="sb-nav"', html)
+        self.assertIn('<nav class="sb-nav" id="sb-nav">', html)
+        self.assertIn('root.classList.add("sb-js")', html)
+
+    def test_nav_layout(self):
+        self.assertIn('<body class="sb-nav-top">', self.render([]))
+        self.assertIn('<body class="sb-nav-side">', self.render([], site={"name": "S", "theme": {"nav": "side"}}))
+        self.assertIn('<body class="sb-nav-top">', self.render([], site={"name": "S", "theme": {"nav": "x\"><script>"}}))
 
     def test_unpublished_image_placeholders_are_omitted(self):
         html = self.render([{"id": "b", "type": "image", "props": {"src": ""}}])

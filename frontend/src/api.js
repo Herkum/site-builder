@@ -44,6 +44,12 @@ export const api = {
   createTeam: (siteId, team) => apiFetch(`/sites/${siteId}/teams`, { method: "POST", body: team }),
   updateTeam: (siteId, teamId, fields) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "PUT", body: fields }),
   deleteTeam: (siteId, teamId) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "DELETE" }),
+  createGame: (siteId, game) => apiFetch(`/sites/${siteId}/schedule`, { method: "POST", body: game }),
+  updateGame: (siteId, gameId, fields) => apiFetch(`/sites/${siteId}/schedule/${gameId}`, { method: "PUT", body: fields }),
+  deleteGame: (siteId, gameId) => apiFetch(`/sites/${siteId}/schedule/${gameId}`, { method: "DELETE" }),
+  createPost: (siteId, post) => apiFetch(`/sites/${siteId}/news`, { method: "POST", body: post }),
+  updatePost: (siteId, postId, fields) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "PUT", body: fields }),
+  deletePost: (siteId, postId) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "DELETE" }),
 
   publish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "POST" }),
   unpublish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "DELETE" }),

@@ -108,8 +108,95 @@ export const BLOCK_TYPES = {
       { name: "email", label: "Email", type: "text" },
       { name: "phone", label: "Phone", type: "text" },
       { name: "address", label: "Address", type: "textarea" },
+      {
+        name: "staff",
+        label: "Staff",
+        type: "select",
+        options: [
+          ["", "Don't list staff"],
+          ["all", "List staff"],
+          ["coaches", "List coaches only"],
+          ["admins", "List admins only"],
+        ],
+        hint: "Shows people marked “Show on the website” in the Staff tab, with their photo and profile.",
+      },
     ],
-    defaults: { heading: "Contact", email: "", phone: "", address: "" },
+    defaults: { heading: "Contact", email: "", phone: "", address: "", staff: "all" },
+  },
+  schedule: {
+    label: "Schedule",
+    description: "Games, practices, and events from the Schedule tab",
+    fields: [
+      { name: "heading", label: "Heading", type: "text" },
+      {
+        name: "team",
+        label: "Team",
+        type: "select",
+        // Resolved against the club's teams by the Editor.
+        options: (club) => [["", "All teams (visitors can filter)"], ...club.teams.map((t) => [t.team_id, t.name])],
+      },
+      {
+        name: "show",
+        label: "Show",
+        type: "select",
+        options: [
+          ["upcoming", "Upcoming"],
+          ["results", "Past results, newest first"],
+          ["all", "The whole schedule"],
+        ],
+      },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["table", "Table: grouped by month"],
+          ["cards", "Cards: date tiles"],
+          ["compact", "Compact: one line each"],
+        ],
+      },
+      { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "5", "6", "8", "10"].map((n) => [n, n])] },
+      { name: "moreText", label: "Link text", type: "text", hint: "e.g. Full schedule. Leave empty for no link." },
+      { name: "moreUrl", label: "Link to", type: "url" },
+    ],
+    defaults: { heading: "Upcoming games", team: "", show: "upcoming", layout: "cards", limit: "3", moreText: "", moreUrl: "" },
+  },
+  news: {
+    label: "News & Events",
+    description: "The club's news stories and upcoming events (managed in the News tab)",
+    fields: [
+      { name: "heading", label: "Heading", type: "text" },
+      {
+        name: "show",
+        label: "Show",
+        type: "select",
+        options: [
+          ["both", "Upcoming events, then news"],
+          ["news", "News only"],
+          ["events", "Events only"],
+        ],
+      },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["list", "List: full stories with photos"],
+          ["cards", "Cards: photo grid with short previews"],
+          ["featured", "Featured: one large story, the rest as cards"],
+          ["compact", "Compact: dates and headlines only"],
+        ],
+      },
+      { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "10"].map((n) => [n, n])] },
+      { name: "moreText", label: "Link text", type: "text", hint: "e.g. All news & events. Leave empty for no link." },
+      {
+        name: "moreUrl",
+        label: "Link to",
+        type: "url",
+        hint: "Usually your News & Events page. Cards and headlines then link to their full story there.",
+      },
+    ],
+    defaults: { heading: "Latest news", show: "both", layout: "cards", limit: "3", moreText: "", moreUrl: "" },
   },
 };
 

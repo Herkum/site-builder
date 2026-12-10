@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import time
@@ -5,17 +6,31 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
+news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
+schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
+published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
 SITES_ORIGIN = os.environ["SITES_ORIGIN"]
+PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
+
+# What Publish freezes from the club settings. Like pages, edits to these
+# stay drafts until the next manual Publish; automatic updates reuse the
+# frozen copy.
+SITE_SNAPSHOT_FIELDS = ("name", "description", "logo", "theme")
+# A staff member's fields that a Contact block can show (email only with
+# show_email); see _staff_cards in renderer.py.
+STAFF_PUBLIC_FIELDS = ("name", "title", "role", "photo", "bio", "phone")
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -57,13 +72,13 @@ def _club_for_admin(event, site_id):
     return site, None
 
 
-def _site_pages(site_id):
-    pages, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
+def _query_all(table, site_id):
+    items, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
     while True:
-        result = pages_table.query(**kwargs)
-        pages.extend(result.get("Items", []))
+        result = table.query(**kwargs)
+        items.extend(result.get("Items", []))
         if "LastEvaluatedKey" not in result:
-            return pages
+            return items
         kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
@@ -83,16 +98,59 @@ def _delete_keys(keys):
         )
 
 
-def _publish(site):
-    slug = site["slug"]
-    pages = _site_pages(site["site_id"])
-    ctx = {
-        "base_path": f"/{slug}/",
-        "css_href": "/_assets/site.css",
-        "preview": False,
-        "year": datetime.now(timezone.utc).year,
+def _club_data(site_id):
+    """The club data that blocks render, read live at every publish."""
+    return {
+        "news": _query_all(news_table, site_id),
+        "staff": _query_all(staff_table, site_id),
+        "schedule": _query_all(schedule_table, site_id),
+        "teams": _query_all(teams_table, site_id),
     }
 
+
+def _fingerprint(data, today):
+    """A hash of the club data as the site shows it on `today`: which news
+    posts and events are current, each game and whether it's upcoming or a
+    result yet, public staff profiles, and the names and order of teams
+    with games (the only place teams show). If this matches the
+    last publish, republishing would produce the same pages, so automatic
+    updates skip it. Dates matter only through those windows, so a story
+    scheduled for next month doesn't count until its day comes."""
+    events, news = renderer._current_posts(data["news"], today)
+    games = sorted(
+        ([g, g["date"] < today] for g in data["schedule"] if renderer._parse_date(g.get("date"))),
+        key=lambda pair: str(pair[0].get("game_id")),
+    )
+    staff = sorted(
+        (
+            dict({f: m.get(f) for f in STAFF_PUBLIC_FIELDS}, email=m.get("email") if m.get("show_email") is True else "")
+            for m in data["staff"]
+            if m.get("show_on_site") is True and m.get("name")
+        ),
+        key=lambda m: (str(m["email"]), str(m["name"])),
+    )
+    scheduled = {str(g.get("team_id")) for g, _ in games}
+    teams = sorted(
+        [str(t.get("team_id")), t.get("name"), t.get("order")] for t in data["teams"] if str(t.get("team_id")) in scheduled
+    )
+    shown = {"events": events, "news": news, "games": games, "staff": staff, "teams": teams}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=DecimalEncoder).encode()).hexdigest()
+
+
+def _write_site(site, pages, data, now):
+    """Renders every page to S3 and removes pages that no longer exist."""
+    slug = site["slug"]
+    ctx = dict(
+        data,
+        base_path=f"/{slug}/",
+        css_href="/_assets/site.css",
+        preview=False,
+        year=now.year,
+        # Which news/events are current and which games are upcoming. UTC,
+        # so late-evening US publishes count as the next day; a club time
+        # zone setting would fix that.
+        today=now.date().isoformat(),
+    )
     written = set()
     for page in pages:
         path = page.get("path") or ""
@@ -107,29 +165,109 @@ def _publish(site):
             CacheControl="no-cache",
         )
         written.add(key)
-
     # Pages that were deleted or moved to a new path since the last publish.
     _delete_keys(_existing_keys(f"{slug}/") - written)
 
-    now = int(time.time() * 1000)
+
+def _publish(site):
+    """Manual Publish: puts the current pages and club settings live, and
+    keeps a copy of both for automatic updates to render from."""
+    site_id = site["site_id"]
+    pages = _query_all(pages_table, site_id)
+    data = _club_data(site_id)
+    now = datetime.now(timezone.utc)
+    _write_site(site, pages, data, now)
+
+    live_ids = {p["page_id"] for p in pages}
+    with published_table.batch_writer() as batch:
+        for page in pages:
+            batch.put_item(Item=page)
+        for old in _query_all(published_table, site_id):
+            if old["page_id"] not in live_ids:
+                batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
+
+    published_at = int(time.time() * 1000)
     sites_table.update_item(
-        Key={"site_id": site["site_id"]},
-        UpdateExpression="SET published_at = :now",
-        ExpressionAttributeValues={":now": now},
+        Key={"site_id": site_id},
+        UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp",
+        ExpressionAttributeValues={
+            ":now": published_at,
+            ":site": {f: site[f] for f in SITE_SNAPSHOT_FIELDS if f in site},
+            ":fp": _fingerprint(data, now.date().isoformat()),
+        },
     )
-    return _response(200, {"url": f"{SITES_ORIGIN}/{slug}/", "published_at": now})
+    return _response(200, {"url": f"{SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
+
+
+def _refresh(site_id):
+    """Automatic update: re-renders a published site from its last-published
+    pages and settings with today's club data, but only if what the site
+    shows has changed (see _fingerprint). Returns what it did."""
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+    if not site or "published_at" not in site:
+        return "not published"
+    if "published_site" not in site:
+        return "published before automatic updates; publish once to enable them"
+    data = _club_data(site_id)
+    now = datetime.now(timezone.utc)
+    fingerprint = _fingerprint(data, now.date().isoformat())
+    if fingerprint == site.get("published_fingerprint"):
+        return "unchanged"
+    frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"])
+    _write_site(frozen, _query_all(published_table, site_id), data, now)
+    sites_table.update_item(
+        Key={"site_id": site_id},
+        UpdateExpression="SET published_fingerprint = :fp, refreshed_at = :now",
+        ExpressionAttributeValues={":fp": fingerprint, ":now": int(time.time() * 1000)},
+    )
+    return "republished"
+
+
+def _refresh_all():
+    """Nightly: date windows roll over at midnight (UTC) without anyone
+    saving anything, so check every published site. Each check runs as its
+    own async invocation so one slow club can't time out the rest."""
+    count, kwargs = 0, {"FilterExpression": Attr("published_at").exists(), "ProjectionExpression": "site_id, published_at"}
+    while True:
+        result = sites_table.scan(**kwargs)
+        for site in result.get("Items", []):
+            if "published_at" in site:
+                lambda_client.invoke(
+                    FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site["site_id"]})
+                )
+                count += 1
+        if "LastEvaluatedKey" not in result:
+            return count
+        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
 def _unpublish(site):
+    site_id = site["site_id"]
     _delete_keys(_existing_keys(f"{site['slug']}/"))
+    with published_table.batch_writer() as batch:
+        for old in _query_all(published_table, site_id):
+            batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
     sites_table.update_item(
-        Key={"site_id": site["site_id"]},
-        UpdateExpression="REMOVE published_at",
+        Key={"site_id": site_id},
+        UpdateExpression="REMOVE published_at, published_site, published_fingerprint",
     )
     return _response(204, {})
 
 
 def handler(event, context):
+    # Direct invocations (no API Gateway requestContext) come from our own
+    # Lambdas after a club data save ({"site_id"}) and from the nightly
+    # EventBridge rule ({"nightly": true}). Only IAM principals with
+    # lambda:InvokeFunction can send these; API requests can't.
+    if "requestContext" not in event:
+        if event.get("nightly"):
+            return {"checked": _refresh_all()}
+        if event.get("site_id"):
+            result = _refresh(event["site_id"])
+            print(json.dumps({"site_id": event["site_id"], "refresh": result}))
+            return {"refresh": result}
+        return {"error": "unsupported event"}
+
     method = event["requestContext"]["http"]["method"]
     site_id = (event.get("pathParameters") or {}).get("site_id")
     site, error = _club_for_admin(event, site_id)

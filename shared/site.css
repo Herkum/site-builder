@@ -60,6 +60,12 @@ img {
   display: block;
 }
 
+/* SITE_SCRIPT hides things (schedule team filter) with the hidden
+   attribute; display rules below must not bring them back. */
+[hidden] {
+  display: none !important;
+}
+
 .sb-inner {
   max-width: 1080px;
   margin: 0 auto;
@@ -87,11 +93,21 @@ img {
 }
 
 .sb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--sb-heading-font);
   font-weight: 700;
   font-size: 1.25rem;
   color: var(--sb-text);
   text-decoration: none;
+}
+
+.sb-logo {
+  height: 40px;
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
 }
 
 .sb-nav {
@@ -118,6 +134,99 @@ img {
   padding: 32px 0;
   font-size: 0.9rem;
   opacity: 0.7;
+}
+
+/* Phone-width menu. Below 720px the page links (top header or sidebar
+   alike) hide behind the header's Menu button and open as a full-width
+   list under it. Only when the menu script has run (html.sb-js), so the
+   links never disappear for a visitor without JavaScript. */
+
+.sb-menu-button {
+  display: none;
+}
+
+@media (max-width: 719.98px) {
+  .sb-js .sb-menu-button {
+    display: block;
+    margin-left: auto;
+    padding: 6px 14px;
+    border: 1px solid color-mix(in srgb, var(--sb-text) 25%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--sb-text);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sb-js .sb-nav {
+    display: none;
+  }
+
+  .sb-js.sb-menu-open .sb-nav {
+    display: flex;
+    flex-basis: 100%;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .sb-js.sb-menu-open .sb-nav a {
+    padding: 12px 0;
+    border-top: 1px solid color-mix(in srgb, var(--sb-text) 10%, transparent);
+    font-size: 1rem;
+  }
+}
+
+/* Left sidebar navigation (theme nav "side"). Same markup as the top
+   header; below 720px it stays a top header, since a sidebar would leave
+   no room on a phone. 720px rather than wider so it still shows in the
+   editor's preview pane on a laptop screen. */
+
+@media (min-width: 720px) {
+  body.sb-nav-side {
+    padding-left: 220px;
+  }
+
+  .sb-nav-side .sb-header {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 220px;
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+    background: color-mix(in srgb, var(--sb-text) 3%, var(--sb-bg));
+  }
+
+  .sb-nav-side .sb-header .sb-inner {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 24px;
+    padding: 28px 16px;
+  }
+
+  .sb-nav-side .sb-brand {
+    padding: 0 12px;
+  }
+
+  .sb-nav-side .sb-nav {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+  }
+
+  .sb-nav-side .sb-nav a {
+    padding: 8px 12px;
+    border-radius: 8px;
+  }
+
+  .sb-nav-side .sb-nav a.sb-active {
+    background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
+  }
 }
 
 /* Blocks */
@@ -285,6 +394,395 @@ img {
   opacity: 0.6;
 }
 
+/* Staff on the Contact block */
+
+.sb-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+  margin-top: 40px;
+}
+
+.sb-person {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+}
+
+.sb-person-photo {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.sb-person-text {
+  padding: 20px 22px 22px;
+}
+
+.sb-person h3 {
+  margin-bottom: 2px;
+}
+
+.sb-person-title {
+  margin-bottom: 12px;
+  color: var(--sb-primary);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.sb-person-text p:not(.sb-person-title):not(.sb-person-contact) {
+  font-size: 0.95rem;
+}
+
+.sb-person-contact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+/* Schedule block. Layouts: table (by month), cards, compact. */
+
+.sb-team-filter {
+  display: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+
+.sb-js .sb-team-filter {
+  display: flex;
+}
+
+.sb-team-filter button {
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sb-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.sb-team-filter button[aria-pressed="true"] {
+  border-color: var(--sb-primary);
+  background: var(--sb-primary);
+  color: #fff;
+}
+
+.sb-month {
+  margin: 32px 0 12px;
+  font-size: 1.1rem;
+}
+
+.sb-table-wrap {
+  overflow-x: auto;
+}
+
+.sb-schedule {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.sb-schedule th {
+  text-align: left;
+  font-size: 0.8rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  padding: 0 12px 8px 0;
+}
+
+.sb-schedule td {
+  padding: 12px 12px 12px 0;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  vertical-align: top;
+}
+
+.sb-schedule td:first-child {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.sb-game-label {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.sb-game-notes {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+.sb-result {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sb-result-win {
+  color: #2e7d32;
+}
+
+.sb-result-loss {
+  color: #c62828;
+}
+
+.sb-game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.sb-game-card {
+  display: flex;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+}
+
+.sb-game-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 64px;
+  padding: 8px 0;
+  border-radius: 10px;
+  background: var(--sb-primary);
+  color: #fff;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+}
+
+.sb-game-date strong {
+  font-size: 1.6rem;
+  line-height: 1.1;
+}
+
+.sb-game-text p {
+  margin: 0;
+}
+
+.sb-game-team {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.6;
+}
+
+.sb-game-matchup {
+  font-weight: 700;
+}
+
+.sb-game-meta {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.sb-game-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+
+.sb-game-list li {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) 2fr auto;
+  gap: 4px 20px;
+  padding: 10px 0;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+}
+
+.sb-game-when {
+  font-size: 0.9rem;
+  opacity: 0.7;
+}
+
+/* News & Events block. Layouts: list, cards, featured, compact. */
+
+.sb-post-group {
+  margin: 32px 0 16px;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+
+.sb-news h2 + .sb-post-group {
+  margin-top: 8px;
+}
+
+.sb-posts {
+  margin-top: 16px;
+}
+
+.sb-post-meta {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+.sb-post-tag {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--sb-primary);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.sb-post-photo {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.sb-post h3,
+.sb-post-card h3 {
+  margin-bottom: 8px;
+}
+
+/* List: full stories, photo beside the text (like basketball-website's
+   news page). */
+.sb-post {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 24px;
+  padding: 24px 0;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  scroll-margin-top: 24px;
+}
+
+.sb-post:not(:has(.sb-post-photo)) {
+  grid-template-columns: 1fr;
+}
+
+/* Cards and featured */
+.sb-post-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 20px;
+}
+
+.sb-post-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+  color: inherit;
+  text-decoration: none;
+}
+
+a.sb-post-card:hover h3 {
+  color: var(--sb-primary);
+}
+
+.sb-post-card .sb-post-photo {
+  border-radius: 0;
+}
+
+.sb-post-card .sb-post-text {
+  padding: 18px 20px 20px;
+}
+
+.sb-post-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  font-size: 0.95rem;
+  opacity: 0.85;
+}
+
+.sb-post-lead {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  margin-bottom: 20px;
+}
+
+.sb-post-lead .sb-post-photo {
+  height: 100%;
+  aspect-ratio: auto;
+  min-height: 260px;
+}
+
+.sb-post-lead:not(:has(.sb-post-photo)) {
+  grid-template-columns: 1fr;
+}
+
+.sb-post-lead .sb-post-text {
+  padding: 28px;
+  align-self: center;
+}
+
+.sb-post-lead h3 {
+  font-size: 1.6rem;
+}
+
+.sb-post-lead .sb-post-excerpt {
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
+/* Compact: date + headline rows */
+.sb-post-compact {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sb-post-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 2fr;
+  gap: 4px 20px;
+  align-items: baseline;
+  padding: 12px 0;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  color: inherit;
+  text-decoration: none;
+}
+
+.sb-post-row .sb-post-meta {
+  margin: 0;
+}
+
+.sb-post-title {
+  font-weight: 600;
+}
+
+a.sb-post-row:hover .sb-post-title {
+  color: var(--sb-primary);
+}
+
+.sb-post-empty {
+  opacity: 0.7;
+}
+
+.sb-post-more {
+  margin-top: 24px;
+}
+
 @media (max-width: 640px) {
   .sb-block {
     padding: 48px 0;
@@ -297,5 +795,17 @@ img {
   .sb-contact li {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .sb-post,
+  .sb-post-lead,
+  .sb-post-row,
+  .sb-game-list li {
+    grid-template-columns: 1fr;
+  }
+
+  .sb-post-lead .sb-post-photo {
+    min-height: 0;
+    aspect-ratio: 16 / 10;
   }
 }

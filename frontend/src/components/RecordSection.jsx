@@ -7,9 +7,11 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 //
 // fields(record | null) -> field definitions for the form (null = adding)
 // onSave(values, record | null) -> resolves when saved; throw to show an error
+// toolbar: optional controls (e.g. a filter) shown above the table
 export default function RecordSection({
   title,
   intro,
+  toolbar,
   items,
   rowKey,
   columns,
@@ -60,6 +62,8 @@ export default function RecordSection({
           </button>
         )}
       </div>
+
+      {toolbar && <div className="record-toolbar">{toolbar}</div>}
 
       {items.length === 0 ? (
         <div className="empty-state">

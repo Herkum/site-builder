@@ -36,5 +36,14 @@ Carried over from basketball-website, plus this project's own.
   verified email; without `email_verified` in the Google IdP's
   `attribute_mapping` (`infra/cognito.tf`), Google users arrive unverified
   and every club returns 404 for them.
+- **The publish Lambda's name is built, not referenced**
+  (`local.publish_function_name` in `lambda.tf`). The functions that
+  invoke it live in the same `for_each`, so referencing
+  `aws_lambda_function.function["publish"]` from their env or IAM would be
+  a dependency cycle. Renaming the function means changing the local.
+- **Automatic updates render from PublishedPages, never Pages.** Anything
+  that adds a draft-able setting must add it to `SITE_SNAPSHOT_FIELDS`;
+  anything that adds rendered club data must add it to `_club_data` *and*
+  `_fingerprint`, or saves to it won't trigger a refresh.
 - **Staff emails in URLs are encoded** (`encodeURIComponent` in `api.js`,
   `unquote` in the staff Lambda). Keep both sides if either changes.

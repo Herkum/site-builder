@@ -15,12 +15,29 @@ locals {
     Resource = [aws_dynamodb_table.staff.arn, "${aws_dynamodb_table.staff.arn}/index/*"]
   }
 
+  # Built from the name rather than aws_lambda_function.function["publish"]
+  # because the functions that invoke it are in the same for_each (a
+  # reference would be a cycle).
+  publish_function_name = "${var.project_name}-publish"
+  publish_function_arn  = "arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${local.publish_function_name}"
+
+  # Club data saves ask the publish Lambda to refresh the live site.
+  invoke_publish_statement = {
+    Effect   = "Allow"
+    Action   = ["lambda:InvokeFunction"]
+    Resource = local.publish_function_arn
+  }
+
   club_tables_env = {
-    SITES_TABLE_NAME   = aws_dynamodb_table.sites.name
-    PAGES_TABLE_NAME   = aws_dynamodb_table.pages.name
-    STAFF_TABLE_NAME   = aws_dynamodb_table.staff.name
-    SEASONS_TABLE_NAME = aws_dynamodb_table.seasons.name
-    TEAMS_TABLE_NAME   = aws_dynamodb_table.teams.name
+    SITES_TABLE_NAME           = aws_dynamodb_table.sites.name
+    PAGES_TABLE_NAME           = aws_dynamodb_table.pages.name
+    STAFF_TABLE_NAME           = aws_dynamodb_table.staff.name
+    SEASONS_TABLE_NAME         = aws_dynamodb_table.seasons.name
+    TEAMS_TABLE_NAME           = aws_dynamodb_table.teams.name
+    NEWS_TABLE_NAME            = aws_dynamodb_table.news.name
+    SCHEDULE_TABLE_NAME        = aws_dynamodb_table.schedule.name
+    PUBLISHED_PAGES_TABLE_NAME = aws_dynamodb_table.published_pages.name
+    PUBLISH_FUNCTION_NAME      = local.publish_function_name
   }
 
   # One function per resource, each packaged independently from
@@ -44,6 +61,9 @@ locals {
             aws_dynamodb_table.staff.arn,
             aws_dynamodb_table.seasons.arn,
             aws_dynamodb_table.teams.arn,
+            aws_dynamodb_table.news.arn,
+            aws_dynamodb_table.schedule.arn,
+            aws_dynamodb_table.published_pages.arn,
           ]
         },
         # Deleting a club also removes its published files.
@@ -83,15 +103,29 @@ locals {
         SITES_ORIGIN = local.sites_origin
       })
       statements = [
+        # Scan: the nightly check lists published clubs.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Scan"]
           Resource = aws_dynamodb_table.sites.arn
         },
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:Query"]
-          Resource = aws_dynamodb_table.pages.arn
+          Action   = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
+          Resource = aws_dynamodb_table.published_pages.arn
+        },
+        # The nightly check fans out one async invocation per club.
+        local.invoke_publish_statement,
+        # Pages, plus the club data that blocks render.
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:Query"]
+          Resource = [
+            aws_dynamodb_table.pages.arn,
+            aws_dynamodb_table.news.arn,
+            aws_dynamodb_table.schedule.arn,
+            aws_dynamodb_table.teams.arn,
+          ]
         },
         {
           Effect   = "Allow"
@@ -109,6 +143,7 @@ locals {
     staff = {
       env = local.club_tables_env
       statements = [
+        local.invoke_publish_statement,
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
@@ -152,6 +187,7 @@ locals {
     teams = {
       env = local.club_tables_env
       statements = [
+        local.invoke_publish_statement,
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
@@ -161,6 +197,46 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.teams.arn
+        },
+        # A team with games on the schedule can't be deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.schedule.arn
+        },
+      ]
+    }
+
+    schedule = {
+      env = local.club_tables_env
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.schedule.arn
+        },
+      ]
+    }
+
+    news = {
+      env = local.club_tables_env
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.news.arn
         },
       ]
     }
@@ -229,4 +305,27 @@ resource "aws_lambda_function" "function" {
   environment {
     variables = each.value.env
   }
+}
+
+# Nightly check: news and event windows and upcoming games roll over with
+# the date, not with a save. 00:10 UTC, just after the publish Lambda's
+# "today" (UTC) changes. The Lambda republishes only clubs whose shown
+# data changed.
+resource "aws_cloudwatch_event_rule" "nightly_refresh" {
+  name                = "${var.project_name}-nightly-refresh"
+  schedule_expression = "cron(10 0 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "nightly_refresh" {
+  rule  = aws_cloudwatch_event_rule.nightly_refresh.name
+  arn   = aws_lambda_function.function["publish"].arn
+  input = jsonencode({ nightly = true })
+}
+
+resource "aws_lambda_permission" "nightly_refresh" {
+  statement_id  = "AllowNightlyRefresh"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["publish"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.nightly_refresh.arn
 }

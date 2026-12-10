@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { BLOCK_TYPES, blockSummary, newBlock } from "../blockTypes.js";
-import { DEFAULT_THEME, FONT_PAIRS, resolveTheme, sortPages } from "../render/render.js";
+import { DEFAULT_THEME, FONT_PAIRS, NAV_LAYOUTS, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
-import { SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { NewsSection, ScheduleSection, SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -26,8 +26,8 @@ function pageFields(page) {
 }
 
 function siteFields(site) {
-  const { name, description, theme } = site;
-  return { name, description, theme };
+  const { name, description, logo, theme } = site;
+  return { name, description, logo, theme };
 }
 
 // Edits apply to local state immediately (so the preview is live) and are
@@ -212,8 +212,8 @@ export default function Editor({ siteId }) {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
   const [role, setRole] = useState(null);
-  const [clubData, setClubData] = useState({ seasons: [], teams: [], staff: [] });
-  const [section, setSection] = useState("pages"); // "pages" | "teams" | "seasons" | "staff"
+  const [clubData, setClubData] = useState({ seasons: [], teams: [], staff: [], news: [], schedule: [] });
+  const [section, setSection] = useState("pages"); // "pages" | "schedule" | "news" | "teams" | "seasons" | "staff"
   const myEmail = (currentEmail() || "").toLowerCase();
   const isAdmin = role === "admin";
 
@@ -228,9 +228,15 @@ export default function Editor({ siteId }) {
         setPages(data.pages);
         setPageId(sortPages(data.pages)[0]?.page_id ?? null);
         setRole(data.role);
-        setClubData({ seasons: data.seasons, teams: data.teams, staff: data.staff });
-        // Coaches can't edit pages, so they land on their teams.
-        if (data.role !== "admin") setSection("teams");
+        setClubData({
+          seasons: data.seasons,
+          teams: data.teams,
+          staff: data.staff,
+          news: data.news || [],
+          schedule: data.schedule || [],
+        });
+        // Coaches can't edit pages, so they land on their schedule.
+        if (data.role !== "admin") setSection("schedule");
       },
       (e) => setLoadError(e.message)
     );
@@ -373,12 +379,12 @@ export default function Editor({ siteId }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff } = update({ site, ...current });
-      return { seasons, teams, staff };
+      const { seasons, teams, staff, news, schedule } = update({ site, ...current });
+      return { seasons, teams, staff, news, schedule };
     });
   const sections = isAdmin
-    ? [["pages", "Pages"], ["teams", "Teams"], ["seasons", "Seasons"], ["staff", "Staff"]]
-    : [["teams", "Teams"]];
+    ? [["pages", "Pages"], ["schedule", "Schedule"], ["news", "News"], ["teams", "Teams"], ["seasons", "Seasons"], ["staff", "Staff"]]
+    : [["schedule", "Schedule"], ["teams", "Teams"]];
 
   return (
     <div className="editor">
@@ -430,6 +436,8 @@ export default function Editor({ siteId }) {
       {section !== "pages" && (
         <main className="club-section">
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={isAdmin} myEmail={myEmail} />}
+          {section === "schedule" && <ScheduleSection club={club} setClub={setClub} isAdmin={isAdmin} myEmail={myEmail} />}
+          {section === "news" && <NewsSection club={club} setClub={setClub} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
         </main>
@@ -517,6 +525,10 @@ export default function Editor({ siteId }) {
               site={site}
               pages={pages}
               page={page}
+              news={clubData.news}
+              staff={clubData.staff}
+              schedule={clubData.schedule}
+              teams={clubData.teams}
               selectedBlockId={blockId}
               device={device}
               onSelectBlock={selectBlock}
@@ -545,7 +557,9 @@ export default function Editor({ siteId }) {
               <div className="stack">
                 <h3>{BLOCK_TYPES[block.type].label}</h3>
                 <FieldList
-                  fields={BLOCK_TYPES[block.type].fields}
+                  fields={BLOCK_TYPES[block.type].fields.map((f) =>
+                    typeof f.options === "function" ? { ...f, options: f.options(clubData) } : f
+                  )}
                   values={block.props}
                   onChange={(props) => setBlocks(blocks.map((b) => (b.id === block.id ? { ...b, props } : b)))}
                 />
@@ -616,6 +630,18 @@ export default function Editor({ siteId }) {
                   onChange={(e) => updateSite({ description: e.target.value })}
                 />
               </label>
+              <FieldList
+                fields={[
+                  {
+                    name: "logo",
+                    label: "Club icon",
+                    type: "image",
+                    hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
+                  },
+                ]}
+                values={site}
+                onChange={(values) => updateSite({ logo: values.logo })}
+              />
               <h3>Theme</h3>
               <ColorField label="Accent color" value={theme.primary} onChange={(v) => setTheme({ primary: v })} />
               <ColorField label="Background" value={theme.background} onChange={(v) => setTheme({ background: v })} />
@@ -630,12 +656,27 @@ export default function Editor({ siteId }) {
                   ))}
                 </select>
               </label>
+              <label className="field">
+                <span>Page links</span>
+                <select value={theme.nav} onChange={(e) => setTheme({ nav: e.target.value })}>
+                  {Object.entries(NAV_LAYOUTS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <small>The sidebar shows on wider screens; phones always get the top header.</small>
+              </label>
               <button className="btn btn-sm" onClick={() => updateSite({ theme: { ...DEFAULT_THEME } })}>
                 Reset theme
               </button>
               <h3>Publishing</h3>
               <p className="muted small">
                 Address: <code>{publishedUrl(site)}</code>
+              </p>
+              <p className="muted small">
+                Schedule, news, and staff changes update the live site automatically, and dates roll over nightly. Page
+                and design changes go live when you Publish.
               </p>
               {site.published_at ? (
                 <button className="btn btn-danger-outline" onClick={() => openModal("unpublish")}>

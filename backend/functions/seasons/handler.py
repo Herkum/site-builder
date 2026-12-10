@@ -1,7 +1,7 @@
 import json
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import boto3
@@ -67,6 +67,30 @@ def _valid_date(value):
         return False
 
 
+def _earliest_today():
+    """Today's date in the furthest-behind time zone (UTC-12). Clubs pick
+    dates in their own local time, so "is this in the future" has to accept
+    a date that's tomorrow for them even when UTC has already moved on to
+    it (a Pacific evening is already the next day in UTC)."""
+    return (datetime.now(timezone.utc) - timedelta(hours=12)).date().isoformat()
+
+
+def _check_future(season):
+    """New seasons must be planned ahead: they start and end after today,
+    and registration can't open or close in the past (today is fine).
+    Only checked on create, so a running season can still be corrected."""
+    today = _earliest_today()
+    # ISO dates compare correctly as strings.
+    if season["start_date"] <= today:
+        return "A new season has to start in the future."
+    if season["end_date"] <= today:
+        return "A new season has to end in the future."
+    for field, label in (("registration_opens", "open"), ("registration_closes", "close")):
+        if season.get(field) and season[field] < today:
+            return f"Registration can't {label} in the past."
+    return None
+
+
 def _apply_fields(season, body):
     """Copies editable fields from body onto season; returns an error or None."""
     if "name" in body:
@@ -101,7 +125,7 @@ def handler(event, context):
 
     if method == "POST" and not season_id:
         season = {"site_id": site_id, "season_id": str(uuid.uuid4())}
-        error = _apply_fields(season, _body(event))
+        error = _apply_fields(season, _body(event)) or _check_future(season)
         if error:
             return _response(400, {"error": error})
         seasons_table.put_item(Item=season)

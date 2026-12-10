@@ -12,6 +12,8 @@ dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
+PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ROLES = ("admin", "coach")
@@ -70,8 +72,39 @@ def _query_all(table, site_id):
         kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
+# Public profile shown by the Contact block when show_on_site is true. The
+# sign-in email is only shown with show_email; nothing else here is private.
+PROFILE_TEXT = {"name": 100, "title": 100, "photo": 500, "bio": 2000, "phone": 40}
+PROFILE_FLAGS = ("show_on_site", "show_email")
+
+
+def _apply_profile(member, body):
+    """Copies profile fields from body onto member; returns an error or None."""
+    for field, limit in PROFILE_TEXT.items():
+        if field in body:
+            value = str(body.get(field) or "")
+            member[field] = value[:limit] if field == "bio" else value.strip()[:limit]
+    for flag in PROFILE_FLAGS:
+        if flag in body:
+            member[flag] = body.get(flag) is True
+    if member.get("show_on_site") and not member.get("name"):
+        return "Add their name to show them on the website."
+    return None
+
+
 def _admin_count(site_id):
     return sum(1 for m in _query_all(staff_table, site_id) if m.get("role") == "admin")
+
+
+def _refresh_site(site_id):
+    """Asks the publish Lambda to bring the club's live site up to date. It
+    runs async and republishes only if what the site shows has changed, so
+    calling it after every save is cheap. A failure must not fail the save:
+    the nightly check catches up."""
+    try:
+        lambda_client.invoke(FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site_id}))
+    except Exception as e:  # noqa: BLE001
+        print(f"refresh request failed for {site_id}: {e!r}")
 
 
 def handler(event, context):
@@ -101,11 +134,16 @@ def handler(event, context):
             "site_id": site_id,
             "email": email,
             "role": role,
-            "name": str(body.get("name") or "").strip()[:100],
+            **{field: "" for field in PROFILE_TEXT},
+            **{flag: False for flag in PROFILE_FLAGS},
             "added_at": int(time.time() * 1000),
             "added_by": _caller_email(event),
         }
+        error = _apply_profile(member, body)
+        if error:
+            return _response(400, {"error": error})
         staff_table.put_item(Item=member)
+        _refresh_site(site_id)
         return _response(201, member)
 
     member = staff_table.get_item(Key={"site_id": site_id, "email": target}).get("Item") if target else None
@@ -120,9 +158,11 @@ def handler(event, context):
             if member["role"] == "admin" and body["role"] != "admin" and _admin_count(site_id) <= 1:
                 return _response(400, {"error": "A club needs at least one admin."})
             member["role"] = body["role"]
-        if "name" in body:
-            member["name"] = str(body.get("name") or "").strip()[:100]
+        error = _apply_profile(member, body)
+        if error:
+            return _response(400, {"error": error})
         staff_table.put_item(Item=member)
+        _refresh_site(site_id)
         return _response(200, member)
 
     if method == "DELETE":
@@ -134,6 +174,7 @@ def handler(event, context):
             if target in (team.get("coach_emails") or []):
                 team["coach_emails"] = [e for e in team["coach_emails"] if e != target]
                 teams_table.put_item(Item=team)
+        _refresh_site(site_id)
         return _response(204, {})
 
     return _response(400, {"error": "unsupported request"})
