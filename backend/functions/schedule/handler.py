@@ -13,6 +13,7 @@ staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
+albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
@@ -42,14 +43,15 @@ COMMON_FIELDS = {"date", "time", "location_id", "location", "address"}
 KIND_FIELDS = {
     # Games carry `tags` (e.g. League, Playoffs); `title` is the single label
     # games had before tags, still shown when a game has no tags.
-    "game": COMMON_FIELDS | {"opponent", "home_away", "title", "tags", "our_score", "opponent_score", "notes"},
+    # Games and events can link a photo album (album_id, the albums Lambda).
+    "game": COMMON_FIELDS | {"opponent", "home_away", "title", "tags", "our_score", "opponent_score", "notes", "album_id"},
     # Times are 24-hour "HH:MM" from a time picker (shown as "6:00 PM"); empty
     # means not set yet. Practices and events have a start (`time`) and an
     # end; games just a start.
     "practice": COMMON_FIELDS | {"end_time", "notes"},
-    "event": COMMON_FIELDS | {"title", "end_date", "end_time", "details", "link"},
+    "event": COMMON_FIELDS | {"title", "end_date", "end_time", "details", "link", "album_id"},
 }
-BLANKS = {**{field: "" for field in TEXT_LIMITS}, "tags": [], "location_id": "", "end_date": "", "our_score": "", "opponent_score": "", "home_away": "home"}
+BLANKS = {**{field: "" for field in TEXT_LIMITS}, "tags": [], "location_id": "", "album_id": "", "end_date": "", "our_score": "", "opponent_score": "", "home_away": "home"}
 LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 MAX_TAGS, TAG_LIMIT = 6, 30
 SCORE_RE = re.compile(r"[0-9]{1,3}")
@@ -159,6 +161,11 @@ def _apply_fields(game, body):
             # The saved venue replaces any old free-text place.
             game["location"] = ""
             game["address"] = ""
+    if "album_id" in body:
+        album_id = str(body.get("album_id") or "")
+        if album_id and not albums_table.get_item(Key={"site_id": game["site_id"], "album_id": album_id}).get("Item"):
+            return "That photo album doesn't exist."
+        game["album_id"] = album_id
     for field in ("our_score", "opponent_score"):
         if field in body:
             value = str(body.get(field) if body.get(field) is not None else "").strip()

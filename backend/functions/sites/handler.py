@@ -21,6 +21,7 @@ schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
+albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 
 # Players' contact details and birth dates (see the players Lambda). Coaches
 # only get them for the teams they coach.
@@ -210,7 +211,7 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "staff": [member]})
+    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "staff": [member]})
 
 
 def _update_club(site, body):
@@ -251,6 +252,7 @@ def _delete_club(site):
         (published_table, "page_id"),
         (players_table, "player_id"),
         (locations_table, "location_id"),
+        (albums_table, "album_id"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
@@ -302,6 +304,7 @@ def handler(event, context):
             "schedule": _query_all(schedule_table, site_id),
             "players": players,
             "locations": _query_all(locations_table, site_id),
+            "albums": _query_all(albums_table, site_id),
             "staff": _query_all(staff_table, site_id),
         })
 

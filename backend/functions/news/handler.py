@@ -10,11 +10,13 @@ dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
+albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # News stories. Events live on the schedule (the schedule Lambda), and the
-# News & Events block shows both.
+# News & Events block shows both. A story can link a photo album
+# (album_id, the albums Lambda); the block shows a "Photos" link to it.
 TEXT_LIMITS = {"title": 150, "image": 500, "body": 5000}
 
 
@@ -103,6 +105,11 @@ def _apply_fields(post, body):
             if value and not _valid_date(value):
                 return "Dates must be YYYY-MM-DD."
             post[field] = value
+    if "album_id" in body:
+        album_id = str(body.get("album_id") or "")
+        if album_id and not albums_table.get_item(Key={"site_id": post["site_id"], "album_id": album_id}).get("Item"):
+            return "That photo album doesn't exist."
+        post["album_id"] = album_id
     if not post.get("title"):
         return "Give it a title."
     if not post.get("date"):
@@ -134,7 +141,7 @@ def handler(event, context):
         return error
 
     if method == "POST" and not post_id:
-        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "end_date": ""}
+        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "end_date": "", "album_id": ""}
         post.update({field: "" for field in TEXT_LIMITS})
         error = _apply_fields(post, _body(event))
         if error:

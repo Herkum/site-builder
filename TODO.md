@@ -154,6 +154,8 @@ then 4-5, then 7-8, then 9.
 - [ ] **9. Photo albums**: albums as club data (title, date, photos,
       optional link to a game or news post, like basketball-website), an
       albums block, and a page per album. Photos via the existing uploads.
+      A news story (and a game) linked to an album shows a "Photos" link
+      to it in every News & Events layout.
 
 ## 2. Member profile (after login)
 
