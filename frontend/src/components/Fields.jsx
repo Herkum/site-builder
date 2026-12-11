@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api } from "../api.js";
+import { api, tooLarge } from "../api.js";
 import { imagePreview, videoStill } from "../media.js";
 
 function ImageField({ value, onChange }) {
@@ -69,11 +69,14 @@ function PhotosField({ field, value, onChange }) {
   const max = field.max || 200;
 
   async function upload(files) {
+    // Too-large files are turned away before anything uploads.
+    const failed = [...files].map(tooLarge).filter(Boolean);
+    const fits = [...files].filter((file) => !tooLarge(file));
     const room = max - latest.current.photos.length;
-    const queue = [...files].slice(0, Math.max(room, 0));
-    setError(files.length > queue.length ? `An album holds up to ${max} photos and videos; ${files.length - queue.length} weren't added.` : "");
+    const queue = fits.slice(0, Math.max(room, 0));
+    if (fits.length > queue.length) failed.push(`An album holds up to ${max} photos and videos; ${fits.length - queue.length} weren't added.`);
+    setError(failed.join(" ")); // shown right away, while the rest upload
     setProgress({ done: 0, total: queue.length });
-    const failed = [];
     for (const [i, file] of queue.entries()) {
       try {
         const video = file.type.startsWith("video/");
@@ -105,7 +108,7 @@ function PhotosField({ field, value, onChange }) {
           {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
         </button>
         <span className="muted small">
-          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 200 MB; videos are converted to MP4 after you
+          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 30 MB; videos are converted to MP4 after you
           save, and show on the site when that's done (usually a minute). The first one is the cover.
         </span>
       </div>

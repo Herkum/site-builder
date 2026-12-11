@@ -158,7 +158,7 @@ then 4-5, then 7-8, then 9.
       to it in every News & Events layout. Done: Edit Content > Photos
       (bulk upload, captions, cover = first photo), Photo albums and
       Photo album blocks, a page per album, album pickers on stories,
-      events, and the Schedule grid. Videos (MP4/MOV/WebM, 200 MB) and
+      events, and the Schedule grid. Videos (MP4/MOV/WebM, 30 MB) and
       browser-made previews (thumbnails, video still frames) too. Still
       open: a lightbox (photos open the full image for now), album pages
       in the editor preview (links there don't navigate), a "make
@@ -166,7 +166,7 @@ then 4-5, then 7-8, then 9.
       the sites distribution so the editor can read the originals),
       previews for the other image fields (news, staff, player photos),
       and deleting video originals once converted (kept for now; up to
-      200 MB each). Videos are converted to H.264 MP4 by MediaConvert
+      30 MB each). Videos are converted to H.264 MP4 by MediaConvert
       (done).
 
 ## 2. Member profile (after login)

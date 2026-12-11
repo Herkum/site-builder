@@ -202,7 +202,7 @@ static files, not the API.
 | `POST /sites/{site_id}/players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for the teams they coach |
 | `POST /sites/{site_id}/locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST /sites/{site_id}/albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
-| `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 200 MB only with `video: true`; `preview: true` adds a presigned JPEG preview beside it) |
+| `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB only with `video: true`; `preview: true` adds a presigned JPEG preview beside it) |
 
 There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET
 returns everything the editor needs in one call.

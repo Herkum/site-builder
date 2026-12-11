@@ -16,7 +16,8 @@ Carried over from basketball-website, plus this project's own.
   preflight only when no route swallows `OPTIONS`.
 - **S3 presigning needs an explicit region and SigV4** (`uploads`
   Lambda), or the browser hits a redirect it can't follow on a signed
-  request. Uploads are presigned POSTs so S3 enforces the 10 MB cap;
+  request. Uploads are presigned POSTs so S3 enforces the size caps
+  (images 10 MB, videos 30 MB; `UPLOAD_LIMITS` in api.js must match);
   SVG is refused because it can carry script.
 - **Keep `Cache-Control: no-cache` on anything that's overwritten in
   place** (editor `index.html`/`config.js`, published pages,

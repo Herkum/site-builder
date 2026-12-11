@@ -22,7 +22,8 @@ IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "i
 # Videos go in photo albums. iPhone .mov files often only play in Safari.
 VIDEO_TYPES = {"video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_VIDEO_BYTES = 200 * 1024 * 1024
+# Nothing over 30 MB: a minute or so of phone video. S3 enforces it.
+MAX_VIDEO_BYTES = 30 * 1024 * 1024
 # The scaled-down preview the editor makes in the browser (a JPEG thumbnail
 # of an image, or a still frame of a video), stored beside the original.
 MAX_PREVIEW_BYTES = 2 * 1024 * 1024

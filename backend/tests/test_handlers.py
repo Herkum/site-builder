@@ -138,6 +138,8 @@ class FakeS3:
         return FakePaginator(self)
 
     def generate_presigned_post(self, Bucket, Key, Fields, Conditions, ExpiresIn):
+        self.presigned = getattr(self, "presigned", {})
+        self.presigned[Key] = Conditions
         return {"url": f"https://{Bucket}.s3.amazonaws.com/", "fields": dict(Fields, key=Key)}
 
 
@@ -1158,6 +1160,9 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(preview_key, key[: -len(".mov")] + ".preview.jpg")
         self.assertEqual(body["preview_upload"]["fields"]["Content-Type"], "image/jpeg")
         self.assertEqual(body["preview_url"], f"https://sites.example/{preview_key}")
+        # S3 refuses anything over the caps: 30 MB videos, 2 MB previews.
+        size = lambda k: next(c for c in self.s3.presigned[k] if isinstance(c, list) and c[0] == "content-length-range")[2]
+        self.assertEqual((size(key), size(preview_key)), (30 * 1024 * 1024, 2 * 1024 * 1024))
         status, body = call(self.uploads, "POST", body={"content_type": "image/jpeg", "preview": True})
         self.assertEqual((status, body["preview_url"].endswith(".preview.jpg")), (200, True))
 

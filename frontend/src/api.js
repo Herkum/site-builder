@@ -21,6 +21,19 @@ async function apiFetch(path, { method = "GET", body } = {}) {
   return data;
 }
 
+// Upload size limits, matching the uploads Lambda (S3 enforces them; the
+// editor checks first so nobody waits through an upload that will fail).
+export const UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 30 * 1024 * 1024 };
+
+// Why a file can't be uploaded because of its size, or "".
+export function tooLarge(file) {
+  const video = file.type.startsWith("video/");
+  const limit = video ? UPLOAD_LIMITS.video : UPLOAD_LIMITS.image;
+  if (file.size <= limit) return "";
+  const mb = (bytes) => Math.round(bytes / (1024 * 1024));
+  return `${file.name} is ${mb(file.size)} MB; ${video ? "videos" : "images"} can be up to ${mb(limit)} MB.`;
+}
+
 export const api = {
   listSites: () => apiFetch("/sites"),
   createSite: (site) => apiFetch("/sites", { method: "POST", body: site }),
@@ -67,6 +80,7 @@ export const api = {
   // Presigned POST straight to S3 (the uploads Lambda never sees the file);
   // resolves to the image's public URL on the sites distribution.
   async uploadImage(file) {
+    if (tooLarge(file)) throw new Error(tooLarge(file));
     const { upload, url } = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type } });
     await postToS3(upload, file, "That image is too large (10 MB max).");
     return url;
@@ -76,12 +90,13 @@ export const api = {
   // made (media.js), stored beside it. Resolves to an album item. A preview
   // that fails to upload is dropped: pages fall back to the original.
   async uploadMedia(file, preview) {
+    if (tooLarge(file)) throw new Error(tooLarge(file));
     const video = file.type.startsWith("video/");
     const result = await apiFetch("/uploads", {
       method: "POST",
       body: { content_type: file.type, video, preview: !!preview },
     });
-    await postToS3(result.upload, file, video ? "That video is too large (200 MB max)." : "That image is too large (10 MB max).");
+    await postToS3(result.upload, file, video ? "That video is too large (30 MB max)." : "That image is too large (10 MB max).");
     let previewUrl = "";
     if (preview) {
       try {
