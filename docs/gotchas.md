@@ -44,6 +44,11 @@ Carried over from basketball-website, plus this project's own.
 - **Album pages aren't in Pages.** The publish Lambda adds them on every
   publish and refresh (`album_pages()`), so `_write_site`'s cleanup keeps
   them; anything that renders the site must add them the same way.
+- **Videos show only after conversion.** Album items with a `status`
+  (MediaConvert still working, or failed) are skipped by both renderers;
+  the media Lambda clears it. MediaConvert bills per minute of output
+  (about $0.0075-0.015/min), and a job for an input with no audio track
+  may fail (shows "Couldn't convert").
 - **Automatic updates render from PublishedPages, never Pages.** Anything
   that adds a draft-able setting must add it to `SITE_SNAPSHOT_FIELDS`;
   anything that adds rendered club data must add it to `_club_data` *and*

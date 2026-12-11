@@ -111,6 +111,18 @@ class FakeLambda:
         self.invocations.append((FunctionName, InvocationType, json.loads(Payload)))
 
 
+class FakeMediaConvert:
+    def __init__(self):
+        self.jobs = []
+        self.fail = False
+
+    def create_job(self, Role, Settings, UserMetadata):
+        if self.fail:
+            raise RuntimeError("AccessDenied")
+        self.jobs.append({"Role": Role, "Settings": Settings, "UserMetadata": UserMetadata})
+        return {"Job": {"Id": f"job-{len(self.jobs)}"}}
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}
@@ -149,10 +161,11 @@ def install_fakes():
     tables = {name: FakeTable(name, keys) for name, keys in TABLE_KEYS.items()}
     s3 = FakeS3()
     lambda_client = FakeLambda()
+    mediaconvert = FakeMediaConvert()
 
     boto3 = types.ModuleType("boto3")
     boto3.resource = lambda service: types.SimpleNamespace(Table=lambda name: tables[name])
-    boto3.client = lambda service, **kwargs: lambda_client if service == "lambda" else s3
+    boto3.client = lambda service, **kwargs: {"lambda": lambda_client, "mediaconvert": mediaconvert}.get(service, s3)
     conditions = types.ModuleType("boto3.dynamodb.conditions")
     conditions.Key = Key
     conditions.Attr = Key
@@ -186,12 +199,13 @@ def install_fakes():
             "PLAYERS_TABLE_NAME": "Players",
             "LOCATIONS_TABLE_NAME": "Locations",
             "ALBUMS_TABLE_NAME": "Albums",
+            "MEDIACONVERT_ROLE_ARN": "arn:aws:iam::1:role/mediaconvert",
             "PUBLISH_FUNCTION_NAME": "publish-fn",
             "SITES_BUCKET": "bucket",
             "SITES_ORIGIN": "https://sites.example",
         }
     )
-    return tables, s3, lambda_client
+    return tables, s3, lambda_client, mediaconvert
 
 
 def load_handler(name):
@@ -227,7 +241,7 @@ def call(handler, *args, **kwargs):
 
 class HandlerTest(unittest.TestCase):
     def setUp(self):
-        self.tables, self.s3, self.lambda_client = install_fakes()
+        self.tables, self.s3, self.lambda_client, self.mediaconvert = install_fakes()
         self.sites = load_handler("sites")
         self.pages = load_handler("pages")
         self.publish = load_handler("publish")
@@ -243,6 +257,7 @@ class HandlerTest(unittest.TestCase):
         self.players = load_handler("players")
         self.locations = load_handler("locations")
         self.albums = load_handler("albums")
+        self.media = load_handler("media")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -696,6 +711,84 @@ class HandlerTest(unittest.TestCase):
         call(self.publish, "POST", site_id=sid)
         self.assertNotIn(f"my-club/photos/{aid}/index.html", self.s3.objects)
         self.assertIn("No photo albums yet.", self.s3.objects["my-club/index.html"].decode())
+
+    def job_done(self, job, status="COMPLETE", app="site-builder"):
+        """The EventBridge event MediaConvert sends when a job ends."""
+        key = job["Settings"]["Inputs"][0]["FileInput"].rsplit("/", 1)[0] + "/" + job["UserMetadata"]["src"].rsplit("/", 1)[1].split(".")[0]
+        detail = {"status": status, "userMetadata": dict(job["UserMetadata"], app=app)}
+        if status == "COMPLETE":
+            detail["outputGroupDetails"] = [
+                {"outputDetails": [{"outputFilePaths": [f"{key}-web.mp4"]}]},
+                {"outputDetails": [{"outputFilePaths": [f"{key}-still.0000001.jpg"]}]},
+            ]
+        else:
+            detail["errorMessage"] = "Unsupported codec"
+        return self.media.handler({"source": "aws.mediaconvert", "detail": detail}, None)
+
+    def test_videos_are_converted_to_mp4(self):
+        sid, _ = self.create_club()
+        original = "https://sites.example/uploads/u/v1.mov"
+        album_photos = [{"src": original, "type": "video"}, {"src": "https://elsewhere.example/v.mp4", "type": "video"},
+                        {"src": "https://sites.example/uploads/u/p.jpg"}]
+        # A refused save starts nothing.
+        self.assertEqual(call(self.albums, "POST", site_id=sid, body={"title": "", "photos": album_photos})[0], 400)
+        self.assertEqual(self.mediaconvert.jobs, [])
+
+        album = call(self.albums, "POST", site_id=sid, body={"title": "Game", "photos": album_photos})[1]
+        aid = album["album_id"]
+        self.assertEqual(len(self.mediaconvert.jobs), 1)  # only our upload, only the video
+        job = self.mediaconvert.jobs[0]
+        self.assertEqual(job["Role"], "arn:aws:iam::1:role/mediaconvert")
+        self.assertEqual(job["Settings"]["Inputs"][0]["FileInput"], "s3://bucket/uploads/u/v1.mov")
+        self.assertEqual(job["UserMetadata"], {"app": "site-builder", "site_id": sid, "album_id": aid, "src": original})
+        self.assertEqual([p.get("status") for p in album["photos"]], ["processing", None, None])
+
+        # Converting videos stay off the site.
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [{"id": "a", "type": "album", "props": {"album": aid}}]})
+        call(self.publish, "POST", site_id=sid)
+        self.assertNotIn("v1.mov", self.s3.objects["my-club/index.html"].decode())
+
+        # A stale editor resending the original doesn't start another job.
+        resend = [{"src": original, "type": "video", "caption": "Dunk"}]
+        album = call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": resend})[1]
+        self.assertEqual((len(self.mediaconvert.jobs), album["photos"][0]["status"]), (1, "processing"))
+
+        self.assertEqual(self.job_done(job, app="someone-else"), {"ignored": True})
+        self.lambda_client.invocations.clear()
+        self.assertEqual(self.job_done(job), {"result": "converted"})
+        album = call(self.sites, "GET", site_id=sid)[1]["albums"][0]
+        video = {"src": "https://sites.example/uploads/u/v1-web.mp4", "caption": "Dunk", "type": "video",
+                 "preview": "https://sites.example/uploads/u/v1-still.0000001.jpg"}
+        self.assertEqual(album["photos"], [video])
+        self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # refresh the live site
+
+        # The original sent again (stale tab) comes back as the MP4, and a
+        # browser-made preview is kept over MediaConvert's still.
+        album = call(self.albums, "PUT", site_id=sid, album_id=aid,
+                     body={"photos": [dict(resend[0], preview="https://sites.example/uploads/u/v1.preview.jpg")]})[1]
+        self.assertEqual((album["photos"][0]["src"], album["photos"][0]["preview"]),
+                         (video["src"], "https://sites.example/uploads/u/v1.preview.jpg"))
+        album = call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": [video]})[1]
+        self.assertEqual((len(self.mediaconvert.jobs), "status" in album["photos"][0]), (1, False))
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn('<video src="https://sites.example/uploads/u/v1-web.mp4"', self.s3.objects["my-club/index.html"].decode())
+
+        # Failures: the job errors, or can't start.
+        bad = "https://sites.example/uploads/u/v2.mov"
+        call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": [video, {"src": bad, "type": "video"}]})
+        self.assertEqual(self.job_done(self.mediaconvert.jobs[-1], status="ERROR"), {"result": "failed"})
+        album = call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": [video, {"src": bad, "type": "video"}]})[1]
+        self.assertEqual([p.get("status") for p in album["photos"]], [None, "failed"])
+        self.mediaconvert.fail = True
+        album = call(self.albums, "PUT", site_id=sid, album_id=aid,
+                     body={"photos": [{"src": "https://sites.example/uploads/u/v3.mp4", "type": "video"}]})[1]
+        self.assertEqual(album["photos"][0]["status"], "failed")
+        # Conversions for videos no longer in the album are forgotten.
+        self.assertEqual(list(album["conversions"]), ["https://sites.example/uploads/u/v3.mp4"])
+        # A job finishing for a deleted album is harmless.
+        call(self.albums, "DELETE", site_id=sid, album_id=aid)
+        self.assertEqual(self.job_done(job), {"result": "album deleted"})
 
     def test_refresh_when_an_album_changes(self):
         sid = self.published_club()

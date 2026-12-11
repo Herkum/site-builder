@@ -329,8 +329,10 @@ function place(g, places) {
 // news stories, games, and events link to one by album_id.
 const ALBUM_ID = /^[A-Za-z0-9-]{1,64}$/;
 
+// An album's items that can show: a usable src, and not a video that's
+// still being converted (or failed to; `status`, set by the albums Lambda).
 function albumPhotos(album) {
-  return list(album.photos).filter((photo) => safeUrl(photo.src) && safeUrl(photo.src) !== "#");
+  return list(album.photos).filter((photo) => !str(photo.status) && safeUrl(photo.src) && safeUrl(photo.src) !== "#");
 }
 
 // What a grid shows for an album item: its preview (the scaled-down copy

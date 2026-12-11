@@ -105,7 +105,8 @@ function PhotosField({ field, value, onChange }) {
           {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
         </button>
         <span className="muted small">
-          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 200 MB. The first one is the cover.
+          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 200 MB; videos are converted to MP4 after you
+          save, and show on the site when that's done (usually a minute). The first one is the cover.
         </span>
       </div>
       <input
@@ -128,6 +129,9 @@ function PhotosField({ field, value, onChange }) {
               )}
               {index === 0 && <span className="photo-cover">Cover</span>}
               {photo.type === "video" && <span className="photo-video">▶ Video</span>}
+              {/* Set by the server: videos are converted to MP4 after the album is saved. */}
+              {photo.status === "processing" && <span className="photo-status">Converting… (reload to check)</span>}
+              {photo.status === "failed" && <span className="photo-status failed">Couldn't convert. Remove it and try another file.</span>}
               <div className="photo-tile-actions">
                 <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
                   ←

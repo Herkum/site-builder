@@ -15,16 +15,29 @@ albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
+mediaconvert = boto3.client("mediaconvert", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
+SITES_BUCKET = os.environ["SITES_BUCKET"]
+SITES_ORIGIN = os.environ["SITES_ORIGIN"]
+MEDIACONVERT_ROLE_ARN = os.environ["MEDIACONVERT_ROLE_ARN"]
 
 # Photo albums (like basketball-website's albums): a title, a date, and
 # photos and videos uploaded through the uploads Lambda. Each item is
 # {src, caption, type ("image"/"video"), preview}: `preview` is the
 # scaled-down JPEG the editor makes in the browser (a thumbnail, or a
-# video's still frame); pages show it and open `src` in full. Each album with photos gets
-# its own published page (<slug>/photos/<album_id>/), and news stories,
-# games, and events can link to one by album_id. Managed by admins and
-# content editors (Edit Content > Photos).
+# video's still frame); pages show it and open `src` in full. Each album
+# with photos gets its own published page (<slug>/photos/<album_id>/), and
+# news stories, games, and events can link to one by album_id. Managed by
+# admins and content editors (Edit Content > Photos).
+#
+# Videos are converted to H.264 MP4 by AWS MediaConvert, since phones
+# record HEVC (.mov) that most browsers can't play. Saving an album starts
+# a job for each new uploaded video and marks it `status: "processing"`
+# (pages skip it); the media Lambda swaps in the MP4 when the job finishes.
+# `conversions` maps each original to its result ({src, still},
+# "processing", or "failed"), and every save re-applies it, so a stale
+# editor that still sends the original can't restart a job or bring the
+# original back.
 TEXT_LIMITS = {"title": 100, "description": 2000}
 MAX_PHOTOS = 200
 URL_RE = re.compile(r"https?://\S{1,490}")
@@ -131,6 +144,116 @@ def _photos(value):
     return photos
 
 
+def _upload_key(url):
+    """The S3 key of one of our uploads, or None for any other URL."""
+    prefix = f"{SITES_ORIGIN}/"
+    key = url[len(prefix):] if url.startswith(prefix) else ""
+    return key if key.startswith("uploads/") and "/" in key[len("uploads/"):] else None
+
+
+def _job_settings(key):
+    """H.264/AAC MP4 (web-optimized, phone rotation applied, quality-based
+    bitrate capped at 5 Mbps) plus one still frame, written beside the
+    original as <name>-web.mp4 and <name>-still.<n>.jpg."""
+    folder = key.rsplit("/", 1)[0]
+    return {
+        "Inputs": [{
+            "FileInput": f"s3://{SITES_BUCKET}/{key}",
+            "AudioSelectors": {"Audio Selector 1": {"DefaultSelection": "DEFAULT"}},
+            "VideoSelector": {"Rotate": "AUTO"},
+            "TimecodeSource": "ZEROBASED",
+        }],
+        "OutputGroups": [
+            {
+                "Name": "MP4",
+                "OutputGroupSettings": {
+                    "Type": "FILE_GROUP_SETTINGS",
+                    "FileGroupSettings": {"Destination": f"s3://{SITES_BUCKET}/{folder}/"},
+                },
+                "Outputs": [{
+                    "NameModifier": "-web",
+                    "ContainerSettings": {"Container": "MP4", "Mp4Settings": {"MoovPlacement": "PROGRESSIVE_DOWNLOAD"}},
+                    "VideoDescription": {
+                        "CodecSettings": {
+                            "Codec": "H_264",
+                            "H264Settings": {"RateControlMode": "QVBR", "MaxBitrate": 5000000, "QvbrSettings": {"QvbrQualityLevel": 7}},
+                        },
+                    },
+                    "AudioDescriptions": [{
+                        "AudioSourceName": "Audio Selector 1",
+                        "CodecSettings": {
+                            "Codec": "AAC",
+                            "AacSettings": {"Bitrate": 128000, "CodingMode": "CODING_MODE_2_0", "SampleRate": 48000},
+                        },
+                    }],
+                }],
+            },
+            {
+                # Frames at 0s and 1s; the media Lambda uses the last one
+                # written (1s in, past any black first frame).
+                "Name": "Still",
+                "OutputGroupSettings": {
+                    "Type": "FILE_GROUP_SETTINGS",
+                    "FileGroupSettings": {"Destination": f"s3://{SITES_BUCKET}/{folder}/"},
+                },
+                "Outputs": [{
+                    "NameModifier": "-still",
+                    "ContainerSettings": {"Container": "RAW"},
+                    "VideoDescription": {
+                        "Width": 800,
+                        "ScalingBehavior": "DEFAULT",
+                        "CodecSettings": {
+                            "Codec": "FRAME_CAPTURE",
+                            "FrameCaptureSettings": {"FramerateNumerator": 1, "FramerateDenominator": 1, "MaxCaptures": 2, "Quality": 80},
+                        },
+                    },
+                }],
+            },
+        ],
+    }
+
+
+def _convert_videos(album):
+    """Applies finished conversions to the album's videos and starts one for
+    each new uploaded video. Items still converting (or failed) get a
+    `status` and stay off the site."""
+    conversions = album.get("conversions") or {}
+    converted = {c["src"] for c in conversions.values() if isinstance(c, dict)}
+    for item in album.get("photos", []):
+        item.pop("status", None)
+        if item["type"] != "video" or item["src"] in converted:
+            continue
+        done = conversions.get(item["src"])
+        if isinstance(done, dict):
+            item["src"] = done["src"]
+            item["preview"] = item["preview"] or done.get("still", "")
+            continue
+        if done in ("processing", "failed"):
+            item["status"] = done
+            continue
+        key = _upload_key(item["src"])
+        if key is None or key.endswith("-web.mp4"):
+            continue  # not ours, or already a conversion
+        try:
+            mediaconvert.create_job(
+                Role=MEDIACONVERT_ROLE_ARN,
+                Settings=_job_settings(key),
+                UserMetadata={"app": "site-builder", "site_id": album["site_id"], "album_id": album["album_id"], "src": item["src"]},
+            )
+            conversions[item["src"]] = "processing"
+        except Exception as e:  # noqa: BLE001
+            print(f"conversion failed to start for {item['src']}: {e!r}")
+            conversions[item["src"]] = "failed"
+        item["status"] = conversions[item["src"]]
+    # Forget conversions for videos no longer in the album.
+    shown = {item["src"] for item in album.get("photos", [])}
+    album["conversions"] = {
+        original: result
+        for original, result in conversions.items()
+        if original in shown or (isinstance(result, dict) and result["src"] in shown)
+    }
+
+
 def _apply_fields(album, body):
     for field, limit in TEXT_LIMITS.items():
         if field in body:
@@ -172,10 +295,12 @@ def handler(event, context):
         return error
 
     if method == "POST" and not album_id:
-        album = {"site_id": site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "photos": []}
+        album = {"site_id": site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "photos": [], "conversions": {}}
         error = _apply_fields(album, _body(event))
         if error:
             return _response(400, {"error": error})
+        # Only once the save is valid, so a refused save starts no jobs.
+        _convert_videos(album)
         albums_table.put_item(Item=album)
         _refresh_site(site_id)
         return _response(201, album)
@@ -188,6 +313,7 @@ def handler(event, context):
         error = _apply_fields(album, _body(event))
         if error:
             return _response(400, {"error": error})
+        _convert_videos(album)
         albums_table.put_item(Item=album)
         _refresh_site(site_id)
         return _response(200, album)

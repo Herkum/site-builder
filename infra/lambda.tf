@@ -291,9 +291,24 @@ locals {
     }
 
     albums = {
-      env = local.club_tables_env
+      env = merge(local.club_tables_env, {
+        SITES_BUCKET          = aws_s3_bucket.sites.id
+        SITES_ORIGIN          = local.sites_origin
+        MEDIACONVERT_ROLE_ARN = aws_iam_role.mediaconvert.arn
+      })
       statements = [
         local.invoke_publish_statement,
+        # Saving an album starts a MediaConvert job per new video.
+        {
+          Effect   = "Allow"
+          Action   = ["mediaconvert:CreateJob"]
+          Resource = "*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["iam:PassRole"]
+          Resource = aws_iam_role.mediaconvert.arn
+        },
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
@@ -309,6 +324,24 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
           Resource = [aws_dynamodb_table.news.arn, aws_dynamodb_table.schedule.arn]
+        },
+      ]
+    }
+
+    # Not an API function: the media_converted EventBridge rule invokes it
+    # when a MediaConvert job ends (it gets an unused API integration like
+    # every function here, but no routes).
+    media = {
+      env = merge(local.club_tables_env, {
+        SITES_BUCKET = aws_s3_bucket.sites.id
+        SITES_ORIGIN = local.sites_origin
+      })
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.albums.arn
         },
       ]
     }
@@ -400,4 +433,57 @@ resource "aws_lambda_permission" "nightly_refresh" {
   function_name = aws_lambda_function.function["publish"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.nightly_refresh.arn
+}
+
+# Video conversion (album videos to H.264 MP4; see the albums Lambda).
+# MediaConvert runs jobs as this role: it reads the uploaded original and
+# writes the MP4 and still frame beside it.
+resource "aws_iam_role" "mediaconvert" {
+  name = "${var.project_name}-mediaconvert"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "mediaconvert.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "mediaconvert" {
+  role = aws_iam_role.mediaconvert.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["s3:GetObject", "s3:PutObject"]
+      Resource = "${aws_s3_bucket.sites.arn}/uploads/*"
+    }]
+  })
+}
+
+# When one of our jobs finishes or fails, the media Lambda updates the album.
+resource "aws_cloudwatch_event_rule" "media_converted" {
+  name = "${var.project_name}-media-converted"
+  event_pattern = jsonencode({
+    source        = ["aws.mediaconvert"]
+    "detail-type" = ["MediaConvert Job State Change"]
+    detail = {
+      status       = ["COMPLETE", "ERROR"]
+      userMetadata = { app = ["site-builder"] }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "media_converted" {
+  rule = aws_cloudwatch_event_rule.media_converted.name
+  arn  = aws_lambda_function.function["media"].arn
+}
+
+resource "aws_lambda_permission" "media_converted" {
+  statement_id  = "AllowMediaConverted"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["media"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.media_converted.arn
 }

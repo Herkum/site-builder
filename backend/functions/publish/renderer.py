@@ -581,7 +581,13 @@ ALBUM_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
 def _album_photos(album):
-    return [photo for photo in _list(album.get("photos")) if safe_url(photo.get("src")) and safe_url(photo.get("src")) != "#"]
+    """An album's items that can show: a usable src, and not a video that's
+    still being converted (or failed to; `status`, set by the albums Lambda)."""
+    return [
+        photo
+        for photo in _list(album.get("photos"))
+        if not _str(photo.get("status")) and safe_url(photo.get("src")) and safe_url(photo.get("src")) != "#"
+    ]
 
 
 def _media_thumb(photo):

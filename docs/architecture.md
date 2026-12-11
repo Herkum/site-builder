@@ -119,7 +119,19 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   `<uuid>.preview.jpg`. Grids and covers show the preview; a photo opens
   the original, a video plays in place with the preview as its poster.
   Items without one fall back to the original image (or a plain tile for
-  a video); small images get none, since they're already small. Every album with photos
+  a video); small images get none, since they're already small.
+  **Videos are converted** to H.264 MP4 by AWS MediaConvert (phones record
+  HEVC that most browsers can't play): saving an album starts a job per new
+  uploaded video (`_convert_videos` in the albums Lambda) and marks the item
+  `status: "processing"`, which both renderers skip. The job writes
+  `<uuid>-web.mp4` and a still frame `<uuid>-still.<n>.jpg` beside the
+  original; EventBridge (`media_converted` rule) invokes the **media**
+  Lambda, which swaps the MP4 in (and the still, if the browser couldn't
+  make a preview), or sets `status: "failed"`, then refreshes the site.
+  The album's `conversions` map (original -> `{src, still}` /
+  `"processing"` / `"failed"`) is re-applied on every save, so a stale
+  editor can't restart a job or bring back the original. Originals are
+  kept in S3. Every album with photos
   gets its own published page at `<slug>/photos/<album_id>/`
   (`album_pages()` in renderer.py; page paths are one segment, so no
   club page can collide), whether or not anything links to it. News
@@ -194,6 +206,9 @@ static files, not the API.
 
 There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET
 returns everything the editor needs in one call.
+
+The **media** function has no routes: the `media_converted` EventBridge
+rule invokes it when a MediaConvert job ends.
 
 Adding a function: a directory under `backend/functions/`, an entry in
 `local.functions` (`infra/lambda.tf`: env vars + IAM statements; every

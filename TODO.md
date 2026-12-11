@@ -165,8 +165,9 @@ then 4-5, then 7-8, then 9.
       previews" button for items uploaded without one (needs CORS GET on
       the sites distribution so the editor can read the originals),
       previews for the other image fields (news, staff, player photos),
-      and HEVC .mov videos, which get no still frame and only play in
-      Safari (server-side transcoding would fix both).
+      and deleting video originals once converted (kept for now; up to
+      200 MB each). Videos are converted to H.264 MP4 by MediaConvert
+      (done).
 
 ## 2. Member profile (after login)
 
