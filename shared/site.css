@@ -355,6 +355,85 @@ img {
   border-radius: 10px;
 }
 
+/* Photo albums: the Albums block's cards, and an album's own page. */
+.sb-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 20px;
+  margin-top: 24px;
+}
+
+.sb-album-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+  color: inherit;
+  text-decoration: none;
+}
+
+.sb-album-card:hover h3 {
+  color: var(--sb-primary);
+}
+
+.sb-album-cover {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.sb-album-text {
+  padding: 14px 18px 16px;
+}
+
+.sb-album-text h3 {
+  margin-bottom: 4px;
+}
+
+.sb-album-text .sb-post-meta {
+  margin: 0;
+}
+
+.sb-album-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.sb-album-photo {
+  margin: 0;
+}
+
+.sb-album-photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.sb-album-cover.sb-album-nocover {
+  background: color-mix(in srgb, var(--sb-text) 12%, var(--sb-bg));
+}
+
+/* Videos keep their own shape inside the square tile. */
+.sb-album-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #000;
+}
+
+.sb-album-photo figcaption {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
 .sb-cta {
   text-align: center;
   background: color-mix(in srgb, var(--sb-primary) 10%, var(--sb-bg));
@@ -831,8 +910,40 @@ p.sb-game-details {
   text-decoration: none;
 }
 
-a.sb-post-card:hover h3 {
+/* The title link is stretched over the whole card or row (so the Photos
+   link can sit inside it; links can't nest). */
+.sb-post-card,
+.sb-post-row {
+  position: relative;
+}
+
+.sb-post-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sb-post-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.sb-post-card:has(.sb-post-link):hover h3,
+.sb-post-row:has(.sb-post-link):hover .sb-post-title {
   color: var(--sb-primary);
+}
+
+.sb-post-photos {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.sb-post-title .sb-post-photos {
+  margin: 0 0 0 12px;
 }
 
 .sb-post-card .sb-post-photo {
@@ -907,10 +1018,6 @@ a.sb-post-card:hover h3 {
 
 .sb-post-title {
   font-weight: 600;
-}
-
-a.sb-post-row:hover .sb-post-title {
-  color: var(--sb-primary);
 }
 
 .sb-post-empty {

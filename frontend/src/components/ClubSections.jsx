@@ -277,6 +277,12 @@ function todayIso() {
 }
 
 // Mirrors the renderers' window for stories (currentPosts in render.js).
+// The album picker on stories, games, and events: newest first.
+function albumOptions(albums) {
+  const sorted = [...(albums || [])].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  return [["", "None"], ...sorted.map((a) => [a.album_id, a.date ? `${a.title} (${formatDate(a.date)})` : a.title])];
+}
+
 function postStatus(post, today) {
   if (post.date > today) return "Scheduled";
   return post.end_date && post.end_date < today ? "Ended" : "Showing";
@@ -305,14 +311,21 @@ function NewsList({ club, setClub }) {
         { name: "end_date", label: "Comes down (optional)", type: "date", half: true },
         { name: "image", label: "Photo", type: "image" },
         { name: "body", label: "Story", type: "textarea", rows: 6, placeholder: "Leave a blank line between paragraphs" },
+        {
+          name: "album_id",
+          label: "Photo album",
+          type: "select",
+          options: albumOptions(club.albums),
+          hint: "Adds a Photos link to the story on the site. Make albums under Photos.",
+        },
       ]}
-      newRecord={{ title: "", date: today, end_date: "", image: "", body: "" }}
+      newRecord={{ title: "", date: today, end_date: "", image: "", body: "", album_id: "" }}
       addLabel="Story"
       emptyText="No news yet."
       deleteMessage={(p) => `“${p.title}” will be deleted and removed from the live site.`}
       onSave={async (values, post) => {
-        const { title, date, end_date, image, body } = values;
-        const fields = { title, date, end_date, image, body };
+        const { title, date, end_date, image, body, album_id = "" } = values;
+        const fields = { title, date, end_date, image, body, album_id };
         const saved = post ? await api.updatePost(site.site_id, post.post_id, fields) : await api.createPost(site.site_id, fields);
         setClub((c) => ({ ...c, news: replaceIn(c.news, "post_id", saved) }));
       }}
@@ -397,7 +410,7 @@ const HOME_AWAY_TOGGLE = {
   neutral: { icon: "pin", label: "Neutral site: vs (click for home)", next: "home" },
 };
 
-const GAME_FIELDS = ["kind", "team_id", "date", "time", "end_time", "location_id", "opponent", "tags", "home_away", "title", "location", "address", "our_score", "opponent_score", "notes"];
+const GAME_FIELDS = ["kind", "team_id", "date", "time", "end_time", "location_id", "opponent", "tags", "home_away", "title", "location", "address", "our_score", "opponent_score", "notes", "album_id"];
 
 function pickGame(values) {
   return Object.fromEntries(GAME_FIELDS.map((f) => [f, values[f] ?? (f === "tags" ? [] : "")]));
@@ -495,7 +508,9 @@ function GamesGrid(props) {
   const [saving, setSaving] = useState({}); // row key -> true
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+  const [albumRow, setAlbumRow] = useState(null); // row key whose album is being picked
   const today = todayIso();
+  const albumTitle = (id) => (club.albums || []).find((a) => a.album_id === id)?.title;
 
   // Every tag used in the club, for suggestions.
   const allTags = [...new Set(club.schedule.flatMap((g) => g.tags || []))].sort();
@@ -542,6 +557,7 @@ function GamesGrid(props) {
       our_score: "",
       opponent_score: "",
       notes: "",
+      album_id: "",
     };
     setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
   }
@@ -717,6 +733,14 @@ function GamesGrid(props) {
         <td className="row-actions">
           {editable(row) && (
             <>
+              {!isPractice && (
+                <IconButton
+                  icon="image"
+                  label={v.album_id ? `Photo album: ${albumTitle(v.album_id) || "?"}` : "Link a photo album"}
+                  className={v.album_id ? "album-link linked" : "album-link"}
+                  onClick={() => setAlbumRow(row.key)}
+                />
+              )}
               {dirty(row) ? (
                 <>
                   <IconButton
@@ -820,6 +844,33 @@ function GamesGrid(props) {
         </div>
       )}
 
+      {albumRow &&
+        (() => {
+          const row = rows.find((r) => r.key === albumRow);
+          if (!row) return null;
+          return (
+            <Modal title="Photo album" onClose={() => setAlbumRow(null)}>
+              <p className="muted">
+                The game shows a Photos link to this album on the site. Choose, then save the row. Make albums under Photos.
+              </p>
+              <select
+                autoFocus
+                value={row.values.album_id || ""}
+                onChange={(e) => {
+                  setValues(row, { album_id: e.target.value });
+                  setAlbumRow(null);
+                }}
+              >
+                {albumOptions(club.albums).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Modal>
+          );
+        })()}
+
       {deleting && (
         <ConfirmModal
           title="Delete from the schedule?"
@@ -890,6 +941,7 @@ function EventsList(props) {
           options: [["", event?.location || "—"], ...sortedLocations.map((l) => [l.location_id, l.name])],
           half: true,
         },
+        { name: "album_id", label: "Photo album", type: "select", options: albumOptions(club.albums), half: true },
         { name: "details", label: "Details", type: "textarea", rows: 4, placeholder: "What families need to know" },
         { name: "link", label: "More info link", type: "url", placeholder: "Optional, e.g. https://… sign-up form" },
       ]}
@@ -902,6 +954,7 @@ function EventsList(props) {
         time: "",
         end_time: "",
         location_id: "",
+        album_id: "",
         details: "",
         link: "",
       }}
@@ -912,17 +965,18 @@ function EventsList(props) {
       canDelete={mayChange}
       deleteMessage={(g) => `“${g.title}” will be removed from the schedule.`}
       onSave={async (values, game) => {
-        const { team_id, title, date, end_date, time, end_time, location_id, details, link } = values;
-        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, details, link }, game);
+        const { team_id, title, date, end_date, time, end_time, location_id, album_id = "", details, link } = values;
+        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, album_id, details, link }, game);
       }}
       onDelete={remove}
     />
   );
 }
 
-// Schedule (games and practices), Events, News, and Locations in one
-// section with a button for each. Coaches get Schedule and Events for their
-// teams; News and Locations are for admins and content editors.
+// Schedule (games and practices), Events, News, Photos, and Locations in
+// one section with a button for each. Coaches get Schedule and Events for
+// their teams; News, Photos, and Locations are for admins and content
+// editors.
 function LocationsList({ club, setClub }) {
   const { site, locations, schedule } = club;
   const sorted = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -965,9 +1019,73 @@ function LocationsList({ club, setClub }) {
   );
 }
 
+function AlbumsList({ club, setClub }) {
+  const { site, albums = [], news, schedule } = club;
+  const sorted = [...albums].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const links = (id) => [...news, ...schedule].filter((row) => row.album_id === id).length;
+  return (
+    <RecordSection
+      title="Photos"
+      intro="Photo and video albums. Each album gets its own page on the site, a Photo albums block lists them, and news stories, games, and events can link to one. The live site updates automatically."
+      items={sorted}
+      rowKey={(a) => a.album_id}
+      columns={[
+        {
+          label: "Album",
+          render: (a) => (
+            <span className="album-cell">
+              {(() => {
+                const cover = (a.photos || []).map((p) => p.preview || (p.type !== "video" ? p.src : "")).find(Boolean);
+                return cover ? <img src={cover} alt="" className="album-thumb" /> : <span className="album-thumb empty" />;
+              })()}
+              <strong>{a.title}</strong>
+            </span>
+          ),
+        },
+        { label: "Date", render: (a) => (a.date ? formatDate(a.date) : "—") },
+        { label: "Photos", render: (a) => a.photos?.length || "—" },
+        { label: "Linked from", render: (a) => links(a.album_id) || "—" },
+      ]}
+      fields={() => [
+        { name: "title", label: "Title", type: "text", placeholder: "e.g. Opening Night vs Valley Hawks", half: true },
+        { name: "date", label: "Date", type: "date", half: true },
+        { name: "description", label: "Description", type: "textarea", rows: 2, placeholder: "Optional" },
+        { name: "photos", label: "Photos", type: "photos", max: 200 },
+      ]}
+      newRecord={{ title: "", date: todayIso(), description: "", photos: [] }}
+      addLabel="Album"
+      emptyText="No photo albums yet."
+      deleteMessage={(a) =>
+        links(a.album_id)
+          ? `“${a.title}” is linked from ${links(a.album_id)} news or schedule item(s). Unlink those first.`
+          : `“${a.title}” and its page on the site will be deleted. The photo files stay in your uploads.`
+      }
+      onSave={async (values, album) => {
+        const fields = {
+          title: values.title,
+          date: values.date,
+          description: values.description,
+          photos: (values.photos || []).map(({ src, caption, type, preview }) => ({
+            src,
+            caption: caption || "",
+            type: type || "image",
+            preview: preview || "",
+          })),
+        };
+        const saved = album ? await api.updateAlbum(site.site_id, album.album_id, fields) : await api.createAlbum(site.site_id, fields);
+        setClub((c) => ({ ...c, albums: replaceIn(c.albums || [], "album_id", saved) }));
+      }}
+      onDelete={async (album) => {
+        await api.deleteAlbum(site.site_id, album.album_id);
+        setClub((c) => ({ ...c, albums: c.albums.filter((a) => a.album_id !== album.album_id) }));
+      }}
+    />
+  );
+}
+
 export function ScheduleNewsSection(props) {
   const views = props.isAdmin
-    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["locations", "Locations"]]
+    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["photos", "Photos"], ["locations", "Locations"]]
     : [["games", "Schedule"], ["events", "Events"]];
   const [view, setView] = useState("games");
   return (
@@ -991,6 +1109,11 @@ export function ScheduleNewsSection(props) {
       {props.isAdmin && (
         <div hidden={view !== "news"}>
           <NewsList club={props.club} setClub={props.setClub} />
+        </div>
+      )}
+      {props.isAdmin && (
+        <div hidden={view !== "photos"}>
+          <AlbumsList club={props.club} setClub={props.setClub} />
         </div>
       )}
       {props.isAdmin && (

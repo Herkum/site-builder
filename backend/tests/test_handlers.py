@@ -141,6 +141,7 @@ TABLE_KEYS = {
     "PublishedPages": ("site_id", "page_id"),
     "Players": ("site_id", "player_id"),
     "Locations": ("site_id", "location_id"),
+    "Albums": ("site_id", "album_id"),
 }
 
 
@@ -184,6 +185,7 @@ def install_fakes():
             "PUBLISHED_PAGES_TABLE_NAME": "PublishedPages",
             "PLAYERS_TABLE_NAME": "Players",
             "LOCATIONS_TABLE_NAME": "Locations",
+            "ALBUMS_TABLE_NAME": "Albums",
             "PUBLISH_FUNCTION_NAME": "publish-fn",
             "SITES_BUCKET": "bucket",
             "SITES_ORIGIN": "https://sites.example",
@@ -240,6 +242,7 @@ class HandlerTest(unittest.TestCase):
         self.schedule = load_handler("schedule")
         self.players = load_handler("players")
         self.locations = load_handler("locations")
+        self.albums = load_handler("albums")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -257,7 +260,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_requires_signed_in_verified_user(self):
         for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule,
-                       self.players, self.locations):
+                       self.players, self.locations, self.albums):
             self.assertEqual(call(module, "GET", user=None, site_id="x")[0], 401)
             self.assertEqual(call(module, "GET", verified="false", site_id="x")[0], 401)
 
@@ -633,6 +636,77 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.locations, "DELETE", site_id=sid, location_id=gym["location_id"])[0], 204)
         self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["locations"], [])
 
+    def test_albums(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        self.add_staff(sid, CAROL, "content_editor")
+        photo = {"src": "https://sites.example/uploads/a.jpg", "caption": " Tip-off "}
+        self.assertEqual(call(self.albums, "POST", user=BOB, body={"title": "x"}, site_id=sid)[0], 403)
+        self.assertEqual(call(self.albums, "POST", body={"title": " "}, site_id=sid)[0], 400)
+        self.assertEqual(call(self.albums, "POST", body={"title": "x", "date": "12/1"}, site_id=sid)[0], 400)
+        for bad in ([{"src": "javascript:alert(1)"}], [{"src": ""}], ["https://x/a.jpg"], [photo] * 201, "x"):
+            self.assertEqual(call(self.albums, "POST", body={"title": "x", "photos": bad}, site_id=sid)[0], 400)
+        status, album = call(self.albums, "POST", user=CAROL, site_id=sid,
+                             body={"title": " Opening Night ", "date": "2026-12-05", "photos": [photo, {"src": "https://x/b.jpg"}]})
+        self.assertEqual((status, album["title"], album["photos"][0]["caption"]), (201, "Opening Night", "Tip-off"))
+        self.assertEqual(album["photos"][1], {"src": "https://x/b.jpg", "caption": "", "type": "image", "preview": ""})
+        self.assertEqual(call(self.albums, "POST", site_id=sid,
+                              body={"title": "x", "photos": [{"src": "https://x/v.mp4", "preview": "javascript:x"}]})[0], 400)
+        video = call(self.albums, "POST", site_id=sid, body={"title": "Video", "photos": [
+            {"src": "https://x/v.mp4", "type": "video", "preview": "https://x/v.preview.jpg"}, {"src": "https://x/c.jpg", "type": "gif"}]})[1]
+        self.assertEqual([(p["type"], p["preview"]) for p in video["photos"]], [("video", "https://x/v.preview.jpg"), ("image", "")])
+        call(self.albums, "DELETE", site_id=sid, album_id=video["album_id"])
+        aid = album["album_id"]
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["albums"], [album])
+
+        # Stories, games, and events link to an album that exists.
+        self.assertEqual(call(self.news, "POST", body={"title": "Recap", "date": "2026-12-06", "album_id": "nope"}, site_id=sid)[0], 400)
+        post = call(self.news, "POST", body={"title": "Recap", "date": "2026-12-06", "album_id": aid}, site_id=sid)[1]
+        self.assertEqual(post["album_id"], aid)
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        game = call(self.schedule, "POST", site_id=sid, body={"team_id": team, "date": "2026-12-05", "opponent": "X", "album_id": aid})[1]
+        self.assertEqual(game["album_id"], aid)
+        practice = call(self.schedule, "POST", site_id=sid, body={"kind": "practice", "team_id": team, "date": "2026-12-05", "album_id": aid})[1]
+        self.assertEqual(practice["album_id"], "")  # practices don't carry albums
+
+        self.at("2026-12-10")
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [
+            {"id": "n", "type": "news", "props": {"layout": "cards", "moreUrl": "/news/"}},
+            {"id": "s", "type": "schedule", "props": {"show": "all"}},
+            {"id": "a", "type": "albums", "props": {"heading": "Photos"}},
+        ]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        link = f'href="/my-club/photos/{aid}/">Photos (2)</a>'
+        self.assertIn(f'<a class="sb-post-photos" {link}', live)
+        self.assertIn(f'<a class="sb-game-link" {link}', live)
+        self.assertIn(f'<a class="sb-album-card" href="/my-club/photos/{aid}/">', live)
+        self.assertIn("Dec 5, 2026 · 2 photos", live)
+        page = self.s3.objects[f"my-club/photos/{aid}/index.html"].decode()
+        self.assertIn("<title>Opening Night | My Club</title>", page)
+        self.assertIn('alt="Tip-off"', page)
+        self.assertIn("<figcaption>Tip-off</figcaption>", page)
+
+        # Linked albums can't be deleted; unlinked, the page goes too.
+        self.assertEqual(call(self.albums, "DELETE", site_id=sid, album_id=aid)[0], 400)
+        call(self.news, "PUT", body={"album_id": ""}, site_id=sid, post_id=post["post_id"])
+        call(self.schedule, "PUT", body={"album_id": ""}, site_id=sid, game_id=game["game_id"])
+        self.assertEqual(call(self.albums, "DELETE", user=CAROL, site_id=sid, album_id=aid)[0], 204)
+        call(self.publish, "POST", site_id=sid)
+        self.assertNotIn(f"my-club/photos/{aid}/index.html", self.s3.objects)
+        self.assertIn("No photo albums yet.", self.s3.objects["my-club/index.html"].decode())
+
+    def test_refresh_when_an_album_changes(self):
+        sid = self.published_club()
+        album = call(self.albums, "POST", body={"title": "Empty"}, site_id=sid)[1]
+        self.assertEqual(self.refresh(sid), "unchanged")  # no photos, no page
+        call(self.albums, "PUT", body={"photos": [{"src": "https://x/a.jpg"}]}, site_id=sid, album_id=album["album_id"])
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn(f"my-club/photos/{album['album_id']}/index.html", self.s3.objects)
+        call(self.albums, "PUT", body={"title": "Opening Night"}, site_id=sid, album_id=album["album_id"])
+        self.assertEqual(self.refresh(sid), "republished")
+
     def test_refresh_when_a_used_location_is_renamed(self):
         sid = self.published_club()
         team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
@@ -979,6 +1053,20 @@ class HandlerTest(unittest.TestCase):
         key = body["upload"]["fields"]["key"]
         self.assertTrue(key.startswith(f"uploads/sub-{ALICE}/") and key.endswith(".png"))
         self.assertEqual(body["url"], f"https://sites.example/{key}")
+        self.assertNotIn("preview_upload", body)
+
+    def test_uploads_with_previews_and_videos(self):
+        # Videos only where the editor asks for them (photo albums).
+        self.assertEqual(call(self.uploads, "POST", body={"content_type": "video/mp4"})[0], 400)
+        status, body = call(self.uploads, "POST", body={"content_type": "video/quicktime", "video": True, "preview": True})
+        self.assertEqual(status, 200)
+        key, preview_key = body["upload"]["fields"]["key"], body["preview_upload"]["fields"]["key"]
+        self.assertTrue(key.endswith(".mov"))
+        self.assertEqual(preview_key, key[: -len(".mov")] + ".preview.jpg")
+        self.assertEqual(body["preview_upload"]["fields"]["Content-Type"], "image/jpeg")
+        self.assertEqual(body["preview_url"], f"https://sites.example/{preview_key}")
+        status, body = call(self.uploads, "POST", body={"content_type": "image/jpeg", "preview": True})
+        self.assertEqual((status, body["preview_url"].endswith(".preview.jpg")), (200, True))
 
 
 if __name__ == "__main__":

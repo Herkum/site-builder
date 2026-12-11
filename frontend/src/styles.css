@@ -1043,7 +1043,7 @@ textarea {
 }
 
 .games-grid .col-actions {
-  width: 72px;
+  width: 104px;
 }
 
 .players-grid .col-actions {
@@ -1457,4 +1457,111 @@ textarea {
   margin-left: -5px;
   border: 5px solid transparent;
   border-top-color: #1d2330;
+}
+
+/* Photo albums (Edit Content > Photos) */
+.album-link {
+  color: var(--muted);
+}
+
+.album-link.linked {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.album-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.album-thumb {
+  width: 48px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  flex: none;
+}
+
+.album-thumb.empty {
+  display: inline-block;
+  background: var(--bg);
+}
+
+.photos-field-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.photos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-tile img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.photo-cover {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.photo-video {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.photo-novideo-still {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  background: #1d2330;
+  color: #fff;
+  font-size: 11px;
+}
+
+.photo-tile-actions {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+
+.photo-caption {
+  width: 100%;
+  font-size: 12px;
+  padding: 4px 6px;
 }

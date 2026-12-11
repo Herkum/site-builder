@@ -235,3 +235,24 @@ resource "aws_dynamodb_table" "locations" {
     enabled = true
   }
 }
+
+resource "aws_dynamodb_table" "albums" {
+  name         = "${var.project_name}-Albums"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "album_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "album_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}

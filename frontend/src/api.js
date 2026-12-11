@@ -54,6 +54,9 @@ export const api = {
   updateLocation: (siteId, locationId, fields) =>
     apiFetch(`/sites/${siteId}/locations/${locationId}`, { method: "PUT", body: fields }),
   deleteLocation: (siteId, locationId) => apiFetch(`/sites/${siteId}/locations/${locationId}`, { method: "DELETE" }),
+  createAlbum: (siteId, album) => apiFetch(`/sites/${siteId}/albums`, { method: "POST", body: album }),
+  updateAlbum: (siteId, albumId, fields) => apiFetch(`/sites/${siteId}/albums/${albumId}`, { method: "PUT", body: fields }),
+  deleteAlbum: (siteId, albumId) => apiFetch(`/sites/${siteId}/albums/${albumId}`, { method: "DELETE" }),
   createPost: (siteId, post) => apiFetch(`/sites/${siteId}/news`, { method: "POST", body: post }),
   updatePost: (siteId, postId, fields) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "PUT", body: fields }),
   deletePost: (siteId, postId) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "DELETE" }),
@@ -65,16 +68,40 @@ export const api = {
   // resolves to the image's public URL on the sites distribution.
   async uploadImage(file) {
     const { upload, url } = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type } });
-    const form = new FormData();
-    Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
-    form.append("file", file);
-    const response = await fetch(upload.url, { method: "POST", body: form });
-    if (!response.ok) {
-      throw new Error(response.status === 400 ? "That image is too large (10 MB max)." : `Upload failed (${response.status})`);
-    }
+    await postToS3(upload, file, "That image is too large (10 MB max).");
     return url;
   },
+
+  // A photo or video for an album, with the scaled-down preview the editor
+  // made (media.js), stored beside it. Resolves to an album item. A preview
+  // that fails to upload is dropped: pages fall back to the original.
+  async uploadMedia(file, preview) {
+    const video = file.type.startsWith("video/");
+    const result = await apiFetch("/uploads", {
+      method: "POST",
+      body: { content_type: file.type, video, preview: !!preview },
+    });
+    await postToS3(result.upload, file, video ? "That video is too large (200 MB max)." : "That image is too large (10 MB max).");
+    let previewUrl = "";
+    if (preview) {
+      try {
+        await postToS3(result.preview_upload, preview, "");
+        previewUrl = result.preview_url;
+      } catch {
+        // keep going without it
+      }
+    }
+    return { src: result.url, preview: previewUrl, type: video ? "video" : "image", caption: "" };
+  },
 };
+
+async function postToS3(upload, file, tooLarge) {
+  const form = new FormData();
+  Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
+  form.append("file", file);
+  const response = await fetch(upload.url, { method: "POST", body: form });
+  if (!response.ok) throw new Error(response.status === 400 && tooLarge ? tooLarge : `Upload failed (${response.status})`);
+}
 
 export function publishedUrl(site) {
   return `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;

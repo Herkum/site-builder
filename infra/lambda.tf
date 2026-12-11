@@ -38,6 +38,7 @@ locals {
     SCHEDULE_TABLE_NAME        = aws_dynamodb_table.schedule.name
     PLAYERS_TABLE_NAME         = aws_dynamodb_table.players.name
     LOCATIONS_TABLE_NAME       = aws_dynamodb_table.locations.name
+    ALBUMS_TABLE_NAME          = aws_dynamodb_table.albums.name
     PUBLISHED_PAGES_TABLE_NAME = aws_dynamodb_table.published_pages.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
   }
@@ -68,6 +69,7 @@ locals {
             aws_dynamodb_table.published_pages.arn,
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.locations.arn,
+            aws_dynamodb_table.albums.arn,
           ]
         },
         # Deleting a club also removes its published files.
@@ -131,6 +133,7 @@ locals {
             aws_dynamodb_table.teams.arn,
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.locations.arn,
+            aws_dynamodb_table.albums.arn,
           ]
         },
         {
@@ -220,7 +223,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.locations.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.locations.arn, aws_dynamodb_table.albums.arn]
         },
         {
           Effect   = "Allow"
@@ -237,7 +240,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = aws_dynamodb_table.sites.arn
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.albums.arn]
         },
         {
           Effect   = "Allow"
@@ -283,6 +286,29 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
           Resource = aws_dynamodb_table.schedule.arn
+        },
+      ]
+    }
+
+    albums = {
+      env = local.club_tables_env
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.albums.arn
+        },
+        # An album that news or the schedule links to can't be deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = [aws_dynamodb_table.news.arn, aws_dynamodb_table.schedule.arn]
         },
       ]
     }

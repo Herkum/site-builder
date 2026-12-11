@@ -330,6 +330,7 @@ def _current_posts(posts, schedule, today, locations=None):
                 "location": _place(g, places)[0],
                 "body": g.get("details"),
                 "image": "",
+                "album_id": g.get("album_id"),
             }
             for g in _list(schedule)
             if g.get("kind") == "event" and _parse_date(g.get("date")) and not schedule_past(g, today)
@@ -376,41 +377,46 @@ def _excerpt(post):
     return f'<p class="sb-post-excerpt">{esc(first)}</p>' if first else ""
 
 
-def _post_link(post, more_url, inner, cls):
+def _post_title(post, more_url):
     """Cards and headlines link to the story's full version on the "Link
-    to" page (a List block there gives each story an id)."""
+    to" page (a List block there gives each story an id). The link is on
+    the title and CSS stretches it over the whole card, so a Photos link
+    can sit in the card too (links can't nest)."""
     base = safe_url(more_url)
     if base and base != "#":
-        return f'<a class="{cls}" href="{esc(base)}#{_post_id(post)}">{inner}</a>'
-    return f'<div class="{cls}">{inner}</div>'
+        return f'<a class="sb-post-link" href="{esc(base)}#{_post_id(post)}">{esc(post.get("title"))}</a>'
+    return esc(post.get("title"))
 
 
-def _post_card(post, more_url, cls):
-    inner = f'{_post_image(post)}<div class="sb-post-text">{_post_meta(post)}{_heading("h3", post.get("title"))}{_excerpt(post)}</div>'
-    return _post_link(post, more_url, inner, cls)
+def _post_card(post, more_url, photos, cls):
+    title = f"<h3>{_post_title(post, more_url)}</h3>" if _str(post.get("title")) else ""
+    return (
+        f'<div class="{cls}">{_post_image(post)}<div class="sb-post-text">'
+        f"{_post_meta(post)}{title}{_excerpt(post)}{photos(post)}</div></div>"
+    )
 
 
-def _render_posts(posts, layout, more_url):
+def _render_posts(posts, layout, more_url, photos):
     if layout == "list":
         return "".join(
             f'<article class="sb-post" id="{_post_id(p)}">{_post_image(p)}<div class="sb-post-text">'
-            f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_paragraphs(p.get("body"))}</div></article>'
+            f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "compact":
         rows = "".join(
-            "<li>"
-            + _post_link(p, more_url, f'{_post_meta(p)}<span class="sb-post-title">{esc(p.get("title"))}</span>', "sb-post-row")
-            + "</li>"
+            f'<li><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url)}{photos(p)}</span></div></li>'
             for p in posts
         )
         return f'<ul class="sb-post-compact">{rows}</ul>'
     rest, lead = posts, ""
     if layout == "featured":
-        lead = _post_card(posts[0], more_url, "sb-post-card sb-post-lead")
+        lead = _post_card(posts[0], more_url, photos, "sb-post-card sb-post-lead")
         rest = posts[1:]
     grid = (
-        '<div class="sb-post-grid">' + "".join(_post_card(p, more_url, "sb-post-card") for p in rest) + "</div>" if rest else ""
+        '<div class="sb-post-grid">' + "".join(_post_card(p, more_url, photos, "sb-post-card") for p in rest) + "</div>"
+        if rest
+        else ""
     )
     return lead + grid
 
@@ -420,6 +426,10 @@ def _news(block, p, ctx):
     show = p.get("show") if p.get("show") in ("news", "events") else "both"
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
     events, news = _current_posts(ctx.get("news"), ctx.get("schedule"), _str(ctx.get("today")), ctx.get("locations"))
+    albums = _albums_by_id(ctx.get("albums"))
+
+    def photos(post):
+        return _photos_link(post, albums, ctx.get("base_path"), "sb-post-photos")
     groups = []
     if show != "news":
         groups.append(("Upcoming events", events))
@@ -429,7 +439,7 @@ def _news(block, p, ctx):
     filled = [(label, posts) for label, posts in filled if posts]
     body = "".join(
         (f'<h3 class="sb-post-group">{label}</h3>' if len(filled) > 1 else "")
-        + f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"))}</div>'
+        + f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos)}</div>'
         for label, posts in filled
     )
     if not body:
@@ -564,6 +574,72 @@ def _place(g, places):
     return _str(g.get("location")), _str(g.get("address"))
 
 
+# Photo albums (ctx["albums"]). Each album with photos gets its own
+# published page at <base_path>photos/<album_id>/ (album_pages below), and
+# news stories, games, and events link to one by album_id.
+ALBUM_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def _album_photos(album):
+    return [photo for photo in _list(album.get("photos")) if safe_url(photo.get("src")) and safe_url(photo.get("src")) != "#"]
+
+
+def _media_thumb(photo):
+    """What a grid shows for an album item: its preview (the scaled-down copy
+    the editor made: a thumbnail, or a video's still frame), else the image
+    itself. A video without a still frame has nothing to show."""
+    preview = safe_url(photo.get("preview"))
+    if preview and preview != "#":
+        return preview
+    return "" if photo.get("type") == "video" else safe_url(photo.get("src"))
+
+
+def _media_count(photos):
+    """"5 photos · 1 video"."""
+    videos = sum(1 for photo in photos if photo.get("type") == "video")
+    images = len(photos) - videos
+    parts = (
+        f'{images} photo{"" if images == 1 else "s"}' if images else "",
+        f'{videos} video{"" if videos == 1 else "s"}' if videos else "",
+    )
+    return " · ".join(part for part in parts if part)
+
+
+def _albums_by_id(albums):
+    """Albums that have a page: a usable id and at least one photo."""
+    return {
+        a["album_id"]: a for a in _list(albums) if ALBUM_ID.fullmatch(_str(a.get("album_id"))) and _album_photos(a)
+    }
+
+
+def _album_href(base_path, album_id):
+    return f"{_str(base_path)}photos/{album_id}/"
+
+
+def _photos_link(row, albums, base_path, cls):
+    """"Photos (12)" for a row (story, game, or event) linked to an album."""
+    album = albums.get(_str(row.get("album_id"))) if _str(row.get("album_id")) else None
+    if album is None:
+        return ""
+    return f'<a class="{cls}" href="{esc(_album_href(base_path, album["album_id"]))}">Photos ({len(_album_photos(album))})</a>'
+
+
+def album_pages(albums):
+    """The page each album with photos gets: an album block on its own,
+    at photos/<album_id>/ (page paths are one segment, so no club page can
+    collide). Not in the nav."""
+    return [
+        {
+            "page_id": f"album-{album_id}",
+            "title": _str(album.get("title")) or "Photos",
+            "path": f"photos/{album_id}",
+            "showInNav": False,
+            "blocks": [{"id": "album", "type": "album", "props": {"album": album_id}}],
+        }
+        for album_id, album in _albums_by_id(albums).items()
+    ]
+
+
 def _game_location(g, places):
     home = _is_game(g) and g.get("home_away") not in ("away", "neutral")
     venue_name, address = _place(g, places)
@@ -608,7 +684,7 @@ def _kind_class(g):
     return " sb-kind-event" if g.get("kind") == "event" else " sb-kind-practice" if g.get("kind") == "practice" else ""
 
 
-def _render_schedule(rows, layout, team_label, show_team, places):
+def _render_schedule(rows, layout, team_label, show_team, places, photos):
     def team_attr(g):
         # Club-wide events (no team) match every team in the filter.
         return f' data-team="{esc(_str(g.get("team_id")) or "*")}"' if show_team else ""
@@ -631,6 +707,7 @@ def _render_schedule(rows, layout, team_label, show_team, places):
                 + _event_details(g, False)
                 + _game_result(g)
                 + _event_link(g)
+                + photos(g)
                 + "</div></div>"
             )
         return f'<div class="sb-game-grid">{"".join(cards)}</div>'
@@ -641,7 +718,7 @@ def _render_schedule(rows, layout, team_label, show_team, places):
             who = (f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g)
             items.append(
                 f'<li class="{_kind_class(g).strip()}"{team_attr(g)}><span class="sb-game-when">{esc(when)}</span>'
-                f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}{_event_link(g)}</li>'
+                f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}{_event_link(g)}{photos(g)}</li>'
             )
         return f'<ul class="sb-game-list">{"".join(items)}</ul>'
     # Table: one per month (by first day), like basketball-website's list.
@@ -665,7 +742,7 @@ def _render_schedule(rows, layout, team_label, show_team, places):
             f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}><td>{esc(_when_label(g, date))}</td><td>{esc(_time_label(g))}</td>'
             + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
             + f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
-            f"{_event_details(g, True)}{_event_link(g)}</td>"
+            f"{_event_details(g, True)}{_event_link(g)}{photos(g)}</td>"
             f"<td>{_game_location(g, places)}</td>"
             + (f"<td>{_game_result(g)}</td>" if has_results else "")
             + "</tr>"
@@ -732,7 +809,14 @@ def _schedule(block, p, ctx):
 
     empty = {"upcoming": "Nothing scheduled right now.", "results": "No results yet.", "all": "Nothing on the schedule yet."}[show]
     body = (
-        _render_schedule(rows, layout, team_label, show_team, _places_by_id(ctx.get("locations")))
+        _render_schedule(
+            rows,
+            layout,
+            team_label,
+            show_team,
+            _places_by_id(ctx.get("locations")),
+            lambda g: _photos_link(g, _albums_by_id(ctx.get("albums")), ctx.get("base_path"), "sb-game-link"),
+        )
         if rows
         else f'<p class="sb-post-empty">{empty}</p>'
     )
@@ -815,6 +899,64 @@ def _roster(block, p, ctx):
     return _section(block, [], _heading("h2", p.get("heading")) + body)
 
 
+def _albums(block, p, ctx):
+    """Every album with photos, newest first, each linking to its own page."""
+    limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
+    albums = sorted(_albums_by_id(ctx.get("albums")).values(), key=lambda a: _str(a.get("date")), reverse=True)
+    if limit:
+        albums = albums[:limit]
+    cards = []
+    for a in albums:
+        photos = _album_photos(a)
+        meta = " · ".join(part for part in (_format_date(a.get("date")), _media_count(photos)) if part)
+        cover = next((src for src in map(_media_thumb, photos) if src), "")
+        cards.append(
+            f'<a class="sb-album-card" href="{esc(_album_href(ctx.get("base_path"), a["album_id"]))}">'
+            + (
+                f'<img class="sb-album-cover" src="{esc(cover)}" alt="" loading="lazy">'
+                if cover
+                else '<div class="sb-album-cover sb-album-nocover"></div>'
+            )
+            + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3><p class="sb-post-meta">{esc(meta)}</p></div></a>'
+        )
+    body = f'<div class="sb-album-grid">{"".join(cards)}</div>' if cards else '<p class="sb-post-empty">No photo albums yet.</p>'
+    return _section(block, [], _heading("h2", p.get("heading")) + body)
+
+
+def _album(block, p, ctx):
+    """One album's photos: the page each album gets, or a block on any page."""
+    album = _albums_by_id(ctx.get("albums")).get(_str(p.get("album")))
+    if album is None:
+        empty = _placeholder(ctx, "Choose a photo album that has photos.")
+        return _section(block, [], empty) if empty else ""
+    date = _format_date(album.get("date"))
+    # Grids load the previews; a photo opens in full, a video plays in place
+    # (with its still frame as the poster until then).
+    def item(photo):
+        src, thumb = esc(safe_url(photo.get("src"))), esc(_media_thumb(photo))
+        caption = f"<figcaption>{esc(photo.get('caption'))}</figcaption>" if _str(photo.get("caption")) else ""
+        if photo.get("type") == "video":
+            poster = f' poster="{thumb}"' if thumb else ""
+            return (
+                f'<figure class="sb-album-photo sb-album-video"><video src="{src}"{poster} controls playsinline '
+                f'preload="{"none" if thumb else "metadata"}"></video>{caption}</figure>'
+            )
+        return (
+            f'<figure class="sb-album-photo"><a href="{src}" target="_blank" rel="noopener">'
+            f'<img src="{thumb}" alt="{esc(photo.get("caption"))}" loading="lazy"></a>{caption}</figure>'
+        )
+
+    photos = "".join(item(photo) for photo in _album_photos(album))
+    return _section(
+        block,
+        [],
+        f'<h2>{esc(_str(album.get("title")) or "Photos")}</h2>'
+        + (f'<p class="sb-post-meta">{esc(date)}</p>' if date else "")
+        + _paragraphs(album.get("description"))
+        + f'<div class="sb-album-photos">{photos}</div>',
+    )
+
+
 RENDERERS = {
     "hero": _hero,
     "text": _text,
@@ -826,6 +968,8 @@ RENDERERS = {
     "news": _news,
     "schedule": _schedule,
     "roster": _roster,
+    "albums": _albums,
+    "album": _album,
 }
 
 

@@ -18,6 +18,7 @@ schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
+albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
@@ -130,6 +131,7 @@ def _club_data(site_id):
         "teams": _query_all(teams_table, site_id),
         "players": [{f: p.get(f, "") for f in PLAYER_PUBLIC_FIELDS} for p in _query_all(players_table, site_id)],
         "locations": _query_all(locations_table, site_id),
+        "albums": _query_all(albums_table, site_id),
     }
 
 
@@ -137,7 +139,8 @@ def _fingerprint(data, today):
     """A hash of the club data as the site shows it on `today`: which news
     posts and events are current, each game and whether it's upcoming or a
     result yet, public staff profiles, and the names and order of teams
-    with games (where team names show), and public player fields. If this
+    with games (where team names show), public player fields, and photo
+    albums (each has a page). If this
     matches the
     last publish, republishing would produce the same pages, so automatic
     updates skip it. Dates matter only through those windows, so a story
@@ -165,7 +168,21 @@ def _fingerprint(data, today):
     locations = sorted(
         [str(v.get("location_id")), v.get("name"), v.get("address")] for v in data["locations"] if str(v.get("location_id")) in used
     )
-    shown = {"events": events, "news": news, "games": games, "staff": staff, "teams": teams, "players": players, "locations": locations}
+    # Every album with photos has its own page, linked or not.
+    albums = sorted(
+        [album_id, a.get("title"), a.get("date"), a.get("description"), renderer._album_photos(a)]
+        for album_id, a in renderer._albums_by_id(data["albums"]).items()
+    )
+    shown = {
+        "events": events,
+        "news": news,
+        "games": games,
+        "staff": staff,
+        "teams": teams,
+        "players": players,
+        "locations": locations,
+        "albums": albums,
+    }
     return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=DecimalEncoder).encode()).hexdigest()
 
 
@@ -184,7 +201,8 @@ def _write_site(site, pages, data, now):
         today=now.date().isoformat(),
     )
     written = set()
-    for page in pages:
+    # Club pages, then a page per photo album (photos/<album_id>/).
+    for page in list(pages) + renderer.album_pages(data.get("albums")):
         path = page.get("path") or ""
         key = f"{slug}/{path}/index.html" if path else f"{slug}/index.html"
         s3.put_object(

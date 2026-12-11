@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { api } from "../api.js";
+import { imagePreview, videoStill } from "../media.js";
 
 function ImageField({ value, onChange }) {
   const inputRef = useRef(null);
@@ -47,6 +48,114 @@ function ImageField({ value, onChange }) {
         onChange={(e) => onChange(e.target.value)}
       />
       {error && <p className="error-text">{error}</p>}
+    </div>
+  );
+}
+
+// A photo album's photos and videos: pick many files at once; they upload
+// one at a time and appear as they finish. Each gets a scaled-down preview
+// made here in the browser (a thumbnail, or a video's still frame) that
+// pages show in grids. The first item with a picture is the album's cover.
+function PhotosField({ field, value, onChange }) {
+  const inputRef = useRef(null);
+  const [progress, setProgress] = useState(null); // { done, total }
+  const [error, setError] = useState("");
+  const photos = Array.isArray(value) ? value : [];
+  // Uploads finish after re-renders, so they add to the latest list (and
+  // the latest onChange, whose form values are current) rather than the
+  // ones captured when they started.
+  const latest = useRef({ photos, onChange });
+  latest.current = { photos, onChange };
+  const max = field.max || 200;
+
+  async function upload(files) {
+    const room = max - latest.current.photos.length;
+    const queue = [...files].slice(0, Math.max(room, 0));
+    setError(files.length > queue.length ? `An album holds up to ${max} photos and videos; ${files.length - queue.length} weren't added.` : "");
+    setProgress({ done: 0, total: queue.length });
+    const failed = [];
+    for (const [i, file] of queue.entries()) {
+      try {
+        const video = file.type.startsWith("video/");
+        const preview = video ? await videoStill(file) : await imagePreview(file);
+        const item = await api.uploadMedia(file, preview);
+        latest.current.onChange([...latest.current.photos, item]);
+      } catch (e) {
+        failed.push(`${file.name}: ${e.message}`);
+      }
+      setProgress({ done: i + 1, total: queue.length });
+    }
+    if (failed.length) setError(failed.join(" "));
+    setProgress(null);
+    inputRef.current.value = "";
+  }
+
+  const update = (index, patch) => onChange(photos.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  const move = (index, delta) => {
+    const next = [...photos];
+    const [photo] = next.splice(index, 1);
+    next.splice(index + delta, 0, photo);
+    onChange(next);
+  };
+
+  return (
+    <div className="photos-field">
+      <div className="photos-field-actions">
+        <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={!!progress || photos.length >= max}>
+          {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
+        </button>
+        <span className="muted small">
+          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 200 MB. The first one is the cover.
+        </span>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+        multiple
+        hidden
+        onChange={(e) => e.target.files.length && upload(e.target.files)}
+      />
+      {error && <p className="error-text">{error}</p>}
+      {photos.length > 0 && (
+        <ul className="photos-grid">
+          {photos.map((photo, index) => (
+            <li key={`${photo.src}-${index}`} className="photo-tile">
+              {photo.preview || photo.type !== "video" ? (
+                <img src={photo.preview || photo.src} alt="" />
+              ) : (
+                <div className="photo-novideo-still">No still frame</div>
+              )}
+              {index === 0 && <span className="photo-cover">Cover</span>}
+              {photo.type === "video" && <span className="photo-video">▶ Video</span>}
+              <div className="photo-tile-actions">
+                <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
+                  ←
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Move later"
+                  disabled={index === photos.length - 1}
+                  onClick={() => move(index, 1)}
+                >
+                  →
+                </button>
+                <button type="button" className="icon-btn" title="Remove" onClick={() => onChange(photos.filter((_, i) => i !== index))}>
+                  ×
+                </button>
+              </div>
+              <input
+                className="photo-caption"
+                value={photo.caption || ""}
+                placeholder="Caption"
+                maxLength={200}
+                onChange={(e) => update(index, { caption: e.target.value })}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -120,6 +229,8 @@ function Field({ field, value, onChange }) {
       return <ImageField value={value} onChange={onChange} />;
     case "list":
       return <ListField field={field} value={value} onChange={onChange} />;
+    case "photos":
+      return <PhotosField field={field} value={value} onChange={onChange} />;
     case "date":
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "time":

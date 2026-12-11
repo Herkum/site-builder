@@ -100,7 +100,8 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   them), `photo`, `description`, `order` (set only on create, like
   basketball-website's lists).
 - **News** - `site_id` + `post_id`. Stories only: `title`, `date`,
-  `end_date` (optional), `image`, `body` (plain text). A story shows from
+  `end_date` (optional), `image`, `body` (plain text), `album_id`
+  (optional photo album). A story shows from
   `date` until `end_date`. Events are Schedule rows, not News; the News &
   Events block reads both. The renderers decide what's current from
   `ctx.today`, so on published pages that's the day of the last publish.
@@ -109,6 +110,22 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   the renderers resolve it at render time (`place()` / `_place()`), so a
   rename updates every row; one in use can't be deleted. Managed by admins
   and content editors (Edit Content > Locations).
+- **Albums** - `site_id` + `album_id`. Photo albums: `title`, `date`,
+  `description`, `photos` (up to 200 `{src, caption, type, preview}`,
+  uploaded through the uploads Lambda; `type` is `image` or `video`).
+  `preview` is a scaled-down JPEG (800px longest side) the editor makes
+  in the browser before upload (`frontend/src/media.js`: a thumbnail of
+  an image, a still frame of a video) and stores beside the original as
+  `<uuid>.preview.jpg`. Grids and covers show the preview; a photo opens
+  the original, a video plays in place with the preview as its poster.
+  Items without one fall back to the original image (or a plain tile for
+  a video); small images get none, since they're already small. Every album with photos
+  gets its own published page at `<slug>/photos/<album_id>/`
+  (`album_pages()` in renderer.py; page paths are one segment, so no
+  club page can collide), whether or not anything links to it. News
+  stories, games, and events link to one by `album_id`, and the renderers
+  add a "Photos (n)" link to them. One that's linked can't be deleted.
+  Managed by admins and content editors (Edit Content > Photos).
 - **Schedule** - `site_id` + `game_id`. `kind` (`game`/`practice`/
   `event`), `team_id`, `date`, `time` (24-hour `HH:MM` from a time picker,
   shown "6:00 PM" by `clock()`/`_clock()`; empty = not set; older rows'
@@ -117,13 +134,13 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   before Locations, rendered only when there's no `location_id`), plus per
   kind (`KIND_FIELDS` in the
   schedule Lambda; other fields are blanked on save):
-  - game: `opponent`, `home_away` (`home`/`away`/`neutral`: "vs"/"at"/
+  - game: `album_id`, `opponent`, `home_away` (`home`/`away`/`neutral`: "vs"/"at"/
     "vs"), `tags` (up to 6, e.g. League, Playoffs; shown as pills; the
     older single `title` label still shows when there are none),
     `our_score`/`opponent_score` (digit strings), `notes`.
   - practice: `end_time` (with `time` as the start; shown "start – end"),
     `notes`.
-  - event: `title` (its name), `end_time`, `end_date` (multi-day),
+  - event: `title` (its name), `album_id`, `end_time`, `end_date` (multi-day),
     `details`, `link`.
     `team_id` may be `""` for every team (admins only); club-wide events
     show under every team's filter. An event is past after its last day.
@@ -160,7 +177,7 @@ static files, not the API.
 | Route | Lambda | Who |
 | --- | --- | --- |
 | `GET/POST /sites` | `sites` | any signed-in user (lists/creates their clubs) |
-| `GET /sites/{site_id}` | `sites` | staff - returns `{site, roles, pages, seasons, teams, news, schedule, players, staff}` |
+| `GET /sites/{site_id}` | `sites` | staff - returns `{site, roles, pages, seasons, teams, news, schedule, players, locations, albums, staff}` |
 | `PUT /sites/{site_id}` | `sites` | admin, site builder |
 | `DELETE /sites/{site_id}` | `sites` | admin |
 | `POST /sites/{site_id}/pages`, `PUT/DELETE .../pages/{page_id}` | `pages` | admin, site builder |
@@ -172,7 +189,8 @@ static files, not the API.
 | `POST /sites/{site_id}/schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin, content editor; coaches for the teams they coach (not club-wide events) |
 | `POST /sites/{site_id}/players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for the teams they coach |
 | `POST /sites/{site_id}/locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
-| `POST /uploads` | `uploads` | any signed-in user |
+| `POST /sites/{site_id}/albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
+| `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 200 MB only with `video: true`; `preview: true` adds a presigned JPEG preview beside it) |
 
 There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET
 returns everything the editor needs in one call.
@@ -202,7 +220,8 @@ runs the Schedule block's team filter. Things only hide once it has run
 `<script` tags.
 
 Published layout on the sites bucket: `<slug>/index.html`,
-`<slug>/<path>/index.html`, shared `_assets/site.css` (from
+`<slug>/<path>/index.html`, `<slug>/photos/<album_id>/index.html` (one
+per photo album), shared `_assets/site.css` (from
 `shared/site.css`, also inlined into the preview) and `_assets/404.html`,
 and `uploads/<sub>/<uuid>.<ext>`. A CloudFront Function maps `/x/` to
 `/x/index.html` and redirects `/x` to `/x/`. Publishing rewrites every page
@@ -243,7 +262,11 @@ editor passes its club state to the preview; the publish Lambda queries
 the tables. The Schedule block (`ctx.schedule`, `ctx.teams`, `ctx.today`;
 layouts table/cards/compact, one team or all with a team filter) works the
 same way, as does the Roster block (`ctx.players`, public fields only;
-table or cards, height/weight only when the block's `size` is `show`).
+table or cards, height/weight only when the block's `size` is `show`),
+and the Photo albums / Photo album blocks (`ctx.albums`). Cards and
+compact rows in News & Events link through a title link that CSS
+stretches over the card, so the Photos link can sit inside (links can't
+nest).
 
 Block form fields may give `options` as a function of the club data
 (the Schedule block's team picker); the Editor resolves it.

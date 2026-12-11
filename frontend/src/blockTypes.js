@@ -72,7 +72,7 @@ export const BLOCK_TYPES = {
   },
   gallery: {
     label: "Gallery",
-    description: "A grid of photos",
+    description: "A grid of photos uploaded to this block",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {
@@ -231,6 +231,29 @@ export const BLOCK_TYPES = {
       },
     ],
     defaults: { heading: "Latest news", show: "both", layout: "cards", limit: "3", moreText: "", moreUrl: "" },
+  },
+  albums: {
+    label: "Photo albums",
+    description: "Your photo albums, newest first (from Edit Content > Photos)",
+    fields: [
+      { name: "heading", label: "Heading", type: "text" },
+      { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "12"].map((n) => [n, n])] },
+    ],
+    defaults: { heading: "Photos", limit: "" },
+  },
+  album: {
+    label: "Photo album",
+    description: "One album's photos (from Edit Content > Photos)",
+    fields: [
+      {
+        name: "album",
+        label: "Album",
+        type: "select",
+        // Resolved against the club's albums by the Editor.
+        options: (club) => [["", "Choose an album…"], ...(club.albums || []).map((a) => [a.album_id, a.title])],
+      },
+    ],
+    defaults: { album: "" },
   },
 };
 

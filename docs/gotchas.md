@@ -41,6 +41,9 @@ Carried over from basketball-website, plus this project's own.
   invoke it live in the same `for_each`, so referencing
   `aws_lambda_function.function["publish"]` from their env or IAM would be
   a dependency cycle. Renaming the function means changing the local.
+- **Album pages aren't in Pages.** The publish Lambda adds them on every
+  publish and refresh (`album_pages()`), so `_write_site`'s cleanup keeps
+  them; anything that renders the site must add them the same way.
 - **Automatic updates render from PublishedPages, never Pages.** Anything
   that adds a draft-able setting must add it to `SITE_SNAPSHOT_FIELDS`;
   anything that adds rendered club data must add it to `_club_data` *and*

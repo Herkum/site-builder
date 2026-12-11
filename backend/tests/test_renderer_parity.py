@@ -237,6 +237,32 @@ ROSTER_PAGE = {
     ],
 }
 
+ALBUMS = [
+    {"album_id": "A1", "title": NASTY, "date": "2026-11-02", "description": "Great\n\nday",
+     "photos": [{"src": "/uploads/1.jpg", "caption": NASTY, "preview": "/uploads/1.preview.jpg"}, {"src": "javascript:x"},
+                {"src": "https://x/2.jpg", "preview": "javascript:x"}, "bad",
+                {"src": "https://x/v.mp4", "type": "video", "preview": "https://x/v.preview.jpg", "caption": "Dunk"},
+                {"src": "https://x/w.mov", "type": "video"}]},
+    {"album_id": "A2", "title": "", "date": "", "photos": [{"src": "https://x/3.jpg", "caption": 5}]},
+    {"album_id": "A3", "title": "Older", "date": "2026-11-02", "photos": [{"src": "https://x/4.jpg"}]},
+    {"album_id": "A4", "title": "Empty", "date": "2026-12-01", "photos": []},
+    {"album_id": "bad id", "title": "Bad", "photos": [{"src": "https://x/5.jpg"}]},
+    {"album_id": "A5", "title": "Videos only", "date": "2026-10-01", "photos": [{"src": "https://x/x.mp4", "type": "video", "preview": 7}]},
+]
+
+ALBUMS_PAGE = {
+    "page_id": "photos",
+    "title": "Photos",
+    "path": "photos",
+    "order": 1,
+    "blocks": [
+        {"id": "a1", "type": "albums", "props": {"heading": "Photos"}},
+        {"id": "a2", "type": "albums", "props": {"limit": "1"}},
+        {"id": "a3", "type": "album", "props": {"album": "A1"}},
+        {"id": "a4", "type": "album", "props": {"album": "A4"}},
+    ],
+}
+
 LOCATIONS = [
     {"location_id": "L1", "name": "Bulldog Arena", "address": "1 Main St, Town"},
     {"location_id": "L2", "name": NASTY, "address": ""},
@@ -260,7 +286,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "news", "staff", "schedule", "teams", "players", "locations"):
+    for key in ("today", "news", "staff", "schedule", "teams", "players", "locations", "albums"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "inlineCss" in ctx:
@@ -296,6 +322,18 @@ class RendererParityTest(unittest.TestCase):
         self.assert_same(SITE, pages, ctx)
         self.assert_same(SITE, pages, dict(ctx, news=[], schedule=[]))
         self.assert_same(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": True, "year": 2026})
+
+    def test_albums(self):
+        def linked(row, album_id):  # the fixtures include junk rows on purpose
+            return dict(row, album_id=album_id) if isinstance(row, dict) else row
+
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "albums": ALBUMS,
+               "news": [linked(n, "A1") for n in NEWS], "schedule": [linked(g, "A2") for g in SCHEDULE + NEWS_EVENTS],
+               "teams": TEAMS, "locations": LOCATIONS}
+        pages = [ALBUMS_PAGE, NEWS_PAGE, SCHEDULE_PAGE] + renderer.album_pages(ALBUMS)
+        self.assertEqual(len(pages), 7)  # A1-A3 and A5 get pages; the empty and bad-id albums don't
+        self.assert_same(SITE, pages, ctx)
+        self.assert_same(SITE, pages, dict(ctx, preview=True, albums=[]))
 
     def test_contact_staff(self):
         pages = [STAFF_PAGE]

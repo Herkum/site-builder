@@ -151,11 +151,22 @@ then 4-5, then 7-8, then 9.
 - [ ] **8. External links in the nav**: nav items that point to another
       site (LeagueApps registration, Shopify store), optionally opening in
       a new tab. A "link" page type with a URL and no blocks.
-- [ ] **9. Photo albums**: albums as club data (title, date, photos,
+- [x] **9. Photo albums**: albums as club data (title, date, photos,
       optional link to a game or news post, like basketball-website), an
       albums block, and a page per album. Photos via the existing uploads.
       A news story (and a game) linked to an album shows a "Photos" link
-      to it in every News & Events layout.
+      to it in every News & Events layout. Done: Edit Content > Photos
+      (bulk upload, captions, cover = first photo), Photo albums and
+      Photo album blocks, a page per album, album pickers on stories,
+      events, and the Schedule grid. Videos (MP4/MOV/WebM, 200 MB) and
+      browser-made previews (thumbnails, video still frames) too. Still
+      open: a lightbox (photos open the full image for now), album pages
+      in the editor preview (links there don't navigate), a "make
+      previews" button for items uploaded without one (needs CORS GET on
+      the sites distribution so the editor can read the originals),
+      previews for the other image fields (news, staff, player photos),
+      and HEVC .mov videos, which get no still frame and only play in
+      Safari (server-side transcoding would fix both).
 
 ## 2. Member profile (after login)
 

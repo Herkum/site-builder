@@ -222,6 +222,7 @@ export default function Editor({ siteId, workspace, action }) {
     schedule: [],
     players: [],
     locations: [],
+    albums: [],
   });
   const [section, setSection] = useState(null); // "pages" | "schedule" | "players" | "teams" | "seasons" | "staff"
   const myEmail = (currentEmail() || "").toLowerCase();
@@ -258,6 +259,7 @@ export default function Editor({ siteId, workspace, action }) {
           schedule: data.schedule || [],
           players: data.players || [],
           locations: data.locations || [],
+          albums: data.albums || [],
         });
       },
       (e) => setLoadError(e.message)
@@ -412,8 +414,8 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations } = update({ site, ...current });
-      return { seasons, teams, staff, news, schedule, players, locations };
+      const { seasons, teams, staff, news, schedule, players, locations, albums } = update({ site, ...current });
+      return { seasons, teams, staff, news, schedule, players, locations, albums };
     });
 
   return (
@@ -564,6 +566,7 @@ export default function Editor({ siteId, workspace, action }) {
               teams={clubData.teams}
               players={clubData.players}
               locations={clubData.locations}
+              albums={clubData.albums}
               selectedBlockId={blockId}
               device={device}
               onSelectBlock={selectBlock}

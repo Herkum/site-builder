@@ -47,6 +47,7 @@ export default function Preview({
   teams,
   players,
   locations,
+  albums,
   selectedBlockId,
   device,
   onSelectBlock,
@@ -71,9 +72,10 @@ export default function Preview({
             teams,
             players,
             locations,
+            albums,
           })
         : "",
-    [site, pages, page, news, staff, schedule, teams, players, locations]
+    [site, pages, page, news, staff, schedule, teams, players, locations, albums]
   );
 
   // Rewriting srcdoc reloads the iframe, so batch fast typing into one

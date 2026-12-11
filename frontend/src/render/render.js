@@ -324,6 +324,54 @@ function place(g, places) {
   return saved ? { name: str(saved.name), address: str(saved.address) } : { name: str(g.location), address: str(g.address) };
 }
 
+// Photo albums (ctx.albums). Each album with photos gets its own published
+// page at <basePath>photos/<album_id>/ (written by the publish Lambda), and
+// news stories, games, and events link to one by album_id.
+const ALBUM_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+function albumPhotos(album) {
+  return list(album.photos).filter((photo) => safeUrl(photo.src) && safeUrl(photo.src) !== "#");
+}
+
+// What a grid shows for an album item: its preview (the scaled-down copy
+// the editor made: a thumbnail, or a video's still frame), else the image
+// itself. A video without a still frame has nothing to show.
+function mediaThumb(photo) {
+  const preview = safeUrl(photo.preview);
+  if (preview && preview !== "#") return preview;
+  return photo.type === "video" ? "" : safeUrl(photo.src);
+}
+
+// "5 photos · 1 video"
+function mediaCount(photos) {
+  const videos = photos.filter((photo) => photo.type === "video").length;
+  const images = photos.length - videos;
+  return [
+    images ? `${images} photo${images === 1 ? "" : "s"}` : "",
+    videos ? `${videos} video${videos === 1 ? "" : "s"}` : "",
+  ].filter((part) => part).join(" · ");
+}
+
+// Albums that have a page: a usable id and at least one photo.
+function albumsById(albums) {
+  return new Map(
+    list(albums)
+      .filter((a) => ALBUM_ID.test(str(a.album_id)) && albumPhotos(a).length)
+      .map((a) => [a.album_id, a])
+  );
+}
+
+function albumHref(basePath, albumId) {
+  return `${str(basePath)}photos/${albumId}/`;
+}
+
+// "Photos (12)" for a row (story, game, or event) linked to an album.
+function photosLink(row, albums, basePath, cls) {
+  const album = str(row.album_id) ? albums.get(str(row.album_id)) : undefined;
+  if (!album) return "";
+  return `<a class="${cls}" href="${esc(albumHref(basePath, album.album_id))}">Photos (${albumPhotos(album).length})</a>`;
+}
+
 function gameLocation(g, places) {
   const home = isGame(g) && g.home_away !== "away" && g.home_away !== "neutral";
   const venue = place(g, places);
@@ -360,7 +408,7 @@ function eventDetails(g, full) {
   return first ? `<p class="sb-game-details">${esc(first)}</p>` : "";
 }
 
-function renderSchedule(rows, layout, teamLabel, showTeam, places) {
+function renderSchedule(rows, layout, teamLabel, showTeam, places, photos) {
   // Club-wide events (no team) match every team in the filter.
   const teamAttr = (g) => (showTeam ? ` data-team="${esc(str(g.team_id) || "*")}"` : "");
   const kindClass = (g) => (g.kind === "event" ? " sb-kind-event" : g.kind === "practice" ? " sb-kind-practice" : "");
@@ -378,6 +426,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places) {
         eventDetails(g, false) +
         gameResult(g) +
         eventLink(g) +
+        photos(g) +
         `</div></div>`
       );
     });
@@ -389,7 +438,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places) {
       const who = (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g);
       return (
         `<li class="${kindClass(g).trim()}"${teamAttr(g)}><span class="sb-game-when">${esc(when)}</span>` +
-        `<span class="sb-game-matchup">${esc(who)}${gameLabel(g)}</span>${gameResult(g)}${eventLink(g)}</li>`
+        `<span class="sb-game-matchup">${esc(who)}${gameLabel(g)}</span>${gameResult(g)}${eventLink(g)}${photos(g)}</li>`
       );
     });
     return `<ul class="sb-game-list">${items.join("")}</ul>`;
@@ -415,7 +464,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places) {
           ({ g, date }) =>
             `<tr class="${kindClass(g).trim()}"${teamAttr(g)}><td>${esc(whenLabel(g, date))}</td><td>${esc(timeLabel(g))}</td>` +
             (showTeam ? `<td>${esc(teamLabel(g))}</td>` : "") +
-            `<td><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}</td>` +
+            `<td><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
             `<td>${gameLocation(g, places)}</td>` +
             (hasResults ? `<td>${gameResult(g)}</td>` : "") +
             "</tr>"
@@ -489,6 +538,7 @@ function currentPosts(posts, schedule, today, locations) {
       location: place(g, places).name,
       body: g.details,
       image: "",
+      album_id: g.album_id,
     }))
     .sort((a, b) => (str(a.date) < str(b.date) ? -1 : str(a.date) > str(b.date) ? 1 : 0));
   // Stories are never tagged as events, whatever an old row says.
@@ -524,35 +574,44 @@ function excerpt(post) {
 }
 
 // Cards and headlines link to the story's full version on the "Link to"
-// page (a List block there gives each story an id).
-function postLink(post, moreUrl, inner, cls) {
+// page (a List block there gives each story an id). The link is on the
+// title and CSS stretches it over the whole card, so a Photos link can sit
+// in the card too (links can't nest).
+function postTitle(post, moreUrl) {
   const base = safeUrl(moreUrl);
   return base && base !== "#"
-    ? `<a class="${cls}" href="${esc(base)}#${postId(post)}">${inner}</a>`
-    : `<div class="${cls}">${inner}</div>`;
+    ? `<a class="sb-post-link" href="${esc(base)}#${postId(post)}">${esc(post.title)}</a>`
+    : esc(post.title);
 }
 
-function postCard(post, moreUrl, cls) {
-  return postLink(post, moreUrl, `${postImage(post)}<div class="sb-post-text">${postMeta(post)}${heading("h3", post.title)}${excerpt(post)}</div>`, cls);
+function postCard(post, moreUrl, photos, cls) {
+  const title = str(post.title) ? `<h3>${postTitle(post, moreUrl)}</h3>` : "";
+  return `<div class="${cls}">${postImage(post)}<div class="sb-post-text">${postMeta(post)}${title}${excerpt(post)}${photos(post)}</div></div>`;
 }
 
-function renderPosts(posts, layout, moreUrl) {
+function renderPosts(posts, layout, moreUrl, photos) {
   if (layout === "list") {
     return posts
-      .map((p) => `<article class="sb-post" id="${postId(p)}">${postImage(p)}<div class="sb-post-text">${postMeta(p)}${heading("h3", p.title)}${paragraphs(p.body)}</div></article>`)
+      .map(
+        (p) =>
+          `<article class="sb-post" id="${postId(p)}">${postImage(p)}<div class="sb-post-text">` +
+          `${postMeta(p)}${heading("h3", p.title)}${paragraphs(p.body)}${photos(p)}</div></article>`
+      )
       .join("");
   }
   if (layout === "compact") {
-    const rows = posts.map((p) => `<li>${postLink(p, moreUrl, `${postMeta(p)}<span class="sb-post-title">${esc(p.title)}</span>`, "sb-post-row")}</li>`);
+    const rows = posts.map(
+      (p) => `<li><div class="sb-post-row">${postMeta(p)}<span class="sb-post-title">${postTitle(p, moreUrl)}${photos(p)}</span></div></li>`
+    );
     return `<ul class="sb-post-compact">${rows.join("")}</ul>`;
   }
   let rest = posts;
   let lead = "";
   if (layout === "featured") {
-    lead = postCard(posts[0], moreUrl, "sb-post-card sb-post-lead");
+    lead = postCard(posts[0], moreUrl, photos, "sb-post-card sb-post-lead");
     rest = posts.slice(1);
   }
-  const grid = rest.length ? `<div class="sb-post-grid">${rest.map((p) => postCard(p, moreUrl, "sb-post-card")).join("")}</div>` : "";
+  const grid = rest.length ? `<div class="sb-post-grid">${rest.map((p) => postCard(p, moreUrl, photos, "sb-post-card")).join("")}</div>` : "";
   return lead + grid;
 }
 
@@ -626,6 +685,8 @@ const RENDERERS = {
     const show = ["news", "events"].includes(p.show) ? p.show : "both";
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
     const { events, news } = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
+    const albums = albumsById(ctx.albums);
+    const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
     const groups = [];
     if (show !== "news") groups.push(["Upcoming events", events]);
     if (show !== "events") groups.push(["News", news]);
@@ -635,7 +696,7 @@ const RENDERERS = {
     let body = filled
       .map(([label, posts]) =>
         (filled.length > 1 ? `<h3 class="sb-post-group">${label}</h3>` : "") +
-        `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl)}</div>`
+        `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos)}</div>`
       )
       .join("");
     if (!body) body = `<p class="sb-post-empty">${show === "events" ? "No upcoming events." : "No news right now."}</p>`;
@@ -678,10 +739,68 @@ const RENDERERS = {
 
     const empty = { upcoming: "Nothing scheduled right now.", results: "No results yet.", all: "Nothing on the schedule yet." }[show];
     const body = rows.length
-      ? renderSchedule(rows, layout, teamLabel, showTeam, placesById(ctx.locations))
+      ? renderSchedule(rows, layout, teamLabel, showTeam, placesById(ctx.locations), (g) =>
+          photosLink(g, albumsById(ctx.albums), ctx.basePath, "sb-game-link")
+        )
       : `<p class="sb-post-empty">${empty}</p>`;
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], heading("h2", p.heading) + filter + body + more);
+  },
+  // Every album with photos, newest first, each linking to its own page.
+  albums(block, p, ctx) {
+    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+    let albums = [...albumsById(ctx.albums).values()].sort((a, b) =>
+      str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0
+    );
+    if (limit) albums = albums.slice(0, limit);
+    const cards = albums.map((a) => {
+      const photos = albumPhotos(a);
+      const meta = [formatDate(a.date), mediaCount(photos)].filter((part) => part).join(" · ");
+      const cover = photos.map(mediaThumb).find((src) => src);
+      return (
+        `<a class="sb-album-card" href="${esc(albumHref(ctx.basePath, a.album_id))}">` +
+        (cover
+          ? `<img class="sb-album-cover" src="${esc(cover)}" alt="" loading="lazy">`
+          : '<div class="sb-album-cover sb-album-nocover"></div>') +
+        `<div class="sb-album-text"><h3>${esc(str(a.title) || "Photos")}</h3><p class="sb-post-meta">${esc(meta)}</p></div></a>`
+      );
+    });
+    const body = cards.length ? `<div class="sb-album-grid">${cards.join("")}</div>` : '<p class="sb-post-empty">No photo albums yet.</p>';
+    return section(block, [], heading("h2", p.heading) + body);
+  },
+  // One album's photos: the page each album gets, or a block on any page.
+  album(block, p, ctx) {
+    const album = albumsById(ctx.albums).get(str(p.album));
+    if (!album) {
+      const empty = placeholder(ctx, "Choose a photo album that has photos.");
+      return empty ? section(block, [], empty) : "";
+    }
+    const date = formatDate(album.date);
+    // Grids load the previews; a photo opens in full, a video plays in place
+    // (with its still frame as the poster until then).
+    const photos = albumPhotos(album)
+      .map((photo) => {
+        const src = esc(safeUrl(photo.src));
+        const thumb = esc(mediaThumb(photo));
+        const caption = str(photo.caption) ? `<figcaption>${esc(photo.caption)}</figcaption>` : "";
+        if (photo.type === "video") {
+          const poster = thumb ? ` poster="${thumb}"` : "";
+          return (
+            `<figure class="sb-album-photo sb-album-video"><video src="${src}"${poster} controls playsinline preload="${thumb ? "none" : "metadata"}"></video>` +
+            `${caption}</figure>`
+          );
+        }
+        return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener"><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
+      })
+      .join("");
+    return section(
+      block,
+      [],
+      `<h2>${esc(str(album.title) || "Photos")}</h2>` +
+        (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") +
+        paragraphs(album.description) +
+        `<div class="sb-album-photos">${photos}</div>`
+    );
   },
   roster(block, p, ctx) {
     const layout = ROSTER_LAYOUTS.includes(p.layout) ? p.layout : "table";
@@ -761,7 +880,7 @@ export function resolveTheme(theme) {
   return { primary: color("primary"), background: color("background"), text: color("text"), fonts, nav };
 }
 
-// ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations }
+// ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations, albums }
 export function renderPage(site, pages, page, ctx) {
   site = obj(site);
   page = obj(page);

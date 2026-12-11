@@ -18,7 +18,10 @@ lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # Photo albums (like basketball-website's albums): a title, a date, and
-# photos uploaded through the uploads Lambda. Each album with photos gets
+# photos and videos uploaded through the uploads Lambda. Each item is
+# {src, caption, type ("image"/"video"), preview}: `preview` is the
+# scaled-down JPEG the editor makes in the browser (a thumbnail, or a
+# video's still frame); pages show it and open `src` in full. Each album with photos gets
 # its own published page (<slug>/photos/<album_id>/), and news stories,
 # games, and events can link to one by album_id. Managed by admins and
 # content editors (Edit Content > Photos).
@@ -107,7 +110,8 @@ def _valid_date(value):
 
 
 def _photos(value):
-    """The photos in a request as [{src, caption}], or None if invalid."""
+    """The photos in a request as [{src, caption, type, preview}], or None
+    if invalid."""
     if not isinstance(value, list) or len(value) > MAX_PHOTOS:
         return None
     photos = []
@@ -115,9 +119,15 @@ def _photos(value):
         if not isinstance(item, dict):
             return None
         src = str(item.get("src") or "").strip()
-        if not URL_RE.fullmatch(src):
+        preview = str(item.get("preview") or "").strip()
+        if not URL_RE.fullmatch(src) or (preview and not URL_RE.fullmatch(preview)):
             return None
-        photos.append({"src": src, "caption": str(item.get("caption") or "").strip()[:200]})
+        photos.append({
+            "src": src,
+            "caption": str(item.get("caption") or "").strip()[:200],
+            "type": "video" if item.get("type") == "video" else "image",
+            "preview": preview,
+        })
     return photos
 
 
@@ -134,7 +144,7 @@ def _apply_fields(album, body):
     if "photos" in body:
         photos = _photos(body.get("photos"))
         if photos is None:
-            return f"An album holds up to {MAX_PHOTOS} uploaded photos."
+            return f"An album holds up to {MAX_PHOTOS} uploaded photos and videos."
         album["photos"] = photos
     if not album.get("title"):
         return "Give the album a title."

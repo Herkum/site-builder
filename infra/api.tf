@@ -33,7 +33,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 }
 
 locals {
-  # There are no GET routes for staff/seasons/teams/news/schedule/players/locations: GET /sites/{site_id}
+  # There are no GET routes for staff/seasons/teams/news/schedule/players/locations/albums: GET /sites/{site_id}
   # returns them along with the club's pages.
   #
   # Every route requires a signed-in user: the editor's data is private, and
@@ -76,6 +76,9 @@ locals {
     "POST /sites/{site_id}/locations"                 = "locations"
     "PUT /sites/{site_id}/locations/{location_id}"    = "locations"
     "DELETE /sites/{site_id}/locations/{location_id}" = "locations"
+    "POST /sites/{site_id}/albums"                    = "albums"
+    "PUT /sites/{site_id}/albums/{album_id}"          = "albums"
+    "DELETE /sites/{site_id}/albums/{album_id}"       = "albums"
   }
 }
 
