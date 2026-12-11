@@ -33,7 +33,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 }
 
 locals {
-  # There are no GET routes for staff/seasons/teams/news/schedule: GET /sites/{site_id}
+  # There are no GET routes for staff/seasons/teams/news/schedule/players/locations: GET /sites/{site_id}
   # returns them along with the club's pages.
   #
   # Every route requires a signed-in user: the editor's data is private, and
@@ -44,32 +44,38 @@ locals {
   # automatically only when no route swallows OPTIONS, and ANY would send
   # preflight through the JWT authorizer and break CORS.
   routes = {
-    "GET /sites"                                  = "sites"
-    "POST /sites"                                 = "sites"
-    "GET /sites/{site_id}"                        = "sites"
-    "PUT /sites/{site_id}"                        = "sites"
-    "DELETE /sites/{site_id}"                     = "sites"
-    "POST /sites/{site_id}/pages"                 = "pages"
-    "PUT /sites/{site_id}/pages/{page_id}"        = "pages"
-    "DELETE /sites/{site_id}/pages/{page_id}"     = "pages"
-    "POST /sites/{site_id}/publish"               = "publish"
-    "DELETE /sites/{site_id}/publish"             = "publish"
-    "POST /uploads"                               = "uploads"
-    "POST /sites/{site_id}/staff"                 = "staff"
-    "PUT /sites/{site_id}/staff/{email}"          = "staff"
-    "DELETE /sites/{site_id}/staff/{email}"       = "staff"
-    "POST /sites/{site_id}/seasons"               = "seasons"
-    "PUT /sites/{site_id}/seasons/{season_id}"    = "seasons"
-    "DELETE /sites/{site_id}/seasons/{season_id}" = "seasons"
-    "POST /sites/{site_id}/teams"                 = "teams"
-    "PUT /sites/{site_id}/teams/{team_id}"        = "teams"
-    "DELETE /sites/{site_id}/teams/{team_id}"     = "teams"
-    "POST /sites/{site_id}/news"                  = "news"
-    "PUT /sites/{site_id}/news/{post_id}"         = "news"
-    "DELETE /sites/{site_id}/news/{post_id}"      = "news"
-    "POST /sites/{site_id}/schedule"              = "schedule"
-    "PUT /sites/{site_id}/schedule/{game_id}"     = "schedule"
-    "DELETE /sites/{site_id}/schedule/{game_id}"  = "schedule"
+    "GET /sites"                                      = "sites"
+    "POST /sites"                                     = "sites"
+    "GET /sites/{site_id}"                            = "sites"
+    "PUT /sites/{site_id}"                            = "sites"
+    "DELETE /sites/{site_id}"                         = "sites"
+    "POST /sites/{site_id}/pages"                     = "pages"
+    "PUT /sites/{site_id}/pages/{page_id}"            = "pages"
+    "DELETE /sites/{site_id}/pages/{page_id}"         = "pages"
+    "POST /sites/{site_id}/publish"                   = "publish"
+    "DELETE /sites/{site_id}/publish"                 = "publish"
+    "POST /uploads"                                   = "uploads"
+    "POST /sites/{site_id}/staff"                     = "staff"
+    "PUT /sites/{site_id}/staff/{email}"              = "staff"
+    "DELETE /sites/{site_id}/staff/{email}"           = "staff"
+    "POST /sites/{site_id}/seasons"                   = "seasons"
+    "PUT /sites/{site_id}/seasons/{season_id}"        = "seasons"
+    "DELETE /sites/{site_id}/seasons/{season_id}"     = "seasons"
+    "POST /sites/{site_id}/teams"                     = "teams"
+    "PUT /sites/{site_id}/teams/{team_id}"            = "teams"
+    "DELETE /sites/{site_id}/teams/{team_id}"         = "teams"
+    "POST /sites/{site_id}/news"                      = "news"
+    "PUT /sites/{site_id}/news/{post_id}"             = "news"
+    "DELETE /sites/{site_id}/news/{post_id}"          = "news"
+    "POST /sites/{site_id}/schedule"                  = "schedule"
+    "PUT /sites/{site_id}/schedule/{game_id}"         = "schedule"
+    "DELETE /sites/{site_id}/schedule/{game_id}"      = "schedule"
+    "POST /sites/{site_id}/players"                   = "players"
+    "PUT /sites/{site_id}/players/{player_id}"        = "players"
+    "DELETE /sites/{site_id}/players/{player_id}"     = "players"
+    "POST /sites/{site_id}/locations"                 = "locations"
+    "PUT /sites/{site_id}/locations/{location_id}"    = "locations"
+    "DELETE /sites/{site_id}/locations/{location_id}" = "locations"
   }
 }
 

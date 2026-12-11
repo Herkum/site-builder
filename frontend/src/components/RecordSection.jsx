@@ -5,7 +5,9 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 // The shared list + form used by every club data screen (teams, seasons,
 // staff): a table of records, an Add button, and an edit/delete dialog.
 //
-// fields(record | null) -> field definitions for the form (null = adding)
+// fields(record | null, values) -> field definitions for the form (null =
+//   adding); values are the form's current values, so a form can change
+//   with them (e.g. by type)
 // onSave(values, record | null) -> resolves when saved; throw to show an error
 // toolbar: optional controls (e.g. a filter) shown above the table
 export default function RecordSection({
@@ -115,6 +117,7 @@ export default function RecordSection({
         <Modal
           title={editing.record ? `Edit ${addLabel.toLowerCase()}` : `Add ${addLabel.toLowerCase()}`}
           onClose={() => setEditing(null)}
+          wide
           footer={
             <>
               <button className="btn" onClick={() => setEditing(null)} disabled={busy}>
@@ -132,7 +135,7 @@ export default function RecordSection({
         >
           <div className="stack">
             <FieldList
-              fields={fields(editing.record)}
+              fields={fields(editing.record, editing.values)}
               values={editing.values}
               onChange={(values) => setEditing((e) => ({ ...e, values }))}
             />

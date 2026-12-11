@@ -1,0 +1,153 @@
+import { useState } from "react";
+import { createPortal } from "react-dom";
+
+// Small stroke icons (Lucide-style, 24px grid) for compact controls like
+// the games grid. Decorative: the button around each one carries the
+// accessible label.
+
+const PATHS = {
+  trophy: (
+    <>
+      <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+      <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+      <path d="M4 22h16" />
+      <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+      <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+      <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+    </>
+  ),
+  timer: (
+    <>
+      <line x1="10" x2="14" y1="2" y2="2" />
+      <line x1="12" x2="15" y1="14" y2="11" />
+      <circle cx="12" cy="14" r="8" />
+    </>
+  ),
+  home: (
+    <>
+      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <polyline points="9 22 9 12 15 12 15 22" />
+    </>
+  ),
+  car: (
+    <>
+      <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" />
+      <circle cx="7" cy="17" r="2" />
+      <path d="M9 17h6" />
+      <circle cx="17" cy="17" r="2" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+      <circle cx="12" cy="10" r="3" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+      <circle cx="5" cy="12" r="1" />
+    </>
+  ),
+  check: <polyline points="20 6 9 17 4 12" />,
+  undo: (
+    <>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+      <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+    </>
+  ),
+  x: (
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </>
+  ),
+};
+
+export function Icon({ name, size = 16 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+// Hover/focus tooltip, shown at once (the browser's `title` tooltip waits
+// about a second and never shows on keyboard focus). Rendered into <body>
+// with fixed positioning so scrolling table frames can't clip it.
+function useTooltip() {
+  const [tip, setTip] = useState(null);
+  const show = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setTip({ x: r.left + r.width / 2, y: r.top });
+  };
+  const hide = () => setTip(null);
+  return { tip, handlers: { onMouseEnter: show, onMouseLeave: hide, onFocus: show, onBlur: hide } };
+}
+
+function TooltipBubble({ tip, label }) {
+  return tip
+    ? createPortal(
+        <span className="tooltip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+          {label}
+        </span>,
+        document.body
+      )
+    : null;
+}
+
+// A square button showing only an icon; `label` is its tooltip and its
+// name for screen readers.
+export function IconButton({ icon, label, className = "", onClick, ...props }) {
+  const { tip, handlers } = useTooltip();
+  return (
+    <>
+      <button
+        type="button"
+        className={`icon-button ${className}`}
+        aria-label={label}
+        {...handlers}
+        onClick={(e) => {
+          handlers.onMouseLeave();
+          onClick?.(e);
+        }}
+        {...props}
+      >
+        <Icon name={icon} />
+      </button>
+      <TooltipBubble tip={tip} label={label} />
+    </>
+  );
+}
+
+// A non-interactive icon with the same tooltip (e.g. a read-only row's type).
+export function IconLabel({ icon, label, className = "" }) {
+  const { tip, handlers } = useTooltip();
+  return (
+    <>
+      <span className={className} aria-label={label} role="img" tabIndex={0} {...handlers}>
+        <Icon name={icon} />
+      </span>
+      <TooltipBubble tip={tip} label={label} />
+    </>
+  );
+}

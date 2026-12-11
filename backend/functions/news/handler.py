@@ -13,8 +13,9 @@ news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
-KINDS = ("news", "event")
-TEXT_LIMITS = {"title": 150, "time": 60, "location": 150, "image": 500, "body": 5000}
+# News stories. Events live on the schedule (the schedule Lambda), and the
+# News & Events block shows both.
+TEXT_LIMITS = {"title": 150, "image": 500, "body": 5000}
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -41,9 +42,27 @@ def _caller_email(event):
         return None
     return email
 
+# Staff roles. A person can hold several in one club:
+#   admin          - everything
+#   site_builder   - pages, design (club settings), and publishing
+#   content_editor - schedule, events, and news for every team
+#   coach          - their own teams (coach_emails): roster, schedule, details
+ROLES = ("admin", "site_builder", "content_editor", "coach")
 
-def _club_for_admin(event, site_id):
-    """(site, error_response): the club, if the caller is one of its admins."""
+
+def _roles(member):
+    """A staff row's roles. Rows written before people could hold several
+    roles have a single `role` instead of `roles`."""
+    if not member:
+        return set()
+    roles = member.get("roles")
+    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
+
+
+
+def _club_for_admin(event, site_id, allowed=()):
+    """(site, error_response): the club, if the caller holds one of the
+    `allowed` roles there (admins always do)."""
     email = _caller_email(event)
     if not email:
         return None, _response(401, {"error": "unauthorized"})
@@ -51,8 +70,8 @@ def _club_for_admin(event, site_id):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})
-    if member["role"] != "admin":
-        return None, _response(403, {"error": "Only club admins can do that."})
+    if not _roles(member) & ({"admin"} | set(allowed)):
+        return None, _response(403, {"error": "Your role in this club can't do that."})
     return site, None
 
 
@@ -71,14 +90,9 @@ def _valid_date(value):
 def _apply_fields(post, body):
     """Copies editable fields from body onto post; returns an error or None.
 
-    `date` is when a news story goes up (hidden before it) or the day of an
-    event. `end_date` is optional: the day a story comes down, or an
-    event's last day. Both renderers apply these windows (see
-    `_active_news` in renderer.py)."""
-    if "kind" in body:
-        if body.get("kind") not in KINDS:
-            return "Choose News or Event."
-        post["kind"] = body["kind"]
+    `date` is when a story goes up (hidden before it); `end_date` is the
+    optional last day it shows. Both renderers apply that window (see
+    `_current_posts` in renderer.py)."""
     for field, limit in TEXT_LIMITS.items():
         if field in body:
             value = str(body.get(field) or "")
@@ -92,7 +106,7 @@ def _apply_fields(post, body):
     if not post.get("title"):
         return "Give it a title."
     if not post.get("date"):
-        return "Events need a date." if post.get("kind") == "event" else "Choose the date the story goes up."
+        return "Choose the date the story goes up."
     # ISO dates compare correctly as strings.
     if post.get("end_date") and post["end_date"] < post["date"]:
         return "The end date is before the start date."
@@ -115,12 +129,12 @@ def handler(event, context):
     params = event.get("pathParameters") or {}
     site_id, post_id = params.get("site_id"), params.get("post_id")
 
-    site, error = _club_for_admin(event, site_id)
+    site, error = _club_for_admin(event, site_id, allowed=("content_editor",))
     if error:
         return error
 
     if method == "POST" and not post_id:
-        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "kind": "news", "end_date": ""}
+        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "end_date": ""}
         post.update({field: "" for field in TEXT_LIMITS})
         error = _apply_fields(post, _body(event))
         if error:

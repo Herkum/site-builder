@@ -139,6 +139,8 @@ TABLE_KEYS = {
     "News": ("site_id", "post_id"),
     "Schedule": ("site_id", "game_id"),
     "PublishedPages": ("site_id", "page_id"),
+    "Players": ("site_id", "player_id"),
+    "Locations": ("site_id", "location_id"),
 }
 
 
@@ -180,6 +182,8 @@ def install_fakes():
             "NEWS_TABLE_NAME": "News",
             "SCHEDULE_TABLE_NAME": "Schedule",
             "PUBLISHED_PAGES_TABLE_NAME": "PublishedPages",
+            "PLAYERS_TABLE_NAME": "Players",
+            "LOCATIONS_TABLE_NAME": "Locations",
             "PUBLISH_FUNCTION_NAME": "publish-fn",
             "SITES_BUCKET": "bucket",
             "SITES_ORIGIN": "https://sites.example",
@@ -234,6 +238,8 @@ class HandlerTest(unittest.TestCase):
         self.teams = load_handler("teams")
         self.news = load_handler("news")
         self.schedule = load_handler("schedule")
+        self.players = load_handler("players")
+        self.locations = load_handler("locations")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -250,7 +256,8 @@ class HandlerTest(unittest.TestCase):
     # Access
 
     def test_requires_signed_in_verified_user(self):
-        for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule):
+        for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule,
+                       self.players, self.locations):
             self.assertEqual(call(module, "GET", user=None, site_id="x")[0], 401)
             self.assertEqual(call(module, "GET", verified="false", site_id="x")[0], 401)
 
@@ -269,9 +276,9 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "admin")
         clubs = call(self.sites, "GET", user=BOB)[1]
-        self.assertEqual([(c["site_id"], c["role"]) for c in clubs], [(sid, "admin")])
+        self.assertEqual([(c["site_id"], c["roles"]) for c in clubs], [(sid, ["admin"])])
         status, body = call(self.sites, "GET", user=BOB, site_id=sid)
-        self.assertEqual((status, body["role"]), (200, "admin"))
+        self.assertEqual((status, body["roles"]), (200, ["admin"]))
         # Emails match case-insensitively.
         self.assertEqual(call(self.sites, "GET", user="BOB@Example.com", site_id=sid)[0], 200)
 
@@ -279,7 +286,7 @@ class HandlerTest(unittest.TestCase):
         sid, body = self.create_club()
         self.add_staff(sid, CAROL, "coach")
         home = body["pages"][0]["page_id"]
-        self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[1]["role"], "coach")
+        self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[1]["roles"], ["coach"])
         for module, method, extra in (
             (self.sites, "PUT", {}),
             (self.sites, "DELETE", {}),
@@ -288,6 +295,7 @@ class HandlerTest(unittest.TestCase):
             (self.staff, "POST", {}),
             (self.seasons, "POST", {}),
             (self.teams, "POST", {}),
+            (self.news, "POST", {}),
         ):
             status, _ = call(module, method, user=CAROL, body={"name": "x"}, site_id=sid, **extra)
             self.assertEqual(status, 403, (module.__name__, method))
@@ -296,8 +304,8 @@ class HandlerTest(unittest.TestCase):
 
     def test_new_club_gets_the_template_and_its_creator_as_admin(self):
         sid, body = self.create_club()
-        self.assertEqual(body["role"], "admin")
-        self.assertEqual([m["email"] for m in body["staff"]], [ALICE])
+        self.assertEqual(body["roles"], ["admin"])
+        self.assertEqual([(m["email"], m["roles"]) for m in body["staff"]], [(ALICE, ["admin"])])
         paths = [p["path"] for p in sorted(body["pages"], key=lambda p: p["order"])]
         self.assertEqual(paths, ["", "about", "schedule", "news", "sponsors", "store", "donate", "register"])
         home = body["pages"][0]
@@ -328,6 +336,8 @@ class HandlerTest(unittest.TestCase):
         call(self.news, "POST", body={"title": "Hello", "date": "2026-01-01"}, site_id=sid)
         team_id = call(self.teams, "POST", body={"name": "JV"}, site_id=sid)[1]["team_id"]
         call(self.schedule, "POST", body={"team_id": team_id, "date": "2026-01-01", "opponent": "X"}, site_id=sid)
+        call(self.players, "POST", body={"team_id": team_id, "first_name": "Kid"}, site_id=sid)
+        call(self.locations, "POST", body={"name": "Gym"}, site_id=sid)
         call(self.publish, "POST", site_id=sid)
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
@@ -389,7 +399,75 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.staff, "POST", body={"email": BOB, "role": "coach"}, site_id=sid)[0], 409)
         # Emails arrive URL-encoded in the path.
         status, body = call(self.staff, "PUT", body={"role": "admin"}, site_id=sid, email="bob%40example.com")
-        self.assertEqual((status, body["role"]), (200, "admin"))
+        self.assertEqual((status, body["roles"]), (200, ["admin"]))
+        self.assertNotIn("role", body)  # rewritten as a list
+        for bad in ([], ["owner"], "admin", ["admin", "owner"]):
+            self.assertEqual(call(self.staff, "PUT", body={"roles": bad}, site_id=sid, email=BOB)[0], 400, bad)
+        status, body = call(self.staff, "PUT", body={"roles": ["coach", "content_editor", "coach"]}, site_id=sid, email=BOB)
+        self.assertEqual((status, body["roles"]), (200, ["content_editor", "coach"]))
+
+    def test_site_builders_do_design_and_publishing_only(self):
+        sid, body = self.create_club()
+        self.add_staff(sid, BOB, "site_builder")
+        home = body["pages"][0]["page_id"]
+        self.assertEqual(call(self.pages, "PUT", user=BOB, body={"title": "Welcome"}, site_id=sid, page_id=home)[0], 200)
+        self.assertEqual(call(self.pages, "POST", user=BOB, body={"title": "Camps", "path": "camps"}, site_id=sid)[0], 201)
+        self.assertEqual(call(self.sites, "PUT", user=BOB, body={"theme": {"primary": "#000000"}}, site_id=sid)[0], 200)
+        self.assertEqual(call(self.publish, "POST", user=BOB, site_id=sid)[0], 200)
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        for module, method, body_, extra in (
+            (self.sites, "DELETE", None, {}),
+            (self.staff, "POST", {"email": CAROL, "role": "coach"}, {}),
+            (self.teams, "POST", {"name": "x"}, {}),
+            (self.seasons, "POST", {"name": "x"}, {}),
+            (self.news, "POST", {"title": "x", "date": "2026-12-01"}, {}),
+            (self.schedule, "POST", {"kind": "event", "title": "x", "date": "2026-12-12"}, {}),
+            (self.players, "POST", {"team_id": team, "first_name": "x"}, {}),
+        ):
+            status, _ = call(module, method, user=BOB, body=body_, site_id=sid, **extra)
+            self.assertEqual(status, 403, (module.__name__, method))
+
+    def test_content_editors_manage_schedule_and_news_for_every_team(self):
+        sid, body = self.create_club()
+        self.add_staff(sid, BOB, "content_editor")
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 201)
+        self.assertEqual(call(self.schedule, "POST", user=BOB, site_id=sid,
+                              body={"team_id": team, "date": "2026-12-12", "opponent": "X"})[0], 201)
+        self.assertEqual(call(self.schedule, "POST", user=BOB, site_id=sid,  # club-wide
+                              body={"kind": "event", "title": "Picnic", "date": "2026-12-12"})[0], 201)
+        home = body["pages"][0]["page_id"]
+        for module, method, body_, extra in (
+            (self.pages, "PUT", {"title": "x"}, {"page_id": home}),
+            (self.publish, "POST", None, {}),
+            (self.sites, "PUT", {"name": "x"}, {}),
+            (self.players, "POST", {"team_id": team, "first_name": "x"}, {}),
+            (self.teams, "PUT", {"description": "x"}, {"team_id": team}),
+        ):
+            status, _ = call(module, method, user=BOB, body=body_, site_id=sid, **extra)
+            self.assertEqual(status, 403, (module.__name__, method))
+
+    def test_roles_combine(self):
+        sid, _ = self.create_club()
+        call(self.staff, "POST", body={"email": BOB, "roles": ["coach", "content_editor"]}, site_id=sid)
+        mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
+        self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": mine, "first_name": "Kid"}, site_id=sid)[0], 201)
+        self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 201)
+        self.assertEqual(call(self.sites, "GET", user=BOB)[1][0]["roles"], ["content_editor", "coach"])
+        # Only Coach-role staff can be assigned to teams, and losing the role unassigns them.
+        call(self.staff, "POST", body={"email": CAROL, "roles": ["content_editor"]}, site_id=sid)
+        self.assertEqual(call(self.teams, "PUT", body={"coach_emails": [CAROL]}, site_id=sid, team_id=mine)[0], 400)
+        call(self.staff, "PUT", body={"roles": ["content_editor"]}, site_id=sid, email=BOB)
+        team = next(t for t in call(self.sites, "GET", site_id=sid)[1]["teams"] if t["team_id"] == mine)
+        self.assertEqual(team["coach_emails"], [])
+
+    def test_staff_rows_from_before_roles_lists_still_work(self):
+        sid, _ = self.create_club()
+        self.tables["Staff"].put_item(Item={"site_id": sid, "email": BOB, "role": "admin"})
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["roles"], ["admin"])
+        self.assertEqual(call(self.publish, "POST", user=BOB, site_id=sid)[0], 200)
+        # Counted as an admin, so ALICE can step down.
+        self.assertEqual(call(self.staff, "PUT", body={"roles": ["coach"]}, site_id=sid, email=ALICE)[0], 200)
 
     def test_a_club_always_keeps_one_admin(self):
         sid, _ = self.create_club()
@@ -437,7 +515,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((member["title"], member["show_on_site"], member["show_email"]), ("Head Coach", True, False))
         self.assertNotIn("evil", member)
         status, member = call(self.staff, "PUT", site_id=sid, email=BOB, body={"show_email": True, "photo": "/x.png"})
-        self.assertEqual((status, member["show_email"], member["bio"], member["role"]), (200, True, "Hi", "coach"))
+        self.assertEqual((status, member["show_email"], member["bio"], member["roles"]), (200, True, "Hi", ["coach"]))
         self.assertEqual(call(self.staff, "PUT", site_id=sid, email=BOB, body={"name": ""})[0], 400)
         call(self.publish, "POST", site_id=sid)
         about = self.s3.objects["my-club/about/index.html"].decode()
@@ -463,8 +541,8 @@ class HandlerTest(unittest.TestCase):
         ]
         for body in bad:
             self.assertEqual(call(self.schedule, "POST", body=body, site_id=sid)[0], 400, body)
-        status, game = call(self.schedule, "POST", site_id=sid, body=dict(ok, time=" 6 PM ", evil="x"))
-        self.assertEqual((status, game["time"], game["kind"], game["home_away"]), (201, "6 PM", "game", "home"))
+        status, game = call(self.schedule, "POST", site_id=sid, body=dict(ok, time=" 18:00 ", evil="x"))
+        self.assertEqual((status, game["time"], game["kind"], game["home_away"]), (201, "18:00", "game", "home"))
         self.assertNotIn("evil", game)
         status, game = call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"our_score": 50, "opponent_score": "48"})
         self.assertEqual((status, game["our_score"], game["opponent"]), (200, "50", "Rivals"))
@@ -475,6 +553,98 @@ class HandlerTest(unittest.TestCase):
         self.assertIn("Varsity", body["error"])
         self.assertEqual(call(self.schedule, "DELETE", site_id=sid, game_id=game["game_id"])[0], 204)
         self.assertEqual(call(self.teams, "DELETE", site_id=sid, team_id=team["team_id"])[0], 204)
+
+    def test_events(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
+        event = {"kind": "event", "title": "Picture day", "date": "2026-12-12"}
+        bad = [
+            dict(event, title=""),
+            dict(event, end_date="2026-12-11"),
+            dict(event, end_date="soon"),
+            dict(event, link="javascript:alert(1)"),
+            dict(event, link="www.example.com"),
+        ]
+        for body in bad:
+            self.assertEqual(call(self.schedule, "POST", body=body, site_id=sid)[0], 400, body)
+        # Club-wide (no team): admins only.
+        status, club_wide = call(self.schedule, "POST", site_id=sid, body=dict(
+            event, end_date="2026-12-13", details="Wear uniforms", link="https://x.com/form",
+            opponent="ignored", our_score="9"))
+        self.assertEqual((status, club_wide["team_id"], club_wide["end_date"]), (201, "", "2026-12-13"))
+        self.assertEqual((club_wide["opponent"], club_wide["our_score"]), ("", ""))  # not event fields
+        self.assertEqual(call(self.schedule, "POST", user=BOB, body=event, site_id=sid)[0], 403)
+        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"title": "x"}, site_id=sid, game_id=club_wide["game_id"])[0], 403)
+        # Coaches can add events for their own teams.
+        status, theirs = call(self.schedule, "POST", user=BOB, body=dict(event, team_id=mine), site_id=sid)
+        self.assertEqual(status, 201)
+        # A game needs a team, so a club-wide event can't just become one...
+        status, body = call(self.schedule, "PUT", site_id=sid, game_id=club_wide["game_id"], body={"kind": "game", "opponent": "X"})
+        self.assertEqual(status, 400)
+        # ...and turning an event into a game drops the event-only fields.
+        status, game = call(self.schedule, "PUT", site_id=sid, game_id=club_wide["game_id"],
+                            body={"kind": "game", "opponent": "X", "team_id": mine})
+        self.assertEqual((status, game["details"], game["link"], game["end_date"]), (200, "", "", ""))
+        self.assertEqual(call(self.schedule, "POST", body={"kind": "practice", "date": "2026-12-12"}, site_id=sid)[0], 400)
+        # Practices have a start and an end; other kinds drop end_time.
+        status, practice = call(self.schedule, "POST", site_id=sid, body={
+            "kind": "practice", "team_id": mine, "date": "2026-12-12", "time": "17:30", "end_time": " 19:00 "})
+        self.assertEqual((status, practice["time"], practice["end_time"]), (201, "17:30", "19:00"))
+        status, game = call(self.schedule, "PUT", site_id=sid, game_id=practice["game_id"], body={"kind": "game", "opponent": "X"})
+        self.assertEqual((status, game["end_time"], game["time"]), (200, "", "17:30"))
+        status, game = call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"],
+                            body={"tags": [" League ", "league", "", "Playoffs"]})
+        self.assertEqual((status, game["tags"], game["title"]), (200, ["League", "Playoffs"], ""))
+        self.assertEqual(call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"tags": "League"})[0], 400)
+        self.assertEqual(call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"tags": list("abcdefg")})[0], 400)
+        for bad in ("5:30 PM", "24:00", "7:5", "TBA"):
+            self.assertEqual(call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"time": bad})[0], 400, bad)
+        self.assertEqual(call(self.schedule, "PUT", site_id=sid, game_id=game["game_id"], body={"time": ""})[0], 200)
+
+    def test_locations(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        self.add_staff(sid, CAROL, "content_editor")
+        self.assertEqual(call(self.locations, "POST", user=BOB, body={"name": "Gym"}, site_id=sid)[0], 403)
+        self.assertEqual(call(self.locations, "POST", body={"name": " "}, site_id=sid)[0], 400)
+        status, gym = call(self.locations, "POST", user=CAROL, site_id=sid,
+                           body={"name": " Main Gym ", "address": "1 Main St", "evil": "x"})
+        self.assertEqual((status, gym["name"], gym["address"]), (201, "Main Gym", "1 Main St"))
+        self.assertNotIn("evil", gym)
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        game = {"team_id": team, "date": "2026-12-12", "opponent": "X"}
+        self.assertEqual(call(self.schedule, "POST", body=dict(game, location_id="nope"), site_id=sid)[0], 400)
+        status, row = call(self.schedule, "POST", site_id=sid,
+                           body=dict(game, location_id=gym["location_id"], location="Old text", address="Old"))
+        self.assertEqual((status, row["location_id"], row["location"], row["address"]), (201, gym["location_id"], "", ""))
+        # Renaming the venue changes what every game shows.
+        call(self.locations, "PUT", body={"name": "Bulldog Arena"}, site_id=sid, location_id=gym["location_id"])
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"],
+             body={"blocks": [{"id": "s", "type": "schedule", "props": {"show": "all", "layout": "table"}}]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn(">Bulldog Arena</a>", live)
+        self.assertIn("query=1%20Main%20St", live)
+        # In use: can't delete until no game points at it.
+        self.assertEqual(call(self.locations, "DELETE", site_id=sid, location_id=gym["location_id"])[0], 400)
+        call(self.schedule, "PUT", body={"location_id": ""}, site_id=sid, game_id=row["game_id"])
+        self.assertEqual(call(self.locations, "DELETE", site_id=sid, location_id=gym["location_id"])[0], 204)
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["locations"], [])
+
+    def test_refresh_when_a_used_location_is_renamed(self):
+        sid = self.published_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        used = call(self.locations, "POST", body={"name": "Gym"}, site_id=sid)[1]
+        spare = call(self.locations, "POST", body={"name": "Park"}, site_id=sid)[1]
+        call(self.schedule, "POST", site_id=sid, body={"team_id": team, "date": "2026-12-12", "opponent": "X",
+                                                       "location_id": used["location_id"]})
+        self.assertEqual(self.refresh(sid), "republished")
+        call(self.locations, "PUT", body={"name": "Big Park"}, site_id=sid, location_id=spare["location_id"])
+        self.assertEqual(self.refresh(sid), "unchanged")  # nothing uses it
+        call(self.locations, "PUT", body={"address": "2 Main St"}, site_id=sid, location_id=used["location_id"])
+        self.assertEqual(self.refresh(sid), "republished")
 
     def test_coaches_schedule_only_their_teams(self):
         sid, _ = self.create_club()
@@ -501,6 +671,75 @@ class HandlerTest(unittest.TestCase):
         call(self.publish, "POST", site_id=sid)
         self.assertIn("vs Future U", self.s3.objects["my-club/schedule/index.html"].decode())
         self.assertIn("vs Future U", self.s3.objects["my-club/index.html"].decode())
+
+    # Players
+
+    def test_player_validation(self):
+        sid, _ = self.create_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        ok = {"team_id": team, "first_name": "Sam", "last_name": "Lee"}
+        bad = [
+            dict(ok, team_id="nope"),
+            dict(ok, first_name="", last_name=""),
+            dict(ok, number="12a"),
+            dict(ok, number="1234"),
+            dict(ok, birth_date="1/2/2012"),
+            dict(ok, email="not-an-email"),
+            dict(ok, guardians="Mom"),
+            dict(ok, guardians=[{"name": "A", "email": "bad"}]),
+            dict(ok, guardians=[{"name": str(i)} for i in range(5)]),
+        ]
+        for body in bad:
+            self.assertEqual(call(self.players, "POST", body=body, site_id=sid)[0], 400, body)
+        status, player = call(self.players, "POST", site_id=sid, body=dict(
+            ok, number=23, height=" 5'10\" ", guardians=[{"name": "Pat Lee", "relationship": "Mother", "phone": "555", "email": "pat@x.com", "evil": 1}, {}],
+            evil="x"))
+        self.assertEqual(status, 201)
+        self.assertEqual((player["number"], player["height"]), ("23", "5'10\""))
+        self.assertEqual(player["guardians"], [{"name": "Pat Lee", "relationship": "Mother", "phone": "555", "email": "pat@x.com"}])
+        self.assertNotIn("evil", player)
+        status, player = call(self.players, "PUT", site_id=sid, player_id=player["player_id"], body={"position": "Guard"})
+        self.assertEqual((status, player["position"], player["first_name"]), (200, "Guard", "Sam"))
+        # A team with players can't be deleted.
+        status, body = call(self.teams, "DELETE", site_id=sid, team_id=team)
+        self.assertEqual(status, 400)
+        self.assertIn("roster", body["error"])
+
+    def test_coaches_manage_only_their_rosters_and_see_only_their_families(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
+        other = call(self.teams, "POST", body={"name": "Other"}, site_id=sid)[1]["team_id"]
+        private = {"birth_date": "2012-01-01", "email": "kid@x.com", "phone": "555", "guardians": [{"name": "Parent"}]}
+        self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": other, "first_name": "A"}, site_id=sid)[0], 403)
+        status, my_player = call(self.players, "POST", user=BOB, body=dict(private, team_id=mine, first_name="Mine"), site_id=sid)
+        self.assertEqual(status, 201)
+        other_player = call(self.players, "POST", body=dict(private, team_id=other, first_name="Theirs"), site_id=sid)[1]
+        self.assertEqual(call(self.players, "PUT", user=BOB, body={"first_name": "x"}, site_id=sid, player_id=other_player["player_id"])[0], 403)
+        self.assertEqual(call(self.players, "PUT", user=BOB, body={"team_id": other}, site_id=sid, player_id=my_player["player_id"])[0], 403)
+        self.assertEqual(call(self.players, "DELETE", user=BOB, site_id=sid, player_id=other_player["player_id"])[0], 403)
+        players = {p["first_name"]: p for p in call(self.sites, "GET", user=BOB, site_id=sid)[1]["players"]}
+        self.assertEqual(players["Mine"]["guardians"], [{"name": "Parent", "relationship": "", "phone": "", "email": ""}])
+        for field in ("birth_date", "email", "phone", "guardians"):
+            self.assertNotIn(field, players["Theirs"])
+        # Admins see everything.
+        admin_view = {p["first_name"]: p for p in call(self.sites, "GET", site_id=sid)[1]["players"]}
+        self.assertEqual(admin_view["Theirs"]["email"], "kid@x.com")
+
+    def test_published_roster_is_public_fields_only(self):
+        sid, _ = self.create_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        call(self.players, "POST", site_id=sid, body={
+            "team_id": team, "first_name": "Sam", "last_name": "Lee", "number": "5", "email": "kid@private.example",
+            "guardians": [{"name": "Private Parent", "email": "p@private.example"}]})
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"],
+             body={"blocks": [{"id": "r", "type": "roster", "props": {"team": team, "layout": "cards"}}]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("Sam Lee", live)
+        self.assertNotIn("private.example", live)
+        self.assertNotIn("Private Parent", live)
 
     # Automatic updates
 
@@ -567,6 +806,16 @@ class HandlerTest(unittest.TestCase):
         call(self.teams, "PUT", body={"name": "Varsity Boys"}, site_id=sid, team_id=team["team_id"])
         self.assertEqual(self.refresh(sid), "republished")
 
+    def test_refresh_ignores_private_player_details(self):
+        sid = self.published_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        player = call(self.players, "POST", body={"team_id": team, "first_name": "Sam"}, site_id=sid)[1]
+        self.assertEqual(self.refresh(sid), "republished")
+        call(self.players, "PUT", body={"guardians": [{"name": "Pat"}], "phone": "555"}, site_id=sid, player_id=player["player_id"])
+        self.assertEqual(self.refresh(sid), "unchanged")
+        call(self.players, "PUT", body={"number": "12"}, site_id=sid, player_id=player["player_id"])
+        self.assertEqual(self.refresh(sid), "republished")
+
     def test_refresh_ignores_hidden_staff(self):
         sid = self.published_club()
         call(self.staff, "POST", body={"email": BOB, "role": "coach", "name": "Bob"}, site_id=sid)
@@ -621,18 +870,18 @@ class HandlerTest(unittest.TestCase):
             {"title": "x"},
             {"title": "x", "date": "12/01/2026"},
             {"title": "x", "date": "2026-12-05", "end_date": "2026-12-01"},
-            {"title": "x", "date": "2026-12-01", "kind": "rumour"},
         ]
         for body in bad:
             self.assertEqual(call(self.news, "POST", body=body, site_id=sid)[0], 400, body)
         status, post = call(self.news, "POST", site_id=sid, body={
-            "kind": "event", "title": " Tournament ", "date": "2026-12-20", "end_date": "2026-12-22",
-            "time": "9 AM", "location": "Gym", "body": "Bring water", "evil": "x"})
+            "title": " We won! ", "date": "2026-12-20", "end_date": "2026-12-22", "body": "Great game",
+            "kind": "event", "location": "Gym", "evil": "x"})
         self.assertEqual(status, 201)
-        self.assertEqual((post["title"], post["kind"], post["image"]), ("Tournament", "event", ""))
-        self.assertNotIn("evil", post)
-        status, post = call(self.news, "PUT", body={"title": "Big tournament"}, site_id=sid, post_id=post["post_id"])
-        self.assertEqual((status, post["title"], post["location"]), (200, "Big tournament", "Gym"))
+        self.assertEqual((post["title"], post["image"], post["body"]), ("We won!", "", "Great game"))
+        for ignored in ("evil", "kind", "location"):
+            self.assertNotIn(ignored, post)
+        status, post = call(self.news, "PUT", body={"title": "We won again"}, site_id=sid, post_id=post["post_id"])
+        self.assertEqual((status, post["title"], post["end_date"]), (200, "We won again", "2026-12-22"))
         self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["news"], [post])
         self.assertEqual(call(self.news, "DELETE", site_id=sid, post_id=post["post_id"])[0], 204)
         self.assertEqual(call(self.news, "DELETE", site_id=sid, post_id=post["post_id"])[0], 404)
@@ -641,7 +890,8 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         call(self.news, "POST", site_id=sid, body={"title": "Old news", "date": "2000-01-01", "end_date": "2000-01-02"})
         call(self.news, "POST", site_id=sid, body={"title": "Season kicks off", "date": "2000-01-01"})
-        call(self.news, "POST", site_id=sid, body={"kind": "event", "title": "Banquet", "date": "2999-06-01"})
+        # Events come from the schedule.
+        call(self.schedule, "POST", site_id=sid, body={"kind": "event", "title": "Banquet", "date": "2999-06-01"})
         call(self.publish, "POST", site_id=sid)
         news_page = self.s3.objects["my-club/news/index.html"].decode()
         self.assertIn("Season kicks off", news_page)

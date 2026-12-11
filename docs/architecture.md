@@ -21,24 +21,58 @@ the editor's preview iframe is `sandbox="allow-scripts"` without
 ## Clubs, staff, and roles
 
 Each site is one club. Who can manage a club lives in the **Staff** table,
-keyed by club and **verified email**, with role `admin` or `coach`. Every
+keyed by club and **verified email**, with a list of `roles`. Every
 Lambda checks the caller's Staff row (`_caller_email()` reads the JWT's
 `email` + `email_verified` claims) before touching a club. Not being on
 the staff returns 404, as if the club didn't exist.
 
-- **Admin**: everything. Pages, publishing, club settings, seasons, teams,
-  and staff. The staff Lambda refuses to remove or demote a club's last
-  admin.
-- **Coach**: sees the club (one `GET /sites/{id}`) but may only edit the
+A person can hold several roles in one club (`ROLES` / `_roles()` in each
+Lambda; rows written before roles lists have a single `role`, and every
+reader, including both renderers, accepts either):
+
+- **Admin** (`admin`): everything. The staff Lambda refuses to remove the
+  Admin role from, or delete, a club's last admin.
+- **Site Builder** (`site_builder`): pages, club settings (name,
+  description, icon, theme), and publishing. Nothing else.
+- **Content Editor** (`content_editor`): news, and the schedule (games,
+  practices, events, scores) for every team including club-wide events.
+  Not pages or publishing: the content reaches the site through
+  automatic updates.
+- **Coach** (`coach`): sees the club (one `GET /sites/{id}`), edits the
   `description` and `photo` of teams whose `coach_emails` include them,
-  and add, edit, score, and delete those teams' Schedule entries. The
-  editor shows coaches only the Schedule and Teams sections, but that's
-  convenience; the Lambdas enforce it.
+  and manages those teams' schedule and roster (including private player
+  details for those teams only). Only Coach-role staff can be in
+  `coach_emails`; losing the role unassigns them.
 
 Adding staff is just writing their row. There's no invite to accept, and
 no email is sent yet: they see the club the next time they sign in with
 that address. Keying by email rather than Cognito `sub` is what makes
 adding someone before they have an account work.
+
+### Workspaces and actions
+
+After sign-in the home screen lists the person's clubs. In each, they pick
+one of their roles (buttons, remembered per club in localStorage), and
+see that role's **actions**: Web Builder (pages, design, publishing), Edit
+Content (schedule, events, news), Edit Players, Edit Teams, Edit Seasons,
+and Edit Access (staff and roles). Planned actions are listed with
+`soon: true` and show as "Coming soon" tiles that don't open: Billing
+(Admin) and Volunteer Sign-up (Admin creates sheets; Parent and Team
+Parent, roles defined in
+`WORKSPACES` but not grantable until family sign-in). Each action opens its own screen at
+`#/sites/<site_id>/<admin|site-builder|content|coach>/<action>`
+(`frontend/src/workspaces.js`: `WORKSPACES` lists each role's actions,
+`ACTIONS` names them). The editor's header shows only the current task:
+a Home button, "Club · Action" with the role underneath, and that task's
+own tools (Web Builder's save state, preview size, View live, Publish).
+Switching task or role goes through Home. Workspaces are presentation: an admin's Coach
+view shows only their teams, but the Lambdas decide what each role may
+actually do.
+
+Families (Parent, Team Parent, Player) will use the same account system
+and the same portal: one Cognito account, with the club website's "Sign
+in" link opening this app for that club (tokens stay on the editor's
+origin; see "Two origins"). Planned in TODO.md §0/§2.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -65,18 +99,46 @@ adding someone before they have an account work.
   `coach_emails` (must be staff; removing someone from staff unassigns
   them), `photo`, `description`, `order` (set only on create, like
   basketball-website's lists).
-- **News** - `site_id` + `post_id`. `kind` (`news`/`event`), `title`,
-  `date`, `end_date` (optional), `time`, `location`, `image`, `body`
-  (plain text). News shows from `date` until `end_date`; events until
-  their last day. The renderers decide what's current from `ctx.today`,
-  so on published pages that's the day of the last publish.
-- **Schedule** - `site_id` + `game_id`. `team_id` (required; a team with
-  games can't be deleted), `kind` (`game`/`practice`/`event`), `date`,
-  `time` (free text, "TBA" is fine), `opponent`, `home_away`
-  (`home`/`away`/`neutral`: "vs"/"at"/"vs"), `title` (an event's name or
-  a game's label), `location`, `address` (map link), `our_score`/
-  `opponent_score` (digit strings), `notes`. Modelled on
-  basketball-website's Schedule, minus its Locations table.
+- **News** - `site_id` + `post_id`. Stories only: `title`, `date`,
+  `end_date` (optional), `image`, `body` (plain text). A story shows from
+  `date` until `end_date`. Events are Schedule rows, not News; the News &
+  Events block reads both. The renderers decide what's current from
+  `ctx.today`, so on published pages that's the day of the last publish.
+- **Locations** - `site_id` + `location_id`. Saved venues: `name`,
+  `address` (map link). Schedule rows point at one by `location_id` and
+  the renderers resolve it at render time (`place()` / `_place()`), so a
+  rename updates every row; one in use can't be deleted. Managed by admins
+  and content editors (Edit Content > Locations).
+- **Schedule** - `site_id` + `game_id`. `kind` (`game`/`practice`/
+  `event`), `team_id`, `date`, `time` (24-hour `HH:MM` from a time picker,
+  shown "6:00 PM" by `clock()`/`_clock()`; empty = not set; older rows'
+  free text passes through unchanged),
+  `location_id` (a saved venue; `location`/`address` are free text from
+  before Locations, rendered only when there's no `location_id`), plus per
+  kind (`KIND_FIELDS` in the
+  schedule Lambda; other fields are blanked on save):
+  - game: `opponent`, `home_away` (`home`/`away`/`neutral`: "vs"/"at"/
+    "vs"), `tags` (up to 6, e.g. League, Playoffs; shown as pills; the
+    older single `title` label still shows when there are none),
+    `our_score`/`opponent_score` (digit strings), `notes`.
+  - practice: `end_time` (with `time` as the start; shown "start – end"),
+    `notes`.
+  - event: `title` (its name), `end_time`, `end_date` (multi-day),
+    `details`, `link`.
+    `team_id` may be `""` for every team (admins only); club-wide events
+    show under every team's filter. An event is past after its last day.
+  Games and practices need a team, and a team with schedule rows can't be
+  deleted. Modelled on basketball-website's Schedule, minus its Locations
+  table.
+- **Players** - `site_id` + `player_id`. `team_id` (one row per player
+  per team, like basketball-website), public `first_name`, `last_name`,
+  `number` (up to 3 digits), `position`, `grade`, `height`, `weight`,
+  `photo`, `bio`, and private `birth_date`, `email`, `phone`, `guardians`
+  (up to 4 `{name, relationship, phone, email}`). Private fields never
+  reach a page: the publish Lambda drops them before rendering
+  (`PLAYER_PUBLIC_FIELDS`), and the renderers only read public ones. The
+  sites Lambda strips them from a coach's GET for teams they don't coach.
+  A team with players can't be deleted.
 - **PublishedPages** - same shape as Pages: the pages as of the last
   manual Publish (see "Publishing and automatic updates").
 - **Pages** - `site_id` + `page_id`. `title`, `path` (`""` for the home
@@ -98,18 +160,21 @@ static files, not the API.
 | Route | Lambda | Who |
 | --- | --- | --- |
 | `GET/POST /sites` | `sites` | any signed-in user (lists/creates their clubs) |
-| `GET /sites/{site_id}` | `sites` | staff - returns `{site, role, pages, seasons, teams, staff}` |
-| `PUT/DELETE /sites/{site_id}` | `sites` | admin |
-| `POST /sites/{site_id}/pages`, `PUT/DELETE .../pages/{page_id}` | `pages` | admin |
-| `POST/DELETE /sites/{site_id}/publish` | `publish` | admin |
+| `GET /sites/{site_id}` | `sites` | staff - returns `{site, roles, pages, seasons, teams, news, schedule, players, staff}` |
+| `PUT /sites/{site_id}` | `sites` | admin, site builder |
+| `DELETE /sites/{site_id}` | `sites` | admin |
+| `POST /sites/{site_id}/pages`, `PUT/DELETE .../pages/{page_id}` | `pages` | admin, site builder |
+| `POST/DELETE /sites/{site_id}/publish` | `publish` | admin, site builder |
 | `POST /sites/{site_id}/staff`, `PUT/DELETE .../staff/{email}` | `staff` | admin |
 | `POST /sites/{site_id}/seasons`, `PUT/DELETE .../seasons/{season_id}` | `seasons` | admin |
 | `POST /sites/{site_id}/teams`, `PUT/DELETE .../teams/{team_id}` | `teams` | admin; coaches `PUT` their own teams |
-| `POST /sites/{site_id}/news`, `PUT/DELETE .../news/{post_id}` | `news` | admin |
-| `POST /sites/{site_id}/schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin; coaches for the teams they coach |
+| `POST /sites/{site_id}/news`, `PUT/DELETE .../news/{post_id}` | `news` | admin, content editor |
+| `POST /sites/{site_id}/schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin, content editor; coaches for the teams they coach (not club-wide events) |
+| `POST /sites/{site_id}/players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for the teams they coach |
+| `POST /sites/{site_id}/locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST /uploads` | `uploads` | any signed-in user |
 
-There are no separate GET routes for staff/seasons/teams/news/schedule; the club GET
+There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET
 returns everything the editor needs in one call.
 
 Adding a function: a directory under `backend/functions/`, an entry in
@@ -172,12 +237,13 @@ team names) goes live on its own:
   Publish to opt in.
 
 Data blocks read club data from `ctx` rather than block props: the
-News & Events block (`ctx.news`, `ctx.today`; layouts list/cards/
-featured/compact) and the Contact block's staff list (`ctx.staff`). The
+News & Events block (`ctx.news` stories plus `ctx.schedule` events,
+`ctx.today`; layouts list/cards/featured/compact) and the Contact block's staff list (`ctx.staff`). The
 editor passes its club state to the preview; the publish Lambda queries
 the tables. The Schedule block (`ctx.schedule`, `ctx.teams`, `ctx.today`;
 layouts table/cards/compact, one team or all with a team filter) works the
-same way.
+same way, as does the Roster block (`ctx.players`, public fields only;
+table or cards, height/weight only when the block's `size` is `show`).
 
 Block form fields may give `options` as a function of the club data
 (the Schedule block's team picker); the Editor resolves it.
@@ -190,8 +256,17 @@ renderer in **both** `render.js` and `renderer.py`, CSS in
 
 React 19 + Vite, plain JS. Hash routes: `#/` (Dashboard, the user's
 clubs) and `#/sites/<id>` (Editor). The Editor's top bar switches between
-sections: Pages (the page editor), Schedule, News, Teams, Seasons, and
-Staff (admins), or just Schedule and Teams (coaches). The club data screens are `ClubSections.jsx`, built
+sections: Pages (the page editor), Schedule & News (one section with
+Schedule / Events / News buttons), Players, Teams, Seasons, and Staff
+(admins).
+Schedule (games and practices) is an inline-editable grid (`GamesGrid` in `ClubSections.jsx`:
+per-row drafts, Save / Enter / Save all, address-label-notes behind
+"More"); the other lists use `RecordSection`'s table + modal form.
+`FieldList` lays fields out two columns wide; `half: true` pairs short
+fields (date | time). Players is the same kind of grid, one team at a
+time, with photo/bio/private contacts behind "More". Coaches get Schedule
+& News (Schedule and Events for their teams), Players (every roster
+visible, theirs editable), and Teams. The club data screens are `ClubSections.jsx`, built
 on the generic list + form `RecordSection.jsx`. `auth.js` is basketball-website's PKCE flow, with
 the `?code=` callback handled on the root URL. The Editor keeps the whole
 site in state; edits update the preview immediately and `useAutosave`

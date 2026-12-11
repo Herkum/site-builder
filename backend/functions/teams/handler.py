@@ -13,6 +13,7 @@ staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
@@ -45,6 +46,23 @@ def _caller_email(event):
         return None
     return email
 
+# Staff roles. A person can hold several in one club:
+#   admin          - everything
+#   site_builder   - pages, design (club settings), and publishing
+#   content_editor - schedule, events, and news for every team
+#   coach          - their own teams (coach_emails): roster, schedule, details
+ROLES = ("admin", "site_builder", "content_editor", "coach")
+
+
+def _roles(member):
+    """A staff row's roles. Rows written before people could hold several
+    roles have a single `role` instead of `roles`."""
+    if not member:
+        return set()
+    roles = member.get("roles")
+    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
+
+
 
 def _body(event):
     return json.loads(event.get("body") or "{}", parse_float=Decimal)
@@ -70,12 +88,13 @@ def _apply_fields(team, body, site_id, fields):
         if not isinstance(emails, list):
             return "Invalid coaches."
         emails = sorted({str(e).strip().lower() for e in emails})
-        staff = {
+        coaches = {
             m["email"]
             for m in staff_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+            if "coach" in _roles(m)
         }
-        if any(e not in staff for e in emails):
-            return "Coaches must be on the club staff."
+        if any(e not in coaches for e in emails):
+            return "Coaches must be on the club staff with the Coach role."
         team["coach_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."
@@ -105,7 +124,7 @@ def handler(event, context):
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return _response(404, {"error": "not found"})
-    is_admin = member["role"] == "admin"
+    is_admin = "admin" in _roles(member)
     all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails"}
 
     if method == "POST" and not team_id:
@@ -153,6 +172,10 @@ def handler(event, context):
         count = sum(1 for g in games if g.get("team_id") == team_id)
         if count:
             return _response(400, {"error": f"“{team['name']}” has {count} scheduled item(s). Delete those first."})
+        players = players_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+        count = sum(1 for p in players if p.get("team_id") == team_id)
+        if count:
+            return _response(400, {"error": f"“{team['name']}” has {count} player(s) on its roster. Move or delete them first."})
         teams_table.delete_item(Key={"site_id": site_id, "team_id": team_id})
         _refresh_site(site_id)
         return _response(204, {})

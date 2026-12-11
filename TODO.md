@@ -22,14 +22,35 @@ published site.
   - A club needs more than one admin (staff, coaches). Today a site has
     exactly one owner (`owner_id`), so this needs a staff table and a
     change to how the Lambdas check ownership.
-- [ ] **How members sign in.** Today's Cognito pool holds site builders.
-      Parents and players sign into *a specific club's site*, so pick one:
-      (a) one shared member pool plus a `Memberships` table
-      (`user → site, role`), or (b) one pool per club. (a) scales better and
-      lets a parent with kids in two clubs keep one login.
-- [ ] **Roles.** Admin, coach?, parent, player. Can players sign in on their
-      own, or only parents? Minors' accounts are the main privacy question
-      (see the compliance notes below).
+- [x] **How members sign in** (decided 2026-12-11): one account for
+      everyone, the same Cognito pool as staff. A coach who is also a
+      parent has one login and sees both roles. The club website's "Sign
+      in" link opens this app's portal for that club, so families and
+      staff share the same screens (and tokens stay off the public site's
+      origin).
+- [x] **Roles** (decided 2026-12-11). Staff: Admin, Site Builder (pages,
+      design, publishing), Content Editor (schedule, events, news), Coach
+      (their teams) - built, several per person. Families: Parent, Team
+      Parent, Player - next (§2). Minors' accounts are still the main
+      privacy question (see the compliance notes below).
+- [x] **Role-based portal**: after sign-in, a home screen with one tile per
+      role per club; each opens only that role's screens (built for staff
+      roles).
+- [ ] **Family roles in the portal**, granted by verified email like staff:
+  - Parent: anyone whose email is a guardian on a player gets that
+    player (profile, schedule, billing statement later).
+  - Player: a player whose own email is on their record.
+  - Team Parent: assigned per team (like coaches). Beyond a Parent: the
+    team's contact list, messaging the team (§5), running its sign-up
+    sheets (§2b), and adding/editing the team's events (not games or
+    scores).
+  - A "Sign in" link in each published site's header that opens the
+    portal for that club.
+  - Portal actions already listed as "Coming soon" (frontend
+    `workspaces.js`): **Volunteer Sign-up** for Admin (create sheets and
+    their tasks), Team Parent (run the team's sheets, see who signed up),
+    and Parent (sign up for slots), see §2b;
+    and **Billing** for Admin, see §3/§4. Remove `soon` when each ships.
 - [ ] **Payment provider.** Recommend Stripe: Stripe Billing handles recurring
       schedules, invoices, coupons/promo codes, and card storage, so we
       never touch card data (no PCI scope). Building our own billing engine
@@ -70,8 +91,8 @@ block types backed by data the admin manages.
 - [ ] Club time zone: "today" is UTC, so date windows roll over at
       4-5pm Pacific. Store a zone per club and run the nightly check per
       zone.
-- [ ] News photo albums and a full-story page per post (basketball-website
-      links albums to posts and opens stories in a modal).
+- [ ] A full-story page per news post (basketball-website opens stories
+      in a modal). Photo albums are in §1b.
 - [x] **Staff on the site**: public profile per staff member (show on site,
       title, photo, profile, phone, opt-in email), listed by Contact blocks.
 - [ ] Let staff edit their own profile (today only admins can).
@@ -79,9 +100,9 @@ block types backed by data the admin manages.
       teams' games and scores) and a Schedule block: table by month /
       cards / compact, upcoming / results / all, one team or all with a
       team filter on the page.
-- [ ] Schedule calendar view (basketball-website has List and Calendar),
-      a Locations list so venues aren't retyped, and a CSV import for a
-      season's games.
+- [x] Locations list so venues aren't retyped (Edit Content > Locations).
+- [ ] Schedule calendar view (basketball-website has List and Calendar)
+      and a CSV import for a season's games.
 - [ ] **Sponsors**: new data type (name, logo, link, tier, order) and a logo
       grid block.
 - [ ] **Team Store**: decide between an embed/link to an outside store
@@ -93,17 +114,59 @@ block types backed by data the admin manages.
       see §2), season/program selection, fee with discount code (§4),
       payment through Stripe Checkout, and a confirmation email. Admin sees
       the submissions.
-- [ ] **Parent / Player Login**: sign-in link in the site header and a
-      member area on the published site (needs the §0 sign-in decision).
+- [ ] **Parent / Player Login**: sign-in link in the site header (an
+      account icon at the top right, as builduphoops.com has) and a member
+      area on the published site (needs the §0 sign-in decision).
+
+## 1b. Site design and navigation
+
+From comparing the builder with builduphoops.com (a Jersey Watch site),
+2026-12-10. All static: renderers + `site.css` + editor, no new backend
+(albums add one table and Lambda). Suggested batches: 1-3 and 6 together,
+then 4-5, then 7-8, then 9.
+
+- [ ] **1. Branded header banner**: a large logo with the club name and a
+      tagline across the top of every page (a site setting, like the
+      icon), instead of only the small icon + name.
+- [ ] **2. Page background image**: an uploaded image (e.g. an oversized
+      logo) behind every page, with position/opacity options; today only
+      a background color.
+- [ ] **3. Boxed section style**: a theme option rendering blocks as cards
+      with dark title bars (builduphoops.com's look), alongside today's
+      full-width sections.
+- [ ] **4. Two-column layout**: a main column plus a sidebar on a page
+      (e.g. schedule cards, albums beside the main content), collapsing to
+      one column on phones. Needs a per-block "sidebar" placement or a
+      layout block in the page model and both renderers.
+- [ ] **5. Image carousel**: a sliding photo block with arrows and dots
+      (SITE_SCRIPT drives it; without JavaScript it shows the first photo
+      or a scrollable row).
+- [ ] **6. Fuller footer**: social links (Instagram, Facebook, X, YouTube,
+      TikTok) stored per club, contact email, and legal links on every
+      page. Today's footer is just the copyright line.
+- [ ] **7. Dropdown menus**: nav folders with sub-pages (e.g. About Us >
+      Coaching Staff, Mission). Needs a parent page/folder in the page
+      model, a hover/tap menu (SITE_SCRIPT on phones), and the editor's
+      page list to nest.
+- [ ] **8. External links in the nav**: nav items that point to another
+      site (LeagueApps registration, Shopify store), optionally opening in
+      a new tab. A "link" page type with a URL and no blocks.
+- [ ] **9. Photo albums**: albums as club data (title, date, photos,
+      optional link to a game or news post, like basketball-website), an
+      albums block, and a page per album. Photos via the existing uploads.
 
 ## 2. Member profile (after login)
 
-- [ ] **Player**: name, date of birth, jersey number, height, weight,
-      contact phone/email, team, photo.
-- [ ] **Parent / guardian contacts**: one or more per player (name,
-      relationship, phone, email, preferred contact method, emergency
-      contact flag).
-- [ ] Parents can edit their own family's details; admins can edit everyone.
+- [x] **Player**: name, date of birth, jersey number, position, grade,
+      height, weight, contact phone/email, team, photo, bio (Players tab;
+      Roster block shows public fields).
+- [x] **Parent / guardian contacts**: up to 4 per player (name,
+      relationship, phone, email). Private to admins and the team's coaches.
+- [ ] Guardian extras: preferred contact method, emergency-contact flag.
+- [ ] Parents can edit their own family's details (needs member sign-in);
+      admins and coaches edit them today.
+- [ ] One player across teams/seasons: today a returning player is a new
+      row per team. Link rows to a person record once families sign in.
 - [ ] SMS/email opt-in captured per contact (required for §5).
 
 ## 2a. Game scouting reports (team members only)
@@ -121,6 +184,32 @@ block types backed by data the admin manages.
       is on that team's roster or staff.
 - [ ] Coaches can replace or delete a report; optionally notify the team
       when one is posted (§5).
+
+## 2b. Volunteer sign-up sheets (like SignUpGenius)
+
+- [ ] **Sheets and slots**: admins create sheets for the club or any team
+      (Team Parents for their own team), such as "Snack duty",
+      "Scorekeeper", "Car wash shifts", or "Tournament concessions", with
+      slots (the tasks people sign up for) that each have a task, date/time,
+      and how many people are needed. Slots can hang off a scheduled game
+      or event, so the schedule can show "Snacks: 1 spot left".
+- [ ] **Families claim slots** on the published site: pick a slot, add
+      name, email, and optional phone or note, and see who else signed up
+      (first name and last initial only). They can cancel their own claim.
+      Full slots close automatically.
+- [ ] **Who can sign up**: start with sign-up by name and email (a magic
+      link to change or cancel), then tie claims to member accounts once
+      families can sign in (§0, §2).
+- [ ] **Reminders**: email (and SMS for opted-in contacts) a day or two
+      before a slot (EventBridge Scheduler + SES, see §5). Confirmation
+      email on sign-up.
+- [ ] **Admin view**: fill status per sheet, contact everyone signed up for
+      a slot or sheet, and export to CSV. Add or remove people by hand.
+- [ ] **Needs a public API**: like the subscribe and contact forms, claims
+      are the first writes from the public site, so they need bot
+      protection (Turnstile or reCAPTCHA), rate limits, and abuse
+      handling. Slot counts must update without a republish (the sheet
+      reads live availability, or claims trigger a refresh).
 
 ## 3. Parent billing statement page
 
@@ -184,6 +273,9 @@ block types backed by data the admin manages.
       privacy policy. COPPA applies to anyone under 13 signing up
       themselves.
 - [ ] Terms of service and privacy policy per club site.
+- [ ] **Analytics**: per-club Google Analytics measurement ID and Meta
+      Pixel ID (club settings), injected into published pages only. The
+      privacy policy and a cookie notice need to mention them.
 - [ ] Audit log of admin actions (billing changes, data edits, messages
       sent).
 - [ ] Items already in CLAUDE.md "Not yet done": SES for auth email,
@@ -193,9 +285,11 @@ block types backed by data the admin manages.
 
 1. Club foundations (§1a): teams, seasons, staff, club template.
 2. Public content that needs no login: About, Events/News, Schedule,
-   Sponsors, Store/Donate embeds.
+   Sponsors, Store/Donate embeds. Then the site design and navigation
+   batch (§1b).
 3. Member sign-in + profiles (§2). Start the 10DLC registration here.
-   Scouting reports (§2a) follow once players can sign in.
+   Scouting reports (§2a) follow once players can sign in. Volunteer
+   sign-up sheets (§2b) can start before sign-in with name + email.
 4. Registration + Stripe + discount codes.
 5. Billing statements + admin bills/recurring (§3, §4).
 6. Messaging (§5).

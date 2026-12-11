@@ -70,13 +70,22 @@ NEWS = [
     {"post_id": "n3", "kind": "news", "title": "Expired", "date": "2026-11-01", "end_date": "2026-12-09"},
     {"post_id": "n4", "kind": "news", "title": "Future", "date": "2026-12-11"},
     {"post_id": "n5", "title": "No kind = news", "date": "2026-12-10", "end_date": "2026-12-10", "image": "javascript:x"},
-    {"post_id": "e1", "kind": "event", "title": "Tournament", "date": "2026-12-20", "end_date": "2026-12-22", "time": "9:00 AM", "location": "Main Gym", "body": "Bring 😀 water"},
-    {"post_id": "e2", "kind": "event", "title": "Today", "date": "2026-12-10", "end_date": "2026-12-10"},
-    {"post_id": "e3", "kind": "event", "title": "Past", "date": "2026-12-01"},
-    {"post_id": "e4", "kind": "event", "title": "Ongoing", "date": "2026-12-01", "end_date": "2026-12-15", "time": NASTY},
-    {"post_id": "bad", "kind": "event", "title": "Bad date", "date": "2026-13-45"},
+    {"post_id": "n6", "kind": "event", "title": "Old-style event is a story", "date": "2026-12-02"},
     "junk",
     None,
+]
+
+# Events for the News & Events block come from the schedule.
+NEWS_EVENTS = [
+    {"game_id": "e1", "kind": "event", "title": "Tournament", "date": "2026-12-20", "end_date": "2026-12-22",
+     "time": "9:00 AM", "location": "Main Gym", "details": "Bring 😀 water\n\nSecond para", "team_id": "t1"},
+    {"game_id": "e2", "kind": "event", "title": "Today", "date": "2026-12-10", "end_date": "2026-12-10"},
+    {"game_id": "e3", "kind": "event", "title": "Past", "date": "2026-12-01"},
+    {"game_id": "e4", "kind": "event", "title": "Ongoing", "date": "2026-12-01", "end_date": "2026-12-15", "time": NASTY},
+    {"game_id": "e5", "kind": "event", "title": "Backwards end", "date": "2026-12-12", "end_date": "2026-12-01"},
+    {"game_id": "bad", "kind": "event", "title": "Bad date", "date": "2026-13-45"},
+    {"game_id": "g", "kind": "game", "title": "A game is not an event", "date": "2026-12-11", "opponent": "X"},
+    "junk",
 ]
 
 NEWS_PAGE = {
@@ -110,6 +119,9 @@ STAFF = [
     {"email": "truthy@x.com", "role": "coach", "name": "Truthy", "show_on_site": "yes", "show_email": "yes"},
     {"email": "odd@x.com", "role": "toString", "name": "Odd role", "show_on_site": True, "photo": "javascript:x"},
     {"email": "amy@x.com", "role": "coach", "name": "Amy", "show_on_site": True},
+    {"email": "multi@x.com", "roles": ["admin", "coach"], "name": "Multi Role", "show_on_site": True},
+    {"email": "builder@x.com", "roles": ["site_builder"], "name": "Builder", "show_on_site": True},
+    {"email": "odd@x.com", "roles": "coach", "name": "String roles", "show_on_site": True},
     "junk",
 ]
 
@@ -144,6 +156,31 @@ SCHEDULE = [
     {"game_id": "g8", "team_id": "t1", "date": "2027-02-30", "opponent": "Bad date"},
     {"game_id": "g9", "team_id": "t1", "date": "0099-01-01", "opponent": "Tiny year"},
     {"game_id": "g10", "team_id": "t1", "date": "2026-12-12", "opponent": "Score text", "our_score": "1.5", "opponent_score": "2"},
+    {"game_id": "g11", "team_id": "", "kind": "event", "title": "Club picnic", "date": "2026-12-05", "end_date": "2026-12-12",
+     "time": "Noon", "location": "Park", "address": "Park Rd", "details": "Bring food 😀\n\nAll welcome", "link": "https://x.com/sign-up"},
+    {"game_id": "g12", "team_id": "t2", "kind": "event", "title": "Clinic", "date": "2026-11-20", "end_date": "2026-11-21",
+     "details": "Past clinic", "link": "javascript:x", "notes": "notes are for games", "our_score": "1", "opponent_score": "2"},
+    {"game_id": "g13", "team_id": "t1", "kind": "practice", "date": "2026-12-14", "title": "Practices ignore titles",
+     "notes": "Both jerseys", "link": "https://ignored.example", "time": "5:30 PM", "end_time": "7:00 PM"},
+    {"game_id": "g14", "team_id": "t2", "kind": "practice", "date": "2026-12-15", "time": "", "end_time": "8:00 PM"},
+    {"game_id": "g15", "team_id": "t2", "kind": "game", "date": "2026-12-16", "opponent": "End ignored",
+     "time": "6 PM", "end_time": "9 PM"},
+    {"game_id": "g16", "team_id": "t1", "kind": "game", "date": "2026-12-17", "opponent": "Saved venue", "location_id": "L1",
+     "location": "Stale text", "address": "Stale address"},
+    {"game_id": "g17", "team_id": "t1", "kind": "game", "date": "2026-12-18", "opponent": "Nasty venue", "location_id": "L2"},
+    {"game_id": "g18", "team_id": "t1", "kind": "game", "date": "2026-12-19", "opponent": "Address only", "location_id": "L3"},
+    {"game_id": "g19", "team_id": "t1", "kind": "game", "date": "2026-12-20", "opponent": "Missing venue", "location_id": "gone",
+     "location": "Fallback text"},
+    {"game_id": "g20", "team_id": "", "kind": "event", "title": "Venue event", "date": "2026-12-21", "location_id": "L1",
+     "time": "09:00", "end_time": "15:30"},
+    {"game_id": "g21", "team_id": "t2", "kind": "game", "date": "2026-12-22", "opponent": "Clock game", "time": "00:05"},
+    {"game_id": "g22", "team_id": "t2", "kind": "practice", "date": "2026-12-23", "time": "12:00", "end_time": "13:30"},
+    {"game_id": "g23", "team_id": "t2", "kind": "game", "date": "2026-12-24", "opponent": "Bad clock", "time": "24:00"},
+    {"game_id": "g24", "team_id": "t2", "kind": "game", "date": "2026-12-25", "opponent": "Tagged", "title": "Old label",
+     "tags": ["League", NASTY, "", 7, None]},
+    {"game_id": "g25", "team_id": "t2", "kind": "game", "date": "2026-12-26", "opponent": "Tags not a list", "title": "Kept",
+     "tags": "League"},
+    {"game_id": "g26", "team_id": "t2", "kind": "practice", "date": "2026-12-27", "tags": ["Practices have none"]},
     "junk",
 ]
 
@@ -168,6 +205,45 @@ SCHEDULE_PAGE = {
     ],
 }
 
+PLAYERS = [
+    {"player_id": "p1", "team_id": "t1", "first_name": "Zed", "last_name": "Adams", "number": "23", "position": "Guard",
+     "grade": "8th", "height": "5'10\"", "weight": "140 lb", "photo": "/uploads/p1.jpg", "bio": "Loves defense.\n\nTeam captain.",
+     "birth_date": "2012-01-01", "email": "kid@private.example", "phone": "555-PRIVATE",
+     "guardians": [{"name": "Parent Private", "phone": "555-0000", "email": "parent@private.example"}]},
+    {"player_id": "p2", "team_id": "t1", "first_name": NASTY, "last_name": "", "number": "007", "photo": "javascript:x"},
+    {"player_id": "p3", "team_id": "t1", "first_name": "Amy", "last_name": "Zhu", "number": "7"},
+    {"player_id": "p4", "team_id": "t1", "first_name": "No", "last_name": "Number", "number": ""},
+    {"player_id": "p5", "team_id": "t1", "first_name": "Bad", "last_name": "Number", "number": "1.5"},
+    {"player_id": "p6", "team_id": "t1", "first_name": "", "last_name": ""},
+    {"player_id": "p7", "team_id": "t2", "first_name": "Other", "last_name": "Team", "number": "1"},
+    "junk",
+]
+
+ROSTER_PAGE = {
+    "page_id": "roster",
+    "title": "Roster",
+    "path": "roster",
+    "blocks": [
+        {"id": f"r-{i}", "type": "roster", "props": {"heading": "Roster", "team": team, "layout": layout, "size": size}}
+        for i, (team, layout, size) in enumerate([
+            ("t1", "table", ""),
+            ("t1", "table", "show"),
+            ("t1", "cards", ""),
+            ("t1", "cards", "show"),
+            ("t2", "bogus", "yes"),
+            ("", "table", ""),
+            ("nobody", "cards", ""),
+        ])
+    ],
+}
+
+LOCATIONS = [
+    {"location_id": "L1", "name": "Bulldog Arena", "address": "1 Main St, Town"},
+    {"location_id": "L2", "name": NASTY, "address": ""},
+    {"location_id": "L3", "name": "", "address": "9 Side St"},
+    "junk",
+]
+
 SITE = {"name": NASTY, "description": "A site", "logo": "/uploads/u/logo.png?a=1&b='\"", "theme": {"primary": "#ff0000", "background": "red", "text": "#000000"}}
 
 
@@ -184,7 +260,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "news", "staff", "schedule", "teams"):
+    for key in ("today", "news", "staff", "schedule", "teams", "players", "locations"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "inlineCss" in ctx:
@@ -215,9 +291,10 @@ class RendererParityTest(unittest.TestCase):
 
     def test_news_block(self):
         pages = PAGES[:1] + [NEWS_PAGE]
-        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS}
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS,
+               "schedule": NEWS_EVENTS}
         self.assert_same(SITE, pages, ctx)
-        self.assert_same(SITE, pages, dict(ctx, news=[]))
+        self.assert_same(SITE, pages, dict(ctx, news=[], schedule=[]))
         self.assert_same(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": True, "year": 2026})
 
     def test_contact_staff(self):
@@ -228,10 +305,16 @@ class RendererParityTest(unittest.TestCase):
 
     def test_schedule_block(self):
         ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY,
-               "schedule": SCHEDULE, "teams": TEAMS}
+               "schedule": SCHEDULE, "teams": TEAMS, "locations": LOCATIONS}
         self.assert_same(SITE, [SCHEDULE_PAGE], ctx)
+        self.assert_same(SITE, [SCHEDULE_PAGE, NEWS_PAGE], dict(ctx, news=NEWS))
         self.assert_same(SITE, [SCHEDULE_PAGE], dict(ctx, schedule=[], teams=[]))
         self.assert_same(SITE, [SCHEDULE_PAGE], {"basePath": "/", "inlineCss": "", "preview": True, "year": 2026})
+
+    def test_roster_block(self):
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "players": PLAYERS}
+        self.assert_same(SITE, [ROSTER_PAGE], ctx)
+        self.assert_same(SITE, [ROSTER_PAGE], dict(ctx, preview=True, players=[]))
 
     def test_every_nav_layout(self):
         for nav in list(renderer.NAV_LAYOUTS) + ["bogus", None]:
@@ -270,14 +353,16 @@ class RendererSafetyTest(unittest.TestCase):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
             {"id": "b", "type": "news", "props": {"layout": "compact", "show": "both"}}]}
         html = renderer.render_page({"name": "S"}, [page], page,
-                                    {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "news": NEWS})
+                                    {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "news": NEWS,
+                                     "schedule": NEWS_EVENTS})
         titles = [t for t in ("Tom &amp; Jerry", "Same day", "No kind = news", "Tournament", "Today", "Ongoing") if t in html]
         self.assertEqual(len(titles), 6)
-        for hidden in ("Expired", "Future", "Past"):
+        for hidden in ("Expired", "Future", "Past", "Bad date", "A game is not an event"):
             self.assertNotIn(hidden, html)
         # Events soonest first, then news newest first.
         titles = ("Ongoing", "Today", "Tournament", "No kind = news", "Tom &amp; Jerry", "Same day")
         order = [html.index(f'<span class="sb-post-title">{t}') for t in titles]
+        self.assertIn('<p class="sb-post-meta">Dec 2, 2026</p><span class="sb-post-title">Old-style', html)
         self.assertEqual(order, sorted(order))
         self.assertIn("Dec 20, 2026 – Dec 22, 2026 · 9:00 AM · Main Gym", html)
 
@@ -292,7 +377,9 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertIn('<p class="sb-person-title">Coach</p>', html)
         # Admins first, then by name.
         first = html.index("sb-people")
-        order = [html.index(n, first) for n in ("President", "Amy", "Odd role", "Zed Coach")]
+        order = [html.index(n, first) for n in ("Multi Role", "President", "Amy", "Builder", "Odd role", "String roles", "Zed Coach")]
+        self.assertIn('<h3>Multi Role</h3><p class="sb-person-title">Coach</p>', html)  # Coach over Club admin
+        self.assertIn('<h3>Builder</h3></div>', html)  # no public title for site builders
         self.assertEqual(order, sorted(order))
 
     def test_schedule_content(self):
@@ -314,6 +401,68 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertIn('data-filter="t1"', html)
         self.assertLess(html.index('data-filter="t1"'), html.index('data-filter="t2"'))
         self.assertNotIn('data-filter="gone"', html)
+        # Events: multi-day label, details, link, and club-wide rows match every team.
+        self.assertIn("Sat, Dec 5 – Sat, Dec 12", html)
+        self.assertIn('<tr class="sb-kind-event" data-team="*">', html)
+        self.assertIn('<a class="sb-game-link" href="https://x.com/sign-up"', html)
+        self.assertIn("<p>All welcome</p>", html)
+        self.assertNotIn("ignored.example", html)
+        self.assertNotIn("Practices ignore titles", html)
+        self.assertNotIn("notes are for games", html)
+        # Practices show start – end; an end alone, or on a game, is ignored.
+        self.assertIn("<td>5:30 PM – 7:00 PM</td>", html)
+        self.assertNotIn("8:00 PM", html)
+        self.assertNotIn("9 PM", html)
+
+    def test_saved_locations(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "b", "type": "schedule", "props": {"show": "all", "layout": "table"}},
+            {"id": "n", "type": "news", "props": {"show": "events", "layout": "list"}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {
+            "base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "schedule": SCHEDULE, "teams": TEAMS,
+            "locations": LOCATIONS})
+        self.assertIn('query=1%20Main%20St%2C%20Town" target="_blank" rel="noopener">Bulldog Arena</a>', html)
+        self.assertNotIn("Stale", html)  # the saved venue wins over old free text
+        self.assertIn('query=9%20Side%20St" target="_blank" rel="noopener">Home</a>', html)  # unnamed venue, home game
+        self.assertIn("Fallback text", html)  # a deleted venue falls back
+        self.assertIn("Dec 21, 2026 · 9:00 AM – 3:30 PM · Bulldog Arena", html)  # events on News blocks too
+        self.assertIn("<td>12:05 AM</td>", html)
+        self.assertIn("<td>12:00 PM – 1:30 PM</td>", html)
+        self.assertIn("<td>24:00</td>", html)  # not a time: shown as typed
+        self.assertIn('vs Tagged</span> <span class="sb-game-label">League</span> <span class="sb-game-label">Tom &amp;', html)
+        self.assertNotIn("Old label", html)  # tags win over the old label
+        self.assertIn('Tags not a list</span> <span class="sb-game-label">Kept</span>', html)
+        self.assertNotIn("Practices have none", html)
+
+    def test_schedule_upcoming_and_one_team(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "b", "type": "schedule", "props": {"show": "upcoming", "layout": "compact", "team": "t2"}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {
+            "base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "schedule": SCHEDULE, "teams": TEAMS})
+        self.assertIn("Club picnic", html)  # club-wide and still running (ends Dec 12)
+        self.assertIn("at Rivals", html)  # today counts as upcoming
+        self.assertNotIn("Clinic", html)  # past
+        self.assertNotIn("Banquet", html)  # another team's
+
+    def test_roster_never_shows_private_details(self):
+        html = renderer.render_page({"name": "S"}, [ROSTER_PAGE], ROSTER_PAGE,
+                                    {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "players": PLAYERS})
+        for private in ("private.example", "PRIVATE", "2012-01-01", "Parent Private"):
+            self.assertNotIn(private, html)
+        self.assertIn("Loves defense.", html)  # bios are public
+
+    def test_roster_order_and_sizes(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "b", "type": "roster", "props": {"team": "t1", "layout": "table"}}]}
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "players": PLAYERS}
+        html = renderer.render_page({"name": "S"}, [page], page, ctx)
+        # By number (7 and 007 tie, then last name), then unnumbered by last name.
+        order = [html.index(n) for n in ("Tom &amp; Jerry", "Amy Zhu", "Zed Adams", "Bad Number", "No Number")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("Other Team", html)
+        self.assertNotIn("140 lb", html)  # height/weight only when the block opts in
+        page["blocks"][0]["props"]["size"] = "show"
+        self.assertIn("140 lb", renderer.render_page({"name": "S"}, [page], page, ctx))
 
     def test_club_icon(self):
         html = self.render([], site={"name": "S", "logo": "https://x/logo.png"})

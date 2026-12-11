@@ -81,7 +81,8 @@ const SITE_SCRIPT = `(function () {
       b.setAttribute("aria-pressed", String(b === picked));
     });
     block.querySelectorAll("[data-team]").forEach(function (row) {
-      row.hidden = team !== "" && row.getAttribute("data-team") !== team;
+      var rowTeam = row.getAttribute("data-team");
+      row.hidden = team !== "" && rowTeam !== team && rowTeam !== "*";
     });
     block.querySelectorAll(".sb-month-group").forEach(function (group) {
       group.hidden = !group.querySelector("[data-team]:not([hidden])");
@@ -171,7 +172,18 @@ function section(block, classes, inner, extra = "") {
 // only with show_email.
 
 const STAFF_FILTERS = ["all", "coaches", "admins"];
-const ROLE_TITLES = { admin: "Club admin", coach: "Coach" };
+
+// A staff member's roles: `roles`, or the single `role` older rows have.
+function staffRoles(m) {
+  return Array.isArray(m.roles) ? m.roles.filter((r) => typeof r === "string") : [str(m.role)];
+}
+
+// Shown when a staff member has no title: Coach over Club admin; other
+// roles (site builder, content editor) aren't public titles.
+function roleTitle(m) {
+  const roles = staffRoles(m);
+  return roles.includes("coach") ? "Coach" : roles.includes("admin") ? "Club admin" : "";
+}
 
 function staffCards(staff, which) {
   const people = list(staff)
@@ -179,18 +191,18 @@ function staffCards(staff, which) {
       (m) =>
         m.show_on_site === true &&
         str(m.name) &&
-        (which === "all" || m.role === (which === "coaches" ? "coach" : "admin"))
+        (which === "all" || staffRoles(m).includes(which === "coaches" ? "coach" : "admin"))
     )
     // Admins first, then by name (stable, like Python's sort).
     .sort((a, b) => {
-      const rank = (m) => (m.role === "admin" ? 0 : 1);
+      const rank = (m) => (staffRoles(m).includes("admin") ? 0 : 1);
       if (rank(a) !== rank(b)) return rank(a) - rank(b);
       return str(a.name) < str(b.name) ? -1 : str(a.name) > str(b.name) ? 1 : 0;
     });
   const cards = people.map((m) => {
     const photo = safeUrl(m.photo);
     const image = photo && photo !== "#" ? `<img class="sb-person-photo" src="${esc(photo)}" alt="" loading="lazy">` : "";
-    const title = str(m.title) || (Object.prototype.hasOwnProperty.call(ROLE_TITLES, str(m.role)) ? ROLE_TITLES[m.role] : "");
+    const title = str(m.title) || roleTitle(m);
     const links = [];
     if (m.show_email === true && str(m.email)) links.push(`<a href="mailto:${esc(m.email)}">${esc(m.email)}</a>`);
     if (str(m.phone)) links.push(`<a href="tel:${esc(m.phone.replace(/[^0-9+]/g, ""))}">${esc(m.phone)}</a>`);
@@ -209,6 +221,11 @@ function staffCards(staff, which) {
 // News, what's "upcoming" is decided by ctx.today. Modelled on
 // basketball-website's schedule page: a month-grouped table with a team
 // filter (wired up by SITE_SCRIPT), vs/at matchups, and W/L results.
+//
+// The kinds render differently: games are matchups with scores; events
+// are informational (a name, optional end date for multi-day events,
+// details, a "More info" link) and may be for every team (no team_id);
+// practices are just a time and place.
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LONG_MONTHS = [
@@ -230,6 +247,48 @@ function parseDate(iso) {
   return { y, mo, d, weekday: t.getUTCDay() };
 }
 
+function isGame(g) {
+  return g.kind !== "practice" && g.kind !== "event";
+}
+
+// A multi-day event's last day, if it has a real one after its first.
+function eventEnd(g) {
+  if (g.kind !== "event" || !(str(g.end_date) > str(g.date))) return null;
+  return parseDate(g.end_date);
+}
+
+// Past once its last day is before today (an event runs to its end date).
+function schedulePast(g, today) {
+  const end = eventEnd(g);
+  return (end ? g.end_date : str(g.date)) < today;
+}
+
+// "18:00" -> "6:00 PM". Times from before time pickers were free text and
+// pass through unchanged.
+function clock(value) {
+  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(str(value));
+  if (!m) return str(value);
+  const hour = Number(m[1]);
+  return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+// "5:30 PM – 7:00 PM" for a practice or event with an end time; otherwise
+// just the start.
+function timeLabel(g) {
+  const start = clock(g.time);
+  const end = g.kind === "practice" || g.kind === "event" ? clock(g.end_time) : "";
+  return start && end ? `${start} – ${end}` : start;
+}
+
+function dayLabel(date) {
+  return `${WEEKDAYS[date.weekday]}, ${MONTHS[date.mo - 1]} ${date.d}`;
+}
+
+function whenLabel(g, date) {
+  const end = eventEnd(g);
+  return end ? `${dayLabel(date)} – ${dayLabel(end)}` : dayLabel(date);
+}
+
 function mapsUrl(address) {
   try {
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(address);
@@ -239,48 +298,86 @@ function mapsUrl(address) {
 }
 
 function matchup(g) {
-  if (g.kind === "practice") return str(g.title) || "Practice";
+  if (g.kind === "practice") return "Practice";
   if (g.kind === "event") return str(g.title) || "Event";
   return (g.home_away === "away" ? "at " : "vs ") + str(g.opponent);
 }
 
 function gameResult(g) {
   const score = /^[0-9]{1,3}$/;
-  if (g.kind === "practice" || g.kind === "event") return "";
+  if (!isGame(g)) return "";
   if (!score.test(str(g.our_score)) || !score.test(str(g.opponent_score))) return "";
   const [us, them] = [Number(g.our_score), Number(g.opponent_score)];
   const [cls, label] = us > them ? ["win", "W"] : us < them ? ["loss", "L"] : ["tie", "T"];
   return `<span class="sb-result sb-result-${cls}">${label} ${us}–${them}</span>`;
 }
 
-function gameLocation(g) {
-  const name = str(g.location) || (g.kind !== "practice" && g.kind !== "event" && g.home_away !== "away" && g.home_away !== "neutral" ? "Home" : "");
-  const url = str(g.address) ? mapsUrl(g.address) : "";
-  if (url) return `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(name || g.address)}</a>`;
+// Saved venues (ctx.locations) by id.
+function placesById(locations) {
+  return new Map(list(locations).map((v) => [str(v.location_id), v]));
+}
+
+// A row's venue: its saved location if it has one, else the free text
+// rows had before saved locations.
+function place(g, places) {
+  const saved = str(g.location_id) ? places.get(str(g.location_id)) : undefined;
+  return saved ? { name: str(saved.name), address: str(saved.address) } : { name: str(g.location), address: str(g.address) };
+}
+
+function gameLocation(g, places) {
+  const home = isGame(g) && g.home_away !== "away" && g.home_away !== "neutral";
+  const venue = place(g, places);
+  const name = venue.name || (home ? "Home" : "");
+  const url = venue.address ? mapsUrl(venue.address) : "";
+  if (url) return `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(name || venue.address)}</a>`;
   return esc(name);
 }
 
+// A game's tags as pills (or the single `title` label games had before
+// tags). Practices and events have none.
 function gameLabel(g) {
-  return g.kind !== "practice" && g.kind !== "event" && str(g.title) ? ` <span class="sb-game-label">${esc(g.title)}</span>` : "";
+  if (!isGame(g)) return "";
+  const tags = Array.isArray(g.tags) ? g.tags.filter((t) => typeof t === "string" && t) : [];
+  const labels = tags.length ? tags : str(g.title) ? [g.title] : [];
+  return labels.map((t) => ` <span class="sb-game-label">${esc(t)}</span>`).join("");
 }
 
 function gameNotes(g) {
-  return str(g.notes) ? `<div class="sb-game-notes">${esc(g.notes)}</div>` : "";
+  return g.kind !== "event" && str(g.notes) ? `<div class="sb-game-notes">${esc(g.notes)}</div>` : "";
 }
 
-function renderSchedule(rows, layout, teamName, showTeam) {
-  const teamAttr = (g) => (showTeam ? ` data-team="${esc(g.team_id)}"` : "");
+function eventLink(g) {
+  const url = g.kind === "event" ? safeUrl(g.link) : "";
+  return url && url !== "#" ? `<a class="sb-game-link" href="${esc(url)}" target="_blank" rel="noopener">More info</a>` : "";
+}
+
+// Events' details: in full in the table, the first paragraph on cards
+// (clamped by CSS).
+function eventDetails(g, full) {
+  if (g.kind !== "event" || !str(g.details)) return "";
+  if (full) return `<div class="sb-game-details">${paragraphs(g.details)}</div>`;
+  const first = str(g.details).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
+  return first ? `<p class="sb-game-details">${esc(first)}</p>` : "";
+}
+
+function renderSchedule(rows, layout, teamLabel, showTeam, places) {
+  // Club-wide events (no team) match every team in the filter.
+  const teamAttr = (g) => (showTeam ? ` data-team="${esc(str(g.team_id) || "*")}"` : "");
+  const kindClass = (g) => (g.kind === "event" ? " sb-kind-event" : g.kind === "practice" ? " sb-kind-practice" : "");
   if (layout === "cards") {
     const cards = rows.map(({ g, date }) => {
-      const meta = [esc(str(g.time)), gameLocation(g)].filter((part) => part).join(" · ");
+      const end = eventEnd(g);
+      const meta = [end ? `Through ${dayLabel(end)}` : "", esc(timeLabel(g)), gameLocation(g, places)].filter((part) => part).join(" · ");
       return (
-        `<div class="sb-game-card"${teamAttr(g)}>` +
+        `<div class="sb-game-card${kindClass(g)}"${teamAttr(g)}>` +
         `<div class="sb-game-date"><span>${WEEKDAYS[date.weekday]}</span><strong>${date.d}</strong><span>${MONTHS[date.mo - 1]}</span></div>` +
         `<div class="sb-game-text">` +
-        (showTeam && teamName(g) ? `<p class="sb-game-team">${esc(teamName(g))}</p>` : "") +
+        (showTeam && teamLabel(g) ? `<p class="sb-game-team">${esc(teamLabel(g))}</p>` : "") +
         `<p class="sb-game-matchup">${esc(matchup(g))}${gameLabel(g)}</p>` +
         (meta ? `<p class="sb-game-meta">${meta}</p>` : "") +
+        eventDetails(g, false) +
         gameResult(g) +
+        eventLink(g) +
         `</div></div>`
       );
     });
@@ -288,13 +385,16 @@ function renderSchedule(rows, layout, teamName, showTeam) {
   }
   if (layout === "compact") {
     const items = rows.map(({ g, date }) => {
-      const when = [`${WEEKDAYS[date.weekday]}, ${MONTHS[date.mo - 1]} ${date.d}`, str(g.time)].filter((part) => part).join(" · ");
-      const who = (showTeam && teamName(g) ? `${teamName(g)}: ` : "") + matchup(g);
-      return `<li${teamAttr(g)}><span class="sb-game-when">${esc(when)}</span><span class="sb-game-matchup">${esc(who)}${gameLabel(g)}</span>${gameResult(g)}</li>`;
+      const when = [whenLabel(g, date), timeLabel(g)].filter((part) => part).join(" · ");
+      const who = (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g);
+      return (
+        `<li class="${kindClass(g).trim()}"${teamAttr(g)}><span class="sb-game-when">${esc(when)}</span>` +
+        `<span class="sb-game-matchup">${esc(who)}${gameLabel(g)}</span>${gameResult(g)}${eventLink(g)}</li>`
+      );
     });
     return `<ul class="sb-game-list">${items.join("")}</ul>`;
   }
-  // Table: one per month, like basketball-website's schedule list.
+  // Table: one per month (by first day), like basketball-website's list.
   const hasResults = rows.some(({ g }) => gameResult(g));
   const head =
     "<thead><tr><th>Date</th><th>Time</th>" +
@@ -313,9 +413,10 @@ function renderSchedule(rows, layout, teamName, showTeam) {
       const body = month.rows
         .map(
           ({ g, date }) =>
-            `<tr${teamAttr(g)}><td>${WEEKDAYS[date.weekday]}, ${MONTHS[date.mo - 1]} ${date.d}</td><td>${esc(g.time)}</td>` +
-            (showTeam ? `<td>${esc(teamName(g))}</td>` : "") +
-            `<td>${esc(matchup(g))}${gameLabel(g)}${gameNotes(g)}</td><td>${gameLocation(g)}</td>` +
+            `<tr class="${kindClass(g).trim()}"${teamAttr(g)}><td>${esc(whenLabel(g, date))}</td><td>${esc(timeLabel(g))}</td>` +
+            (showTeam ? `<td>${esc(teamLabel(g))}</td>` : "") +
+            `<td><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}</td>` +
+            `<td>${gameLocation(g, places)}</td>` +
             (hasResults ? `<td>${gameResult(g)}</td>` : "") +
             "</tr>"
         )
@@ -328,11 +429,40 @@ function renderSchedule(rows, layout, teamName, showTeam) {
     .join("");
 }
 
-// News & Events. Posts are club data (the News table), passed in as
-// ctx.news; ctx.today (YYYY-MM-DD) decides what's current, the same way
-// basketball-website's isNewsActive does: news shows from its date until
-// its optional end date, events until their last day. Because published
-// pages are static, "today" is the day of the last publish.
+// Roster. Players are club data (ctx.players). Only the public fields
+// below are ever read, so contact details and birth dates can't reach a
+// page; height and weight show only when the block opts in.
+
+const ROSTER_LAYOUTS = ["table", "cards"];
+
+function playerName(p) {
+  return [str(p.first_name), str(p.last_name)].filter((part) => part).join(" ");
+}
+
+function hasNumber(p) {
+  return /^[0-9]{1,3}$/.test(str(p.number));
+}
+
+// Numbered players first, by number, then by last and first name.
+function sortRoster(players) {
+  return players.sort((a, b) => {
+    if (hasNumber(a) !== hasNumber(b)) return hasNumber(a) ? -1 : 1;
+    if (hasNumber(a) && Number(a.number) !== Number(b.number)) return Number(a.number) - Number(b.number);
+    for (const field of ["last_name", "first_name"]) {
+      if (str(a[field]) < str(b[field])) return -1;
+      if (str(a[field]) > str(b[field])) return 1;
+    }
+    return 0;
+  });
+}
+
+// News & Events. Stories are club data (the News table, ctx.news);
+// events come from the schedule (ctx.schedule entries of kind "event"),
+// so an event is entered once and shows on both blocks. ctx.today
+// (YYYY-MM-DD) decides what's current, the same way basketball-website's
+// isNewsActive does: a story shows from its date until its optional end
+// date, an event until its last day. Because published pages are static,
+// "today" is the day of the last publish.
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const NEWS_LAYOUTS = ["list", "cards", "featured", "compact"];
@@ -345,12 +475,26 @@ function formatDate(iso) {
 
 // Events soonest first, news newest first (sorts are stable in both
 // languages, so ties keep their input order).
-function currentPosts(posts, today) {
-  const events = list(posts)
-    .filter((p) => p.kind === "event" && (str(p.end_date) || str(p.date)) >= today)
+function currentPosts(posts, schedule, today, locations) {
+  const places = placesById(locations);
+  const events = list(schedule)
+    .filter((g) => g.kind === "event" && parseDate(g.date) && !schedulePast(g, today))
+    .map((g) => ({
+      post_id: g.game_id,
+      kind: "event",
+      title: g.title,
+      date: g.date,
+      end_date: eventEnd(g) ? g.end_date : "",
+      time: timeLabel(g),
+      location: place(g, places).name,
+      body: g.details,
+      image: "",
+    }))
     .sort((a, b) => (str(a.date) < str(b.date) ? -1 : str(a.date) > str(b.date) ? 1 : 0));
+  // Stories are never tagged as events, whatever an old row says.
   const news = list(posts)
-    .filter((p) => p.kind !== "event" && str(p.date) && str(p.date) <= today && (!str(p.end_date) || str(p.end_date) >= today))
+    .filter((p) => str(p.date) && str(p.date) <= today && (!str(p.end_date) || str(p.end_date) >= today))
+    .map((p) => ({ ...p, kind: "news" }))
     .sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
   return { events, news };
 }
@@ -481,7 +625,7 @@ const RENDERERS = {
     const layout = NEWS_LAYOUTS.includes(p.layout) ? p.layout : "cards";
     const show = ["news", "events"].includes(p.show) ? p.show : "both";
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
-    const { events, news } = currentPosts(ctx.news, str(ctx.today));
+    const { events, news } = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
     const groups = [];
     if (show !== "news") groups.push(["Upcoming events", events]);
     if (show !== "events") groups.push(["News", news]);
@@ -505,13 +649,14 @@ const RENDERERS = {
     const today = str(ctx.today);
     const team = str(p.team);
     const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
-    const teamName = (g) => str(teams.get(str(g.team_id))?.name);
+    const teamLabel = (g) => (str(g.team_id) ? str(teams.get(str(g.team_id))?.name) : g.kind === "event" ? "All teams" : "");
 
+    // A one-team block also shows the club-wide events.
     let rows = list(ctx.schedule)
       .map((g) => ({ g, date: parseDate(g.date) }))
-      .filter(({ g, date }) => date && (!team || str(g.team_id) === team));
-    if (show === "upcoming") rows = rows.filter(({ g }) => g.date >= today);
-    if (show === "results") rows = rows.filter(({ g }) => g.date < today);
+      .filter(({ g, date }) => date && (!team || str(g.team_id) === team || (g.kind === "event" && !str(g.team_id))));
+    if (show === "upcoming") rows = rows.filter(({ g }) => !schedulePast(g, today));
+    if (show === "results") rows = rows.filter(({ g }) => schedulePast(g, today));
     rows.sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
     if (show === "results") rows.reverse();
     if (limit) rows = rows.slice(0, limit);
@@ -521,7 +666,7 @@ const RENDERERS = {
     const showTeam = !team;
     const present = new Set(rows.map(({ g }) => str(g.team_id)));
     const filterTeams = [...teams.values()]
-      .filter((t) => present.has(str(t.team_id)))
+      .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
       .sort((a, b) => num(a.order) - num(b.order));
     const filter =
       showTeam && filterTeams.length > 1
@@ -532,9 +677,57 @@ const RENDERERS = {
         : "";
 
     const empty = { upcoming: "Nothing scheduled right now.", results: "No results yet.", all: "Nothing on the schedule yet." }[show];
-    const body = rows.length ? renderSchedule(rows, layout, teamName, showTeam) : `<p class="sb-post-empty">${empty}</p>`;
+    const body = rows.length
+      ? renderSchedule(rows, layout, teamLabel, showTeam, placesById(ctx.locations))
+      : `<p class="sb-post-empty">${empty}</p>`;
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], heading("h2", p.heading) + filter + body + more);
+  },
+  roster(block, p, ctx) {
+    const layout = ROSTER_LAYOUTS.includes(p.layout) ? p.layout : "table";
+    const showSize = p.size === "show";
+    const team = str(p.team);
+    if (!team) {
+      const empty = placeholder(ctx, "Choose a team for this roster.");
+      return empty ? section(block, [], heading("h2", p.heading) + empty) : "";
+    }
+    const players = sortRoster(list(ctx.players).filter((x) => str(x.team_id) === team && playerName(x)));
+    let body;
+    if (!players.length) {
+      body = '<p class="sb-post-empty">Roster coming soon.</p>';
+    } else if (layout === "cards") {
+      const cards = players.map((x) => {
+        const photo = safeUrl(x.photo);
+        const image =
+          photo && photo !== "#"
+            ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
+            : `<div class="sb-player-photo sb-player-nophoto">${hasNumber(x) ? esc(x.number) : ""}</div>`;
+        const meta = [str(x.position), str(x.grade), ...(showSize ? [str(x.height), str(x.weight)] : [])].filter((part) => part);
+        return (
+          `<div class="sb-player">${image}<div class="sb-player-text">` +
+          (hasNumber(x) ? `<p class="sb-player-number">#${esc(x.number)}</p>` : "") +
+          `<h3>${esc(playerName(x))}</h3>` +
+          (meta.length ? `<p class="sb-player-meta">${esc(meta.join(" · "))}</p>` : "") +
+          paragraphs(x.bio) +
+          "</div></div>"
+        );
+      });
+      body = `<div class="sb-roster-grid">${cards.join("")}</div>`;
+    } else {
+      const head =
+        "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>" +
+        (showSize ? "<th>Height</th><th>Weight</th>" : "") +
+        "</tr></thead>";
+      const rows = players.map(
+        (x) =>
+          `<tr><td class="sb-roster-number">${hasNumber(x) ? esc(x.number) : ""}</td><td>${esc(playerName(x))}</td>` +
+          `<td>${esc(x.position)}</td><td>${esc(x.grade)}</td>` +
+          (showSize ? `<td>${esc(x.height)}</td><td>${esc(x.weight)}</td>` : "") +
+          "</tr>"
+      );
+      body = `<div class="sb-table-wrap"><table class="sb-roster">${head}<tbody>${rows.join("")}</tbody></table></div>`;
+    }
+    return section(block, [], heading("h2", p.heading) + body);
   },
 };
 
@@ -568,7 +761,7 @@ export function resolveTheme(theme) {
   return { primary: color("primary"), background: color("background"), text: color("text"), fonts, nav };
 }
 
-// ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams }
+// ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations }
 export function renderPage(site, pages, page, ctx) {
   site = obj(site);
   page = obj(page);

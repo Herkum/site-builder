@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { logout } from "../auth.js";
 import { ConfirmModal, Modal } from "./Modal.jsx";
+import { WORKSPACES, actionsFor, rolesOf, workspaceHref } from "../workspaces.js";
 
 function slugify(name) {
   return name
@@ -80,6 +81,68 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
+// Club, then role, then the actions that role allows. With several roles,
+// buttons pick the role (remembered per club in this browser); each action
+// opens its own screen.
+function ClubRoles({ site }) {
+  const roles = rolesOf(site);
+  const storageKey = `role:${site.site_id}`;
+  const [picked, setPicked] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey) || "";
+    } catch {
+      return "";
+    }
+  });
+  const role = roles.includes(picked) ? picked : roles[0];
+  if (!role) return null;
+
+  function pick(next) {
+    setPicked(next);
+    try {
+      localStorage.setItem(storageKey, next);
+    } catch {
+      // Private browsing: the choice just isn't remembered.
+    }
+  }
+
+  return (
+    <div className="club-roles">
+      <div className="club-role-row">
+        <span className="muted small">Your role</span>
+        {roles.length > 1 ? (
+          <div className="segmented" role="tablist" aria-label={`Your roles in ${site.name}`}>
+            {roles.map((r) => (
+              <button key={r} role="tab" aria-selected={r === role} className={r === role ? "active" : ""} onClick={() => pick(r)}>
+                {WORKSPACES[r].label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="pill">{WORKSPACES[role].label}</span>
+        )}
+      </div>
+      <div className="role-tiles">
+        {actionsFor(role).map(([action, label, description, soon]) =>
+          soon ? (
+            <div key={action} className="role-tile soon" aria-disabled="true">
+              <strong>
+                {label} <span className="pill">Coming soon</span>
+              </strong>
+              <span>{description}</span>
+            </div>
+          ) : (
+            <a key={action} className="role-tile" href={workspaceHref(site.site_id, role, action)}>
+              <strong>{label}</strong>
+              <span>{description}</span>
+            </a>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard({ email }) {
   const [sites, setSites] = useState(null);
   const [error, setError] = useState("");
@@ -123,7 +186,10 @@ export default function Dashboard({ email }) {
 
       <main className="dashboard-main">
         <div className="dashboard-heading">
-          <h1>Your clubs</h1>
+          <div>
+            <h1>Your clubs</h1>
+            <p className="muted">Choose a club and your role there, then what you want to do.</p>
+          </div>
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             + New club
           </button>
@@ -147,16 +213,21 @@ export default function Dashboard({ email }) {
         )}
 
         {sites && sites.length > 0 && (
-          <div className="site-grid">
+          <div className="club-list">
             {sites.map((site) => (
-              <article key={site.site_id} className="site-card">
-                <a className="site-card-main" href={`#/sites/${site.site_id}`}>
-                  <div className="site-card-swatch" style={{ background: site.theme?.primary || "#2f5bea" }} />
-                  <h2>{site.name}</h2>
-                  <p className="muted">
-                    /{site.slug}/ · {site.role === "admin" ? "Admin" : "Coach"}
-                  </p>
-                </a>
+              <article key={site.site_id} className="club-card">
+                <header className="club-card-head">
+                  {site.logo ? (
+                    <img className="club-card-logo" src={site.logo} alt="" />
+                  ) : (
+                    <div className="site-card-swatch club-card-logo" style={{ background: site.theme?.primary || "#2f5bea" }} />
+                  )}
+                  <div>
+                    <h2>{site.name}</h2>
+                    <p className="muted small">/{site.slug}/</p>
+                  </div>
+                </header>
+                <ClubRoles site={site} />
                 <footer>
                   {site.published_at ? (
                     <a href={publishedUrl(site)} target="_blank" rel="noreferrer" className="pill pill-live">
@@ -165,7 +236,7 @@ export default function Dashboard({ email }) {
                   ) : (
                     <span className="pill">Draft</span>
                   )}
-                  {site.role === "admin" && (
+                  {rolesOf(site).includes("admin") && (
                     <button className="btn btn-ghost btn-sm" onClick={() => setDeleting(site)}>
                       Delete
                     </button>
@@ -175,10 +246,16 @@ export default function Dashboard({ email }) {
             ))}
           </div>
         )}
+        {sites && sites.length > 0 && (
+          <p className="muted small family-note">
+            Parent, Team Parent, and Player access is coming with family sign-in: families will sign in here or
+            from their club's website and see the same screens.
+          </p>
+        )}
       </main>
 
       {creating && (
-        <NewSiteModal onClose={() => setCreating(false)} onCreated={(site) => (window.location.hash = `#/sites/${site.site_id}`)} />
+        <NewSiteModal onClose={() => setCreating(false)} onCreated={(site) => (window.location.hash = workspaceHref(site.site_id, "admin"))} />
       )}
       {deleting && (
         <ConfirmModal

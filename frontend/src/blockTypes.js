@@ -123,9 +123,43 @@ export const BLOCK_TYPES = {
     ],
     defaults: { heading: "Contact", email: "", phone: "", address: "", staff: "all" },
   },
+  roster: {
+    label: "Roster",
+    description: "A team's players (from Players)",
+    fields: [
+      { name: "heading", label: "Heading", type: "text" },
+      {
+        name: "team",
+        label: "Team",
+        type: "select",
+        // Resolved against the club's teams by the Editor.
+        options: (club) => [["", "Choose a team"], ...club.teams.map((t) => [t.team_id, t.name])],
+      },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["table", "Table: number, name, position, grade"],
+          ["cards", "Cards: photos and bios"],
+        ],
+      },
+      {
+        name: "size",
+        label: "Height and weight",
+        type: "select",
+        options: [
+          ["", "Don't show"],
+          ["show", "Show"],
+        ],
+        hint: "Players are often minors; only show these if families are comfortable with it.",
+      },
+    ],
+    defaults: { heading: "Roster", team: "", layout: "table", size: "" },
+  },
   schedule: {
     label: "Schedule",
-    description: "Games, practices, and events from the Schedule tab",
+    description: "Games, practices, and events (from Schedule & News)",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {
@@ -163,7 +197,7 @@ export const BLOCK_TYPES = {
   },
   news: {
     label: "News & Events",
-    description: "The club's news stories and upcoming events (managed in the News tab)",
+    description: "News stories and upcoming events (from Schedule & News)",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {

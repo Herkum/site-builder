@@ -1,0 +1,121 @@
+// After sign-in: pick a club, then one of your roles there, then one of the
+// actions that role allows. Each action is an editor section; the Lambdas
+// enforce what each role may really do, these decide what each role sees.
+// URLs are #/sites/<site_id>/<role slug>/<action>.
+//
+// Flags passed to the club sections:
+//   scheduleAll - every team's schedule, club-wide events, and News
+//   playersAll  - every team's roster (coaches edit their own)
+//   teamsAll    - add, rename, and assign coaches to teams
+//   pages       - the page editor and club settings (design)
+//   publish     - the Publish button
+
+// What each action is called and does. A role can describe an action
+// differently (a coach's Edit Content is just their teams' schedule).
+export const ACTIONS = {
+  pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
+  schedule: { label: "Edit Content", description: "Games, practices, events, and news for every team." },
+  players: { label: "Edit Players", description: "Rosters and family contacts for every team." },
+  teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
+  seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
+  staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
+  // Planned (TODO.md §3/§4 and §2b): listed so each role shows its full set
+  // of actions, but they don't open anything yet.
+  billing: {
+    label: "Billing",
+    description: "Bills, recurring schedules, discount codes, payments, and balances.",
+    soon: true,
+  },
+  signups: {
+    label: "Volunteer Sign-up",
+    description: "Snack duty, scorekeeping, and other volunteer slots.",
+    soon: true,
+  },
+};
+
+export const WORKSPACES = {
+  admin: {
+    slug: "admin",
+    label: "Admin",
+    description: "Everything in the club.",
+    actions: ["pages", "schedule", "players", "teams", "seasons", "staff", "signups", "billing"],
+    describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
+    scheduleAll: true,
+    playersAll: true,
+    teamsAll: true,
+    pages: true,
+    publish: true,
+  },
+  site_builder: {
+    slug: "site-builder",
+    label: "Site Builder",
+    description: "The website's pages and look.",
+    actions: ["pages"],
+    pages: true,
+    publish: true,
+  },
+  content_editor: {
+    slug: "content",
+    label: "Content Editor",
+    description: "Schedule, events, and news.",
+    actions: ["schedule"],
+    scheduleAll: true,
+  },
+  coach: {
+    slug: "coach",
+    label: "Coach",
+    description: "Your teams.",
+    actions: ["schedule", "players", "teams"],
+    describe: {
+      schedule: "Your teams' games, practices, events, and scores.",
+      players: "Your teams' rosters and family contacts.",
+      teams: "Your teams' descriptions and photos.",
+    },
+  },
+
+  // Family roles (TODO.md §0): granted by verified email once families can
+  // sign in - Parent from a player's guardian email, Team Parent assigned
+  // per team. Nobody holds them yet.
+  parent: {
+    slug: "parent",
+    label: "Parent",
+    description: "Your family.",
+    actions: ["signups"],
+    describe: { signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
+  },
+  team_parent: {
+    slug: "team-parent",
+    label: "Team Parent",
+    description: "Helping run your team.",
+    actions: ["signups"],
+    describe: { signups: "Run your team's sign-up sheets, see who's signed up, and sign up yourself." },
+  },
+};
+
+// Staff roles, as stored in the Staff table.
+export const ROLE_ORDER = ["admin", "site_builder", "content_editor", "coach"];
+
+// A staff row's roles: `roles`, or the single `role` older rows have.
+export function rolesOf(member) {
+  const roles = Array.isArray(member?.roles) ? member.roles : [member?.role];
+  return ROLE_ORDER.filter((r) => roles.includes(r));
+}
+
+// The actions a role offers, as [key, label, description, soon].
+export function actionsFor(role) {
+  const ws = WORKSPACES[role];
+  return ws.actions.map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
+}
+
+// The actions a role can open now (not the "coming soon" ones).
+export function openActions(role) {
+  return (WORKSPACES[role]?.actions || []).filter((key) => !ACTIONS[key].soon);
+}
+
+export function workspaceBySlug(slug) {
+  return ROLE_ORDER.find((role) => WORKSPACES[role].slug === slug) || null;
+}
+
+export function workspaceHref(siteId, role, action) {
+  return `#/sites/${siteId}/${WORKSPACES[role].slug}${action ? `/${action}` : ""}`;
+}

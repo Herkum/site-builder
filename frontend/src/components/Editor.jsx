@@ -3,7 +3,9 @@ import { api, publishedUrl } from "../api.js";
 import { BLOCK_TYPES, blockSummary, newBlock } from "../blockTypes.js";
 import { DEFAULT_THEME, FONT_PAIRS, NAV_LAYOUTS, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
-import { NewsSection, ScheduleSection, SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
+import { Icon } from "./Icons.jsx";
+import { PlayersSection, ScheduleNewsSection, SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -198,7 +200,7 @@ function ColorField({ label, value, onChange }) {
   );
 }
 
-export default function Editor({ siteId }) {
+export default function Editor({ siteId, workspace, action }) {
   const [site, setSite] = useState(null);
   const [pages, setPages] = useState([]);
   const [loadError, setLoadError] = useState("");
@@ -211,11 +213,22 @@ export default function Editor({ siteId }) {
   const [modalError, setModalError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
-  const [role, setRole] = useState(null);
-  const [clubData, setClubData] = useState({ seasons: [], teams: [], staff: [], news: [], schedule: [] });
-  const [section, setSection] = useState("pages"); // "pages" | "schedule" | "news" | "teams" | "seasons" | "staff"
+  const [roles, setRoles] = useState([]);
+  const [clubData, setClubData] = useState({
+    seasons: [],
+    teams: [],
+    staff: [],
+    news: [],
+    schedule: [],
+    players: [],
+    locations: [],
+  });
+  const [section, setSection] = useState(null); // "pages" | "schedule" | "players" | "teams" | "seasons" | "staff"
   const myEmail = (currentEmail() || "").toLowerCase();
-  const isAdmin = role === "admin";
+  // The workspace in the URL, if the user holds that role here; otherwise
+  // their first one (and the URL is corrected once the club loads).
+  const role = roles.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : roles[0];
+  const ws = WORKSPACES[role] || { actions: [] };
 
   const latest = useRef({ site, pages });
   latest.current = { site, pages };
@@ -227,20 +240,40 @@ export default function Editor({ siteId }) {
         setSite(data.site);
         setPages(data.pages);
         setPageId(sortPages(data.pages)[0]?.page_id ?? null);
-        setRole(data.role);
+        const held = ROLE_ORDER.filter((r) => (data.roles || []).includes(r));
+        setRoles(held);
+        const current = held.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : held[0];
+        // Open at the action in the URL if this role has it, else its first.
+        const actions = openActions(current);
+        const opened = actions.includes(action) ? action : actions[0] || null;
+        if (current && (workspaceBySlug(workspace) !== current || action !== opened)) {
+          window.history.replaceState(null, "", workspaceHref(siteId, current, opened));
+        }
+        setSection(opened);
         setClubData({
           seasons: data.seasons,
           teams: data.teams,
           staff: data.staff,
           news: data.news || [],
           schedule: data.schedule || [],
+          players: data.players || [],
+          locations: data.locations || [],
         });
-        // Coaches can't edit pages, so they land on their schedule.
-        if (data.role !== "admin") setSection("schedule");
       },
       (e) => setLoadError(e.message)
     );
   }, [siteId]);
+
+  // The URL follows the action, so links and reloads land on it.
+  useEffect(() => {
+    if (role && section) window.history.replaceState(null, "", workspaceHref(siteId, role, section));
+  }, [siteId, role, section]);
+
+  // Back/forward between actions of the same role.
+  useEffect(() => {
+    if (action && openActions(role).includes(action)) setSection(action);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [action]);
 
   const page = pages.find((p) => p.page_id === pageId) || null;
   const blocks = page?.blocks || [];
@@ -379,34 +412,32 @@ export default function Editor({ siteId }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule } = update({ site, ...current });
-      return { seasons, teams, staff, news, schedule };
+      const { seasons, teams, staff, news, schedule, players, locations } = update({ site, ...current });
+      return { seasons, teams, staff, news, schedule, players, locations };
     });
-  const sections = isAdmin
-    ? [["pages", "Pages"], ["schedule", "Schedule"], ["news", "News"], ["teams", "Teams"], ["seasons", "Seasons"], ["staff", "Staff"]]
-    : [["schedule", "Schedule"], ["teams", "Teams"]];
 
   return (
     <div className="editor">
       <header className="topbar">
+        {/* Only the current task: Home, where you are, and (Web Builder only)
+            its save state. Other tasks are reached from the home screen. */}
         <div className="topbar-left">
-          <a className="btn btn-ghost" href="#/" onClick={() => autosave.flush()}>
-            ← Clubs
+          <a className="btn home-button" href="#/" onClick={() => autosave.flush()}>
+            <Icon name="home" />
+            Home
           </a>
-          <strong className="site-title">{site.name}</strong>
-          {isAdmin && (
+          <div className="task-title">
+            <strong>
+              {site.name} · {ACTIONS[section]?.label || ""}
+            </strong>
+            {role && <span className="muted small">{WORKSPACES[role].label}</span>}
+          </div>
+          {section === "pages" && (
             <span className={`save-state save-${autosave.state}`} title={autosave.error}>
               {SAVE_LABELS[autosave.state]}
             </span>
           )}
         </div>
-        <nav className="section-nav" aria-label="Club sections">
-          {sections.map(([key, label]) => (
-            <button key={key} className={section === key ? "active" : ""} onClick={() => setSection(key)}>
-              {label}
-            </button>
-          ))}
-        </nav>
         <div className="topbar-right">
           {section === "pages" && (
             <div className="device-toggle" role="group" aria-label="Preview size">
@@ -417,12 +448,12 @@ export default function Editor({ siteId }) {
               ))}
             </div>
           )}
-          {site.published_at && (
+          {section === "pages" && site.published_at && (
             <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
               View live ↗
             </a>
           )}
-          {isAdmin && (
+          {ws.publish && section === "pages" && (
             <button className="btn btn-primary" onClick={publish} disabled={publishing}>
               {publishing ? "Publishing…" : site.published_at ? "Publish changes" : "Publish"}
             </button>
@@ -435,9 +466,11 @@ export default function Editor({ siteId }) {
 
       {section !== "pages" && (
         <main className="club-section">
-          {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={isAdmin} myEmail={myEmail} />}
-          {section === "schedule" && <ScheduleSection club={club} setClub={setClub} isAdmin={isAdmin} myEmail={myEmail} />}
-          {section === "news" && <NewsSection club={club} setClub={setClub} />}
+          {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
+          {section === "schedule" && (
+            <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} myEmail={myEmail} />
+          )}
+          {section === "players" && <PlayersSection club={club} setClub={setClub} isAdmin={!!ws.playersAll} myEmail={myEmail} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
         </main>
@@ -529,6 +562,8 @@ export default function Editor({ siteId }) {
               staff={clubData.staff}
               schedule={clubData.schedule}
               teams={clubData.teams}
+              players={clubData.players}
+              locations={clubData.locations}
               selectedBlockId={blockId}
               device={device}
               onSelectBlock={selectBlock}

@@ -16,6 +16,8 @@ pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
@@ -30,7 +32,10 @@ PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 SITE_SNAPSHOT_FIELDS = ("name", "description", "logo", "theme")
 # A staff member's fields that a Contact block can show (email only with
 # show_email); see _staff_cards in renderer.py.
-STAFF_PUBLIC_FIELDS = ("name", "title", "role", "photo", "bio", "phone")
+STAFF_PUBLIC_FIELDS = ("name", "title", "role", "roles", "photo", "bio", "phone")
+# The player fields a Roster block can show. Contact details, birth dates,
+# and guardians are dropped before rendering, so no block can leak them.
+PLAYER_PUBLIC_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight", "photo", "bio")
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -57,9 +62,27 @@ def _caller_email(event):
         return None
     return email
 
+# Staff roles. A person can hold several in one club:
+#   admin          - everything
+#   site_builder   - pages, design (club settings), and publishing
+#   content_editor - schedule, events, and news for every team
+#   coach          - their own teams (coach_emails): roster, schedule, details
+ROLES = ("admin", "site_builder", "content_editor", "coach")
 
-def _club_for_admin(event, site_id):
-    """(site, error_response): the club, if the caller is one of its admins."""
+
+def _roles(member):
+    """A staff row's roles. Rows written before people could hold several
+    roles have a single `role` instead of `roles`."""
+    if not member:
+        return set()
+    roles = member.get("roles")
+    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
+
+
+
+def _club_for_admin(event, site_id, allowed=()):
+    """(site, error_response): the club, if the caller holds one of the
+    `allowed` roles there (admins always do)."""
     email = _caller_email(event)
     if not email:
         return None, _response(401, {"error": "unauthorized"})
@@ -67,8 +90,8 @@ def _club_for_admin(event, site_id):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})
-    if member["role"] != "admin":
-        return None, _response(403, {"error": "Only club admins can do that."})
+    if not _roles(member) & ({"admin"} | set(allowed)):
+        return None, _response(403, {"error": "Your role in this club can't do that."})
     return site, None
 
 
@@ -105,6 +128,8 @@ def _club_data(site_id):
         "staff": _query_all(staff_table, site_id),
         "schedule": _query_all(schedule_table, site_id),
         "teams": _query_all(teams_table, site_id),
+        "players": [{f: p.get(f, "") for f in PLAYER_PUBLIC_FIELDS} for p in _query_all(players_table, site_id)],
+        "locations": _query_all(locations_table, site_id),
     }
 
 
@@ -112,13 +137,14 @@ def _fingerprint(data, today):
     """A hash of the club data as the site shows it on `today`: which news
     posts and events are current, each game and whether it's upcoming or a
     result yet, public staff profiles, and the names and order of teams
-    with games (the only place teams show). If this matches the
+    with games (where team names show), and public player fields. If this
+    matches the
     last publish, republishing would produce the same pages, so automatic
     updates skip it. Dates matter only through those windows, so a story
     scheduled for next month doesn't count until its day comes."""
-    events, news = renderer._current_posts(data["news"], today)
+    events, news = renderer._current_posts(data["news"], data["schedule"], today, data["locations"])
     games = sorted(
-        ([g, g["date"] < today] for g in data["schedule"] if renderer._parse_date(g.get("date"))),
+        ([g, renderer.schedule_past(g, today)] for g in data["schedule"] if renderer._parse_date(g.get("date"))),
         key=lambda pair: str(pair[0].get("game_id")),
     )
     staff = sorted(
@@ -133,7 +159,13 @@ def _fingerprint(data, today):
     teams = sorted(
         [str(t.get("team_id")), t.get("name"), t.get("order")] for t in data["teams"] if str(t.get("team_id")) in scheduled
     )
-    shown = {"events": events, "news": news, "games": games, "staff": staff, "teams": teams}
+    players = sorted(data["players"], key=lambda p: str(p.get("player_id")))
+    # Venues show only through the schedule rows that use them.
+    used = {str(g.get("location_id")) for g, _ in games}
+    locations = sorted(
+        [str(v.get("location_id")), v.get("name"), v.get("address")] for v in data["locations"] if str(v.get("location_id")) in used
+    )
+    shown = {"events": events, "news": news, "games": games, "staff": staff, "teams": teams, "players": players, "locations": locations}
     return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=DecimalEncoder).encode()).hexdigest()
 
 
@@ -270,7 +302,7 @@ def handler(event, context):
 
     method = event["requestContext"]["http"]["method"]
     site_id = (event.get("pathParameters") or {}).get("site_id")
-    site, error = _club_for_admin(event, site_id)
+    site, error = _club_for_admin(event, site_id, allowed=("site_builder",))
     if error:
         return error
 

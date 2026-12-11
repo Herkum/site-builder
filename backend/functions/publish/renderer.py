@@ -87,7 +87,8 @@ SITE_SCRIPT = """(function () {
       b.setAttribute("aria-pressed", String(b === picked));
     });
     block.querySelectorAll("[data-team]").forEach(function (row) {
-      row.hidden = team !== "" && row.getAttribute("data-team") !== team;
+      var rowTeam = row.getAttribute("data-team");
+      row.hidden = team !== "" && rowTeam !== team && rowTeam !== "*";
     });
     block.querySelectorAll(".sb-month-group").forEach(function (group) {
       group.hidden = !group.querySelector("[data-team]:not([hidden])");
@@ -248,7 +249,19 @@ def _contact(block, p, ctx):
 # only with show_email.
 
 STAFF_FILTERS = ("all", "coaches", "admins")
-ROLE_TITLES = {"admin": "Club admin", "coach": "Coach"}
+
+
+def _staff_roles(m):
+    """A staff member's roles: `roles`, or the single `role` older rows have."""
+    roles = m.get("roles")
+    return [r for r in roles if isinstance(r, str)] if isinstance(roles, list) else [_str(m.get("role"))]
+
+
+def _role_title(m):
+    """Shown when a staff member has no title: Coach over Club admin; other
+    roles (site builder, content editor) aren't public titles."""
+    roles = _staff_roles(m)
+    return "Coach" if "coach" in roles else "Club admin" if "admin" in roles else ""
 
 
 def _staff_cards(staff, which):
@@ -257,15 +270,15 @@ def _staff_cards(staff, which):
         for m in _list(staff)
         if m.get("show_on_site") is True
         and _str(m.get("name"))
-        and (which == "all" or m.get("role") == ("coach" if which == "coaches" else "admin"))
+        and (which == "all" or ("coach" if which == "coaches" else "admin") in _staff_roles(m))
     ]
     # Admins first, then by name (stable, like the JS sort).
-    people.sort(key=lambda m: (0 if m.get("role") == "admin" else 1, _str(m.get("name"))))
+    people.sort(key=lambda m: (0 if "admin" in _staff_roles(m) else 1, _str(m.get("name"))))
     cards = []
     for m in people:
         photo = safe_url(m.get("photo"))
         image = f'<img class="sb-person-photo" src="{esc(photo)}" alt="" loading="lazy">' if photo and photo != "#" else ""
-        title = _str(m.get("title")) or ROLE_TITLES.get(_str(m.get("role")), "")
+        title = _str(m.get("title")) or _role_title(m)
         links = []
         if m.get("show_email") is True and _str(m.get("email")):
             links.append(f'<a href="mailto:{esc(m["email"])}">{esc(m["email"])}</a>')
@@ -280,11 +293,13 @@ def _staff_cards(staff, which):
     return f'<div class="sb-people">{"".join(cards)}</div>' if cards else ""
 
 
-# News & Events. Posts are club data (the News table), passed in as
-# ctx["news"]; ctx["today"] (YYYY-MM-DD) decides what's current, the same
-# way basketball-website's isNewsActive does: news shows from its date
-# until its optional end date, events until their last day. Because
-# published pages are static, "today" is the day of the last publish.
+# News & Events. Stories are club data (the News table, ctx["news"]);
+# events come from the schedule (ctx["schedule"] entries of kind "event"),
+# so an event is entered once and shows on both blocks. ctx["today"]
+# (YYYY-MM-DD) decides what's current, the same way basketball-website's
+# isNewsActive does: a story shows from its date until its optional end
+# date, an event until its last day. Because published pages are static,
+# "today" is the day of the last publish.
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 NEWS_LAYOUTS = ["list", "cards", "featured", "compact"]
@@ -299,19 +314,34 @@ def _format_date(iso):
     return f"{MONTHS[int(m.group(2)) - 1]} {int(m.group(3))}, {m.group(1)}"
 
 
-def _current_posts(posts, today):
+def _current_posts(posts, schedule, today, locations=None):
     """Events soonest first, news newest first (sorts are stable in both
     languages, so ties keep their input order)."""
+    places = _places_by_id(locations)
     events = sorted(
-        (p for p in _list(posts) if p.get("kind") == "event" and (_str(p.get("end_date")) or _str(p.get("date"))) >= today),
+        (
+            {
+                "post_id": g.get("game_id"),
+                "kind": "event",
+                "title": g.get("title"),
+                "date": g.get("date"),
+                "end_date": g.get("end_date") if _event_end(g) else "",
+                "time": _time_label(g),
+                "location": _place(g, places)[0],
+                "body": g.get("details"),
+                "image": "",
+            }
+            for g in _list(schedule)
+            if g.get("kind") == "event" and _parse_date(g.get("date")) and not schedule_past(g, today)
+        ),
         key=lambda p: _str(p.get("date")),
     )
+    # Stories are never tagged as events, whatever an old row says.
     news = sorted(
         (
-            p
+            dict(p, kind="news")
             for p in _list(posts)
-            if p.get("kind") != "event"
-            and _str(p.get("date"))
+            if _str(p.get("date"))
             and _str(p.get("date")) <= today
             and (not _str(p.get("end_date")) or _str(p.get("end_date")) >= today)
         ),
@@ -389,7 +419,7 @@ def _news(block, p, ctx):
     layout = p.get("layout") if p.get("layout") in NEWS_LAYOUTS else "cards"
     show = p.get("show") if p.get("show") in ("news", "events") else "both"
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
-    events, news = _current_posts(ctx.get("news"), _str(ctx.get("today")))
+    events, news = _current_posts(ctx.get("news"), ctx.get("schedule"), _str(ctx.get("today")), ctx.get("locations"))
     groups = []
     if show != "news":
         groups.append(("Upcoming events", events))
@@ -413,6 +443,11 @@ def _news(block, p, ctx):
 # Like News, what's "upcoming" is decided by ctx["today"]. Modelled on
 # basketball-website's schedule page: a month-grouped table with a team
 # filter (wired up by SITE_SCRIPT), vs/at matchups, and W/L results.
+#
+# The kinds render differently: games are matchups with scores; events
+# are informational (a name, optional end date for multi-day events,
+# details, a "More info" link) and may be for every team (no team_id);
+# practices are just a time and place.
 
 WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 LONG_MONTHS = [
@@ -441,6 +476,53 @@ def _parse_date(iso):
     return {"y": y, "mo": mo, "d": d, "weekday": weekday}
 
 
+def _is_game(g):
+    return g.get("kind") not in ("practice", "event")
+
+
+def _event_end(g):
+    """A multi-day event's last day, if it has a real one after its first."""
+    if g.get("kind") != "event" or not _str(g.get("end_date")) > _str(g.get("date")):
+        return None
+    return _parse_date(g.get("end_date"))
+
+
+def schedule_past(g, today):
+    """Past once its last day is before today (an event runs to its end
+    date). The publish Lambda's fingerprint uses this too."""
+    return (g["end_date"] if _event_end(g) else _str(g.get("date"))) < today
+
+
+CLOCK = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def _clock(value):
+    """"18:00" -> "6:00 PM". Times from before time pickers were free text
+    and pass through unchanged."""
+    m = CLOCK.fullmatch(_str(value))
+    if not m:
+        return _str(value)
+    hour = int(m.group(1))
+    return f'{hour % 12 or 12}:{m.group(2)} {"AM" if hour < 12 else "PM"}'
+
+
+def _time_label(g):
+    """"5:30 PM – 7:00 PM" for a practice or event with an end time;
+    otherwise just the start."""
+    start = _clock(g.get("time"))
+    end = _clock(g.get("end_time")) if g.get("kind") in ("practice", "event") else ""
+    return f"{start} – {end}" if start and end else start
+
+
+def _day_label(date):
+    return f'{WEEKDAYS[date["weekday"]]}, {MONTHS[date["mo"] - 1]} {date["d"]}'
+
+
+def _when_label(g, date):
+    end = _event_end(g)
+    return f"{_day_label(date)} – {_day_label(end)}" if end else _day_label(date)
+
+
 def _maps_url(address):
     # The same characters encodeURIComponent leaves alone.
     try:
@@ -449,13 +531,9 @@ def _maps_url(address):
         return ""  # a lone surrogate can't be encoded
 
 
-def _is_game(g):
-    return g.get("kind") not in ("practice", "event")
-
-
 def _matchup(g):
     if g.get("kind") == "practice":
-        return _str(g.get("title")) or "Practice"
+        return "Practice"
     if g.get("kind") == "event":
         return _str(g.get("title")) or "Event"
     return ("at " if g.get("home_away") == "away" else "vs ") + _str(g.get("opponent"))
@@ -472,56 +550,101 @@ def _game_result(g):
     return f'<span class="sb-result sb-result-{cls}">{label} {us}–{them}</span>'
 
 
-def _game_location(g):
+def _places_by_id(locations):
+    """Saved venues (ctx["locations"]) by id."""
+    return {_str(v.get("location_id")): v for v in _list(locations)}
+
+
+def _place(g, places):
+    """A row's venue as (name, address): its saved location if it has one,
+    else the free text rows had before saved locations."""
+    saved = places.get(_str(g.get("location_id"))) if _str(g.get("location_id")) else None
+    if saved is not None:
+        return _str(saved.get("name")), _str(saved.get("address"))
+    return _str(g.get("location")), _str(g.get("address"))
+
+
+def _game_location(g, places):
     home = _is_game(g) and g.get("home_away") not in ("away", "neutral")
-    name = _str(g.get("location")) or ("Home" if home else "")
-    url = _maps_url(g["address"]) if _str(g.get("address")) else ""
+    venue_name, address = _place(g, places)
+    name = venue_name or ("Home" if home else "")
+    url = _maps_url(address) if address else ""
     if url:
-        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(name or g["address"])}</a>'
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(name or address)}</a>'
     return esc(name)
 
 
 def _game_label(g):
-    return f' <span class="sb-game-label">{esc(g.get("title"))}</span>' if _is_game(g) and _str(g.get("title")) else ""
+    """A game's tags as pills (or the single `title` label games had before
+    tags). Practices and events have none."""
+    if not _is_game(g):
+        return ""
+    tags = [t for t in g["tags"] if isinstance(t, str) and t] if isinstance(g.get("tags"), list) else []
+    labels = tags or ([g["title"]] if _str(g.get("title")) else [])
+    return "".join(f' <span class="sb-game-label">{esc(t)}</span>' for t in labels)
 
 
 def _game_notes(g):
-    return f'<div class="sb-game-notes">{esc(g.get("notes"))}</div>' if _str(g.get("notes")) else ""
+    return f'<div class="sb-game-notes">{esc(g.get("notes"))}</div>' if g.get("kind") != "event" and _str(g.get("notes")) else ""
 
 
-def _render_schedule(rows, layout, team_name, show_team):
+def _event_link(g):
+    url = safe_url(g.get("link")) if g.get("kind") == "event" else ""
+    return f'<a class="sb-game-link" href="{esc(url)}" target="_blank" rel="noopener">More info</a>' if url and url != "#" else ""
+
+
+def _event_details(g, full):
+    """Events' details: in full in the table, the first paragraph on cards
+    (clamped by CSS)."""
+    if g.get("kind") != "event" or not _str(g.get("details")):
+        return ""
+    if full:
+        return f'<div class="sb-game-details">{_paragraphs(g.get("details"))}</div>'
+    first = PARAGRAPH_BREAK.split(_str(g.get("details")).replace("\r\n", "\n"))[0].strip()
+    return f'<p class="sb-game-details">{esc(first)}</p>' if first else ""
+
+
+def _kind_class(g):
+    return " sb-kind-event" if g.get("kind") == "event" else " sb-kind-practice" if g.get("kind") == "practice" else ""
+
+
+def _render_schedule(rows, layout, team_label, show_team, places):
     def team_attr(g):
-        return f' data-team="{esc(g.get("team_id"))}"' if show_team else ""
+        # Club-wide events (no team) match every team in the filter.
+        return f' data-team="{esc(_str(g.get("team_id")) or "*")}"' if show_team else ""
 
     if layout == "cards":
         cards = []
         for g, date in rows:
-            meta = " · ".join(part for part in (esc(_str(g.get("time"))), _game_location(g)) if part)
+            end = _event_end(g)
+            meta = " · ".join(
+                part for part in (f"Through {_day_label(end)}" if end else "", esc(_time_label(g)), _game_location(g, places)) if part
+            )
             cards.append(
-                f'<div class="sb-game-card"{team_attr(g)}>'
+                f'<div class="sb-game-card{_kind_class(g)}"{team_attr(g)}>'
                 f'<div class="sb-game-date"><span>{WEEKDAYS[date["weekday"]]}</span><strong>{date["d"]}</strong>'
                 f'<span>{MONTHS[date["mo"] - 1]}</span></div>'
                 '<div class="sb-game-text">'
-                + (f'<p class="sb-game-team">{esc(team_name(g))}</p>' if show_team and team_name(g) else "")
+                + (f'<p class="sb-game-team">{esc(team_label(g))}</p>' if show_team and team_label(g) else "")
                 + f'<p class="sb-game-matchup">{esc(_matchup(g))}{_game_label(g)}</p>'
                 + (f'<p class="sb-game-meta">{meta}</p>' if meta else "")
+                + _event_details(g, False)
                 + _game_result(g)
+                + _event_link(g)
                 + "</div></div>"
             )
         return f'<div class="sb-game-grid">{"".join(cards)}</div>'
     if layout == "compact":
         items = []
         for g, date in rows:
-            when = " · ".join(
-                part for part in (f'{WEEKDAYS[date["weekday"]]}, {MONTHS[date["mo"] - 1]} {date["d"]}', _str(g.get("time"))) if part
-            )
-            who = (f"{team_name(g)}: " if show_team and team_name(g) else "") + _matchup(g)
+            when = " · ".join(part for part in (_when_label(g, date), _time_label(g)) if part)
+            who = (f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g)
             items.append(
-                f'<li{team_attr(g)}><span class="sb-game-when">{esc(when)}</span>'
-                f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}</li>'
+                f'<li class="{_kind_class(g).strip()}"{team_attr(g)}><span class="sb-game-when">{esc(when)}</span>'
+                f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}{_event_link(g)}</li>'
             )
         return f'<ul class="sb-game-list">{"".join(items)}</ul>'
-    # Table: one per month, like basketball-website's schedule list.
+    # Table: one per month (by first day), like basketball-website's list.
     has_results = any(_game_result(g) for g, _ in rows)
     head = (
         "<thead><tr><th>Date</th><th>Time</th>"
@@ -539,10 +662,11 @@ def _render_schedule(rows, layout, team_name, show_team):
     html = []
     for month in months:
         body = "".join(
-            f'<tr{team_attr(g)}><td>{WEEKDAYS[date["weekday"]]}, {MONTHS[date["mo"] - 1]} {date["d"]}</td>'
-            f'<td>{esc(g.get("time"))}</td>'
-            + (f"<td>{esc(team_name(g))}</td>" if show_team else "")
-            + f"<td>{esc(_matchup(g))}{_game_label(g)}{_game_notes(g)}</td><td>{_game_location(g)}</td>"
+            f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}><td>{esc(_when_label(g, date))}</td><td>{esc(_time_label(g))}</td>'
+            + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
+            + f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
+            f"{_event_details(g, True)}{_event_link(g)}</td>"
+            f"<td>{_game_location(g, places)}</td>"
             + (f"<td>{_game_result(g)}</td>" if has_results else "")
             + "</tr>"
             for g, date in month["rows"]
@@ -564,15 +688,22 @@ def _schedule(block, p, ctx):
     for t in _list(ctx.get("teams")):
         teams[_str(t.get("team_id"))] = t
 
-    def team_name(g):
-        return _str((teams.get(_str(g.get("team_id"))) or {}).get("name"))
+    def team_label(g):
+        if _str(g.get("team_id")):
+            return _str((teams.get(_str(g.get("team_id"))) or {}).get("name"))
+        return "All teams" if g.get("kind") == "event" else ""
 
+    # A one-team block also shows the club-wide events.
     rows = [(g, _parse_date(g.get("date"))) for g in _list(ctx.get("schedule"))]
-    rows = [(g, date) for g, date in rows if date and (not team or _str(g.get("team_id")) == team)]
+    rows = [
+        (g, date)
+        for g, date in rows
+        if date and (not team or _str(g.get("team_id")) == team or (g.get("kind") == "event" and not _str(g.get("team_id"))))
+    ]
     if show == "upcoming":
-        rows = [(g, date) for g, date in rows if g["date"] >= today]
+        rows = [(g, date) for g, date in rows if not schedule_past(g, today)]
     if show == "results":
-        rows = [(g, date) for g, date in rows if g["date"] < today]
+        rows = [(g, date) for g, date in rows if schedule_past(g, today)]
     rows.sort(key=lambda row: row[0]["date"])
     if show == "results":
         rows.reverse()
@@ -583,7 +714,10 @@ def _schedule(block, p, ctx):
     # one is on it; without JavaScript every row just stays visible.
     show_team = not team
     present = {_str(g.get("team_id")) for g, _ in rows}
-    filter_teams = sorted((t for t in teams.values() if _str(t.get("team_id")) in present), key=lambda t: _num(t.get("order")))
+    filter_teams = sorted(
+        (t for t in teams.values() if _str(t.get("team_id")) and _str(t.get("team_id")) in present),
+        key=lambda t: _num(t.get("order")),
+    )
     filter_html = ""
     if show_team and len(filter_teams) > 1:
         filter_html = (
@@ -597,9 +731,88 @@ def _schedule(block, p, ctx):
         )
 
     empty = {"upcoming": "Nothing scheduled right now.", "results": "No results yet.", "all": "Nothing on the schedule yet."}[show]
-    body = _render_schedule(rows, layout, team_name, show_team) if rows else f'<p class="sb-post-empty">{empty}</p>'
+    body = (
+        _render_schedule(rows, layout, team_label, show_team, _places_by_id(ctx.get("locations")))
+        if rows
+        else f'<p class="sb-post-empty">{empty}</p>'
+    )
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
     return _section(block, [], _heading("h2", p.get("heading")) + filter_html + body + more)
+
+
+# Roster. Players are club data (ctx["players"]). Only the public fields
+# below are ever read, so contact details and birth dates can't reach a
+# page; height and weight show only when the block opts in.
+
+ROSTER_LAYOUTS = ["table", "cards"]
+JERSEY = re.compile(r"[0-9]{1,3}")
+
+
+def _player_name(p):
+    return " ".join(part for part in (_str(p.get("first_name")), _str(p.get("last_name"))) if part)
+
+
+def _has_number(p):
+    return bool(JERSEY.fullmatch(_str(p.get("number"))))
+
+
+def _sort_roster(players):
+    """Numbered players first, by number, then by last and first name."""
+    return sorted(
+        players,
+        key=lambda p: (
+            0 if _has_number(p) else 1,
+            int(p["number"]) if _has_number(p) else 0,
+            _str(p.get("last_name")),
+            _str(p.get("first_name")),
+        ),
+    )
+
+
+def _roster(block, p, ctx):
+    layout = p.get("layout") if p.get("layout") in ROSTER_LAYOUTS else "table"
+    show_size = p.get("size") == "show"
+    team = _str(p.get("team"))
+    if not team:
+        empty = _placeholder(ctx, "Choose a team for this roster.")
+        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
+    players = _sort_roster([x for x in _list(ctx.get("players")) if _str(x.get("team_id")) == team and _player_name(x)])
+    if not players:
+        body = '<p class="sb-post-empty">Roster coming soon.</p>'
+    elif layout == "cards":
+        cards = []
+        for x in players:
+            photo = safe_url(x.get("photo"))
+            if photo and photo != "#":
+                image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
+            else:
+                image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"]) if _has_number(x) else ""}</div>'
+            sizes = [_str(x.get("height")), _str(x.get("weight"))] if show_size else []
+            meta = [part for part in [_str(x.get("position")), _str(x.get("grade")), *sizes] if part]
+            cards.append(
+                f'<div class="sb-player">{image}<div class="sb-player-text">'
+                + (f'<p class="sb-player-number">#{esc(x["number"])}</p>' if _has_number(x) else "")
+                + f"<h3>{esc(_player_name(x))}</h3>"
+                + (f'<p class="sb-player-meta">{esc(" · ".join(meta))}</p>' if meta else "")
+                + _paragraphs(x.get("bio"))
+                + "</div></div>"
+            )
+        body = f'<div class="sb-roster-grid">{"".join(cards)}</div>'
+    else:
+        head = (
+            "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>"
+            + ("<th>Height</th><th>Weight</th>" if show_size else "")
+            + "</tr></thead>"
+        )
+        rows = "".join(
+            f'<tr><td class="sb-roster-number">{esc(x["number"]) if _has_number(x) else ""}</td><td>{esc(_player_name(x))}</td>'
+            f'<td>{esc(x.get("position"))}</td><td>{esc(x.get("grade"))}</td>'
+            + (f'<td>{esc(x.get("height"))}</td><td>{esc(x.get("weight"))}</td>' if show_size else "")
+            + "</tr>"
+            for x in players
+        )
+        body = f'<div class="sb-table-wrap"><table class="sb-roster">{head}<tbody>{rows}</tbody></table></div>'
+    return _section(block, [], _heading("h2", p.get("heading")) + body)
 
 
 RENDERERS = {
@@ -612,6 +825,7 @@ RENDERERS = {
     "contact": _contact,
     "news": _news,
     "schedule": _schedule,
+    "roster": _roster,
 }
 
 
@@ -644,7 +858,7 @@ def resolve_theme(theme):
 
 
 def render_page(site, pages, page, ctx):
-    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "news", "staff", "schedule", "teams"}"""
+    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "news", "staff", "schedule", "teams", "players", "locations"}"""
     site = _obj(site)
     page = _obj(page)
     theme = resolve_theme(site.get("theme"))

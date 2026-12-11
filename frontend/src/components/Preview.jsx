@@ -37,7 +37,21 @@ function selectionStyle(blockId) {
   return `<style>[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}</style>`;
 }
 
-export default function Preview({ site, pages, page, news, staff, schedule, teams, selectedBlockId, device, onSelectBlock, onSelectPage }) {
+export default function Preview({
+  site,
+  pages,
+  page,
+  news,
+  staff,
+  schedule,
+  teams,
+  players,
+  locations,
+  selectedBlockId,
+  device,
+  onSelectBlock,
+  onSelectPage,
+}) {
   const iframeRef = useRef(null);
   const scrollRef = useRef({ pageId: page?.page_id, y: 0 });
   const [html, setHtml] = useState("");
@@ -55,9 +69,11 @@ export default function Preview({ site, pages, page, news, staff, schedule, team
             staff,
             schedule,
             teams,
+            players,
+            locations,
           })
         : "",
-    [site, pages, page, news, staff, schedule, teams]
+    [site, pages, page, news, staff, schedule, teams, players, locations]
   );
 
   // Rewriting srcdoc reloads the iframe, so batch fast typing into one

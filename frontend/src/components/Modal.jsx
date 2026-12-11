@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 // Native <dialog> rather than alert()/confirm(): those block the whole tab,
 // including for browser automation.
-export function Modal({ title, children, onClose, footer }) {
+export function Modal({ title, children, onClose, footer, wide = false }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -14,7 +14,7 @@ export function Modal({ title, children, onClose, footer }) {
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={wide ? "modal modal-wide" : "modal"}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

@@ -19,6 +19,12 @@ teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
+players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
+
+# Players' contact details and birth dates (see the players Lambda). Coaches
+# only get them for the teams they coach.
+PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
 
@@ -52,6 +58,23 @@ def _caller_email(event):
     if not email or str(claims.get("email_verified")).lower() != "true":
         return None
     return email
+
+# Staff roles. A person can hold several in one club:
+#   admin          - everything
+#   site_builder   - pages, design (club settings), and publishing
+#   content_editor - schedule, events, and news for every team
+#   coach          - their own teams (coach_emails): roster, schedule, details
+ROLES = ("admin", "site_builder", "content_editor", "coach")
+
+
+def _roles(member):
+    """A staff row's roles, in ROLES order. Rows written before people could
+    hold several roles have a single `role` instead of `roles`."""
+    if not member:
+        return []
+    roles = member.get("roles") if isinstance(member.get("roles"), list) else [member.get("role")]
+    return [r for r in ROLES if r in roles]
+
 
 
 def _body(event):
@@ -147,7 +170,7 @@ def _list_clubs(email):
     for member in memberships:
         site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
         if site:
-            clubs.append({**site, "role": member["role"]})
+            clubs.append({**site, "roles": _roles(member)})
     clubs.sort(key=lambda s: s.get("updated_at", 0), reverse=True)
     return _response(200, clubs)
 
@@ -180,14 +203,14 @@ def _create_club(email, body):
         "created_at": now,
         "updated_at": now,
     }
-    member = {"site_id": site_id, "email": email, "role": "admin", "name": "", "added_at": now, "added_by": email}
+    member = {"site_id": site_id, "email": email, "roles": ["admin"], "name": "", "added_at": now, "added_by": email}
     pages = _club_template(site_id, name, slug)
     sites_table.put_item(Item=site)
     staff_table.put_item(Item=member)
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "role": "admin", "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "staff": [member]})
+    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "staff": [member]})
 
 
 def _update_club(site, body):
@@ -226,6 +249,8 @@ def _delete_club(site):
         (news_table, "post_id"),
         (schedule_table, "game_id"),
         (published_table, "page_id"),
+        (players_table, "player_id"),
+        (locations_table, "location_id"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
@@ -259,19 +284,34 @@ def handler(event, context):
         return _response(404, {"error": "not found"})
 
     if method == "GET":
+        teams = _query_all(teams_table, site_id)
+        players = _query_all(players_table, site_id)
+        if "admin" not in _roles(member):
+            mine = {t["team_id"] for t in teams if member["email"] in (t.get("coach_emails") or [])}
+            players = [
+                p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
+                for p in players
+            ]
         return _response(200, {
             "site": site,
-            "role": member["role"],
+            "roles": _roles(member),
             "pages": _query_all(pages_table, site_id),
             "seasons": _query_all(seasons_table, site_id),
-            "teams": _query_all(teams_table, site_id),
+            "teams": teams,
             "news": _query_all(news_table, site_id),
             "schedule": _query_all(schedule_table, site_id),
+            "players": players,
+            "locations": _query_all(locations_table, site_id),
             "staff": _query_all(staff_table, site_id),
         })
 
-    if member["role"] != "admin":
-        return _response(403, {"error": "Only club admins can do that."})
+    # Club settings (name, description, icon, theme) are design: admins and
+    # site builders. Deleting the club is admins only.
+    roles = _roles(member)
+    if method == "PUT" and not {"admin", "site_builder"} & set(roles):
+        return _response(403, {"error": "Only admins and site builders can change club settings."})
+    if method == "DELETE" and "admin" not in roles:
+        return _response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":
         return _update_club(site, _body(event))
     if method == "DELETE":

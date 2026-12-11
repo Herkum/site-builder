@@ -36,6 +36,8 @@ locals {
     TEAMS_TABLE_NAME           = aws_dynamodb_table.teams.name
     NEWS_TABLE_NAME            = aws_dynamodb_table.news.name
     SCHEDULE_TABLE_NAME        = aws_dynamodb_table.schedule.name
+    PLAYERS_TABLE_NAME         = aws_dynamodb_table.players.name
+    LOCATIONS_TABLE_NAME       = aws_dynamodb_table.locations.name
     PUBLISHED_PAGES_TABLE_NAME = aws_dynamodb_table.published_pages.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
   }
@@ -64,6 +66,8 @@ locals {
             aws_dynamodb_table.news.arn,
             aws_dynamodb_table.schedule.arn,
             aws_dynamodb_table.published_pages.arn,
+            aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.locations.arn,
           ]
         },
         # Deleting a club also removes its published files.
@@ -125,6 +129,8 @@ locals {
             aws_dynamodb_table.news.arn,
             aws_dynamodb_table.schedule.arn,
             aws_dynamodb_table.teams.arn,
+            aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.locations.arn,
           ]
         },
         {
@@ -198,11 +204,11 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.teams.arn
         },
-        # A team with games on the schedule can't be deleted.
+        # A team with games or players can't be deleted.
         {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
-          Resource = aws_dynamodb_table.schedule.arn
+          Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn]
         },
       ]
     }
@@ -214,7 +220,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.locations.arn]
         },
         {
           Effect   = "Allow"
@@ -237,6 +243,46 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.news.arn
+        },
+      ]
+    }
+
+    players = {
+      env = local.club_tables_env
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.players.arn
+        },
+      ]
+    }
+
+    locations = {
+      env = local.club_tables_env
+      statements = [
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.locations.arn
+        },
+        # A location used on the schedule can't be deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.schedule.arn
         },
       ]
     }

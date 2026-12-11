@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { api } from "../api.js";
+import { FieldList } from "./Fields.jsx";
+import { IconButton, IconLabel } from "./Icons.jsx";
+import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
+import { ROLE_ORDER, WORKSPACES, rolesOf } from "../workspaces.js";
 
 // Club data screens. Each gets the club's state from the Editor and
 // replaces records in it after the API confirms a save.
 
-const ROLE_LABELS = { admin: "Admin", coach: "Coach" };
+const roleLabels = (member) => rolesOf(member).map((r) => WORKSPACES[r].label).join(", ") || "—";
 
 function formatDate(iso) {
   if (!iso) return "";
@@ -48,19 +52,20 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])],
         readOnly: locked,
         display: seasonName,
+        half: true,
       },
-      { name: "division", label: "Age group / division", type: "text", hint: "e.g. 14U, Varsity, Girls 10-12", readOnly: locked },
+      { name: "division", label: "Age group / division", type: "text", placeholder: "e.g. 14U, Varsity", readOnly: locked, half: true },
       {
         name: "coach_emails",
         label: "Coaches",
         type: "checklist",
-        options: staff.map((m) => [m.email, staffLabel(m)]),
-        emptyText: "Add people on the Staff tab first.",
+        options: staff.filter((m) => rolesOf(m).includes("coach")).map((m) => [m.email, staffLabel(m)]),
+        emptyText: "Give someone the Coach role on the Staff tab first.",
         readOnly: locked,
         display: coachNames,
       },
       { name: "photo", label: "Team photo", type: "image" },
-      { name: "description", label: "Description", type: "textarea", rows: 4 },
+      { name: "description", label: "Description", type: "textarea", rows: 3 },
     ].filter((f) => team || !f.readOnly);
   };
 
@@ -122,11 +127,11 @@ export function SeasonsSection({ club, setClub }) {
         const tomorrow = season ? undefined : offsetIso(1);
         const today = season ? undefined : todayIso();
         return [
-          { name: "name", label: "Season name", type: "text", hint: "e.g. Winter 2027" },
-          { name: "start_date", label: "Starts", type: "date", min: tomorrow, hint: season ? undefined : "After today" },
-          { name: "end_date", label: "Ends", type: "date", min: tomorrow },
-          { name: "registration_opens", label: "Registration opens", type: "date", min: today, hint: "Optional" },
-          { name: "registration_closes", label: "Registration closes", type: "date", min: today, hint: "Optional" },
+          { name: "name", label: "Season name", type: "text", placeholder: "e.g. Winter 2027" },
+          { name: "start_date", label: "Starts", type: "date", min: tomorrow, half: true },
+          { name: "end_date", label: "Ends", type: "date", min: tomorrow, half: true },
+          { name: "registration_opens", label: "Registration opens", type: "date", min: today, half: true },
+          { name: "registration_closes", label: "Registration closes", type: "date", min: today, half: true },
         ];
       }}
       newRecord={{ name: "", start_date: "", end_date: "", registration_opens: "", registration_closes: "" }}
@@ -151,7 +156,13 @@ export function SeasonsSection({ club, setClub }) {
 
 export function StaffSection({ club, setClub, myEmail }) {
   const { site, staff, teams } = club;
-  const sorted = [...staff].sort((a, b) => a.role.localeCompare(b.role) || a.email.localeCompare(b.email));
+  // Admins first, then by email.
+  const rank = (m) => (rolesOf(m).includes("admin") ? 0 : 1);
+  // Rows written before people could hold several roles have a single
+  // `role`; give every row a `roles` list for the form.
+  const sorted = staff
+    .map((m) => ({ ...m, roles: rolesOf(m) }))
+    .sort((a, b) => rank(a) - rank(b) || a.email.localeCompare(b.email));
   const coachedTeams = (email) =>
     teams
       .filter((t) => (t.coach_emails || []).includes(email))
@@ -161,7 +172,7 @@ export function StaffSection({ club, setClub, myEmail }) {
   return (
     <RecordSection
       title="Staff"
-      intro="Admins manage everything. Coaches can view the club and edit the teams they coach. People you add see this club as soon as they sign in with that email. Turn on “Show on the website” to list someone, with their photo and profile, on Contact blocks."
+      intro="Give each person one or more roles. Admins manage everything; Site Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. People you add see this club as soon as they sign in with that email."
       items={sorted}
       rowKey={(m) => m.email}
       columns={[
@@ -175,36 +186,43 @@ export function StaffSection({ club, setClub, myEmail }) {
             </>
           ),
         },
-        { label: "Role", render: (m) => m.title || ROLE_LABELS[m.role] || m.role },
+        {
+          label: "Roles",
+          render: (m) => (
+            <>
+              {roleLabels(m)}
+              {m.title && <div className="muted small">{m.title}</div>}
+            </>
+          ),
+        },
         { label: "Coaches", render: (m) => coachedTeams(m.email) },
         { label: "On website", render: (m) => (m.show_on_site ? "Shown" : "Hidden") },
       ]}
       fields={(member) => [
         member
-          ? { name: "email", label: "Email", type: "text", readOnly: true }
-          : { name: "email", label: "Email", type: "text", hint: "They sign in with this address." },
-        { name: "name", label: "Name", type: "text" },
+          ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
+          : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
+        { name: "name", label: "Name", type: "text", half: true },
         {
-          name: "role",
-          label: "Access",
-          type: "select",
-          options: [["coach", "Coach"], ["admin", "Admin"]],
-          hint: "Admins manage everything; coaches edit only their teams.",
+          name: "roles",
+          label: "Roles",
+          type: "checklist",
+          options: ROLE_ORDER.map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]),
         },
+        { name: "title", label: "Title on the website", type: "text", placeholder: "e.g. Head Coach, 14U" },
         {
           name: "show_on_site",
           label: "Website",
           type: "checkbox",
-          text: "Show on the website",
-          hint: "Listed by Contact blocks set to list staff. Needs a name.",
+          text: "Show on the website (Contact blocks)",
+          half: true,
         },
-        { name: "title", label: "Title", type: "text", hint: "e.g. Head Coach, 14U Girls or Club President. Empty shows their access level." },
+        { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email", half: true },
+        { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
         { name: "photo", label: "Photo", type: "image" },
-        { name: "bio", label: "Profile", type: "textarea", rows: 5, hint: "Background, experience, what they love about the game." },
-        { name: "phone", label: "Public phone", type: "text", hint: "Optional, shown on the website" },
-        { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email on the website" },
+        { name: "bio", label: "Profile", type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
       ]}
-      newRecord={{ email: "", name: "", role: "coach", show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
+      newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
       addLabel="Staff member"
       emptyText="No staff."
       deleteMessage={(m) =>
@@ -213,14 +231,23 @@ export function StaffSection({ club, setClub, myEmail }) {
           : `${m.email} will lose access to this club and be removed as coach from their teams.`
       }
       onSave={async (values, member) => {
-        const { name, role, show_on_site, title, photo, bio, phone, show_email } = values;
-        const profile = { name, role, show_on_site: show_on_site === true, title, photo, bio, phone, show_email: show_email === true };
+        const { name, show_on_site, title, photo, bio, phone, show_email } = values;
+        // Older rows have a single `role`; the form edits `roles`.
+        const roles = values.roles || rolesOf(values);
+        const profile = { name, roles, show_on_site: show_on_site === true, title, photo, bio, phone, show_email: show_email === true };
         const saved = member
           ? await api.updateStaff(site.site_id, member.email, profile)
           : await api.addStaff(site.site_id, { email: values.email, ...profile });
-        setClub((c) => ({ ...c, staff: replaceIn(c.staff, "email", saved) }));
-        // Demoting yourself takes effect immediately.
-        if (member?.email === myEmail && saved.role !== "admin") window.location.reload();
+        setClub((c) => ({
+          ...c,
+          staff: replaceIn(c.staff, "email", saved),
+          // Losing the Coach role unassigns someone from their teams.
+          teams: rolesOf(saved).includes("coach")
+            ? c.teams
+            : c.teams.map((t) => ({ ...t, coach_emails: (t.coach_emails || []).filter((e) => e !== saved.email) })),
+        }));
+        // Dropping your own Admin role takes effect immediately: back home.
+        if (member?.email === myEmail && !rolesOf(saved).includes("admin")) window.location.hash = "#/";
       }}
       onDelete={async (member) => {
         await api.removeStaff(site.site_id, member.email);
@@ -249,54 +276,43 @@ function todayIso() {
   return offsetIso(0);
 }
 
-// Mirrors the renderers' windows (currentPosts in render.js).
+// Mirrors the renderers' window for stories (currentPosts in render.js).
 function postStatus(post, today) {
-  if (post.kind === "event") return (post.end_date || post.date) >= today ? "Upcoming" : "Past";
   if (post.date > today) return "Scheduled";
   return post.end_date && post.end_date < today ? "Ended" : "Showing";
 }
 
-export function NewsSection({ club, setClub }) {
+function NewsList({ club, setClub }) {
   const { site, news } = club;
   const today = todayIso();
-  // Newest first, like the editor's other date lists.
   const sorted = [...news].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const when = (p) => (p.end_date && p.end_date !== p.date ? dateRange(p.date, p.end_date) : formatDate(p.date));
+  const when = (p) => (p.end_date ? dateRange(p.date, p.end_date) : formatDate(p.date));
 
   return (
     <RecordSection
-      title="News & Events"
-      intro="Stories and upcoming events for the club's site. Add a News & Events block to any page to show them. The live site updates automatically, and stories appear and expire on their dates."
+      title="News"
+      intro="Stories for the club's site, shown by News & Events blocks (with upcoming events from Events). They appear and expire on their dates, and the live site updates automatically."
       items={sorted}
       rowKey={(p) => p.post_id}
       columns={[
         { label: "Title", render: (p) => <strong>{p.title}</strong> },
-        { label: "Type", render: (p) => (p.kind === "event" ? "Event" : "News") },
-        { label: "Date", render: when },
+        { label: "Dates", render: when },
         { label: "On the site", render: (p) => postStatus(p, today) },
       ]}
       fields={() => [
-        { name: "kind", label: "Type", type: "select", options: [["news", "News story"], ["event", "Event"]] },
-        { name: "title", label: "Title", type: "text" },
-        { name: "date", label: "Date", type: "date", hint: "News: the day it goes up. Event: the day it happens." },
-        {
-          name: "end_date",
-          label: "End date",
-          type: "date",
-          hint: "Optional. News: the last day it shows. Event: the last day of a multi-day event.",
-        },
-        { name: "time", label: "Time", type: "text", hint: "Events, optional: e.g. 6:00 PM" },
-        { name: "location", label: "Location", type: "text", hint: "Events, optional" },
+        { name: "title", label: "Headline", type: "text" },
+        { name: "date", label: "Goes up", type: "date", half: true },
+        { name: "end_date", label: "Comes down (optional)", type: "date", half: true },
         { name: "image", label: "Photo", type: "image" },
-        { name: "body", label: "Story", type: "textarea", rows: 8, hint: "Leave a blank line between paragraphs" },
+        { name: "body", label: "Story", type: "textarea", rows: 6, placeholder: "Leave a blank line between paragraphs" },
       ]}
-      newRecord={{ kind: "news", title: "", date: today, end_date: "", time: "", location: "", image: "", body: "" }}
-      addLabel="Post"
-      emptyText="No news or events yet."
+      newRecord={{ title: "", date: today, end_date: "", image: "", body: "" }}
+      addLabel="Story"
+      emptyText="No news yet."
       deleteMessage={(p) => `“${p.title}” will be deleted and removed from the live site.`}
       onSave={async (values, post) => {
-        const { kind, title, date, end_date, time, location, image, body } = values;
-        const fields = { kind, title, date, end_date, time, location, image, body };
+        const { title, date, end_date, image, body } = values;
+        const fields = { title, date, end_date, image, body };
         const saved = post ? await api.updatePost(site.site_id, post.post_id, fields) : await api.createPost(site.site_id, fields);
         setClub((c) => ({ ...c, news: replaceIn(c.news, "post_id", saved) }));
       }}
@@ -308,56 +324,539 @@ export function NewsSection({ club, setClub }) {
   );
 }
 
-const KIND_LABELS = { game: "Game", practice: "Practice", event: "Event" };
-
 function gameMatchup(g) {
-  if (g.kind === "practice") return g.title || "Practice";
+  if (g.kind === "practice") return "Practice";
   if (g.kind === "event") return g.title || "Event";
   return `${g.home_away === "away" ? "at" : "vs"} ${g.opponent}`;
 }
 
 function gameResult(g) {
-  if (g.kind !== "game" || g.our_score === "" || g.opponent_score === "" || g.our_score == null) return "—";
+  if (g.kind !== "game" || !g.our_score || !g.opponent_score) return "—";
   const [us, them] = [Number(g.our_score), Number(g.opponent_score)];
   return `${us > them ? "W" : us < them ? "L" : "T"} ${us}–${them}`;
 }
 
-export function ScheduleSection({ club, setClub, isAdmin, myEmail }) {
-  const { site, schedule, teams } = club;
-  const [teamFilter, setTeamFilter] = useState("");
-  const today = todayIso();
+// Shared by the Games and Events lists: the club's teams, which of them
+// the user may schedule (coaches: the teams they coach; the schedule
+// Lambda enforces it), and saving/deleting Schedule rows.
+function useScheduleData({ club, setClub, isAdmin, myEmail }) {
+  const { site, teams } = club;
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
-  // Coaches schedule only the teams they coach; the Lambda enforces it.
   const myTeams = isAdmin ? sortedTeams : sortedTeams.filter((t) => (t.coach_emails || []).includes(myEmail));
   const myTeamIds = new Set(myTeams.map((t) => t.team_id));
-  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "—";
-  const sorted = [...schedule]
-    .filter((g) => !teamFilter || g.team_id === teamFilter)
-    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const locations = club.locations || [];
+  const sortedLocations = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  return {
+    sortedTeams,
+    myTeams,
+    myTeamIds,
+    sortedLocations,
+    // What a row shows for its place: the saved venue's name, else the old
+    // free text, else "Home" for home games.
+    venueLabel: (g) =>
+      locations.find((l) => l.location_id === g.location_id)?.name ||
+      g.location ||
+      (g.kind === "game" && g.home_away !== "away" && g.home_away !== "neutral" ? "Home" : "—"),
+    teamName: (id) => (id ? teams.find((t) => t.team_id === id)?.name || "—" : "All teams"),
+    save: async (fields, game) => {
+      const saved = game ? await api.updateGame(site.site_id, game.game_id, fields) : await api.createGame(site.site_id, fields);
+      setClub((c) => ({ ...c, schedule: replaceIn(c.schedule, "game_id", saved) }));
+    },
+    remove: async (game) => {
+      await api.deleteGame(site.site_id, game.game_id);
+      setClub((c) => ({ ...c, schedule: c.schedule.filter((g) => g.game_id !== game.game_id) }));
+    },
+  };
+}
 
+function TeamFilter({ teams, value, onChange }) {
+  if (teams.length < 2) return null;
   return (
-    <RecordSection
-      title="Schedule"
-      intro={
-        isAdmin
-          ? "Games, practices, and events for every team. Coaches can add and score their own teams' games. Schedule blocks on your pages show this list, and the live site updates automatically."
-          : "Games, practices, and events for the teams you coach, including scores."
+    <label className="inline-field">
+      Team
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">All teams</option>
+        {teams.map((t) => (
+          <option key={t.team_id} value={t.team_id}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+// Click-to-cycle toggles in the games grid.
+const KIND_TOGGLE = {
+  game: { icon: "trophy", label: "Game (click for practice)", next: "practice" },
+  practice: { icon: "timer", label: "Practice (click for game)", next: "game" },
+};
+const HOME_AWAY_TOGGLE = {
+  home: { icon: "home", label: "Home: vs (click for away)", next: "away" },
+  away: { icon: "car", label: "Away: at (click for neutral site)", next: "neutral" },
+  neutral: { icon: "pin", label: "Neutral site: vs (click for home)", next: "home" },
+};
+
+const GAME_FIELDS = ["kind", "team_id", "date", "time", "end_time", "location_id", "opponent", "tags", "home_away", "title", "location", "address", "our_score", "opponent_score", "notes"];
+
+function pickGame(values) {
+  return Object.fromEntries(GAME_FIELDS.map((f) => [f, values[f] ?? (f === "tags" ? [] : "")]));
+}
+
+function sameGame(a, b) {
+  return JSON.stringify(pickGame(a)) === JSON.stringify(pickGame(b));
+}
+
+// Only the fields that differ from `original`: an edit saves just what was
+// changed, so a stale copy of a row (another tab, or data changed since the
+// page loaded) can't overwrite the rest. New rows send everything.
+function changedFields(values, original, pick) {
+  const next = pick(values);
+  if (!original) return next;
+  const before = pick(original);
+  return Object.fromEntries(Object.entries(next).filter(([f, v]) => JSON.stringify(v) !== JSON.stringify(before[f])));
+}
+
+// "18:00" -> "6:00 PM" (the renderers' clock()); older free text as-is.
+function clockLabel(value) {
+  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(value || "");
+  if (!m) return value || "";
+  const hour = Number(m[1]);
+  return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+function timeRange(g) {
+  const start = clockLabel(g.time);
+  const end = g.kind !== "game" ? clockLabel(g.end_time) : "";
+  return start && end ? `${start} – ${end}` : start;
+}
+
+// A game's tags: chips with ×, plus a box where Enter or comma adds one.
+// Suggestions are the tags already used in the club. Enter in an empty box
+// falls through to `onKeyDown` (the grid saves the row).
+function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
+  const [text, setText] = useState("");
+  const tags = Array.isArray(value) ? value : [];
+  function add(raw) {
+    const tag = raw.trim().slice(0, 30);
+    if (tag && !tags.some((t) => t.toLowerCase() === tag.toLowerCase()) && tags.length < 6) onChange([...tags, tag]);
+    setText("");
+  }
+  return (
+    <div className="tag-input">
+      {tags.map((t) => (
+        <span key={t} className="tag">
+          {t}
+          <button type="button" aria-label={`Remove ${t}`} onClick={() => onChange(tags.filter((x) => x !== t))}>
+            ×
+          </button>
+        </span>
+      ))}
+      <input
+        value={text}
+        list={listId}
+        placeholder={tags.length ? "" : "Add tag"}
+        aria-label="Add a tag"
+        onChange={(e) => (e.target.value.endsWith(",") ? add(e.target.value.slice(0, -1)) : setText(e.target.value))}
+        onBlur={() => text.trim() && add(text)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && text.trim()) {
+            e.preventDefault();
+            add(text);
+          } else if (e.key === "Backspace" && !text && tags.length) {
+            onChange(tags.slice(0, -1));
+          } else {
+            onKeyDown?.(e);
+          }
+        }}
+      />
+      {suggestions.length > 0 && (
+        <datalist id={listId}>
+          {suggestions.filter((s) => !tags.includes(s)).map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      )}
+    </div>
+  );
+}
+
+// Games and practices as an editable grid: change cells in place, then
+// Save the row (or Enter, or Save all). Location is a saved venue (the
+// Locations list); Label and Notes are inline. Rows for teams a coach
+// doesn't coach are read-only; the schedule Lambda enforces it.
+function GamesGrid(props) {
+  const { club, isAdmin } = props;
+  const { sortedTeams, myTeams, myTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
+  const [teamFilter, setTeamFilter] = useState("");
+  const [drafts, setDrafts] = useState({}); // game_id -> edited values
+  const [newRows, setNewRows] = useState([]); // [{ key, values }]
+  const [errors, setErrors] = useState({}); // row key -> message
+  const [saving, setSaving] = useState({}); // row key -> true
+  const [deleting, setDeleting] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const today = todayIso();
+
+  // Every tag used in the club, for suggestions.
+  const allTags = [...new Set(club.schedule.flatMap((g) => g.tags || []))].sort();
+  const games = club.schedule
+    .filter((g) => g.kind !== "event" && (!teamFilter || g.team_id === teamFilter))
+    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const rows = [
+    ...games.map((g) => ({ key: g.game_id, game: g, values: drafts[g.game_id] || g })),
+    ...newRows.map((r) => ({ key: r.key, game: null, values: r.values })),
+  ];
+  const dirty = (row) => !row.game || (drafts[row.key] && !sameGame(drafts[row.key], row.game));
+  const dirtyRows = rows.filter(dirty);
+  const editable = (row) => !row.game || isAdmin || myTeamIds.has(row.game.team_id);
+
+  function setValues(row, patch) {
+    const values = { ...row.values, ...patch };
+    if (row.game) setDrafts((d) => ({ ...d, [row.key]: values }));
+    else setNewRows((all) => all.map((r) => (r.key === row.key ? { ...r, values } : r)));
+  }
+
+  function undo(row) {
+    if (row.game) setDrafts(({ [row.key]: _, ...rest }) => rest);
+    else setNewRows((all) => all.filter((r) => r.key !== row.key));
+    setErrors(({ [row.key]: _, ...rest }) => rest);
+  }
+
+  function addRow() {
+    // Repeat the last new row's team, type, time, and place: entering a
+    // season usually means several similar rows in a row.
+    const last = newRows[newRows.length - 1]?.values;
+    const values = {
+      kind: last?.kind || "game",
+      team_id: last?.team_id || (teamFilter && myTeamIds.has(teamFilter) ? teamFilter : myTeams[0]?.team_id || ""),
+      date: last?.date || today,
+      time: last?.time || "",
+      end_time: last?.end_time || "",
+      opponent: "",
+      home_away: last?.home_away || "home",
+      title: "",
+      tags: [],
+      location_id: last?.location_id || "",
+      location: "",
+      address: "",
+      our_score: "",
+      opponent_score: "",
+      notes: "",
+    };
+    setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
+  }
+
+  async function saveRow(row) {
+    setSaving((s) => ({ ...s, [row.key]: true }));
+    setErrors(({ [row.key]: _, ...rest }) => rest);
+    try {
+      await save(changedFields(row.values, row.game, pickGame), row.game);
+      undo(row);
+      return true;
+    } catch (e) {
+      setErrors((all) => ({ ...all, [row.key]: e.message }));
+      return false;
+    } finally {
+      setSaving(({ [row.key]: _, ...rest }) => rest);
+    }
+  }
+
+  async function saveAll() {
+    for (const row of dirtyRows) await saveRow(row);
+  }
+
+  function cell(row, field, input) {
+    return editable(row) ? input : <span>{field}</span>;
+  }
+
+  function rowView(row) {
+    const v = row.values;
+    const isPractice = v.kind === "practice";
+    const onKeyDown = (e) => {
+      if (e.key === "Enter" && dirty(row)) {
+        e.preventDefault();
+        saveRow(row);
       }
-      toolbar={
-        teams.length > 1 && (
-          <label className="inline-field">
-            Team
-            <select value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
-              <option value="">All teams</option>
-              {sortedTeams.map((t) => (
+    };
+    const text = (field, placeholder, extra = {}) => (
+      <input
+        className="grid-input"
+        value={v[field] || ""}
+        placeholder={placeholder}
+        onChange={(e) => setValues(row, { [field]: e.target.value })}
+        onKeyDown={onKeyDown}
+        {...extra}
+      />
+    );
+    const teamOptions = myTeams.some((t) => t.team_id === v.team_id) ? myTeams : [...myTeams, { team_id: v.team_id, name: teamName(v.team_id) }];
+    return (
+      <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
+        <td>
+          {cell(
+            row,
+            formatDate(v.date),
+            <input className="grid-input" type="date" value={v.date || ""} onChange={(e) => setValues(row, { date: e.target.value })} onKeyDown={onKeyDown} />
+          )}
+          {row.game && v.date < today && !dirty(row) && <span className="pill">Past</span>}
+        </td>
+        <td className="grid-time">
+          {isPractice
+            ? cell(
+                row,
+                timeRange(v),
+                <>
+                  {text("time", "", { type: "time", "aria-label": "Start time" })}
+                  <span>–</span>
+                  {text("end_time", "", { type: "time", "aria-label": "End time" })}
+                </>
+              )
+            : cell(row, clockLabel(v.time), text("time", "", { type: "time", "aria-label": "Start time" }))}
+        </td>
+        <td>
+          {cell(
+            row,
+            teamName(v.team_id),
+            <select className="grid-input" value={v.team_id} onChange={(e) => setValues(row, { team_id: e.target.value })}>
+              {!v.team_id && <option value="">Team…</option>}
+              {teamOptions.map((t) => (
                 <option key={t.team_id} value={t.team_id}>
                   {t.name}
                 </option>
               ))}
             </select>
-          </label>
-        )
-      }
+          )}
+        </td>
+        <td className="grid-icon-cell">
+          {(() => {
+            const toggle = KIND_TOGGLE[v.kind] || KIND_TOGGLE.game;
+            return editable(row) ? (
+              <IconButton icon={toggle.icon} label={toggle.label} className="toggle" onClick={() => setValues(row, { kind: toggle.next })} />
+            ) : (
+              <IconLabel className="grid-icon" icon={toggle.icon} label={isPractice ? "Practice" : "Game"} />
+            );
+          })()}
+        </td>
+        <td className="grid-matchup">
+          {isPractice ? (
+            <span className="muted">Practice</span>
+          ) : (
+            cell(
+              row,
+              gameMatchup(v),
+              <>
+                {(() => {
+                  const toggle = HOME_AWAY_TOGGLE[v.home_away] || HOME_AWAY_TOGGLE.home;
+                  return (
+                    <IconButton
+                      icon={toggle.icon}
+                      label={toggle.label}
+                      className="toggle"
+                      onClick={() => setValues(row, { home_away: toggle.next })}
+                    />
+                  );
+                })()}
+                {text("opponent", "Opponent")}
+              </>
+            )
+          )}
+        </td>
+        <td>
+          {cell(
+            row,
+            venueLabel(v),
+            <select
+              className="grid-input"
+              value={v.location_id || ""}
+              aria-label="Location"
+              onChange={(e) => setValues(row, { location_id: e.target.value })}
+            >
+              {/* Rows from before saved locations keep their old text until a
+                  venue is picked. */}
+              <option value="">{v.location || (!isPractice && v.home_away !== "away" && v.home_away !== "neutral" ? "Home" : "—")}</option>
+              {sortedLocations.map((l) => (
+                <option key={l.location_id} value={l.location_id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </td>
+        <td>
+          {isPractice ? (
+            <span className="muted">—</span>
+          ) : (
+            cell(
+              row,
+              (v.tags?.length ? v.tags : v.title ? [v.title] : []).join(", "),
+              <TagInput
+                value={v.tags?.length ? v.tags : v.title ? [v.title] : []}
+                onChange={(tags) => setValues(row, { tags, title: "" })}
+                suggestions={allTags}
+                onKeyDown={onKeyDown}
+                listId="game-tags"
+              />
+            )
+          )}
+        </td>
+        <td>{cell(row, v.notes, text("notes", isPractice ? "e.g. Bring both jerseys" : "e.g. Wear white"))}</td>
+        <td className="grid-score">
+          {isPractice ? (
+            <span className="muted">—</span>
+          ) : (
+            cell(
+              row,
+              gameResult(v),
+              <>
+                {text("our_score", "Us", { inputMode: "numeric", "aria-label": "Our score" })}
+                <span>–</span>
+                {text("opponent_score", "Them", { inputMode: "numeric", "aria-label": "Their score" })}
+              </>
+            )
+          )}
+        </td>
+        <td className="row-actions">
+          {editable(row) && (
+            <>
+              {dirty(row) ? (
+                <>
+                  <IconButton
+                    icon="check"
+                    label={saving[row.key] ? "Saving…" : "Save"}
+                    className="primary"
+                    disabled={saving[row.key]}
+                    onClick={() => saveRow(row)}
+                  />
+                  <IconButton
+                    icon={row.game ? "undo" : "x"}
+                    label={row.game ? "Undo changes" : "Remove row"}
+                    disabled={saving[row.key]}
+                    onClick={() => undo(row)}
+                  />
+                </>
+              ) : (
+                <IconButton
+                  icon="trash"
+                  label="Delete"
+                  className="danger"
+                  onClick={() => {
+                    setDeleteError("");
+                    setDeleting(row.game);
+                  }}
+                />
+              )}
+            </>
+          )}
+          {errors[row.key] && <div className="error-text small grid-error">{errors[row.key]}</div>}
+        </td>
+      </tr>
+    );
+  }
+
+  return (
+    <div className="record-section">
+      <div className="dashboard-heading">
+        <div>
+          <h1>Schedule</h1>
+          <p className="muted">
+            {isAdmin
+              ? "Games and practices for every team. Edit right in the table, then Save (or press Enter). Coaches can add and score their own teams' games."
+              : "Games and practices for the teams you coach. Edit right in the table, then Save (or press Enter)."}
+          </p>
+        </div>
+        <div className="heading-actions">
+          {dirtyRows.length > 1 && (
+            <button className="btn btn-primary" onClick={saveAll}>
+              Save all ({dirtyRows.length})
+            </button>
+          )}
+          {myTeams.length > 0 && (
+            <button className="btn" onClick={addRow}>
+              + Add row
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="record-toolbar">
+        <TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="empty-state">
+          <p>{myTeams.length ? "No games yet. Add a row to start." : isAdmin ? "Add a team on the Teams tab first." : "You aren't coaching any teams yet."}</p>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="record-table games-grid">
+            {/* Fixed widths for everything but Notes, which takes the rest. */}
+            <colgroup>
+              <col className="col-date" />
+              <col className="col-time" />
+              <col className="col-team" />
+              <col className="col-type" />
+              <col className="col-opponent" />
+              <col className="col-location" />
+              <col className="col-label" />
+              <col />
+              <col className="col-score" />
+              <col className="col-actions" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Team</th>
+                <th aria-label="Type" />
+                <th>Opponent</th>
+                <th>Location</th>
+                <th>Tags</th>
+                <th>Notes</th>
+                <th>Score</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>{rows.map(rowView)}</tbody>
+          </table>
+        </div>
+      )}
+
+      {deleting && (
+        <ConfirmModal
+          title="Delete from the schedule?"
+          message={`${gameMatchup(deleting)} on ${formatDate(deleting.date)} will be removed.`}
+          error={deleteError}
+          onConfirm={async () => {
+            try {
+              await remove(deleting);
+              setDeleting(null);
+            } catch (e) {
+              setDeleteError(e.message);
+            }
+          }}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function EventsList(props) {
+  const { club, isAdmin } = props;
+  const { sortedTeams, myTeams, myTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
+  const [teamFilter, setTeamFilter] = useState("");
+  const today = todayIso();
+  // A team's view includes the club-wide events, as on the site.
+  const sorted = club.schedule
+    .filter((g) => g.kind === "event" && (!teamFilter || g.team_id === teamFilter || !g.team_id))
+    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const teamOptions = [...(isAdmin ? [["", "All teams"]] : []), ...myTeams.map((t) => [t.team_id, t.name])];
+  const mayChange = (g) => isAdmin || (g.team_id && myTeamIds.has(g.team_id));
+
+  return (
+    <RecordSection
+      title="Events"
+      intro="Tryouts, clinics, picture day, fundraisers: anything that isn't a game. An event can be for every team or just one, and shows on Schedule blocks and in the upcoming events of News & Events blocks."
+      toolbar={<TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />}
       items={sorted}
       rowKey={(g) => g.game_id}
       columns={[
@@ -365,86 +864,475 @@ export function ScheduleSection({ club, setClub, isAdmin, myEmail }) {
           label: "Date",
           render: (g) => (
             <>
-              <strong>{formatDate(g.date)}</strong>
-              {g.time && <div className="muted small">{g.time}</div>}
-              {g.date < today && <span className="pill">Past</span>}
+              <strong>{g.end_date && g.end_date !== g.date ? dateRange(g.date, g.end_date) : formatDate(g.date)}</strong>
+              {g.time && <div className="muted small">{timeRange(g)}</div>}
+              {(g.end_date || g.date) < today && <span className="pill">Past</span>}
             </>
           ),
         },
-        { label: "Team", render: (g) => teamName(g.team_id) },
-        {
-          label: "Event",
-          render: (g) => (
-            <>
-              {gameMatchup(g)}
-              {g.kind === "game" && g.title && <div className="muted small">{g.title}</div>}
-            </>
-          ),
-        },
-        { label: "Location", render: (g) => g.location || (g.kind === "game" && g.home_away === "home" ? "Home" : "—") },
-        { label: "Result", render: gameResult },
+        { label: "Event", render: (g) => <strong>{g.title}</strong> },
+        { label: "For", render: (g) => teamName(g.team_id) },
+        { label: "Location", render: venueLabel },
       ]}
-      fields={() => [
+      fields={(event) => [
+        { name: "title", label: "Event name", type: "text", placeholder: "e.g. Fall tryouts, Picture day, Car wash", half: true },
+        { name: "team_id", label: "For", type: "select", options: teamOptions, half: true },
+        { name: "date", label: "Starts", type: "date", half: true },
+        { name: "end_date", label: "Ends (multi-day events)", type: "date", half: true },
+        { name: "time", label: "Starts at", type: "time", half: true },
+        { name: "end_time", label: "Ends at", type: "time", half: true },
         {
-          name: "team_id",
-          label: "Team",
+          name: "location_id",
+          label: "Location",
           type: "select",
-          options: [["", "Choose a team"], ...myTeams.map((t) => [t.team_id, t.name])],
+          // An event from before saved locations keeps its old text until a
+          // venue is picked.
+          options: [["", event?.location || "—"], ...sortedLocations.map((l) => [l.location_id, l.name])],
+          half: true,
         },
-        { name: "kind", label: "Type", type: "select", options: Object.entries(KIND_LABELS) },
-        { name: "date", label: "Date", type: "date" },
-        { name: "time", label: "Time", type: "text", hint: "e.g. 6:00 PM, or TBA" },
-        { name: "opponent", label: "Opponent", type: "text", hint: "Games only" },
-        {
-          name: "home_away",
-          label: "Home or away",
-          type: "select",
-          options: [["home", "Home (vs)"], ["away", "Away (at)"], ["neutral", "Neutral site (vs)"]],
-          hint: "Games only",
-        },
-        { name: "title", label: "Name", type: "text", hint: "Events: the event's name. Games: an optional label, e.g. League or Holiday Classic." },
-        { name: "location", label: "Location", type: "text", hint: "e.g. Main Gym. Empty for a home game shows “Home”." },
-        { name: "address", label: "Address", type: "text", hint: "Optional: adds a map link" },
-        { name: "our_score", label: "Our score", type: "text", hint: "After the game" },
-        { name: "opponent_score", label: "Their score", type: "text" },
-        { name: "notes", label: "Notes", type: "textarea", rows: 2, hint: "Optional, shown in the schedule table" },
+        { name: "details", label: "Details", type: "textarea", rows: 4, placeholder: "What families need to know" },
+        { name: "link", label: "More info link", type: "url", placeholder: "Optional, e.g. https://… sign-up form" },
       ]}
       newRecord={{
-        team_id: teamFilter && myTeamIds.has(teamFilter) ? teamFilter : myTeams[0]?.team_id || "",
-        kind: "game",
-        date: today,
-        time: "",
-        opponent: "",
-        home_away: "home",
+        kind: "event",
+        team_id: isAdmin ? "" : myTeams[0]?.team_id || "",
         title: "",
-        location: "",
-        address: "",
-        our_score: "",
-        opponent_score: "",
-        notes: "",
+        date: today,
+        end_date: "",
+        time: "",
+        end_time: "",
+        location_id: "",
+        details: "",
+        link: "",
       }}
-      addLabel="Game or event"
-      emptyText={
-        myTeams.length
-          ? "Nothing on the schedule yet."
-          : isAdmin
-            ? "Add a team on the Teams tab first."
-            : "You aren't coaching any teams yet."
-      }
-      canAdd={myTeams.length > 0}
-      canEdit={(g) => isAdmin || myTeamIds.has(g.team_id)}
-      canDelete={(g) => isAdmin || myTeamIds.has(g.team_id)}
-      deleteMessage={(g) => `${gameMatchup(g)} on ${formatDate(g.date)} will be removed from the schedule.`}
+      addLabel="Event"
+      emptyText="No events yet."
+      canAdd={isAdmin || myTeams.length > 0}
+      canEdit={mayChange}
+      canDelete={mayChange}
+      deleteMessage={(g) => `“${g.title}” will be removed from the schedule.`}
       onSave={async (values, game) => {
-        const { team_id, kind, date, time, opponent, home_away, title, location, address, our_score, opponent_score, notes } = values;
-        const fields = { team_id, kind, date, time, opponent, home_away, title, location, address, our_score, opponent_score, notes };
-        const saved = game ? await api.updateGame(site.site_id, game.game_id, fields) : await api.createGame(site.site_id, fields);
-        setClub((c) => ({ ...c, schedule: replaceIn(c.schedule, "game_id", saved) }));
+        const { team_id, title, date, end_date, time, end_time, location_id, details, link } = values;
+        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, details, link }, game);
       }}
-      onDelete={async (game) => {
-        await api.deleteGame(site.site_id, game.game_id);
-        setClub((c) => ({ ...c, schedule: c.schedule.filter((g) => g.game_id !== game.game_id) }));
+      onDelete={remove}
+    />
+  );
+}
+
+// Schedule (games and practices), Events, News, and Locations in one
+// section with a button for each. Coaches get Schedule and Events for their
+// teams; News and Locations are for admins and content editors.
+function LocationsList({ club, setClub }) {
+  const { site, locations, schedule } = club;
+  const sorted = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const uses = (id) => schedule.filter((g) => g.location_id === id).length;
+  return (
+    <RecordSection
+      title="Locations"
+      intro="Your gyms, fields, and other venues. Games, practices, and events pick one instead of retyping it, and renaming a venue updates everything that uses it."
+      items={sorted}
+      rowKey={(l) => l.location_id}
+      columns={[
+        { label: "Name", render: (l) => <strong>{l.name}</strong> },
+        { label: "Address", render: (l) => l.address || "—" },
+        { label: "Used by", render: (l) => uses(l.location_id) || "—" },
+      ]}
+      fields={() => [
+        { name: "name", label: "Name", type: "text", placeholder: "e.g. Main Gym", half: true },
+        { name: "address", label: "Address", type: "text", placeholder: "Adds a map link on the site", half: true },
+      ]}
+      newRecord={{ name: "", address: "" }}
+      addLabel="Location"
+      emptyText="No locations yet. Add your home gym first."
+      deleteMessage={(l) =>
+        uses(l.location_id)
+          ? `“${l.name}” is used by ${uses(l.location_id)} scheduled item(s). Change those first.`
+          : `“${l.name}” will be deleted.`
+      }
+      onSave={async (values, location) => {
+        const fields = { name: values.name, address: values.address };
+        const saved = location
+          ? await api.updateLocation(site.site_id, location.location_id, fields)
+          : await api.createLocation(site.site_id, fields);
+        setClub((c) => ({ ...c, locations: replaceIn(c.locations, "location_id", saved) }));
+      }}
+      onDelete={async (location) => {
+        await api.deleteLocation(site.site_id, location.location_id);
+        setClub((c) => ({ ...c, locations: c.locations.filter((l) => l.location_id !== location.location_id) }));
       }}
     />
+  );
+}
+
+export function ScheduleNewsSection(props) {
+  const views = props.isAdmin
+    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["locations", "Locations"]]
+    : [["games", "Schedule"], ["events", "Events"]];
+  const [view, setView] = useState("games");
+  return (
+    <>
+      <div className="section-switcher">
+        <div className="segmented" role="tablist" aria-label="Schedule and news">
+          {views.map(([key, label]) => (
+            <button key={key} role="tab" aria-selected={view === key} className={view === key ? "active" : ""} onClick={() => setView(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* Kept mounted (hidden) so unsaved grid edits survive switching. */}
+      <div hidden={view !== "games"}>
+        <GamesGrid {...props} />
+      </div>
+      <div hidden={view !== "events"}>
+        <EventsList {...props} />
+      </div>
+      {props.isAdmin && (
+        <div hidden={view !== "news"}>
+          <NewsList club={props.club} setClub={props.setClub} />
+        </div>
+      )}
+      {props.isAdmin && (
+        <div hidden={view !== "locations"}>
+          <LocationsList club={props.club} setClub={props.setClub} />
+        </div>
+      )}
+    </>
+  );
+}
+
+const PLAYER_FIELDS = [
+  "team_id",
+  "number",
+  "first_name",
+  "last_name",
+  "position",
+  "grade",
+  "height",
+  "weight",
+  "photo",
+  "bio",
+  "birth_date",
+  "email",
+  "phone",
+  "guardians",
+];
+
+function pickPlayer(values) {
+  return Object.fromEntries(PLAYER_FIELDS.map((f) => [f, values[f] ?? (f === "guardians" ? [] : "")]));
+}
+
+function samePlayer(a, b) {
+  return JSON.stringify(pickPlayer(a)) === JSON.stringify(pickPlayer(b));
+}
+
+function numberOrder(p) {
+  return /^[0-9]{1,3}$/.test(p.number || "") ? Number(p.number) : 1000;
+}
+
+// One team's roster as an editable grid, like the Schedule grid: change
+// cells, then Save the row (or Enter, or Save all). Photo, bio, and the
+// private details (birth date, contacts, parents/guardians) are behind
+// "More". Coaches can view every roster but edit only their teams', and
+// only get private details for those (the sites Lambda strips the rest).
+export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
+  const { site, teams, players } = club;
+  const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
+  const myTeamIds = new Set(
+    sortedTeams.filter((t) => isAdmin || (t.coach_emails || []).includes(myEmail)).map((t) => t.team_id)
+  );
+  const [picked, setTeamId] = useState("");
+  // Default to the first team the user can edit (and recover if the picked
+  // team is deleted).
+  const teamId = sortedTeams.some((t) => t.team_id === picked)
+    ? picked
+    : sortedTeams.find((t) => myTeamIds.has(t.team_id))?.team_id || sortedTeams[0]?.team_id || "";
+  const [drafts, setDrafts] = useState({});
+  const [newRows, setNewRows] = useState([]);
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState({});
+  const [more, setMore] = useState(null); // { key, values }
+  const [deleting, setDeleting] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const canEdit = myTeamIds.has(teamId);
+
+  const roster = players
+    .filter((p) => p.team_id === teamId)
+    .sort((a, b) => numberOrder(a) - numberOrder(b) || (a.last_name || "").localeCompare(b.last_name || ""));
+  const rows = [
+    ...roster.map((p) => ({ key: p.player_id, player: p, values: drafts[p.player_id] || p })),
+    ...newRows.filter((r) => r.values.team_id === teamId).map((r) => ({ key: r.key, player: null, values: r.values })),
+  ];
+  const dirty = (row) => !row.player || (drafts[row.key] && !samePlayer(drafts[row.key], row.player));
+  const allDirty = [
+    ...players.filter((p) => drafts[p.player_id] && !samePlayer(drafts[p.player_id], p)).map((p) => ({ key: p.player_id, player: p, values: drafts[p.player_id] })),
+    ...newRows.map((r) => ({ key: r.key, player: null, values: r.values })),
+  ];
+
+  function setValues(row, patch) {
+    const values = { ...row.values, ...patch };
+    if (row.player) setDrafts((d) => ({ ...d, [row.key]: values }));
+    else setNewRows((all) => all.map((r) => (r.key === row.key ? { ...r, values } : r)));
+  }
+
+  function undo(row) {
+    if (row.player) setDrafts(({ [row.key]: _, ...rest }) => rest);
+    else setNewRows((all) => all.filter((r) => r.key !== row.key));
+    setErrors(({ [row.key]: _, ...rest }) => rest);
+  }
+
+  function addRow() {
+    const values = { ...pickPlayer({}), team_id: teamId, guardians: [] };
+    setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
+  }
+
+  async function saveRow(row) {
+    setSaving((s) => ({ ...s, [row.key]: true }));
+    setErrors(({ [row.key]: _, ...rest }) => rest);
+    try {
+      const fields = changedFields(row.values, row.player, pickPlayer);
+      const saved = row.player
+        ? await api.updatePlayer(site.site_id, row.player.player_id, fields)
+        : await api.createPlayer(site.site_id, fields);
+      setClub((c) => ({ ...c, players: replaceIn(c.players, "player_id", saved) }));
+      undo(row);
+    } catch (e) {
+      setErrors((all) => ({ ...all, [row.key]: e.message }));
+    } finally {
+      setSaving(({ [row.key]: _, ...rest }) => rest);
+    }
+  }
+
+  async function saveAll() {
+    for (const row of allDirty) await saveRow(row);
+  }
+
+  function rowView(row) {
+    const v = row.values;
+    const onKeyDown = (e) => {
+      if (e.key === "Enter" && dirty(row)) {
+        e.preventDefault();
+        saveRow(row);
+      }
+    };
+    const input = (field, placeholder, extra = {}) =>
+      canEdit ? (
+        <input
+          className="grid-input"
+          value={v[field] || ""}
+          placeholder={placeholder}
+          onChange={(e) => setValues(row, { [field]: e.target.value })}
+          onKeyDown={onKeyDown}
+          {...extra}
+        />
+      ) : (
+        <span>{v[field] || ""}</span>
+      );
+    const filled = v.photo || v.bio || v.birth_date || v.email || v.phone || (v.guardians || []).length;
+    return (
+      <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
+        <td>{input("number", "#", { inputMode: "numeric", "aria-label": "Jersey number" })}</td>
+        <td>{input("first_name", "First name")}</td>
+        <td>{input("last_name", "Last name")}</td>
+        <td>{input("position", "e.g. Guard")}</td>
+        <td>{input("grade", "e.g. 8th")}</td>
+        <td>{input("height", "5'10\"")}</td>
+        <td>{input("weight", "150 lb")}</td>
+        <td className="row-actions">
+          {canEdit && (
+            <>
+              <IconButton
+                icon="more"
+                label={filled ? "Photo, bio, contacts (filled in)" : "Photo, bio, contacts"}
+                className={filled ? "has-more" : ""}
+                onClick={() => setMore({ key: row.key, values: { ...v, guardians: structuredClone(v.guardians || []) } })}
+              />
+              {dirty(row) ? (
+                <>
+                  <IconButton
+                    icon="check"
+                    label={saving[row.key] ? "Saving…" : "Save"}
+                    className="primary"
+                    disabled={saving[row.key]}
+                    onClick={() => saveRow(row)}
+                  />
+                  <IconButton
+                    icon={row.player ? "undo" : "x"}
+                    label={row.player ? "Undo changes" : "Remove row"}
+                    disabled={saving[row.key]}
+                    onClick={() => undo(row)}
+                  />
+                </>
+              ) : (
+                <IconButton
+                  icon="trash"
+                  label="Delete"
+                  className="danger"
+                  onClick={() => {
+                    setDeleteError("");
+                    setDeleting(row.player);
+                  }}
+                />
+              )}
+            </>
+          )}
+          {errors[row.key] && <div className="error-text small grid-error">{errors[row.key]}</div>}
+        </td>
+      </tr>
+    );
+  }
+
+  const moreRow = more && [...rows, ...newRows.map((r) => ({ key: r.key, player: null, values: r.values }))].find((r) => r.key === more.key);
+
+  return (
+    <div className="record-section">
+      <div className="dashboard-heading">
+        <div>
+          <h1>Players</h1>
+          <p className="muted">
+            Each team's roster. Edit right in the table, then Save (or press Enter). Contact details, birth dates, and
+            parents never appear on the website; add a Roster block to a page to show a team.
+          </p>
+        </div>
+        <div className="heading-actions">
+          {allDirty.length > 1 && (
+            <button className="btn btn-primary" onClick={saveAll}>
+              Save all ({allDirty.length})
+            </button>
+          )}
+          {canEdit && (
+            <button className="btn" onClick={addRow}>
+              + Add player
+            </button>
+          )}
+        </div>
+      </div>
+
+      {sortedTeams.length === 0 ? (
+        <div className="empty-state">
+          <p>{isAdmin ? "Add a team on the Teams tab first." : "No teams yet."}</p>
+        </div>
+      ) : (
+        <>
+          <div className="record-toolbar">
+            <label className="inline-field">
+              Team
+              <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+                {sortedTeams.map((t) => (
+                  <option key={t.team_id} value={t.team_id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!canEdit && <span className="muted small">You can view this roster; only its coaches and admins can edit it.</span>}
+          </div>
+
+          {rows.length === 0 ? (
+            <div className="empty-state">
+              <p>{canEdit ? "No players yet. Add a player to start the roster." : "No players on this team yet."}</p>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="record-table games-grid players-grid">
+                <colgroup>
+                  <col className="col-number" />
+                  <col />
+                  <col />
+                  <col className="col-position" />
+                  <col className="col-grade" />
+                  <col className="col-size" />
+                  <col className="col-size" />
+                  <col className="col-actions" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>First name</th>
+                    <th>Last name</th>
+                    <th>Position</th>
+                    <th>Grade</th>
+                    <th>Height</th>
+                    <th>Weight</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>{rows.map(rowView)}</tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {more && moreRow && (
+        <Modal
+          title={[more.values.first_name, more.values.last_name].filter(Boolean).join(" ") || "Player details"}
+          onClose={() => setMore(null)}
+          wide
+          footer={
+            <>
+              <button className="btn" onClick={() => setMore(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const { photo, bio, birth_date, email, phone, guardians } = more.values;
+                  setValues(moreRow, { photo, bio, birth_date, email, phone, guardians });
+                  setMore(null);
+                }}
+              >
+                Done
+              </button>
+            </>
+          }
+        >
+          <FieldList
+            fields={[
+              { name: "photo", label: "Photo (public)", type: "image" },
+              { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
+              { name: "birth_date", label: "Birth date (private)", type: "date", half: true },
+              { name: "phone", label: "Player phone (private)", type: "text", half: true },
+              { name: "email", label: "Player email (private)", type: "text" },
+              {
+                name: "guardians",
+                label: "Parents / guardians (private)",
+                type: "list",
+                itemLabel: "Contact",
+                fields: [
+                  { name: "name", label: "Name", type: "text", half: true },
+                  { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
+                  { name: "phone", label: "Phone", type: "text", half: true },
+                  { name: "email", label: "Email", type: "text", half: true },
+                ],
+                newItem: { name: "", relationship: "", phone: "", email: "" },
+              },
+            ]}
+            values={more.values}
+            onChange={(values) => setMore((m) => ({ ...m, values }))}
+          />
+          <p className="muted small">Then Save the row to keep these.</p>
+        </Modal>
+      )}
+
+      {deleting && (
+        <ConfirmModal
+          title="Remove from the roster?"
+          message={`${[deleting.first_name, deleting.last_name].filter(Boolean).join(" ") || "This player"} and their contact details will be deleted.`}
+          error={deleteError}
+          onConfirm={async () => {
+            try {
+              await api.deletePlayer(site.site_id, deleting.player_id);
+              setClub((c) => ({ ...c, players: c.players.filter((p) => p.player_id !== deleting.player_id) }));
+              setDeleting(null);
+            } catch (e) {
+              setDeleteError(e.message);
+            }
+          }}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
   );
 }

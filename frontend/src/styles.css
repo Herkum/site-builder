@@ -210,6 +210,26 @@ textarea {
   font-size: 12px;
 }
 
+.field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 14px;
+}
+
+.field-grid > .field {
+  grid-column: span 2;
+}
+
+.field-grid > .field.half {
+  grid-column: span 1;
+}
+
+@media (max-width: 520px) {
+  .field-grid > .field.half {
+    grid-column: span 2;
+  }
+}
+
 .checkbox {
   display: flex;
   align-items: center;
@@ -724,6 +744,10 @@ textarea {
   background: rgba(20, 24, 33, 0.45);
 }
 
+.modal-wide {
+  width: min(600px, calc(100% - 32px));
+}
+
 .modal-body {
   padding: 22px 22px 6px;
   display: flex;
@@ -844,20 +868,319 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* Admin screens use most of a desktop window (up to 1600px), but never
+   squeeze below 960px: narrower windows scroll sideways instead, so the
+   editable grids keep usable columns. */
 .club-section {
   flex: 1;
-  overflow-y: auto;
-  padding: 32px 16px;
+  overflow: auto;
+  padding: 28px 32px;
 }
 
 .record-section {
-  max-width: 1080px;
+  max-width: 1600px;
+  min-width: 960px;
   margin: 0 auto;
 }
 
 .record-section .dashboard-heading p {
   margin: 6px 0 0;
   max-width: 640px;
+}
+
+/* Button group switching lists within a section (Games / Events / News). */
+.section-switcher {
+  max-width: 1600px;
+  min-width: 960px;
+  margin: 0 auto 20px;
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.segmented button {
+  padding: 8px 20px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segmented button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Games grid: inline-editable rows. */
+.heading-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.games-grid {
+  table-layout: fixed;
+}
+
+.games-grid th,
+.games-grid td {
+  padding: 6px 4px;
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.games-grid th:first-child,
+.games-grid td:first-child {
+  padding-left: 10px;
+}
+
+.games-grid .col-date {
+  width: 128px;
+}
+
+.games-grid .col-time {
+  width: 236px;
+}
+
+.games-grid .col-team {
+  width: 130px;
+}
+
+.games-grid .col-opponent {
+  width: 200px;
+}
+
+.games-grid .col-location {
+  width: 170px;
+}
+
+.games-grid .col-label {
+  width: 240px;
+}
+
+/* Tag chips + a small box (games grid Tags column). */
+.tag-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.tag-input:focus-within {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.tag-input input {
+  flex: 1;
+  min-width: 60px;
+  width: auto;
+  padding: 3px 2px;
+  border: 0;
+  font-size: 13px;
+  background: transparent;
+}
+
+.tag-input input:focus {
+  outline: none;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag button {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.grid-time {
+  white-space: nowrap;
+}
+
+.grid-time .grid-input:not(:only-child) {
+  width: calc(50% - 8px);
+}
+
+.grid-time span {
+  margin: 0 3px;
+}
+
+.games-grid .col-type {
+  width: 38px;
+}
+
+.games-grid .col-score {
+  width: 104px;
+}
+
+.games-grid .col-actions {
+  width: 72px;
+}
+
+.players-grid .col-actions {
+  width: 104px;
+}
+
+.players-grid .col-number {
+  width: 56px;
+}
+
+.players-grid .col-position {
+  width: 120px;
+}
+
+.players-grid .col-grade {
+  width: 90px;
+}
+
+.players-grid .col-size {
+  width: 84px;
+}
+
+.grid-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  font-size: 13px;
+}
+
+.grid-input[type="date"] {
+  padding: 5px 2px 5px 5px;
+}
+
+.grid-icon-cell {
+  text-align: center;
+}
+
+.grid-icon {
+  color: var(--muted);
+}
+
+.grid-matchup,
+.grid-score {
+  white-space: nowrap;
+}
+
+.grid-matchup .icon-button {
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.grid-matchup .grid-input {
+  width: calc(100% - 36px);
+  vertical-align: middle;
+}
+
+.grid-score .grid-input {
+  width: 42px;
+  text-align: center;
+}
+
+.grid-score span {
+  margin: 0 3px;
+}
+
+.games-grid .row-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.games-grid .row-actions .icon-button + .icon-button {
+  margin-left: 2px;
+}
+
+/* Square icon-only buttons (games grid). */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.icon-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.icon-button.toggle {
+  border-color: var(--border);
+  color: var(--accent);
+  background: var(--surface);
+}
+
+.icon-button.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.icon-button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+  filter: brightness(1.1);
+}
+
+.icon-button.danger:hover:not(:disabled) {
+  color: #c62828;
+}
+
+.games-grid tr.dirty td {
+  background: var(--accent-soft);
+}
+
+.games-grid tr.has-error td {
+  background: #fdecea;
+}
+
+.grid-error {
+  margin-top: 4px;
+  white-space: normal;
+  text-align: right;
+}
+
+.icon-button.has-more {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .record-toolbar {
@@ -941,4 +1264,197 @@ textarea {
     width: 100%;
     overflow-x: auto;
   }
+}
+
+/* Home: clubs and their role tiles */
+.club-list {
+  display: grid;
+  gap: 20px;
+}
+
+.club-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.club-card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px 6px;
+}
+
+.club-card-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.club-card-head p {
+  margin: 2px 0 0;
+}
+
+.club-card-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.club-roles {
+  padding: 10px 20px 18px;
+}
+
+.club-role-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.club-role-row .segmented {
+  padding: 3px;
+}
+
+.club-role-row .segmented button {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.role-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.action-title {
+  font-size: 15px;
+}
+
+.role-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.role-tile:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.role-tile strong {
+  color: var(--accent);
+}
+
+.role-tile span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.role-tile.soon {
+  cursor: default;
+  border-style: dashed;
+  background: var(--bg);
+}
+
+.role-tile.soon:hover {
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+.role-tile.soon strong {
+  color: var(--muted);
+}
+
+.role-tile.soon .pill {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.club-card > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.family-note {
+  margin-top: 20px;
+}
+
+.workspace-switch {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Editor header: Home, then the current task */
+.home-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.task-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Phones: no desktop minimum; the screens fit the width (tables still
+   scroll inside their own frame). */
+@media (max-width: 767px) {
+  .record-section,
+  .section-switcher {
+    min-width: 0;
+  }
+
+  .club-section {
+    padding: 20px 12px;
+  }
+}
+
+/* Tooltips for icon-only controls (Icons.jsx), placed above the icon. */
+.tooltip {
+  position: fixed;
+  z-index: 1000;
+  transform: translate(-50%, calc(-100% - 6px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #1d2330;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tooltip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-top-color: #1d2330;
 }

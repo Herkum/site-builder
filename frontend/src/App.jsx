@@ -3,8 +3,10 @@ import { currentEmail, exchangeCodeForTokens, isLoggedIn, logout, startLogin, to
 import Dashboard from "./components/Dashboard.jsx";
 import Editor from "./components/Editor.jsx";
 
-// Hash routes: #/ (dashboard) and #/sites/<site_id> (editor). Hash routing
-// means CloudFront never needs an SPA fallback to index.html.
+// Hash routes: #/ (home: your clubs, roles, and their actions) and
+// #/sites/<site_id>/<role>/<action> (one role's screens for a club, opened
+// at an action; see workspaces.js). Hash routing means CloudFront never needs an SPA fallback
+// to index.html.
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -12,8 +14,10 @@ function useHashRoute() {
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
-  const match = hash.match(/^#\/sites\/([\w-]+)/);
-  return match ? { name: "editor", siteId: match[1] } : { name: "dashboard" };
+  const match = hash.match(/^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  return match
+    ? { name: "editor", siteId: match[1], workspace: match[2] || "", action: match[3] || "" }
+    : { name: "dashboard" };
 }
 
 export default function App() {
@@ -79,7 +83,8 @@ export default function App() {
   }
 
   return route.name === "editor" ? (
-    <Editor key={route.siteId} siteId={route.siteId} />
+    // Changing action within a role is a section switch, not a reload.
+    <Editor key={`${route.siteId}/${route.workspace}`} siteId={route.siteId} workspace={route.workspace} action={route.action} />
   ) : (
     <Dashboard email={currentEmail()} />
   );

@@ -40,9 +40,27 @@ def _caller_email(event):
         return None
     return email
 
+# Staff roles. A person can hold several in one club:
+#   admin          - everything
+#   site_builder   - pages, design (club settings), and publishing
+#   content_editor - schedule, events, and news for every team
+#   coach          - their own teams (coach_emails): roster, schedule, details
+ROLES = ("admin", "site_builder", "content_editor", "coach")
 
-def _club_for_admin(event, site_id):
-    """(site, error_response): the club, if the caller is one of its admins."""
+
+def _roles(member):
+    """A staff row's roles. Rows written before people could hold several
+    roles have a single `role` instead of `roles`."""
+    if not member:
+        return set()
+    roles = member.get("roles")
+    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
+
+
+
+def _club_for_admin(event, site_id, allowed=()):
+    """(site, error_response): the club, if the caller holds one of the
+    `allowed` roles there (admins always do)."""
     email = _caller_email(event)
     if not email:
         return None, _response(401, {"error": "unauthorized"})
@@ -50,8 +68,8 @@ def _club_for_admin(event, site_id):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})
-    if member["role"] != "admin":
-        return None, _response(403, {"error": "Only club admins can do that."})
+    if not _roles(member) & ({"admin"} | set(allowed)):
+        return None, _response(403, {"error": "Your role in this club can't do that."})
     return site, None
 
 

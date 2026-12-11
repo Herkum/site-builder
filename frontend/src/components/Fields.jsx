@@ -103,7 +103,9 @@ function ListField({ field, value, onChange }) {
 function Field({ field, value, onChange }) {
   switch (field.type) {
     case "textarea":
-      return <textarea rows={field.rows || 3} value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+      return (
+        <textarea rows={field.rows || 3} value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
+      );
     case "select":
       return (
         <select value={value} onChange={(e) => onChange(e.target.value)}>
@@ -120,6 +122,8 @@ function Field({ field, value, onChange }) {
       return <ListField field={field} value={value} onChange={onChange} />;
     case "date":
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
+    case "time":
+      return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
       if (field.options.length === 0) return <p className="muted small">{field.emptyText}</p>;
@@ -148,22 +152,30 @@ function Field({ field, value, onChange }) {
         </label>
       );
     case "url":
-      return <input value={value || ""} placeholder="https://… or /page/" onChange={(e) => onChange(e.target.value)} />;
+      return (
+        <input value={value || ""} placeholder={field.placeholder || "https://… or /page/"} onChange={(e) => onChange(e.target.value)} />
+      );
     default:
-      return <input value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+      return <input value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
   }
 }
 
+// Fields sit in a two-column grid: `half: true` takes one column (pair two
+// short fields, like date and time), anything else the full width.
 export function FieldList({ fields, values, onChange }) {
-  return fields.map((field) => (
-    <div key={field.name} className="field">
-      <span>{field.label}</span>
-      {field.readOnly ? (
-        <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
-      ) : (
-        <Field field={field} value={values?.[field.name]} onChange={(v) => onChange({ ...values, [field.name]: v })} />
-      )}
-      {field.hint && <small>{field.hint}</small>}
+  return (
+    <div className="field-grid">
+      {fields.map((field) => (
+        <div key={field.name} className={field.half ? "field half" : "field"}>
+          <span>{field.label}</span>
+          {field.readOnly ? (
+            <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
+          ) : (
+            <Field field={field} value={values?.[field.name]} onChange={(v) => onChange({ ...values, [field.name]: v })} />
+          )}
+          {field.hint && <small>{field.hint}</small>}
+        </div>
+      ))}
     </div>
-  ));
+  );
 }
