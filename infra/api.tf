@@ -79,6 +79,14 @@ locals {
     "POST /sites/{site_id}/albums"                    = "albums"
     "PUT /sites/{site_id}/albums/{album_id}"          = "albums"
     "DELETE /sites/{site_id}/albums/{album_id}"       = "albums"
+    "GET /sites/{site_id}/family"                     = "family"
+    "PUT /sites/{site_id}/family/players/{player_id}" = "family"
+
+    "GET /sites/{site_id}/players/{player_id}/files"                     = "files"
+    "POST /sites/{site_id}/players/{player_id}/files"                    = "files"
+    "PUT /sites/{site_id}/players/{player_id}/files/{file_id}"           = "files"
+    "DELETE /sites/{site_id}/players/{player_id}/files/{file_id}"        = "files"
+    "POST /sites/{site_id}/players/{player_id}/files/{file_id}/download" = "files"
   }
 }
 

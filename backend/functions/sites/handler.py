@@ -3,6 +3,7 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import boto3
@@ -22,6 +23,10 @@ published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
+family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
+files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
+file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
+FILES_BUCKET = os.environ["FILES_BUCKET"]
 
 # Players' contact details and birth dates (see the players Lambda). Coaches
 # only get them for the teams they coach.
@@ -165,14 +170,63 @@ def _club_template(site_id, name, slug):
     ]
 
 
+# Family roles (TODO.md §0), from the Family index. Kept in step with the
+# family Lambda's own checks.
+FAMILY_ROLES = ("parent", "team_parent", "player")
+SIGN_IN_AGE = 13  # younger players need a parent's approval (COPPA)
+
+
+def _age(birth_date, today):
+    try:
+        born = datetime.strptime(str(birth_date), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+
+
+def _player_may_sign_in(player, today):
+    """A player signs in at 13 or older, or younger once a parent approves.
+    No birth date counts as younger."""
+    age = _age(player.get("birth_date") or "", today)
+    return (age is not None and age >= SIGN_IN_AGE) or player.get("sign_in_allowed") is True
+
+
+def _family_roles(email):
+    """{site_id: [family roles]} for this email. The index only finds
+    candidates: each is re-checked against the player or team row."""
+    today = datetime.now(timezone.utc).date()
+    found = {}
+    for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
+        site_id, kind, ref_id = link.get("site_id"), link.get("kind"), link.get("ref_id")
+        if kind == "team_parent":
+            team = teams_table.get_item(Key={"site_id": site_id, "team_id": ref_id}).get("Item") or {}
+            holds = email in (team.get("team_parent_emails") or [])
+        else:
+            player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
+            if kind == "parent":
+                holds = email in {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []}
+            else:
+                holds = str(player.get("email") or "").strip().lower() == email and _player_may_sign_in(player, today)
+        if holds:
+            found.setdefault(site_id, set()).add(kind)
+    return {site_id: [r for r in FAMILY_ROLES if r in kinds] for site_id, kinds in found.items()}
+
+
 def _list_clubs(email):
     memberships = staff_table.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+    family = _family_roles(email)
     clubs = []
     for member in memberships:
         site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
         if site:
-            clubs.append({**site, "roles": _roles(member)})
-    clubs.sort(key=lambda s: s.get("updated_at", 0), reverse=True)
+            clubs.append({**site, "roles": _roles(member), "family_roles": family.pop(member["site_id"], [])})
+    # Clubs where this person is only family: just what the portal shows.
+    for site_id, roles in family.items():
+        site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+        if site:
+            public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "published_at", "updated_at")}
+            clubs.append({**public, "roles": [], "family_roles": roles})
+    clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     return _response(200, clubs)
 
 
@@ -240,6 +294,15 @@ def _delete_prefix(prefix):
             s3.delete_objects(Bucket=SITES_BUCKET, Delete={"Objects": objects, "Quiet": True})
 
 
+def _delete_versions(prefix):
+    """Every version (and delete marker) of the club's player files."""
+    paginator = s3.get_paginator("list_object_versions")
+    for result in paginator.paginate(Bucket=FILES_BUCKET, Prefix=prefix):
+        objects = [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in result.get("Versions", []) + result.get("DeleteMarkers", [])]
+        if objects:
+            s3.delete_objects(Bucket=FILES_BUCKET, Delete={"Objects": objects, "Quiet": True})
+
+
 def _delete_club(site):
     site_id = site["site_id"]
     _delete_prefix(f"{site['slug']}/")
@@ -253,12 +316,18 @@ def _delete_club(site):
         (players_table, "player_id"),
         (locations_table, "location_id"),
         (albums_table, "album_id"),
+        (files_table, "file_id"),
+        (file_log_table, "log_id"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
         with table.batch_writer() as batch:
             for item in _query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
+    with family_table.batch_writer() as batch:
+        for link in _query_all(family_table, site_id, IndexName="by_site"):
+            batch.delete_item(Key={"email": link["email"], "link": link["link"]})
+    _delete_versions(f"files/{site_id}/")
     slugs_table.delete_item(Key={"slug": site["slug"]})
     sites_table.delete_item(Key={"site_id": site_id})
     return _response(204, {})

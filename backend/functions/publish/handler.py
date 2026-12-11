@@ -25,6 +25,8 @@ s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
 SITES_ORIGIN = os.environ["SITES_ORIGIN"]
+# The editor, where the published header's "Sign in" link goes.
+APP_ORIGIN = os.environ.get("APP_ORIGIN", "")
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # What Publish freezes from the club settings. Like pages, edits to these
@@ -37,6 +39,15 @@ STAFF_PUBLIC_FIELDS = ("name", "title", "role", "roles", "photo", "bio", "phone"
 # The player fields a Roster block can show. Contact details, birth dates,
 # and guardians are dropped before rendering, so no block can leak them.
 PLAYER_PUBLIC_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight", "photo", "bio")
+
+
+def _public_player(p):
+    """A player as pages may see them: public fields, plus the birth date
+    only when it's marked public."""
+    player = {f: p.get(f, "") for f in PLAYER_PUBLIC_FIELDS}
+    if p.get("birth_date_public") is True:
+        player.update(birth_date=p.get("birth_date", ""), birth_date_public=True)
+    return player
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -129,7 +140,7 @@ def _club_data(site_id):
         "staff": _query_all(staff_table, site_id),
         "schedule": _query_all(schedule_table, site_id),
         "teams": _query_all(teams_table, site_id),
-        "players": [{f: p.get(f, "") for f in PLAYER_PUBLIC_FIELDS} for p in _query_all(players_table, site_id)],
+        "players": [_public_player(p) for p in _query_all(players_table, site_id)],
         "locations": _query_all(locations_table, site_id),
         "albums": _query_all(albums_table, site_id),
     }
@@ -199,6 +210,7 @@ def _write_site(site, pages, data, now):
         # so late-evening US publishes count as the next day; a club time
         # zone setting would fix that.
         today=now.date().isoformat(),
+        sign_in_url=f"{APP_ORIGIN}/#/club/{site['site_id']}" if APP_ORIGIN else "",
     )
     written = set()
     # Club pages, then a page per photo album (photos/<album_id>/).

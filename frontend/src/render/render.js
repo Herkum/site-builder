@@ -481,8 +481,9 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos) {
 }
 
 // Roster. Players are club data (ctx.players). Only the public fields
-// below are ever read, so contact details and birth dates can't reach a
-// page; height and weight show only when the block opts in.
+// below are ever read, so contact details can't reach a page, and a birth
+// date only when marked public; height and weight show only when the
+// block opts in.
 
 const ROSTER_LAYOUTS = ["table", "cards"];
 
@@ -492,6 +493,18 @@ function playerName(p) {
 
 function hasNumber(p) {
   return /^[0-9]{1,3}$/.test(str(p.number));
+}
+
+// A player's birth date, only if marked public (the publish Lambda also
+// drops it otherwise; the editor preview has every field).
+function birthDate(p) {
+  return p.birth_date_public === true ? formatDate(p.birth_date) : "";
+}
+
+// Grade and weight are whole numbers now; older free text shows as is.
+function withUnit(value, [before, after]) {
+  value = str(value);
+  return /^[0-9]{1,3}$/.test(value) ? `${before}${value}${after}` : value;
 }
 
 // Numbered players first, by number, then by last and first name.
@@ -823,7 +836,9 @@ const RENDERERS = {
           photo && photo !== "#"
             ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
             : `<div class="sb-player-photo sb-player-nophoto">${hasNumber(x) ? esc(x.number) : ""}</div>`;
-        const meta = [str(x.position), str(x.grade), ...(showSize ? [str(x.height), str(x.weight)] : [])].filter((part) => part);
+        const sizes = showSize ? [str(x.height), withUnit(x.weight, ["", " lb"])] : [];
+        const born = birthDate(x) ? `Born ${birthDate(x)}` : "";
+        const meta = [str(x.position), withUnit(x.grade, ["Grade ", ""]), born, ...sizes].filter((part) => part);
         return (
           `<div class="sb-player">${image}<div class="sb-player-text">` +
           (hasNumber(x) ? `<p class="sb-player-number">#${esc(x.number)}</p>` : "") +
@@ -835,14 +850,18 @@ const RENDERERS = {
       });
       body = `<div class="sb-roster-grid">${cards.join("")}</div>`;
     } else {
+      // The Born column shows only when someone on the team has a public birth date.
+      const showBorn = players.some((x) => birthDate(x));
       const head =
         "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>" +
-        (showSize ? "<th>Height</th><th>Weight</th>" : "") +
+        (showBorn ? "<th>Born</th>" : "") +
+        (showSize ? "<th>Height</th><th>Weight (lb)</th>" : "") +
         "</tr></thead>";
       const rows = players.map(
         (x) =>
           `<tr><td class="sb-roster-number">${hasNumber(x) ? esc(x.number) : ""}</td><td>${esc(playerName(x))}</td>` +
           `<td>${esc(x.position)}</td><td>${esc(x.grade)}</td>` +
+          (showBorn ? `<td>${esc(birthDate(x))}</td>` : "") +
           (showSize ? `<td>${esc(x.height)}</td><td>${esc(x.weight)}</td>` : "") +
           "</tr>"
       );
@@ -899,13 +918,16 @@ export function renderPage(site, pages, page, ctx) {
     pair.families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
     "&display=swap";
 
-  const nav = sortPages(pages)
+  const navLinks = sortPages(pages)
     .filter((p) => p.showInNav !== false)
     .map((p) => {
       const active = str(p.page_id) === str(page.page_id) ? ' class="sb-active"' : "";
       return `<a href="${esc(pageHref(ctx.basePath, p))}" data-page-id="${esc(p.page_id)}"${active}>${esc(str(p.title) || "Untitled")}</a>`;
-    })
-    .join("");
+    });
+  // Families and staff sign in on the editor's origin (see "Two origins").
+  const signIn = safeUrl(ctx.signInUrl);
+  if (signIn && signIn !== "#") navLinks.push(`<a class="sb-signin" href="${esc(signIn)}">Sign in</a>`);
+  const nav = navLinks.join("");
 
   let main = list(page.blocks)
     .map((block) => renderBlock(block, ctx))

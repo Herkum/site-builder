@@ -96,10 +96,15 @@ class FakeTable:
 
 
 class FakePaginator:
-    def __init__(self, s3):
-        self.s3 = s3
+    def __init__(self, s3, name):
+        self.s3, self.name = s3, name
 
     def paginate(self, Bucket, Prefix):
+        if self.name == "list_object_versions":
+            versions = [(k, v) for k, vs in sorted(self.s3.versions.items()) if k.startswith(Prefix) for v in vs]
+            yield {"Versions": [{"Key": k, "VersionId": v["VersionId"]} for k, v in versions if not v.get("marker")],
+                   "DeleteMarkers": [{"Key": k, "VersionId": v["VersionId"]} for k, v in versions if v.get("marker")]}
+            return
         yield {"Contents": [{"Key": k} for k in sorted(self.s3.objects) if k.startswith(Prefix)]}
 
 
@@ -109,6 +114,15 @@ class FakeLambda:
 
     def invoke(self, FunctionName, InvocationType, Payload):
         self.invocations.append((FunctionName, InvocationType, json.loads(Payload)))
+
+
+class FakeSSM:
+    def __init__(self):
+        self.reads = 0
+
+    def get_parameter(self, Name, WithDecryption):
+        self.reads += 1
+        return {"Parameter": {"Name": Name, "Value": "s3cret-value"}}
 
 
 class FakeMediaConvert:
@@ -124,18 +138,51 @@ class FakeMediaConvert:
 
 
 class FakeS3:
+    """The sites bucket (objects) and the versioned player-files bucket
+    (versions: key -> [{VersionId, ContentLength, ContentType} or a
+    delete marker])."""
+
     def __init__(self):
         self.objects = {}
+        self.versions = {}
 
     def put_object(self, Bucket, Key, Body, **kwargs):
         self.objects[Key] = Body
 
+    def upload_version(self, Key, size=100, content_type="application/pdf"):
+        """What a browser's presigned POST to the files bucket does."""
+        versions = self.versions.setdefault(Key, [])
+        versions.append({"VersionId": f"v{len(versions) + 1}", "ContentLength": size, "ContentType": content_type})
+
+    def head_object(self, Bucket, Key):
+        latest = (self.versions.get(Key) or [None])[-1]
+        if latest is None or latest.get("marker"):
+            raise ClientError("404")
+        return dict(latest)
+
+    def delete_object(self, Bucket, Key):
+        if Bucket == "files-bucket":
+            versions = self.versions.setdefault(Key, [])
+            versions.append({"VersionId": f"v{len(versions) + 1}", "marker": True})
+        else:
+            self.objects.pop(Key, None)
+
     def delete_objects(self, Bucket, Delete):
         for o in Delete["Objects"]:
-            self.objects.pop(o["Key"], None)
+            if "VersionId" in o:
+                remaining = [v for v in self.versions.get(o["Key"], []) if v["VersionId"] != o["VersionId"]]
+                self.versions[o["Key"]] = remaining
+                if not remaining:
+                    self.versions.pop(o["Key"])
+            else:
+                self.objects.pop(o["Key"], None)
+
+    def generate_presigned_url(self, method, Params, ExpiresIn):
+        self.signed = dict(Params, ExpiresIn=ExpiresIn)
+        return f"https://signed.example/{Params['Key']}?version={Params.get('VersionId', '')}"
 
     def get_paginator(self, name):
-        return FakePaginator(self)
+        return FakePaginator(self, name)
 
     def generate_presigned_post(self, Bucket, Key, Fields, Conditions, ExpiresIn):
         self.presigned = getattr(self, "presigned", {})
@@ -156,6 +203,9 @@ TABLE_KEYS = {
     "Players": ("site_id", "player_id"),
     "Locations": ("site_id", "location_id"),
     "Albums": ("site_id", "album_id"),
+    "Family": ("email", "link"),
+    "PlayerFiles": ("site_id", "file_id"),
+    "FileLog": ("site_id", "log_id"),
 }
 
 
@@ -164,10 +214,11 @@ def install_fakes():
     s3 = FakeS3()
     lambda_client = FakeLambda()
     mediaconvert = FakeMediaConvert()
+    ssm = FakeSSM()
 
     boto3 = types.ModuleType("boto3")
     boto3.resource = lambda service: types.SimpleNamespace(Table=lambda name: tables[name])
-    boto3.client = lambda service, **kwargs: {"lambda": lambda_client, "mediaconvert": mediaconvert}.get(service, s3)
+    boto3.client = lambda service, **kwargs: {"lambda": lambda_client, "mediaconvert": mediaconvert, "ssm": ssm}.get(service, s3)
     conditions = types.ModuleType("boto3.dynamodb.conditions")
     conditions.Key = Key
     conditions.Attr = Key
@@ -201,6 +252,11 @@ def install_fakes():
             "PLAYERS_TABLE_NAME": "Players",
             "LOCATIONS_TABLE_NAME": "Locations",
             "ALBUMS_TABLE_NAME": "Albums",
+            "FAMILY_TABLE_NAME": "Family",
+            "PLAYER_FILES_TABLE_NAME": "PlayerFiles",
+            "FILE_LOG_TABLE_NAME": "FileLog",
+            "FILES_BUCKET": "files-bucket",
+            "IMPERSONATION_SECRET_PARAM": "/site-builder/impersonation-secret",
             "MEDIACONVERT_ROLE_ARN": "arn:aws:iam::1:role/mediaconvert",
             "PUBLISH_FUNCTION_NAME": "publish-fn",
             "SITES_BUCKET": "bucket",
@@ -222,6 +278,8 @@ def load_handler(name):
 
 
 ALICE, BOB, CAROL = "alice@example.com", "bob@example.com", "carol@example.com"
+# Family: DAN and FRAN are guardians, ERIN a team parent, KID a player.
+DAN, ERIN, FRAN, KID = "dan@example.com", "erin@example.com", "fran@example.com", "kid@example.com"
 
 
 def event(method, user=ALICE, body=None, verified="true", **path):
@@ -260,6 +318,8 @@ class HandlerTest(unittest.TestCase):
         self.locations = load_handler("locations")
         self.albums = load_handler("albums")
         self.media = load_handler("media")
+        self.family = load_handler("family")
+        self.files = load_handler("files")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -270,6 +330,39 @@ class HandlerTest(unittest.TestCase):
         status, body = call(self.staff, "POST", body={"email": email, "role": role}, site_id=sid)
         self.assertEqual(status, 201, body)
 
+    def add_file(self, sid, pid, name="Contract", file_id=None, user=ALICE, size=100):
+        """Uploads a file (or a new version of file_id) the way the editor does."""
+        body = {"name": name, "filename": "contract.pdf", "content_type": "application/pdf"}
+        if file_id:
+            body["file_id"] = file_id
+        status, started = call(self.files, "POST", user=user, body=body, site_id=sid, player_id=pid)
+        self.assertEqual(status, 201, started)
+        self.s3.upload_version(started["upload"]["fields"]["key"], size=size)
+        status, f = call(self.files, "PUT", user=user, body={"confirm": True}, site_id=sid, player_id=pid, file_id=started["file_id"])
+        self.assertEqual(status, 200, f)
+        return f
+
+    def download(self, sid, pid, file_id, user=ALICE, body=None):
+        e = event("POST", user=user, body=body or {}, site_id=sid, player_id=pid, file_id=file_id)
+        e["routeKey"] = "POST /sites/{site_id}/players/{player_id}/files/{file_id}/download"
+        result = self.files.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def family_club(self):
+        """A club with a team (coach BOB, team parent ERIN) and a player whose
+        guardians are DAN and FRAN and whose own email is KID's."""
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "coach")
+        team = call(self.teams, "POST", body={"name": "U12", "coach_emails": [BOB], "team_parent_emails": [ERIN]}, site_id=sid)[1]
+        other = call(self.teams, "POST", body={"name": "U14"}, site_id=sid)[1]
+        player = call(self.players, "POST", site_id=sid, body={
+            "team_id": team["team_id"], "first_name": "Sam", "last_name": "Lee", "email": KID, "phone": "555-1000",
+            "birth_date": "2016-05-01",
+            "guardians": [{"name": "Dan Lee", "relationship": "Father", "phone": "555-2000", "email": "Dan@Example.com"},
+                          {"name": "Fran Lee", "relationship": "Mother", "phone": "555-3000", "email": FRAN}]})[1]
+        call(self.players, "POST", site_id=sid, body={"team_id": other["team_id"], "first_name": "Other", "guardians": [{"email": "x@y.com"}]})
+        return sid, team, other, player
+
     def home_page(self, sid):
         return next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["path"] == "")
 
@@ -277,7 +370,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_requires_signed_in_verified_user(self):
         for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule,
-                       self.players, self.locations, self.albums):
+                       self.players, self.locations, self.albums, self.family, self.files):
             self.assertEqual(call(module, "GET", user=None, site_id="x")[0], 401)
             self.assertEqual(call(module, "GET", verified="false", site_id="x")[0], 401)
 
@@ -356,11 +449,15 @@ class HandlerTest(unittest.TestCase):
         call(self.news, "POST", body={"title": "Hello", "date": "2026-01-01"}, site_id=sid)
         team_id = call(self.teams, "POST", body={"name": "JV"}, site_id=sid)[1]["team_id"]
         call(self.schedule, "POST", body={"team_id": team_id, "date": "2026-01-01", "opponent": "X"}, site_id=sid)
-        call(self.players, "POST", body={"team_id": team_id, "first_name": "Kid"}, site_id=sid)
+        kid = call(self.players, "POST", body={"team_id": team_id, "first_name": "Kid", "guardians": [{"name": "P", "email": DAN}]},
+                   site_id=sid)[1]
+        call(self.teams, "PUT", body={"team_parent_emails": [ERIN]}, site_id=sid, team_id=team_id)
+        self.add_file(sid, kid["player_id"])
         call(self.locations, "POST", body={"name": "Gym"}, site_id=sid)
         call(self.publish, "POST", site_id=sid)
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
+        self.assertEqual(self.s3.versions, {})  # every version of every player file
         for table in self.tables.values():
             self.assertEqual(table.items, {}, table.name)
 
@@ -743,6 +840,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(job["Role"], "arn:aws:iam::1:role/mediaconvert")
         self.assertEqual(job["Settings"]["Inputs"][0]["FileInput"], "s3://bucket/uploads/u/v1.mov")
         self.assertEqual(job["UserMetadata"], {"app": "site-builder", "site_id": sid, "album_id": aid, "src": original})
+        self.s3.objects["uploads/u/v1.mov"] = b"original"
         self.assertEqual([p.get("status") for p in album["photos"]], ["processing", None, None])
 
         # Converting videos stay off the site.
@@ -764,6 +862,7 @@ class HandlerTest(unittest.TestCase):
                  "preview": "https://sites.example/uploads/u/v1-still.0000001.jpg"}
         self.assertEqual(album["photos"], [video])
         self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # refresh the live site
+        self.assertNotIn("uploads/u/v1.mov", self.s3.objects)  # the original is deleted
 
         # The original sent again (stale tab) comes back as the MP4, and a
         # browser-made preview is kept over MediaConvert's still.
@@ -779,7 +878,9 @@ class HandlerTest(unittest.TestCase):
         # Failures: the job errors, or can't start.
         bad = "https://sites.example/uploads/u/v2.mov"
         call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": [video, {"src": bad, "type": "video"}]})
+        self.s3.objects["uploads/u/v2.mov"] = b"original"
         self.assertEqual(self.job_done(self.mediaconvert.jobs[-1], status="ERROR"), {"result": "failed"})
+        self.assertIn("uploads/u/v2.mov", self.s3.objects)  # kept when conversion fails
         album = call(self.albums, "PUT", site_id=sid, album_id=aid, body={"photos": [video, {"src": bad, "type": "video"}]})[1]
         self.assertEqual([p.get("status") for p in album["photos"]], [None, "failed"])
         self.mediaconvert.fail = True
@@ -791,6 +892,241 @@ class HandlerTest(unittest.TestCase):
         # A job finishing for a deleted album is harmless.
         call(self.albums, "DELETE", site_id=sid, album_id=aid)
         self.assertEqual(self.job_done(job), {"result": "album deleted"})
+
+    def test_original_shown_by_another_album_is_kept(self):
+        sid, _ = self.create_club()
+        original = "https://sites.example/uploads/u/v1.mov"
+        self.s3.objects["uploads/u/v1.mov"] = b"original"
+        for title in ("One", "Two"):
+            call(self.albums, "POST", site_id=sid, body={"title": title, "photos": [{"src": original, "type": "video"}]})
+        first, second = self.mediaconvert.jobs
+        self.assertEqual(self.job_done(first), {"result": "converted"})
+        self.assertIn("uploads/u/v1.mov", self.s3.objects)  # the other album's job still needs it
+        self.assertEqual(self.job_done(second), {"result": "converted"})
+        self.assertNotIn("uploads/u/v1.mov", self.s3.objects)
+
+    # Local-dev impersonation (Cognito custom auth triggers)
+
+    def test_impersonation_needs_the_secret(self):
+        trigger = load_handler("impersonate")
+
+        def run(source, **request):
+            return trigger.handler({"triggerSource": source, "request": request, "response": {}}, None)["response"]
+
+        define = "DefineAuthChallenge_Authentication"
+        self.assertEqual(run(define, session=[])["challengeName"], "CUSTOM_CHALLENGE")
+        self.assertFalse(run(define, session=[])["issueTokens"])
+        self.assertTrue(run(define, session=[], userNotFound=True)["failAuthentication"])
+        passed = {"challengeName": "CUSTOM_CHALLENGE", "challengeResult": True}
+        failed = {"challengeName": "CUSTOM_CHALLENGE", "challengeResult": False}
+        self.assertTrue(run(define, session=[passed])["issueTokens"])
+        # One wrong answer ends it; no second try, and no other route to tokens.
+        for session in ([failed], [failed, passed], [{"challengeName": "SRP_A", "challengeResult": True}]):
+            response = run(define, session=session)
+            self.assertEqual((response["issueTokens"], response["failAuthentication"]), (False, True), session)
+        created = run("CreateAuthChallenge_Authentication")
+        self.assertTrue(created["publicChallengeParameters"])  # Cognito refuses an empty challenge
+        self.assertNotIn("s3cret-value", json.dumps(created))  # the secret is never sent
+        verify = "VerifyAuthChallengeResponse_Authentication"
+        self.assertTrue(run(verify, challengeAnswer="s3cret-value")["answerCorrect"])
+        for answer in ("", None, "s3cret", "S3CRET-VALUE"):
+            self.assertFalse(run(verify, challengeAnswer=answer)["answerCorrect"], answer)
+
+    # Families: Parents, Players, Team Parents
+
+    def test_family_roles_come_from_club_data(self):
+        sid, team, _, player = self.family_club()
+        clubs = {u: call(self.sites, "GET", user=u)[1] for u in (DAN, FRAN, ERIN, KID, CAROL)}
+        self.assertEqual([(c["site_id"], c["roles"], c["family_roles"]) for c in clubs[DAN]], [(sid, [], ["parent"])])
+        self.assertNotIn("created_by", clubs[DAN][0])  # family get the club's public face only
+        self.assertEqual(clubs[ERIN][0]["family_roles"], ["team_parent"])
+        self.assertEqual(clubs[KID], [])  # 10 years old: needs a parent's approval
+        self.assertEqual(clubs[CAROL], [])
+        # Staff who are also family get both.
+        call(self.players, "PUT", body={"guardians": player["guardians"] + [{"name": "Al", "email": ALICE}]},
+             site_id=sid, player_id=player["player_id"])
+        mine = call(self.sites, "GET")[1][0]
+        self.assertEqual((mine["roles"], mine["family_roles"]), (["admin"], ["parent"]))
+        # Removing an email removes the access; a stale index row grants nothing.
+        call(self.players, "PUT", body={"guardians": player["guardians"][1:]}, site_id=sid, player_id=player["player_id"])
+        self.assertEqual(call(self.sites, "GET", user=DAN)[1], [])
+        self.tables["Family"].put_item({"email": DAN, "link": f"{sid}#parent#{player['player_id']}", "site_id": sid,
+                                        "kind": "parent", "ref_id": player["player_id"]})
+        self.assertEqual(call(self.sites, "GET", user=DAN)[1], [])
+        self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 404)
+        call(self.teams, "PUT", body={"team_parent_emails": []}, site_id=sid, team_id=team["team_id"])
+        self.assertEqual(call(self.sites, "GET", user=ERIN)[1], [])
+        # Deleting the player removes its index rows.
+        call(self.players, "DELETE", site_id=sid, player_id=player["player_id"])
+        self.assertEqual([k[0] for k in self.tables["Family"].items if k[1].endswith(player["player_id"])], [DAN])  # the stale one
+
+    def test_parents_see_and_edit_their_own_children(self):
+        sid, team, other, player = self.family_club()
+        pid = player["player_id"]
+        call(self.schedule, "POST", body={"team_id": team["team_id"], "date": "2027-01-01", "opponent": "Hawks"}, site_id=sid)
+        call(self.schedule, "POST", body={"team_id": other["team_id"], "date": "2027-01-02", "opponent": "Owls"}, site_id=sid)
+        call(self.schedule, "POST", body={"kind": "event", "title": "Picnic", "team_id": "", "date": "2027-01-03"}, site_id=sid)
+        status, view = call(self.family, "GET", user=DAN, site_id=sid)
+        self.assertEqual((status, view["roles"]), (200, ["parent"]))
+        self.assertEqual([c["first_name"] for c in view["children"]], ["Sam"])
+        self.assertEqual(view["children"][0]["guardians"][1]["phone"], "555-3000")
+        self.assertTrue(view["children"][0]["needs_approval"])
+        self.assertEqual([t["name"] for t in view["teams"]], ["U12"])
+        self.assertEqual(sorted(g.get("opponent") or g.get("title") for g in view["schedule"]), ["Hawks", "Picnic"])
+        self.assertEqual((view["me"], view["rosters"]), ([], {}))
+        self.assertEqual(call(self.family, "GET", user=CAROL, site_id=sid)[0], 404)
+
+        # Phones, the player's email, and the sign-in approval; nothing else.
+        status, child = call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={
+            "phone": "555-9999", "first_name": "Hacked", "birth_date": "2000-01-01",
+            "guardians": [{"phone": "555-0001", "email": "evil@x.com"}, {}], "sign_in_allowed": True})
+        self.assertEqual(status, 200, child)
+        saved = self.tables["Players"].items[(sid, pid)]
+        self.assertEqual((saved["phone"], saved["first_name"], saved["birth_date"]), ("555-9999", "Sam", "2016-05-01"))
+        self.assertEqual([g["phone"] for g in saved["guardians"]], ["555-0001", "555-3000"])
+        self.assertEqual(saved["guardians"][0]["email"], "Dan@Example.com")
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"guardians": [{}]})[0], 400)
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"email": "nope"})[0], 400)
+        # Not their child.
+        others = [p for p in self.tables["Players"].items.values() if p["first_name"] == "Other"]
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=others[0]["player_id"], body={"phone": "1"})[0], 404)
+        self.assertEqual(call(self.family, "PUT", user=ERIN, site_id=sid, player_id=pid, body={"phone": "1"})[0], 404)
+
+    def test_young_players_sign_in_once_a_parent_approves(self):
+        sid, team, _, player = self.family_club()
+        pid = player["player_id"]
+        self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 404)
+        call(self.family, "PUT", user=FRAN, site_id=sid, player_id=pid, body={"sign_in_allowed": True})
+        status, view = call(self.family, "GET", user=KID, site_id=sid)
+        self.assertEqual((status, view["roles"], view["me"][0]["first_name"]), (200, ["player"], "Sam"))
+        self.assertNotIn("guardians", view["me"][0])
+        self.assertEqual(call(self.sites, "GET", user=KID)[1][0]["family_roles"], ["player"])
+        # Players don't edit; a new address needs a new approval.
+        self.assertEqual(call(self.family, "PUT", user=KID, site_id=sid, player_id=pid, body={"phone": "1"})[0], 404)
+        call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"email": "sam2@example.com"})
+        self.assertEqual(call(self.family, "GET", user="sam2@example.com", site_id=sid)[0], 404)
+        self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 404)
+        # An admin changing the email resets it too; 13 and older need no approval.
+        call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"sign_in_allowed": True})
+        call(self.players, "PUT", site_id=sid, player_id=pid, body={"email": KID})
+        self.assertFalse(self.tables["Players"].items[(sid, pid)]["sign_in_allowed"])
+        call(self.players, "PUT", site_id=sid, player_id=pid, body={"birth_date": "2010-01-01"})
+        self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 200)
+        # No birth date counts as under 13.
+        call(self.players, "PUT", site_id=sid, player_id=pid, body={"birth_date": ""})
+        self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 404)
+
+    def test_team_parents_see_contacts_and_manage_only_their_events(self):
+        sid, team, other, _ = self.family_club()
+        status, view = call(self.family, "GET", user=ERIN, site_id=sid)
+        self.assertEqual((status, view["roles"], view["children"]), (200, ["team_parent"], []))
+        self.assertTrue(view["teams"][0]["team_parent"])
+        roster = view["rosters"][team["team_id"]]
+        self.assertEqual([(p["first_name"], [g["phone"] for g in p["guardians"]]) for p in roster], [("Sam", ["555-2000", "555-3000"])])
+        self.assertNotIn("birth_date", roster[0])
+        self.assertNotIn(other["team_id"], view["rosters"])
+
+        event_body = {"kind": "event", "title": "Team dinner", "date": "2027-02-01", "team_id": team["team_id"]}
+        status, dinner = call(self.schedule, "POST", user=ERIN, body=event_body, site_id=sid)
+        self.assertEqual(status, 201, dinner)
+        self.assertEqual(call(self.schedule, "PUT", user=ERIN, body={"title": "Team BBQ"}, site_id=sid, game_id=dinner["game_id"])[0], 200)
+        # Not games, not other teams, not club-wide, not turning it into a game.
+        game = {"team_id": team["team_id"], "date": "2027-02-02", "opponent": "Hawks"}
+        self.assertEqual(call(self.schedule, "POST", user=ERIN, body=game, site_id=sid)[0], 403)
+        self.assertEqual(call(self.schedule, "POST", user=ERIN, body=dict(event_body, team_id=other["team_id"]), site_id=sid)[0], 403)
+        self.assertEqual(call(self.schedule, "POST", user=ERIN, body=dict(event_body, team_id=""), site_id=sid)[0], 403)
+        self.assertEqual(call(self.schedule, "PUT", user=ERIN, body={"kind": "game", "opponent": "X"}, site_id=sid,
+                              game_id=dinner["game_id"])[0], 403)
+        real_game = call(self.schedule, "POST", body=game, site_id=sid)[1]
+        self.assertEqual(call(self.schedule, "DELETE", user=ERIN, site_id=sid, game_id=real_game["game_id"])[0], 403)
+        self.assertEqual(call(self.schedule, "DELETE", user=ERIN, site_id=sid, game_id=dinner["game_id"])[0], 204)
+        # Parents aren't team parents.
+        self.assertEqual(call(self.schedule, "POST", user=DAN, body=event_body, site_id=sid)[0], 404)
+
+    def test_team_parent_emails_are_admin_only(self):
+        sid, team, _, _ = self.family_club()
+        tid = team["team_id"]
+        self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": ["bad"]}, site_id=sid, team_id=tid)[0], 400)
+        self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": [f"p{i}@x.com" for i in range(7)]}, site_id=sid, team_id=tid)[0], 400)
+        call(self.teams, "PUT", user=BOB, body={"team_parent_emails": [BOB]}, site_id=sid, team_id=tid)
+        self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [ERIN])
+
+    # Player files
+
+    def test_player_files(self):
+        sid, team, _, player = self.family_club()
+        pid = player["player_id"]
+        f = self.add_file(sid, pid, name="2027 contract")
+        fid = f["file_id"]
+        self.assertEqual((f["name"], f["filename"], f["size"], f["status"]), ("2027 contract", "contract.pdf", 100, "ready"))
+        self.assertEqual(self.s3.presigned[f"files/{sid}/{pid}/{fid}"][1], ["content-length-range", 1, 10 * 1024 * 1024])
+
+        # Only admins add, replace, rename, and delete.
+        for user in (BOB, DAN, ERIN, KID):
+            self.assertIn(call(self.files, "POST", user=user, site_id=sid, player_id=pid,
+                               body={"name": "x", "filename": "x.pdf", "content_type": "application/pdf"})[0], (403, 404))
+            self.assertIn(call(self.files, "DELETE", user=user, site_id=sid, player_id=pid, file_id=fid)[0], (403, 404))
+        bad = {"name": "x", "filename": "x.exe", "content_type": "application/x-msdownload"}
+        self.assertEqual(call(self.files, "POST", site_id=sid, player_id=pid, body=bad)[0], 400)
+        self.assertEqual(call(self.files, "POST", site_id=sid, player_id=pid, body=dict(bad, content_type="application/pdf", name=""))[0], 400)
+        # Confirming without uploading a new version does nothing.
+        self.assertEqual(call(self.files, "PUT", body={"confirm": True}, site_id=sid, player_id=pid, file_id=fid)[0], 400)
+
+        # Coaches of the team and the guardians download; nobody else.
+        for user in (ALICE, BOB, DAN, FRAN):
+            status, link = self.download(sid, pid, fid, user=user)
+            self.assertEqual(status, 200, user)
+            self.assertEqual(self.s3.signed["ResponseContentDisposition"], 'attachment; filename="contract.pdf"')
+            self.assertEqual(self.s3.signed["ExpiresIn"], 300)
+        for user in (ERIN, KID, CAROL):
+            self.assertEqual(self.download(sid, pid, fid, user=user)[0], 404, user)
+            self.assertEqual(call(self.files, "GET", user=user, site_id=sid, player_id=pid)[0], 404, user)
+        listing = call(self.files, "GET", user=DAN, site_id=sid, player_id=pid)[1]
+        self.assertEqual([x["name"] for x in listing["files"]], ["2027 contract"])
+        self.assertNotIn("versions", listing["files"][0])
+        self.assertNotIn("log", listing)
+
+        # Replacing keeps the old version, for admins only.
+        f = self.add_file(sid, pid, file_id=fid, size=200)
+        self.assertEqual(([v["version_id"] for v in f["versions"]], f["size"]), (["v1", "v2"], 200))
+        self.assertEqual(self.download(sid, pid, fid, user=DAN, body={"version_id": "v1"})[0], 200)
+        self.assertEqual(self.s3.signed["VersionId"], "v2")  # parents always get the current one
+        self.assertEqual(self.download(sid, pid, fid, body={"version_id": "v1"})[0], 200)
+        self.assertEqual(self.s3.signed["VersionId"], "v1")
+        self.assertEqual(self.download(sid, pid, fid, body={"version_id": "v9"})[0], 404)
+
+        # A player with files can't be deleted.
+        self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 400)
+        # Deleting hides it from everyone but admins, who keep its versions.
+        self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=pid, file_id=fid)[0], 204)
+        self.assertEqual(self.s3.versions[f"files/{sid}/{pid}/{fid}"][-1].get("marker"), True)
+        self.assertEqual(call(self.files, "GET", user=DAN, site_id=sid, player_id=pid)[1]["files"], [])
+        self.assertEqual(self.download(sid, pid, fid, user=DAN)[0], 404)
+        listing = call(self.files, "GET", site_id=sid, player_id=pid)[1]
+        self.assertEqual((listing["files"], [x["file_id"] for x in listing["deleted"]]), ([], [fid]))
+        self.assertEqual(self.download(sid, pid, fid, body={"version_id": "v2"})[0], 200)
+
+        # The log: every change and download, newest first, who and when.
+        log = call(self.files, "GET", site_id=sid, player_id=pid)[1]["log"]
+        self.assertEqual(call(self.files, "GET", user=BOB, site_id=sid, player_id=pid)[1].get("log"), None)  # admins only
+        actions = [(e["action"], e["email"], e["version_id"]) for e in reversed(log)]
+        self.assertEqual(actions[0], ("created", ALICE, "v1"))
+        self.assertIn(("downloaded", DAN, "v1"), actions)
+        self.assertIn(("replaced", ALICE, "v2"), actions)
+        self.assertEqual(actions[-2:], [("deleted", ALICE, "v2"), ("downloaded", ALICE, "v2")])
+        self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 204)
+
+    def test_files_belong_to_their_player(self):
+        sid, _, _, player = self.family_club()
+        other = next(p for p in self.tables["Players"].items.values() if p["first_name"] == "Other")
+        f = self.add_file(sid, player["player_id"])
+        # The other player's guardian can't reach it through their own child.
+        status, _ = self.download(sid, other["player_id"], f["file_id"], user="x@y.com")
+        self.assertEqual(status, 404)
+        self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=other["player_id"], file_id=f["file_id"])[0], 404)
+        # Or through another club.
+        sid2, _ = self.create_club(slug="other-club", user=BOB)
+        self.assertEqual(self.download(sid2, player["player_id"], f["file_id"], user=BOB)[0], 404)
 
     def test_refresh_when_an_album_changes(self):
         sid = self.published_club()
@@ -853,6 +1189,10 @@ class HandlerTest(unittest.TestCase):
             dict(ok, number="12a"),
             dict(ok, number="1234"),
             dict(ok, birth_date="1/2/2012"),
+            dict(ok, grade="8th"),
+            dict(ok, grade="123"),
+            dict(ok, weight="150 lb"),
+            dict(ok, weight="1500"),
             dict(ok, email="not-an-email"),
             dict(ok, guardians="Mom"),
             dict(ok, guardians=[{"name": "A", "email": "bad"}]),
@@ -861,14 +1201,17 @@ class HandlerTest(unittest.TestCase):
         for body in bad:
             self.assertEqual(call(self.players, "POST", body=body, site_id=sid)[0], 400, body)
         status, player = call(self.players, "POST", site_id=sid, body=dict(
-            ok, number=23, height=" 5'10\" ", guardians=[{"name": "Pat Lee", "relationship": "Mother", "phone": "555", "email": "pat@x.com", "evil": 1}, {}],
+            ok, number=23, height=" 5'10\" ", grade="", weight=None, guardians=[{"name": "Pat Lee", "relationship": "Mother", "phone": "555", "email": "pat@x.com", "evil": 1}, {}],
             evil="x"))
         self.assertEqual(status, 201)
-        self.assertEqual((player["number"], player["height"]), ("23", "5'10\""))
+        self.assertEqual((player["number"], player["height"], player["grade"], player["weight"], player["birth_date_public"]),
+                         ("23", "5'10\"", "", "", False))
         self.assertEqual(player["guardians"], [{"name": "Pat Lee", "relationship": "Mother", "phone": "555", "email": "pat@x.com"}])
         self.assertNotIn("evil", player)
-        status, player = call(self.players, "PUT", site_id=sid, player_id=player["player_id"], body={"position": "Guard"})
+        status, player = call(self.players, "PUT", site_id=sid, player_id=player["player_id"],
+                              body={"position": "Guard", "grade": " 8 ", "weight": 150, "birth_date_public": "yes"})
         self.assertEqual((status, player["position"], player["first_name"]), (200, "Guard", "Sam"))
+        self.assertEqual((player["grade"], player["weight"], player["birth_date_public"]), ("8", "150", False))
         # A team with players can't be deleted.
         status, body = call(self.teams, "DELETE", site_id=sid, team_id=team)
         self.assertEqual(status, 400)
@@ -909,6 +1252,22 @@ class HandlerTest(unittest.TestCase):
         self.assertIn("Sam Lee", live)
         self.assertNotIn("private.example", live)
         self.assertNotIn("Private Parent", live)
+
+    def test_birth_date_shows_only_when_public(self):
+        sid, _ = self.create_club()
+        team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
+        player = call(self.players, "POST", site_id=sid, body={
+            "team_id": team, "first_name": "Sam", "birth_date": "2012-03-04", "grade": "8", "weight": "150"})[1]
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [
+            {"id": "r", "type": "roster", "props": {"team": team, "layout": "cards", "size": "show"}}]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        self.assertNotIn("2012", live)
+        self.assertIn("Grade 8 · 150 lb", live)
+        call(self.players, "PUT", site_id=sid, player_id=player["player_id"], body={"birth_date_public": True})
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn("Grade 8 · Born Mar 4, 2012 · 150 lb", self.s3.objects["my-club/index.html"].decode())
 
     # Automatic updates
 

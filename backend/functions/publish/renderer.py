@@ -305,6 +305,7 @@ MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 NEWS_LAYOUTS = ["list", "cards", "featured", "compact"]
 ISO_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 NEWS_LIMIT = re.compile(r"[1-9][0-9]?")
+DIGITS = re.compile(r"[0-9]{1,3}")
 
 
 def _format_date(iso):
@@ -831,8 +832,9 @@ def _schedule(block, p, ctx):
 
 
 # Roster. Players are club data (ctx["players"]). Only the public fields
-# below are ever read, so contact details and birth dates can't reach a
-# page; height and weight show only when the block opts in.
+# below are ever read, so contact details can't reach a page, and a birth
+# date only when marked public; height and weight show only when the
+# block opts in.
 
 ROSTER_LAYOUTS = ["table", "cards"]
 JERSEY = re.compile(r"[0-9]{1,3}")
@@ -844,6 +846,18 @@ def _player_name(p):
 
 def _has_number(p):
     return bool(JERSEY.fullmatch(_str(p.get("number"))))
+
+
+def _birth_date(p):
+    """A player's birth date, only if marked public (the publish Lambda
+    also drops it otherwise; the editor preview has every field)."""
+    return _format_date(p.get("birth_date")) if p.get("birth_date_public") is True else ""
+
+
+def _with_unit(value, unit):
+    """Grade and weight are whole numbers now; older free text shows as is."""
+    value = _str(value)
+    return f"{unit[0]}{value}{unit[1]}" if DIGITS.fullmatch(value) else value
 
 
 def _sort_roster(players):
@@ -877,8 +891,9 @@ def _roster(block, p, ctx):
                 image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
             else:
                 image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"]) if _has_number(x) else ""}</div>'
-            sizes = [_str(x.get("height")), _str(x.get("weight"))] if show_size else []
-            meta = [part for part in [_str(x.get("position")), _str(x.get("grade")), *sizes] if part]
+            sizes = [_str(x.get("height")), _with_unit(x.get("weight"), ("", " lb"))] if show_size else []
+            born = f"Born {_birth_date(x)}" if _birth_date(x) else ""
+            meta = [part for part in [_str(x.get("position")), _with_unit(x.get("grade"), ("Grade ", "")), born, *sizes] if part]
             cards.append(
                 f'<div class="sb-player">{image}<div class="sb-player-text">'
                 + (f'<p class="sb-player-number">#{esc(x["number"])}</p>' if _has_number(x) else "")
@@ -889,14 +904,18 @@ def _roster(block, p, ctx):
             )
         body = f'<div class="sb-roster-grid">{"".join(cards)}</div>'
     else:
+        # The Born column shows only when someone on the team has a public birth date.
+        show_born = any(_birth_date(x) for x in players)
         head = (
             "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>"
-            + ("<th>Height</th><th>Weight</th>" if show_size else "")
+            + ("<th>Born</th>" if show_born else "")
+            + ("<th>Height</th><th>Weight (lb)</th>" if show_size else "")
             + "</tr></thead>"
         )
         rows = "".join(
             f'<tr><td class="sb-roster-number">{esc(x["number"]) if _has_number(x) else ""}</td><td>{esc(_player_name(x))}</td>'
             f'<td>{esc(x.get("position"))}</td><td>{esc(x.get("grade"))}</td>'
+            + (f"<td>{esc(_birth_date(x))}</td>" if show_born else "")
             + (f'<td>{esc(x.get("height"))}</td><td>{esc(x.get("weight"))}</td>' if show_size else "")
             + "</tr>"
             for x in players
@@ -1008,7 +1027,7 @@ def resolve_theme(theme):
 
 
 def render_page(site, pages, page, ctx):
-    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "news", "staff", "schedule", "teams", "players", "locations"}"""
+    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "sign_in_url", "news", "staff", "schedule", "teams", "players", "locations", "albums"}"""
     site = _obj(site)
     page = _obj(page)
     theme = resolve_theme(site.get("theme"))
@@ -1035,6 +1054,10 @@ def render_page(site, pages, page, ctx):
             f'<a href="{esc(page_href(base_path, p))}" data-page-id="{esc(p.get("page_id"))}"{active}>'
             f'{esc(_str(p.get("title")) or "Untitled")}</a>'
         )
+    # Families and staff sign in on the editor's origin (see "Two origins").
+    sign_in = safe_url(ctx.get("sign_in_url"))
+    if sign_in and sign_in != "#":
+        nav_links.append(f'<a class="sb-signin" href="{esc(sign_in)}">Sign in</a>')
     nav = "".join(nav_links)
 
     main = "\n".join(html for html in (render_block(b, ctx) for b in _list(page.get("blocks"))) if html)

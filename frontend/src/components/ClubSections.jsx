@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api.js";
 import { FieldList } from "./Fields.jsx";
+import { PlayerFilesModal } from "./PlayerFiles.jsx";
 import { IconButton, IconLabel } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
@@ -11,7 +12,7 @@ import { ROLE_ORDER, WORKSPACES, rolesOf } from "../workspaces.js";
 
 const roleLabels = (member) => rolesOf(member).map((r) => WORKSPACES[r].label).join(", ") || "—";
 
-function formatDate(iso) {
+export function formatDate(iso) {
   if (!iso) return "";
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -21,7 +22,7 @@ function dateRange(start, end) {
   return start || end ? `${formatDate(start)} – ${formatDate(end)}` : "—";
 }
 
-function replaceIn(list, key, record) {
+export function replaceIn(list, key, record) {
   return list.some((r) => r[key] === record[key])
     ? list.map((r) => (r[key] === record[key] ? record : r))
     : [...list, record];
@@ -64,6 +65,14 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         readOnly: locked,
         display: coachNames,
       },
+      {
+        name: "team_parent_emails",
+        label: "Team parents",
+        type: "emails",
+        hint: "They sign in with these emails to see the team's contact list and add team events.",
+        readOnly: locked,
+        display: (emails = []) => emails.join(", ") || "—",
+      },
       { name: "photo", label: "Team photo", type: "image" },
       { name: "description", label: "Description", type: "textarea", rows: 3 },
     ].filter((f) => team || !f.readOnly);
@@ -82,7 +91,15 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         { label: "Coaches", render: (t) => coachNames(coaches(t)) },
       ]}
       fields={fields}
-      newRecord={{ name: "", season_id: seasons[0]?.season_id || "", division: "", coach_emails: [], photo: "", description: "" }}
+      newRecord={{
+        name: "",
+        season_id: seasons[0]?.season_id || "",
+        division: "",
+        coach_emails: [],
+        team_parent_emails: [],
+        photo: "",
+        description: "",
+      }}
       addLabel="Team"
       emptyText={isAdmin ? "No teams yet. Add your first team to start building rosters and schedules." : "No teams yet."}
       canAdd={isAdmin}
@@ -90,8 +107,10 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       canDelete={() => isAdmin}
       deleteMessage={(t) => `“${t.name}” will be removed from the club. This can't be undone.`}
       onSave={async (values, team) => {
-        const { name, season_id, division, coach_emails, photo, description } = values;
-        const body = isAdmin ? { name, season_id, division, coach_emails, photo, description } : { photo, description };
+        const { name, season_id, division, coach_emails, team_parent_emails, photo, description } = values;
+        const body = isAdmin
+          ? { name, season_id, division, coach_emails, team_parent_emails: team_parent_emails || [], photo, description }
+          : { photo, description };
         const saved = team ? await api.updateTeam(site.site_id, team.team_id, body) : await api.createTeam(site.site_id, body);
         setClub((c) => ({ ...c, teams: replaceIn(c.teams, "team_id", saved) }));
       }}
@@ -272,7 +291,7 @@ function offsetIso(days) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
-function todayIso() {
+export function todayIso() {
   return offsetIso(0);
 }
 
@@ -337,13 +356,13 @@ function NewsList({ club, setClub }) {
   );
 }
 
-function gameMatchup(g) {
+export function gameMatchup(g) {
   if (g.kind === "practice") return "Practice";
   if (g.kind === "event") return g.title || "Event";
   return `${g.home_away === "away" ? "at" : "vs"} ${g.opponent}`;
 }
 
-function gameResult(g) {
+export function gameResult(g) {
   if (g.kind !== "game" || !g.our_score || !g.opponent_score) return "—";
   const [us, them] = [Number(g.our_score), Number(g.opponent_score)];
   return `${us > them ? "W" : us < them ? "L" : "T"} ${us}–${them}`;
@@ -438,7 +457,7 @@ function clockLabel(value) {
   return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-function timeRange(g) {
+export function timeRange(g) {
   const start = clockLabel(g.time);
   const end = g.kind !== "game" ? clockLabel(g.end_time) : "";
   return start && end ? `${start} – ${end}` : start;
@@ -1137,13 +1156,16 @@ const PLAYER_FIELDS = [
   "photo",
   "bio",
   "birth_date",
+  "birth_date_public",
   "email",
   "phone",
   "guardians",
 ];
 
+const PLAYER_BLANKS = { guardians: [], birth_date_public: false };
+
 function pickPlayer(values) {
-  return Object.fromEntries(PLAYER_FIELDS.map((f) => [f, values[f] ?? (f === "guardians" ? [] : "")]));
+  return Object.fromEntries(PLAYER_FIELDS.map((f) => [f, values[f] ?? PLAYER_BLANKS[f] ?? ""]));
 }
 
 function samePlayer(a, b) {
@@ -1176,6 +1198,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState({});
   const [more, setMore] = useState(null); // { key, values }
+  const [filesFor, setFilesFor] = useState(null); // a saved player
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
   const canEdit = myTeamIds.has(teamId);
@@ -1259,10 +1282,13 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
         <td>{input("first_name", "First name")}</td>
         <td>{input("last_name", "Last name")}</td>
         <td>{input("position", "e.g. Guard")}</td>
-        <td>{input("grade", "e.g. 8th")}</td>
+        <td>{input("grade", "e.g. 8", { inputMode: "numeric", "aria-label": "Grade" })}</td>
         <td>{input("height", "5'10\"")}</td>
-        <td>{input("weight", "150 lb")}</td>
+        <td>{input("weight", "e.g. 150", { inputMode: "numeric", "aria-label": "Weight in pounds" })}</td>
         <td className="row-actions">
+          {canEdit && row.player && (
+            <IconButton icon="file" label="Files (contracts, forms)" onClick={() => setFilesFor(row.player)} />
+          )}
           {canEdit && (
             <>
               <IconButton
@@ -1377,7 +1403,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
                     <th>Position</th>
                     <th>Grade</th>
                     <th>Height</th>
-                    <th>Weight</th>
+                    <th>Weight (lb)</th>
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -1387,6 +1413,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
           )}
         </>
       )}
+
+      {filesFor && <PlayerFilesModal siteId={site.site_id} player={filesFor} isAdmin={isAdmin} onClose={() => setFilesFor(null)} />}
 
       {more && moreRow && (
         <Modal
@@ -1401,8 +1429,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
               <button
                 className="btn btn-primary"
                 onClick={() => {
-                  const { photo, bio, birth_date, email, phone, guardians } = more.values;
-                  setValues(moreRow, { photo, bio, birth_date, email, phone, guardians });
+                  const { photo, bio, birth_date, birth_date_public, email, phone, guardians } = more.values;
+                  setValues(moreRow, { photo, bio, birth_date, birth_date_public, email, phone, guardians });
                   setMore(null);
                 }}
               >
@@ -1415,9 +1443,16 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
             fields={[
               { name: "photo", label: "Photo (public)", type: "image" },
               { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
-              { name: "birth_date", label: "Birth date (private)", type: "date", half: true },
+              { name: "birth_date", label: "Birth date", type: "date", half: true },
+              {
+                name: "birth_date_public",
+                label: "Birth date on website",
+                type: "checkbox",
+                text: "Public (shown on Roster blocks)",
+                half: true,
+              },
               { name: "phone", label: "Player phone (private)", type: "text", half: true },
-              { name: "email", label: "Player email (private)", type: "text" },
+              { name: "email", label: "Player email (private)", type: "text", half: true },
               {
                 name: "guardians",
                 label: "Parents / guardians (private)",

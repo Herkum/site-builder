@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { logout } from "../auth.js";
+import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
-import { WORKSPACES, actionsFor, rolesOf, workspaceHref } from "../workspaces.js";
+import { WORKSPACES, actionsFor, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
 
 function slugify(name) {
   return name
@@ -85,7 +86,7 @@ function NewSiteModal({ onClose, onCreated }) {
 // buttons pick the role (remembered per club in this browser); each action
 // opens its own screen.
 function ClubRoles({ site }) {
-  const roles = rolesOf(site);
+  const roles = clubRoles(site);
   const storageKey = `role:${site.site_id}`;
   const [picked, setPicked] = useState(() => {
     try {
@@ -195,6 +196,8 @@ export default function Dashboard({ email }) {
           </button>
         </div>
 
+        {import.meta.env.DEV && <ImpersonationPanel />}
+
         {error && <p className="error-text">{error}</p>}
         {!sites && !error && <p className="muted">Loading…</p>}
 
@@ -203,8 +206,8 @@ export default function Dashboard({ email }) {
             <h2>No clubs yet</h2>
             <p>
               Create your club to get started. Its website comes ready-made with Home, About, Schedule, News, Sponsors,
-              Store, Donate, and Register pages for you to fill in. If someone added you to their club's staff, it
-              will appear here.
+              Store, Donate, and Register pages for you to fill in. If a club added you to its staff, or added this
+              email as a parent, player, or team parent, it will appear here.
             </p>
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               Create a club
@@ -245,12 +248,6 @@ export default function Dashboard({ email }) {
               </article>
             ))}
           </div>
-        )}
-        {sites && sites.length > 0 && (
-          <p className="muted small family-note">
-            Parent, Team Parent, and Player access is coming with family sign-in: families will sign in here or
-            from their club's website and see the same screens.
-          </p>
         )}
       </main>
 

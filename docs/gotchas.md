@@ -54,5 +54,23 @@ Carried over from basketball-website, plus this project's own.
   that adds a draft-able setting must add it to `SITE_SNAPSHOT_FIELDS`;
   anything that adds rendered club data must add it to `_club_data` *and*
   `_fingerprint`, or saves to it won't trigger a refresh.
+- **The Family table grants nothing by itself.** It's an index from email
+  to club; anything that gives a family member access must re-check the
+  player or team row (as `_access` in the family Lambda and
+  `_family_roles` in the sites Lambda do). Anything new that writes
+  guardian, player, or team-parent emails must keep it in step
+  (`_sync_family`), or those people won't see the club.
+- **Player files never touch the sites bucket or CloudFront.** Only the
+  files Lambda reads the player-files bucket, and only through presigned
+  URLs it issues after checking access. Keep its log append-only (no
+  `UpdateItem`/`DeleteItem` in its IAM), and keep `FILE_TYPES` in api.js
+  matching the Lambda's `TYPES`.
+- **Cognito usernames aren't emails.** The pool matches emails
+  case-sensitively (an account may be `Name@Yahoo.com`), so admin calls
+  (`admin-initiate-auth`) use the account's `Username` (a UUID), as the
+  impersonation helper does. The Lambdas lowercase the JWT's email.
+- **A custom auth challenge needs parameters.** Cognito fails the sign-in
+  ("Incorrect username or password") if CreateAuthChallenge returns empty
+  `publicChallengeParameters`/`privateChallengeParameters`.
 - **Staff emails in URLs are encoded** (`encodeURIComponent` in `api.js`,
   `unquote` in the staff Lambda). Keep both sides if either changes.

@@ -216,6 +216,23 @@ function ListField({ field, value, onChange }) {
   );
 }
 
+// Email addresses, one per line (or separated by commas). The text is kept
+// as typed, so a half-typed line isn't tidied away; the list is what's saved.
+function EmailsField({ field, value, onChange }) {
+  const [text, setText] = useState(() => (Array.isArray(value) ? value.join("\n") : ""));
+  return (
+    <textarea
+      rows={field.rows || 3}
+      value={text}
+      placeholder={field.placeholder || "one email per line"}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(e.target.value.split(/[\s,;]+/).filter(Boolean));
+      }}
+    />
+  );
+}
+
 function Field({ field, value, onChange }) {
   switch (field.type) {
     case "textarea":
@@ -242,6 +259,8 @@ function Field({ field, value, onChange }) {
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+    case "emails":
+      return <EmailsField field={field} value={value} onChange={onChange} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
       if (field.options.length === 0) return <p className="muted small">{field.emptyText}</p>;

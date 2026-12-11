@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import boto3
+from boto3.dynamodb.conditions import Key
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -200,6 +201,10 @@ def _refresh_site(site_id):
         print(f"refresh request failed for {site_id}: {e!r}")
 
 
+def _club_teams(site_id):
+    return teams_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+
+
 def handler(event, context):
     email = _caller_email(event)
     if not email:
@@ -210,19 +215,29 @@ def handler(event, context):
     site_id, game_id = params.get("site_id"), params.get("game_id")
 
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
-    if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
+    # Team Parents aren't staff: they get in through a team that lists them.
+    if site is not None and member is None:
+        if not any(email in (t.get("team_parent_emails") or []) for t in _club_teams(site_id)):
+            site = None
+    if site is None:
         return _response(404, {"error": "not found"})
     # Admins and content editors schedule every team (and club-wide
-    # events); coaches only the teams they coach.
+    # events); coaches only the teams they coach; Team Parents only their
+    # teams' events.
     is_admin = bool(_roles(member) & {"admin", "content_editor"})
 
     def may_use(team_id, kind):
         """Admins schedule any team and club-wide events (team_id ""); coaches
-        only the teams they coach."""
+        only the teams they coach; Team Parents only events, for their teams."""
         if not team_id:
             return kind == "event" and is_admin
         team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item")
-        return team is not None and (is_admin or email in (team.get("coach_emails") or []))
+        if team is None:
+            return False
+        if is_admin or email in (team.get("coach_emails") or []):
+            return True
+        return kind == "event" and email in (team.get("team_parent_emails") or [])
 
     def team_error(kind):
         if kind != "event":

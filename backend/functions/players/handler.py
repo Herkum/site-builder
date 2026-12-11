@@ -6,12 +6,15 @@ from datetime import datetime
 from decimal import Decimal
 
 import boto3
+from boto3.dynamodb.conditions import Key
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
+files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
@@ -20,8 +23,13 @@ PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 # fields can appear on the site through Roster blocks; PRIVATE_FIELDS
 # never do (the renderers don't read them) and coaches only see them for
 # their own teams (see the sites Lambda). Minors' data: keep it minimal.
-PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "grade": 20, "height": 12, "weight": 12, "photo": 500, "bio": 2000}
+PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "height": 12, "photo": 500, "bio": 2000}
+# Whole numbers only (weight in pounds).
+# Rows saved before this may hold free text, which renders as is.
+WHOLE_NUMBERS = {"grade": (re.compile(r"[0-9]{1,2}"), "Grade is a number (e.g. 8)."),
+                 "weight": (re.compile(r"[0-9]{1,3}"), "Weight is a number of pounds (e.g. 150).")}
 PRIVATE_TEXT = {"email": 254, "phone": 40}
+# birth_date is private unless birth_date_public is true.
 PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
 GUARDIAN_TEXT = {"name": 100, "relationship": 30, "phone": 40, "email": 254}
 MAX_GUARDIANS = 4
@@ -94,6 +102,14 @@ def _apply_fields(player, body):
         if number and not NUMBER_RE.fullmatch(number):
             return "Jersey numbers are up to three digits."
         player["number"] = number
+    for field, (pattern, message) in WHOLE_NUMBERS.items():
+        if field in body:
+            value = str(body.get(field) if body.get(field) is not None else "").strip()
+            if value and not pattern.fullmatch(value):
+                return message
+            player[field] = value
+    if "birth_date_public" in body:
+        player["birth_date_public"] = body.get("birth_date_public") is True
     if "birth_date" in body:
         value = body.get("birth_date") or ""
         if value and not _valid_date(value):
@@ -119,6 +135,27 @@ def _apply_fields(player, body):
     if not player.get("first_name") and not player.get("last_name"):
         return "Add the player's name."
     return None
+
+
+def _family_emails(player):
+    """Who the player's row lets sign in: guardians as parents, and the
+    player's own email (the family Lambda decides whether a player may
+    actually sign in: 13 or older, or approved by a parent)."""
+    parents = {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []} - {""}
+    own = str(player.get("email") or "").strip().lower()
+    return {"parent": parents, "player": {own} if own else set()}
+
+
+def _sync_family(site_id, player_id, before, after):
+    """Keeps the Family index (infra/dynamodb.tf) in step with a player's
+    emails. Every current email is re-put, so a write that failed before is
+    repaired by the next save."""
+    for kind in ("parent", "player"):
+        link = f"{site_id}#{kind}#{player_id}"
+        for email in before.get(kind, set()) - after.get(kind, set()):
+            family_table.delete_item(Key={"email": email, "link": link})
+        for email in after.get(kind, set()):
+            family_table.put_item(Item={"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": player_id})
 
 
 def _refresh_site(site_id):
@@ -161,6 +198,11 @@ def handler(event, context):
             "team_id": body["team_id"],
             "number": "",
             "birth_date": "",
+            "birth_date_public": False,
+            # Set only by a parent, in the family portal (under-13s).
+            "sign_in_allowed": False,
+            "grade": "",
+            "weight": "",
             "guardians": [],
             **{field: "" for field in {**PUBLIC_TEXT, **PRIVATE_TEXT}},
         }
@@ -168,6 +210,7 @@ def handler(event, context):
         if error:
             return _response(400, {"error": error})
         players_table.put_item(Item=player)
+        _sync_family(site_id, player["player_id"], {}, _family_emails(player))
         _refresh_site(site_id)
         return _response(201, player)
 
@@ -183,15 +226,27 @@ def handler(event, context):
             if not may_use(body.get("team_id")):
                 return _response(400 if is_admin else 403, {"error": "Choose one of your teams."})
             player["team_id"] = body["team_id"]
+        before = _family_emails(player)
         error = _apply_fields(player, body)
         if error:
             return _response(400, {"error": error})
+        if _family_emails(player)["player"] != before["player"]:
+            # A parent's approval was for the old address.
+            player["sign_in_allowed"] = False
         players_table.put_item(Item=player)
+        _sync_family(site_id, player_id, before, _family_emails(player))
         _refresh_site(site_id)
         return _response(200, player)
 
     if method == "DELETE":
+        # Files are records (contracts): an admin deletes them first, and
+        # their history stays in the log.
+        files = files_table.query(IndexName="by_player", KeyConditionExpression=Key("player_id").eq(player_id)).get("Items", [])
+        count = sum(1 for f in files if f.get("status") == "ready")
+        if count:
+            return _response(400, {"error": f"This player has {count} file(s). Delete them first."})
         players_table.delete_item(Key={"site_id": site_id, "player_id": player_id})
+        _sync_family(site_id, player_id, _family_emails(player), {})
         _refresh_site(site_id)
         return _response(204, {})
 

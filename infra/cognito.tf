@@ -14,6 +14,14 @@ resource "aws_cognito_user_pool" "users" {
     allow_admin_create_user_only = false
   }
 
+  # Local-dev impersonation (see impersonation below). Only the custom
+  # auth flow runs these; Hosted UI sign-in never does.
+  lambda_config {
+    define_auth_challenge          = aws_lambda_function.function["impersonate"].arn
+    create_auth_challenge          = aws_lambda_function.function["impersonate"].arn
+    verify_auth_challenge_response = aws_lambda_function.function["impersonate"].arn
+  }
+
   account_recovery_setting {
     recovery_mechanism {
       name     = "verified_email"
@@ -100,6 +108,11 @@ resource "aws_cognito_user_pool_client" "editor" {
 
   supported_identity_providers = concat(["COGNITO"], local.google_idp_enabled ? ["Google"] : [])
 
+  # The Hosted UI needs no explicit flows. CUSTOM_AUTH is local-dev
+  # impersonation: it only issues tokens to someone who answers with the
+  # impersonation secret (readable only with AWS access).
+  explicit_auth_flows = ["ALLOW_CUSTOM_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+
   # The editor handles the ?code= callback on its own root URL.
   callback_urls = ["${local.app_origin}/", "${local.local_dev_origin}/"]
   logout_urls   = ["${local.app_origin}/", "${local.local_dev_origin}/"]
@@ -118,4 +131,32 @@ output "cognito_app_client_id" {
 output "google_idp_redirect_uri_to_register_in_google_console" {
   description = "Add this exact URI as an authorized redirect URI on the Google OAuth client"
   value       = "https://${aws_cognito_user_pool_domain.users.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
+}
+
+# Local-dev impersonation: the Vite dev server (frontend/vite.config.js)
+# signs in as an existing account through the custom auth flow, answering
+# its one challenge with this secret, which it reads with the developer's
+# AWS login. So impersonating takes AWS access, which can read every table
+# anyway, and nobody's password changes. The value is in local state.
+resource "random_password" "impersonation_secret" {
+  length  = 48
+  special = false
+}
+
+resource "aws_ssm_parameter" "impersonation_secret" {
+  name  = "/${var.project_name}/impersonation-secret"
+  type  = "SecureString"
+  value = random_password.impersonation_secret.result
+}
+
+resource "aws_lambda_permission" "cognito_impersonate" {
+  statement_id  = "AllowCognitoTriggers"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["impersonate"].function_name
+  principal     = "cognito-idp.amazonaws.com"
+  source_arn    = aws_cognito_user_pool.users.arn
+}
+
+output "cognito_user_pool_id" {
+  value = aws_cognito_user_pool.users.id
 }

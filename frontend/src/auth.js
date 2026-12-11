@@ -46,6 +46,9 @@ export async function startLogin() {
   crypto.getRandomValues(bytes);
   const verifier = base64UrlEncode(bytes);
   sessionStorage.setItem("pkce_verifier", verifier);
+  // Cognito returns to the root URL; come back to where sign-in started
+  // (e.g. #/club/<id> from a club website's "Sign in" link).
+  sessionStorage.setItem("return_hash", window.location.hash);
 
   const params = new URLSearchParams({
     client_id: config().clientId,
@@ -77,6 +80,37 @@ export async function exchangeCodeForTokens(code) {
   sessionStorage.setItem("id_token", tokens.id_token);
   sessionStorage.setItem("expires_at", String(Date.now() + tokens.expires_in * 1000));
   sessionStorage.removeItem("pkce_verifier");
+  const returnHash = sessionStorage.getItem("return_hash");
+  sessionStorage.removeItem("return_hash");
+  if (returnHash) window.location.hash = returnHash;
+}
+
+// Local-dev impersonation (dev/impersonation.js): the impersonator's own
+// token is kept aside while the session uses the other account's, and is
+// what the dev server checks on every switch.
+export function impersonatorToken() {
+  return sessionStorage.getItem("impersonator_token") || getIdToken();
+}
+
+export function isImpersonating() {
+  return !!sessionStorage.getItem("impersonator_token");
+}
+
+export function startImpersonating({ id_token, expires_in }) {
+  if (!isImpersonating()) {
+    sessionStorage.setItem("impersonator_token", getIdToken());
+    sessionStorage.setItem("impersonator_expires_at", String(tokenExpiresAt()));
+  }
+  sessionStorage.setItem("id_token", id_token);
+  sessionStorage.setItem("expires_at", String(Math.min(Date.now() + expires_in * 1000, Number(sessionStorage.getItem("impersonator_expires_at")))));
+}
+
+export function stopImpersonating() {
+  if (!isImpersonating()) return;
+  sessionStorage.setItem("id_token", sessionStorage.getItem("impersonator_token"));
+  sessionStorage.setItem("expires_at", sessionStorage.getItem("impersonator_expires_at"));
+  sessionStorage.removeItem("impersonator_token");
+  sessionStorage.removeItem("impersonator_expires_at");
 }
 
 export function logout() {

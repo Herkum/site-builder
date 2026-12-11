@@ -211,7 +211,10 @@ PLAYERS = [
      "birth_date": "2012-01-01", "email": "kid@private.example", "phone": "555-PRIVATE",
      "guardians": [{"name": "Parent Private", "phone": "555-0000", "email": "parent@private.example"}]},
     {"player_id": "p2", "team_id": "t1", "first_name": NASTY, "last_name": "", "number": "007", "photo": "javascript:x"},
-    {"player_id": "p3", "team_id": "t1", "first_name": "Amy", "last_name": "Zhu", "number": "7"},
+    {"player_id": "p3", "team_id": "t1", "first_name": "Amy", "last_name": "Zhu", "number": "7", "grade": "8", "weight": "120",
+     "birth_date": "2013-03-04", "birth_date_public": True},
+    {"player_id": "p8", "team_id": "t1", "first_name": "Not", "last_name": "Shown", "birth_date": "2013-05-06",
+     "birth_date_public": "true"},
     {"player_id": "p4", "team_id": "t1", "first_name": "No", "last_name": "Number", "number": ""},
     {"player_id": "p5", "team_id": "t1", "first_name": "Bad", "last_name": "Number", "number": "1.5"},
     {"player_id": "p6", "team_id": "t1", "first_name": "", "last_name": ""},
@@ -290,6 +293,8 @@ def _render_py(site, pages, ctx):
     for key in ("today", "news", "staff", "schedule", "teams", "players", "locations", "albums"):
         if key in ctx:
             py_ctx[key] = ctx[key]
+    if "signInUrl" in ctx:
+        py_ctx["sign_in_url"] = ctx["signInUrl"]
     if "inlineCss" in ctx:
         py_ctx["inline_css"] = ctx["inlineCss"]
     else:
@@ -307,6 +312,10 @@ class RendererParityTest(unittest.TestCase):
 
     def test_published(self):
         self.assert_same(SITE, PAGES, {"basePath": "/my-site/", "cssHref": "/_assets/site.css", "preview": False, "year": 2026})
+
+    def test_sign_in_link(self):
+        for url in ("https://app.example/#/club/abc", "javascript:alert(1)", "", 5):
+            self.assert_same(SITE, PAGES[:1], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "signInUrl": url})
 
     def test_preview(self):
         self.assert_same(SITE, PAGES, {"basePath": "/", "inlineCss": "body{color:red}", "preview": True, "year": 2026})
@@ -486,8 +495,10 @@ class RendererSafetyTest(unittest.TestCase):
     def test_roster_never_shows_private_details(self):
         html = renderer.render_page({"name": "S"}, [ROSTER_PAGE], ROSTER_PAGE,
                                     {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "players": PLAYERS})
-        for private in ("private.example", "PRIVATE", "2012-01-01", "Parent Private"):
+        for private in ("private.example", "PRIVATE", "2012-01-01", "Jan 1, 2012", "Parent Private", "May 6, 2013"):
             self.assertNotIn(private, html)
+        self.assertIn("Born Mar 4, 2013", html)  # marked public (true, not "true")
+        self.assertIn("<th>Born</th>", html)
         self.assertIn("Loves defense.", html)  # bios are public
 
     def test_roster_order_and_sizes(self):
@@ -510,6 +521,14 @@ class RendererSafetyTest(unittest.TestCase):
         html = self.render([], site={"name": "S", "logo": "javascript:alert(1)"})
         self.assertNotIn("sb-logo", html)
         self.assertNotIn('rel="icon"', html)
+
+    def test_sign_in_link(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": []}
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026}
+        html = renderer.render_page({"name": "S"}, [page], page, dict(ctx, sign_in_url="https://app.example/#/club/abc"))
+        self.assertIn('<a class="sb-signin" href="https://app.example/#/club/abc">Sign in</a></nav>', html)
+        self.assertNotIn("sb-signin", renderer.render_page({"name": "S"}, [page], page, ctx))
+        self.assertNotIn("sb-signin", renderer.render_page({"name": "S"}, [page], page, dict(ctx, sign_in_url="javascript:x")))
 
     def test_phone_menu(self):
         html = self.render([])

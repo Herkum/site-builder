@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import uuid
 from decimal import Decimal
@@ -14,12 +15,17 @@ seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # Fields a coach may edit on a team they coach. Name, season, and who
 # coaches it stay with admins.
 COACH_FIELDS = {"description", "photo"}
+# Team Parents (family role, TODO.md §0): any email, not staff. They sign in
+# to the family portal for the team's contact list and events.
+MAX_TEAM_PARENTS = 6
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -96,9 +102,27 @@ def _apply_fields(team, body, site_id, fields):
         if any(e not in coaches for e in emails):
             return "Coaches must be on the club staff with the Coach role."
         team["coach_emails"] = emails
+    if "team_parent_emails" in fields and "team_parent_emails" in body:
+        emails = body.get("team_parent_emails") or []
+        if not isinstance(emails, list) or len(emails) > MAX_TEAM_PARENTS:
+            return f"Up to {MAX_TEAM_PARENTS} team parents."
+        emails = sorted({str(e).strip().lower() for e in emails} - {""})
+        if any(not EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
+            return "Check the team parents' emails."
+        team["team_parent_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."
     return None
+
+
+def _sync_family(team, before, after):
+    """Keeps the Family index (infra/dynamodb.tf) in step with a team's
+    Team Parents; every current one is re-put, repairing failed writes."""
+    link = f"{team['site_id']}#team_parent#{team['team_id']}"
+    for email in set(before) - set(after):
+        family_table.delete_item(Key={"email": email, "link": link})
+    for email in after:
+        family_table.put_item(Item={"email": email, "link": link, "site_id": team["site_id"], "kind": "team_parent", "ref_id": team["team_id"]})
 
 
 def _refresh_site(site_id):
@@ -125,7 +149,7 @@ def handler(event, context):
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return _response(404, {"error": "not found"})
     is_admin = "admin" in _roles(member)
-    all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails"}
+    all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails", "team_parent_emails"}
 
     if method == "POST" and not team_id:
         if not is_admin:
@@ -134,6 +158,7 @@ def handler(event, context):
             "site_id": site_id,
             "team_id": str(uuid.uuid4()),
             "coach_emails": [],
+            "team_parent_emails": [],
             # New teams go to the end; order is only ever set here.
             "order": int(time.time() * 1000),
         }
@@ -141,6 +166,7 @@ def handler(event, context):
         if error:
             return _response(400, {"error": error})
         teams_table.put_item(Item=team)
+        _sync_family(team, [], team["team_parent_emails"])
         _refresh_site(site_id)
         return _response(201, team)
 
@@ -156,12 +182,14 @@ def handler(event, context):
         else:
             return _response(403, {"error": "You can only edit teams you coach."})
         body = _body(event)
+        before = list(team.get("team_parent_emails") or [])
         error = _apply_fields(team, body, site_id, fields)
         if error:
             return _response(400, {"error": error})
         if "order" in fields and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
             team["order"] = body["order"]
         teams_table.put_item(Item=team)
+        _sync_family(team, before, team.get("team_parent_emails") or [])
         _refresh_site(site_id)
         return _response(200, team)
 
@@ -177,6 +205,7 @@ def handler(event, context):
         if count:
             return _response(400, {"error": f"“{team['name']}” has {count} player(s) on its roster. Move or delete them first."})
         teams_table.delete_item(Key={"site_id": site_id, "team_id": team_id})
+        _sync_family(team, team.get("team_parent_emails") or [], [])
         _refresh_site(site_id)
         return _response(204, {})
 

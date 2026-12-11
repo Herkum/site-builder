@@ -129,6 +129,12 @@ img {
   color: var(--sb-primary);
 }
 
+.sb-nav a.sb-signin {
+  opacity: 1;
+  font-weight: 600;
+  color: var(--sb-primary);
+}
+
 .sb-footer {
   border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   padding: 32px 0;

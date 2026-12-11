@@ -66,6 +66,7 @@ export default function Preview({
             preview: true,
             year: new Date().getFullYear(),
             today: localIsoDate(),
+            signInUrl: `${window.location.origin}/#/club/${site.site_id}`,
             news,
             staff,
             schedule,

@@ -40,7 +40,17 @@ locals {
     LOCATIONS_TABLE_NAME       = aws_dynamodb_table.locations.name
     ALBUMS_TABLE_NAME          = aws_dynamodb_table.albums.name
     PUBLISHED_PAGES_TABLE_NAME = aws_dynamodb_table.published_pages.name
+    FAMILY_TABLE_NAME          = aws_dynamodb_table.family.name
+    PLAYER_FILES_TABLE_NAME    = aws_dynamodb_table.player_files.name
+    FILE_LOG_TABLE_NAME        = aws_dynamodb_table.file_log.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
+  }
+
+  # Players and teams keep the Family index in step with their emails.
+  family_write_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+    Resource = aws_dynamodb_table.family.arn
   }
 
   # One function per resource, each packaged independently from
@@ -51,6 +61,7 @@ locals {
       env = merge(local.club_tables_env, {
         SLUGS_TABLE_NAME = aws_dynamodb_table.slugs.name
         SITES_BUCKET     = aws_s3_bucket.sites.id
+        FILES_BUCKET     = aws_s3_bucket.player_files.id
       })
       statements = [
         # Creates and deletes clubs, so it writes every club table.
@@ -70,7 +81,22 @@ locals {
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.locations.arn,
             aws_dynamodb_table.albums.arn,
+            aws_dynamodb_table.family.arn,
+            "${aws_dynamodb_table.family.arn}/index/*",
+            aws_dynamodb_table.player_files.arn,
+            aws_dynamodb_table.file_log.arn,
           ]
+        },
+        # Deleting a club also removes every version of its player files.
+        {
+          Effect   = "Allow"
+          Action   = ["s3:ListBucketVersions"]
+          Resource = aws_s3_bucket.player_files.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:DeleteObjectVersion"]
+          Resource = "${aws_s3_bucket.player_files.arn}/files/*"
         },
         # Deleting a club also removes its published files.
         {
@@ -107,6 +133,7 @@ locals {
       env = merge(local.club_tables_env, {
         SITES_BUCKET = aws_s3_bucket.sites.id
         SITES_ORIGIN = local.sites_origin
+        APP_ORIGIN   = local.app_origin
       })
       statements = [
         # Scan: the nightly check lists published clubs.
@@ -213,6 +240,7 @@ locals {
           Action   = ["dynamodb:Query"]
           Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn]
         },
+        local.family_write_statement,
       ]
     }
 
@@ -229,6 +257,12 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.schedule.arn
+        },
+        # Team Parents (not staff) get in through a team that lists them.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.teams.arn
         },
       ]
     }
@@ -263,6 +297,95 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.players.arn
+        },
+        local.family_write_statement,
+        # A player with files can't be deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = "${aws_dynamodb_table.player_files.arn}/index/*"
+        },
+      ]
+    }
+
+    # The family portal: Parents, Players, and Team Parents (not staff).
+    family = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn]
+        },
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:Query"]
+          Resource = [
+            aws_dynamodb_table.family.arn,
+            aws_dynamodb_table.teams.arn,
+            aws_dynamodb_table.schedule.arn,
+            aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.locations.arn,
+          ]
+        },
+        # Parents edit their family's contacts.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.players.arn
+        },
+        local.family_write_statement,
+      ]
+    }
+
+    # Local-dev impersonation: the user pool's custom auth triggers
+    # (cognito.tf). No routes; Cognito invokes it.
+    impersonate = {
+      env = {
+        IMPERSONATION_SECRET_PARAM = aws_ssm_parameter.impersonation_secret.name
+      }
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = aws_ssm_parameter.impersonation_secret.arn
+        },
+      ]
+    }
+
+    # Private player files. The only function that can read the bucket.
+    files = {
+      env = merge(local.club_tables_env, {
+        FILES_BUCKET = aws_s3_bucket.player_files.id
+      })
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.player_files.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = ["${aws_dynamodb_table.player_files.arn}/index/*", "${aws_dynamodb_table.file_log.arn}/index/*"]
+        },
+        # The log is append-only: no UpdateItem or DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.file_log.arn
+        },
+        # Presigned POST (upload), GET (download, any version), HEAD (confirm),
+        # and delete (a delete marker; versions stay).
+        {
+          Effect   = "Allow"
+          Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObject"]
+          Resource = "${aws_s3_bucket.player_files.arn}/files/*"
         },
       ]
     }
@@ -340,8 +463,14 @@ locals {
         local.invoke_publish_statement,
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.albums.arn
+        },
+        {
+          # Deletes a converted video's original.
+          Effect   = "Allow"
+          Action   = ["s3:DeleteObject"]
+          Resource = "${aws_s3_bucket.sites.arn}/uploads/*"
         },
       ]
     }

@@ -12,3 +12,4 @@ __pycache__/
 node_modules/
 frontend/dist/
 frontend/public/config.js
+frontend/.env.local

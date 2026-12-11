@@ -256,3 +256,115 @@ resource "aws_dynamodb_table" "albums" {
     enabled = true
   }
 }
+
+# Family access index: one row per (verified email, club, what it grants),
+# written by the players and teams Lambdas whenever a guardian, player, or
+# team parent email changes. `link` is "<site_id>#parent|player#<player_id>"
+# or "<site_id>#team_parent#<team_id>". It only finds a person's clubs: every
+# Lambda re-checks the player or team row before granting anything, so a
+# stale row grants nothing. by_site cleans up when a club is deleted.
+resource "aws_dynamodb_table" "family" {
+  name         = "${var.project_name}-Family"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "email"
+  range_key    = "link"
+
+  attribute {
+    name = "email"
+    type = "S"
+  }
+
+  attribute {
+    name = "link"
+    type = "S"
+  }
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by_site"
+    hash_key        = "site_id"
+    range_key       = "link"
+    projection_type = "ALL"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Private player files (contracts, forms). The files themselves are in the
+# player-files bucket (s3_files.tf); this holds their names, current
+# version, and version history. by_player lists one player's files.
+resource "aws_dynamodb_table" "player_files" {
+  name         = "${var.project_name}-PlayerFiles"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "file_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "file_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "player_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by_player"
+    hash_key        = "player_id"
+    range_key       = "file_id"
+    projection_type = "ALL"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Every add, replace, delete, and download of a player file. Append-only:
+# the files Lambda can only add rows (no update or delete), so the log
+# can't be edited from the app. `log_id` is "<ISO time, microseconds>#<uuid>", so rows
+# sort by time. Only deleting the club removes them.
+resource "aws_dynamodb_table" "file_log" {
+  name         = "${var.project_name}-FileLog"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "log_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "log_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "player_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by_player"
+    hash_key        = "player_id"
+    range_key       = "log_id"
+    projection_type = "ALL"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}

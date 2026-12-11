@@ -52,6 +52,34 @@ the API CORS config, and the sites bucket's upload CORS (all from
 `local.local_dev_origin` in `infra/main.tf`). The port is pinned with
 `--strictPort` so it can't silently drift.
 
+### Impersonation (local dev only)
+
+Signed in as a developer listed in `frontend/.env.local` (gitignored):
+
+```
+DEV_IMPERSONATORS=you@example.com      # comma-separated; unset = off
+DEV_AWS_PROFILE=basketball-website     # optional
+```
+
+the Home page shows **Switch account**: pick any account in the user pool
+(or type an `@example.com` address to create a test persona, with no
+email sent), and the app reloads as that person, with a "Viewing as …
+Switch back" bar on every screen. The API sees genuine Cognito tokens for
+that account, so what you see is exactly what they see.
+
+It's the Vite dev server (`frontend/dev/impersonation.js`, `apply:
+"serve"`, so never in the build) calling Cognito's custom auth flow with
+your **local AWS login**: the flow's one challenge is a secret in SSM
+(`/site-builder/impersonation-secret`, `infra/cognito.tf`), checked by
+the `impersonate` trigger Lambda, one try only. Nobody's password
+changes. The dev endpoints accept only requests from the dev origin,
+carrying a verified id token of a listed impersonator. Restart `npm run
+dev` after changing `.env.local`.
+
+Actions taken while impersonating are recorded as that person, including
+player file downloads in FileLog; the dev server's console logs each
+switch.
+
 ## Tests
 
 ```

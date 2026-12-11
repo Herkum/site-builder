@@ -19,6 +19,10 @@ export const ACTIONS = {
   teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
   staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
+  // Family portal actions (FamilyPortal.jsx).
+  family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
+  team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
+  me: { label: "My Profile", description: "Your profile and your team's schedule." },
   // Planned (TODO.md §3/§4 and §2b): listed so each role shows its full set
   // of actions, but they don't open anything yet.
   billing: {
@@ -73,27 +77,44 @@ export const WORKSPACES = {
     },
   },
 
-  // Family roles (TODO.md §0): granted by verified email once families can
-  // sign in - Parent from a player's guardian email, Team Parent assigned
-  // per team. Nobody holds them yet.
+  // Family roles (TODO.md §0), granted by verified email on club data
+  // rather than a Staff row: Parent from a player's guardian email, Player
+  // from the player's own email (13+ or approved by a parent), Team Parent
+  // from a team's team_parent_emails. Served by the family Lambda.
   parent: {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["signups"],
+    actions: ["family", "signups"],
     describe: { signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
+    family: true,
   },
   team_parent: {
     slug: "team-parent",
     label: "Team Parent",
     description: "Helping run your team.",
-    actions: ["signups"],
+    actions: ["team", "signups"],
     describe: { signups: "Run your team's sign-up sheets, see who's signed up, and sign up yourself." },
+    family: true,
+  },
+  player: {
+    slug: "player",
+    label: "Player",
+    description: "You.",
+    actions: ["me"],
+    family: true,
   },
 };
 
 // Staff roles, as stored in the Staff table.
 export const ROLE_ORDER = ["admin", "site_builder", "content_editor", "coach"];
+// Family roles, as the sites and family Lambdas return them.
+export const FAMILY_ROLES = ["parent", "team_parent", "player"];
+
+// Every role someone holds in a club (from the club list): staff, then family.
+export function clubRoles(site) {
+  return [...rolesOf(site), ...FAMILY_ROLES.filter((r) => (site?.family_roles || []).includes(r))];
+}
 
 // A staff row's roles: `roles`, or the single `role` older rows have.
 export function rolesOf(member) {
@@ -113,7 +134,7 @@ export function openActions(role) {
 }
 
 export function workspaceBySlug(slug) {
-  return ROLE_ORDER.find((role) => WORKSPACES[role].slug === slug) || null;
+  return [...ROLE_ORDER, ...FAMILY_ROLES].find((role) => WORKSPACES[role].slug === slug) || null;
 }
 
 export function workspaceHref(siteId, role, action) {

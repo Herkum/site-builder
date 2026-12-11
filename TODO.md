@@ -36,20 +36,23 @@ published site.
 - [x] **Role-based portal**: after sign-in, a home screen with one tile per
       role per club; each opens only that role's screens (built for staff
       roles).
-- [ ] **Family roles in the portal**, granted by verified email like staff:
-  - Parent: anyone whose email is a guardian on a player gets that
-    player (profile, schedule, billing statement later).
-  - Player: a player whose own email is on their record.
-  - Team Parent: assigned per team (like coaches). Beyond a Parent: the
-    team's contact list, messaging the team (§5), running its sign-up
-    sheets (§2b), and adding/editing the team's events (not games or
-    scores).
-  - A "Sign in" link in each published site's header that opens the
-    portal for that club.
-  - Portal actions already listed as "Coming soon" (frontend
-    `workspaces.js`): **Volunteer Sign-up** for Admin (create sheets and
-    their tasks), Team Parent (run the team's sheets, see who signed up),
-    and Parent (sign up for slots), see §2b;
+- [x] **Family roles in the portal** (built 2026-12-11), granted by
+      verified email on club data: Parent (guardian email: children's
+      profile, schedule, files, contact edits), Player (own email; 13+ or
+      approved by a parent), Team Parent (per team: contact list and team
+      events). "Sign in" link on every published site. See "Families" in
+      architecture.md.
+  - [ ] **Have counsel check the under-13 approach.** A parent ticking
+    "Allow my child to sign in" is lighter than COPPA's verifiable
+    parental consent. Until checked, consider requiring 13+ only.
+  - [ ] Team Parent extras: messaging the team (§5), running its sign-up
+    sheets (§2b).
+  - [ ] Invite emails: nobody is told they've been added (staff,
+    guardians, team parents). Needs SES (see CLAUDE.md).
+  - [ ] Show admins which guardian emails have signed in, so typos (which
+    would send a contract to the wrong person) are easier to catch.
+  - Portal actions still "Coming soon" (frontend `workspaces.js`):
+    **Volunteer Sign-up** for Admin, Team Parent, and Parent, see §2b;
     and **Billing** for Admin, see §3/§4. Remove `soon` when each ships.
 - [ ] **Payment provider.** Recommend Stripe: Stripe Billing handles recurring
       schedules, invoices, coupons/promo codes, and card storage, so we
@@ -165,8 +168,9 @@ then 4-5, then 7-8, then 9.
       previews" button for items uploaded without one (needs CORS GET on
       the sites distribution so the editor can read the originals),
       previews for the other image fields (news, staff, player photos),
-      and deleting video originals once converted (kept for now; up to
-      30 MB each). Videos are converted to H.264 MP4 by MediaConvert
+      and cleaning up uploads nothing uses any more (removed from an
+      album, album deleted mid-conversion). Videos are converted to H.264
+      MP4 by MediaConvert, and the original is deleted once converted
       (done).
 
 ## 2. Member profile (after login)
@@ -177,8 +181,14 @@ then 4-5, then 7-8, then 9.
 - [x] **Parent / guardian contacts**: up to 4 per player (name,
       relationship, phone, email). Private to admins and the team's coaches.
 - [ ] Guardian extras: preferred contact method, emergency-contact flag.
-- [ ] Parents can edit their own family's details (needs member sign-in);
-      admins and coaches edit them today.
+- [x] Parents edit their family's phones and the player's email (family
+      portal). Names, birth dates, and guardian emails stay with admins.
+- [x] **Player files** (contracts, forms): admins attach, replace, and
+      delete; guardians and the team's coaches download; every change and
+      download is logged; old versions kept for admins (built 2026-12-11).
+  - [ ] Retention: decide how long deleted files and the log are kept
+    (today: until the club is deleted), and whether deleting a player
+    should be allowed once their files are deleted.
 - [ ] One player across teams/seasons: today a returning player is a new
       row per team. Link rows to a person record once families sign in.
 - [ ] SMS/email opt-in captured per contact (required for §5).

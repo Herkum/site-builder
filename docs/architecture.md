@@ -69,10 +69,59 @@ Switching task or role goes through Home. Workspaces are presentation: an admin'
 view shows only their teams, but the Lambdas decide what each role may
 actually do.
 
-Families (Parent, Team Parent, Player) will use the same account system
-and the same portal: one Cognito account, with the club website's "Sign
-in" link opening this app for that club (tokens stay on the editor's
-origin; see "Two origins"). Planned in TODO.md §0/§2.
+### Families: Parent, Player, Team Parent
+
+Families use the same Cognito accounts and the same home screen, but no
+Staff row: their roles come from **verified email on club data**, and
+the **family** Lambda serves their screens (`FamilyPortal.jsx`, opened
+for workspaces marked `family: true`):
+
+- **Parent**: an email in a player's `guardians`. Sees each child's
+  profile, team schedule, and files; edits phones and the player's own
+  email, and approves an under-13's sign-in. Guardian emails stay with
+  admins, since they decide who can see a child's details and files.
+- **Player**: the player's own `email`, if they're 13 or older by
+  `birth_date`, or a parent set `sign_in_allowed` (COPPA; no birth date
+  counts as under 13). Changing the email clears the approval. Sees their
+  profile (no guardians) and team schedule.
+- **Team Parent**: an email in a team's `team_parent_emails` (admins set
+  them on the team; not staff). Sees the team's contact list (guardian
+  names, phones, emails) and adds, edits, and deletes the team's events
+  through the schedule Lambda, which lets them touch only `event` rows of
+  their teams.
+
+The **Family** table (`email` + `link`) is only an index from email to
+club, written by the players and teams Lambdas on every save (each save
+re-puts every current email, so a failed write repairs itself). Every
+reader (the sites Lambda's club list, the family Lambda) re-checks the
+player or team row before granting anything, so a stale row grants
+nothing. Published sites have a "Sign in" link (`sign_in_url` /
+`signInUrl` in the renderers, from the publish Lambda's `APP_ORIGIN`)
+to `#/club/<site_id>`, which opens the person's role there or says the
+club doesn't have their email; the hash survives the Cognito redirect
+(`return_hash` in `auth.js`).
+
+### Player files
+
+Contracts, medical forms, and the like, attached to a player by admins
+(the file icon on the Players grid). They live in their **own private
+bucket** (`infra/s3_files.tf`: no CloudFront, public access blocked,
+SSE, TLS-only, **versioned**) at `files/<site_id>/<player_id>/<file_id>`,
+and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
+
+- Admins add, replace, rename, and delete. Upload is a presigned POST,
+  then `PUT ... {"confirm": true}`, which reads the version S3 stored
+  (`head_object`) and records it. Replacing writes a new version of the
+  same key; deleting adds a delete marker. Every version stays, and only
+  admins can download old versions or deleted files.
+- Admins, the coaches of the player's team, and the player's guardians
+  download the current version through a presigned GET that expires in 5
+  minutes (`Content-Disposition: attachment`). Players and Team Parents
+  can't.
+- **FileLog** records every add, replace, delete, and download (who, when,
+  which version). The files Lambda may only `PutItem` it; admins see it
+  in the Files dialog. Only deleting the club removes it.
+- A player with files can't be deleted.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -97,8 +146,9 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   (`_earliest_today`) so a club's local "tomorrow" is never refused.
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
   `coach_emails` (must be staff; removing someone from staff unassigns
-  them), `photo`, `description`, `order` (set only on create, like
-  basketball-website's lists).
+  them), `team_parent_emails` (up to 6, any email; admins only), `photo`,
+  `description`, `order` (set only on create, like basketball-website's
+  lists).
 - **News** - `site_id` + `post_id`. Stories only: `title`, `date`,
   `end_date` (optional), `image`, `body` (plain text), `album_id`
   (optional photo album). A story shows from
@@ -130,8 +180,9 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   make a preview), or sets `status: "failed"`, then refreshes the site.
   The album's `conversions` map (original -> `{src, still}` /
   `"processing"` / `"failed"`) is re-applied on every save, so a stale
-  editor can't restart a job or bring back the original. Originals are
-  kept in S3. Every album with photos
+  editor can't restart a job or bring back the original. Once converted,
+  the media Lambda deletes the original from S3 (unless another of the
+  club's albums still shows it); failed ones are kept. Every album with photos
   gets its own published page at `<slug>/photos/<album_id>/`
   (`album_pages()` in renderer.py; page paths are one segment, so no
   club page can collide), whether or not anything links to it. News
@@ -161,13 +212,31 @@ origin; see "Two origins"). Planned in TODO.md §0/§2.
   table.
 - **Players** - `site_id` + `player_id`. `team_id` (one row per player
   per team, like basketball-website), public `first_name`, `last_name`,
-  `number` (up to 3 digits), `position`, `grade`, `height`, `weight`,
-  `photo`, `bio`, and private `birth_date`, `email`, `phone`, `guardians`
-  (up to 4 `{name, relationship, phone, email}`). Private fields never
+  `number` (up to 3 digits), `position`, `grade` (up to 2 digits),
+  `height`, `weight` (pounds, up to 3 digits; older rows may hold free
+  text, shown as is), `photo`, `bio`, and private `birth_date`, `email`,
+  `phone`, `guardians` (up to 4 `{name, relationship, phone, email}`).
+  `sign_in_allowed` is set only by a parent in the family portal (see
+  "Families").
+  `birth_date` becomes public when `birth_date_public` is `true` (a
+  per-player switch, off by default): Roster blocks then show it ("Born
+  Mar 4, 2012", and a Born column in tables). Private fields never
   reach a page: the publish Lambda drops them before rendering
-  (`PLAYER_PUBLIC_FIELDS`), and the renderers only read public ones. The
+  (`_public_player`), and the renderers only read public ones (and check
+  `birth_date_public` themselves, since the editor preview has them all). The
   sites Lambda strips them from a coach's GET for teams they don't coach.
   A team with players can't be deleted.
+- **Family** - `email` + `link` (`<site_id>#parent|player#<player_id>` or
+  `<site_id>#team_parent#<team_id>`), with `site_id`, `kind`, `ref_id`.
+  GSI `by_site`. An index only; see "Families" above.
+- **PlayerFiles** - `site_id` + `file_id`. `player_id`, `name`, `filename`,
+  `content_type`, `size`, `status` (`uploading`/`ready`/`deleted`),
+  `version_id`, `versions` (`[{version_id, filename, content_type, size,
+  at, by}]`), `pending` (an upload not yet confirmed), created/updated/
+  deleted at and by. GSI `by_player`.
+- **FileLog** - `site_id` + `log_id` (`<ISO time>#<uuid>`). `player_id`,
+  `file_id`, `action` (`created`/`replaced`/`deleted`/`downloaded`),
+  `email`, `at`, `name`, `filename`, `version_id`. GSI `by_player`.
 - **PublishedPages** - same shape as Pages: the pages as of the last
   manual Publish (see "Publishing and automatic updates").
 - **Pages** - `site_id` + `page_id`. `title`, `path` (`""` for the home
@@ -188,7 +257,7 @@ static files, not the API.
 
 | Route | Lambda | Who |
 | --- | --- | --- |
-| `GET/POST /sites` | `sites` | any signed-in user (lists/creates their clubs) |
+| `GET/POST /sites` | `sites` | any signed-in user (lists their clubs with staff `roles` and `family_roles`; creates clubs) |
 | `GET /sites/{site_id}` | `sites` | staff - returns `{site, roles, pages, seasons, teams, news, schedule, players, locations, albums, staff}` |
 | `PUT /sites/{site_id}` | `sites` | admin, site builder |
 | `DELETE /sites/{site_id}` | `sites` | admin |
@@ -202,6 +271,8 @@ static files, not the API.
 | `POST /sites/{site_id}/players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for the teams they coach |
 | `POST /sites/{site_id}/locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST /sites/{site_id}/albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
+| `GET /sites/{site_id}/family`, `PUT .../family/players/{player_id}` | `family` | parents (their children), players, team parents |
+| `GET/POST /sites/{site_id}/players/{player_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins; download also the team's coaches and the player's guardians |
 | `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB only with `video: true`; `preview: true` adds a presigned JPEG preview beside it) |
 
 There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET

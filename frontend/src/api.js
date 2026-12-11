@@ -25,6 +25,10 @@ async function apiFetch(path, { method = "GET", body } = {}) {
 // editor checks first so nobody waits through an upload that will fail).
 export const UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 30 * 1024 * 1024 };
 
+// Player files (the files Lambda's TYPES and MAX_BYTES).
+export const FILE_TYPES = { "application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG" };
+const FILE_LIMIT = 10 * 1024 * 1024;
+
 // Why a file can't be uploaded because of its size, or "".
 export function tooLarge(file) {
   const video = file.type.startsWith("video/");
@@ -73,6 +77,42 @@ export const api = {
   createPost: (siteId, post) => apiFetch(`/sites/${siteId}/news`, { method: "POST", body: post }),
   updatePost: (siteId, postId, fields) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "PUT", body: fields }),
   deletePost: (siteId, postId) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "DELETE" }),
+
+  // The family portal (Parents, Players, Team Parents).
+  getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),
+  updateChild: (siteId, playerId, fields) =>
+    apiFetch(`/sites/${siteId}/family/players/${playerId}`, { method: "PUT", body: fields }),
+
+  // Private player files (contracts, forms): see the files Lambda.
+  listFiles: (siteId, playerId) => apiFetch(`/sites/${siteId}/players/${playerId}/files`),
+  renameFile: (siteId, playerId, fileId, name) =>
+    apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}`, { method: "PUT", body: { name } }),
+  deleteFile: (siteId, playerId, fileId) =>
+    apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}`, { method: "DELETE" }),
+
+  // A new file (name) or a new version of one (fileId): presigned POST to
+  // the private bucket, then confirm so the server records the version.
+  async uploadPlayerFile(siteId, playerId, file, { name, fileId } = {}) {
+    if (!FILE_TYPES[file.type]) throw new Error(`${file.name}: files can be PDF, JPEG, or PNG.`);
+    if (file.size > FILE_LIMIT) throw new Error(`${file.name} is over 10 MB.`);
+    const base = `/sites/${siteId}/players/${playerId}/files`;
+    const { file_id, upload } = await apiFetch(base, {
+      method: "POST",
+      body: { name, file_id: fileId, filename: file.name, content_type: file.type },
+    });
+    await postToS3(upload, file, "That file is too large (10 MB max).");
+    return apiFetch(`${base}/${file_id}`, { method: "PUT", body: { confirm: true } });
+  },
+
+  // Opens a short-lived download link (logged by the server). versionId:
+  // an older version (admins only).
+  async downloadFile(siteId, playerId, fileId, versionId) {
+    const { url } = await apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}/download`, {
+      method: "POST",
+      body: versionId ? { version_id: versionId } : {},
+    });
+    window.location.assign(url);
+  },
 
   publish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "POST" }),
   unpublish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "DELETE" }),
