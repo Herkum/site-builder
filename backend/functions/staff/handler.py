@@ -12,6 +12,7 @@ dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
@@ -67,6 +68,8 @@ def _club_for_admin(event, site_id, allowed=()):
     if not email:
         return None, _response(401, {"error": "unauthorized"})
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})
@@ -110,7 +113,39 @@ def _apply_profile(member, body):
 
 
 def _admin_count(site_id):
-    return sum(1 for m in _query_all(staff_table, site_id) if "admin" in _roles(m))
+    """Admins who can still get in (access not disabled)."""
+    return sum(1 for m in _query_all(staff_table, site_id) if "admin" in _roles(m) and m.get("disabled") is not True)
+
+
+def _set_access(site_id, email, disabled, caller):
+    """Disables or re-enables everything this email can do in the club
+    (Edit Access), without deleting anything: staff (the row's `disabled`,
+    which every Lambda checks) and family (an AccessBlocks row, which the
+    family, files, schedule, and sites Lambdas check). Roles, profile,
+    team assignments, and guardian links stay, so re-enabling restores
+    them."""
+    if not EMAIL_RE.match(email) or len(email) > 254:
+        return _response(400, {"error": "Enter a valid email address."})
+    if email == caller:
+        return _response(400, {"error": "You can't disable your own access."})
+    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    if disabled and member and "admin" in _roles(member) and member.get("disabled") is not True and _admin_count(site_id) <= 1:
+        return _response(400, {"error": "A club needs at least one admin with access."})
+    now = int(time.time() * 1000)
+    if disabled:
+        block = {"site_id": site_id, "email": email, "disabled_at": now, "disabled_by": caller}
+        blocks_table.put_item(Item=block)
+    else:
+        blocks_table.delete_item(Key={"site_id": site_id, "email": email})
+    if member:
+        if disabled:
+            member.update(disabled=True, disabled_at=now, disabled_by=caller)
+        else:
+            for field in ("disabled", "disabled_at", "disabled_by"):
+                member.pop(field, None)
+        staff_table.put_item(Item=member)
+        _refresh_site(site_id)  # disabled staff leave the Contact block
+    return _response(200, {"email": email, "disabled": disabled, "staff": member})
 
 
 def _parse_roles(body):
@@ -151,6 +186,9 @@ def handler(event, context):
     if error:
         return error
 
+    if method == "PUT" and "/access/" in event.get("routeKey", ""):
+        return _set_access(site_id, target, _body(event).get("disabled") is True, _caller_email(event))
+
     # Adding someone is just writing their row: there's no separate invite
     # to accept. They see the club the next time they sign in with this
     # email, or as soon as they create an account with it.
@@ -164,6 +202,7 @@ def handler(event, context):
             return _response(400, {"error": error})
         if staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
             return _response(409, {"error": f"{email} is already on the staff."})
+        block = blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
         member = {
             "site_id": site_id,
             "email": email,
@@ -176,6 +215,9 @@ def handler(event, context):
         error = _apply_profile(member, body)
         if error:
             return _response(400, {"error": error})
+        if block:
+            # Their access was disabled: adding them as staff doesn't undo that.
+            member.update(disabled=True, disabled_at=block.get("disabled_at"), disabled_by=block.get("disabled_by"))
         staff_table.put_item(Item=member)
         _refresh_site(site_id)
         return _response(201, member)

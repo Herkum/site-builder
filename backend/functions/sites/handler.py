@@ -26,6 +26,7 @@ albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
+blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 
 # Players' contact details and birth dates (see the players Lambda). Coaches
@@ -33,12 +34,65 @@ FILES_BUCKET = os.environ["FILES_BUCKET"]
 PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
+lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
+PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # A slug is the club's top-level folder on the sites distribution, so it
 # can't collide with the folders the platform itself serves from.
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
 THEME_KEYS = ("primary", "background", "text", "fonts", "nav")
+
+# Club Info (admins): how to reach the club, for members in the app and for
+# the website's {{club.*}} tags. Live data, not a draft setting: saving it
+# refreshes the published site. Socials must be on the network's own site.
+INFO_TEXT = {"phone": 40, "address": 300}
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+INFO_LINKS = {
+    "website": None,
+    "instagram": ("instagram.com",),
+    "x": ("x.com", "twitter.com"),
+    "facebook": ("facebook.com", "fb.com"),
+    "tiktok": ("tiktok.com",),
+    "youtube": ("youtube.com", "youtu.be"),
+    "threads": ("threads.net", "threads.com"),
+}
+INFO_LABELS = {"website": "website", "instagram": "Instagram", "x": "X", "facebook": "Facebook", "tiktok": "TikTok",
+               "youtube": "YouTube", "threads": "Threads"}
+LINK_RE = re.compile(r"https?://([^/\s?#:]+)(:\d+)?([/?#]\S*)?", re.IGNORECASE)
+
+
+def _refresh_site(site_id):
+    """Asks the publish Lambda to bring the club's live site up to date (it
+    republishes only if what the site shows changed). A failure must not
+    fail the save: the nightly check catches up."""
+    try:
+        lambda_client.invoke(FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site_id}))
+    except Exception as e:  # noqa: BLE001
+        print(f"refresh request failed for {site_id}: {e!r}")
+
+
+def _clean_info(body):
+    """Club Info from a request: (info, error)."""
+    if not isinstance(body, dict):
+        return None, "Invalid club info."
+    info = {}
+    email = str(body.get("email") or "").strip()[:254]
+    if email and not EMAIL_RE.fullmatch(email):
+        return None, "Check the contact email."
+    info["email"] = email
+    for field, limit in INFO_TEXT.items():
+        info[field] = str(body.get(field) or "").strip()[:limit]
+    for field, hosts in INFO_LINKS.items():
+        url = str(body.get(field) or "").strip()[:500]
+        if url:
+            m = LINK_RE.fullmatch(url)
+            host = m.group(1).lower() if m else ""
+            if not m or (hosts and not any(host == h or host.endswith("." + h) for h in hosts)):
+                example = f"https://{hosts[0]}/yourclub" if hosts else "https://…"
+                return None, f"The {INFO_LABELS[field]} link should look like {example}."
+        info[field] = url
+    return info, None
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -209,7 +263,9 @@ def _family_roles(email):
                 holds = str(player.get("email") or "").strip().lower() == email and _player_may_sign_in(player, today)
         if holds:
             found.setdefault(site_id, set()).add(kind)
-    return {site_id: [r for r in FAMILY_ROLES if r in kinds] for site_id, kinds in found.items()}
+    # Clubs where an admin disabled this person's access (Edit Access).
+    blocked = {s for s in found if blocks_table.get_item(Key={"site_id": s, "email": email}).get("Item")}
+    return {site_id: [r for r in FAMILY_ROLES if r in kinds] for site_id, kinds in found.items() if site_id not in blocked}
 
 
 def _list_clubs(email):
@@ -217,6 +273,8 @@ def _list_clubs(email):
     family = _family_roles(email)
     clubs = []
     for member in memberships:
+        if member.get("disabled") is True:
+            continue  # access disabled (Edit Access)
         site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
         if site:
             clubs.append({**site, "roles": _roles(member), "family_roles": family.pop(member["site_id"], [])})
@@ -224,7 +282,7 @@ def _list_clubs(email):
     for site_id, roles in family.items():
         site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
         if site:
-            public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "published_at", "updated_at")}
+            public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
             clubs.append({**public, "roles": [], "family_roles": roles})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     return _response(200, clubs)
@@ -265,7 +323,7 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "staff": [member]})
+    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "staff": [member], "blocks": []})
 
 
 def _update_club(site, body):
@@ -281,8 +339,15 @@ def _update_club(site, body):
         site["logo"] = str(body.get("logo") or "").strip()[:1000]
     if "theme" in body:
         site["theme"] = _clean_theme(body.get("theme"))
+    if "info" in body:
+        info, error = _clean_info(body.get("info"))
+        if error:
+            return _response(400, {"error": error})
+        site["info"] = info
     site["updated_at"] = _now()
     sites_table.put_item(Item=site)
+    if "info" in body:
+        _refresh_site(site["site_id"])
     return _response(200, site)
 
 
@@ -318,6 +383,7 @@ def _delete_club(site):
         (albums_table, "album_id"),
         (files_table, "file_id"),
         (file_log_table, "log_id"),
+        (blocks_table, "email"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
@@ -350,6 +416,8 @@ def handler(event, context):
 
     # Not on the club's staff looks the same as no such club.
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return _response(404, {"error": "not found"})
@@ -375,6 +443,8 @@ def handler(event, context):
             "locations": _query_all(locations_table, site_id),
             "albums": _query_all(albums_table, site_id),
             "staff": _query_all(staff_table, site_id),
+            # Emails whose access an admin disabled (Edit Access).
+            "blocks": _query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
         })
 
     # Club settings (name, description, icon, theme) are design: admins and
@@ -382,10 +452,13 @@ def handler(event, context):
     roles = _roles(member)
     if method == "PUT" and not {"admin", "site_builder"} & set(roles):
         return _response(403, {"error": "Only admins and site builders can change club settings."})
+    body = _body(event) if method == "PUT" else {}
+    if method == "PUT" and "info" in body and "admin" not in roles:
+        return _response(403, {"error": "Only club admins can change the club's info."})
     if method == "DELETE" and "admin" not in roles:
         return _response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":
-        return _update_club(site, _body(event))
+        return _update_club(site, body)
     if method == "DELETE":
         return _delete_club(site)
     return _response(400, {"error": "unsupported request"})

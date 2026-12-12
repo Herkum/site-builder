@@ -10,6 +10,14 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 //   with them (e.g. by type)
 // onSave(values, record | null) -> resolves when saved; throw to show an error
 // toolbar: optional controls (e.g. a filter) shown above the table
+// rowActions(record) -> optional extra buttons for a row (after Edit and
+//   Delete, so a risky one like Disable access can come last)
+// rowClass(record) -> optional class for a row
+// sort / onSort: sortable headers. Columns with a `sortKey` become buttons;
+//   sort is { key, dir: "asc" | "desc" } and onSort(key) is called on a
+//   click. The caller sorts `items` (so it can page after sorting).
+// footer: optional content under the table (e.g. paging)
+// buttonClass: class for the row's Edit and Delete buttons
 export default function RecordSection({
   title,
   intro,
@@ -24,6 +32,12 @@ export default function RecordSection({
   canAdd = true,
   canEdit = () => true,
   canDelete = () => true,
+  rowActions,
+  rowClass,
+  sort,
+  onSort,
+  footer,
+  buttonClass = "btn btn-sm btn-ghost",
   deleteMessage,
   onSave,
   onDelete,
@@ -76,27 +90,38 @@ export default function RecordSection({
           <table className="record-table">
             <thead>
               <tr>
-                {columns.map((c) => (
-                  <th key={c.label}>{c.label}</th>
-                ))}
+                {columns.map((c) =>
+                  c.sortKey && onSort ? (
+                    <th key={c.label} aria-sort={sort?.key === c.sortKey ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+                      <button type="button" className="th-sort" onClick={() => onSort(c.sortKey)}>
+                        {c.label}
+                        <span className="th-sort-arrow" aria-hidden="true">
+                          {sort?.key === c.sortKey ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
+                        </span>
+                      </button>
+                    </th>
+                  ) : (
+                    <th key={c.label}>{c.label}</th>
+                  )
+                )}
                 <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={rowKey(item)}>
+                <tr key={rowKey(item)} className={rowClass?.(item)}>
                   {columns.map((c) => (
                     <td key={c.label}>{c.render(item)}</td>
                   ))}
                   <td className="row-actions">
                     {canEdit(item) && (
-                      <button className="btn btn-sm btn-ghost" onClick={() => open(item)}>
+                      <button className={buttonClass} onClick={() => open(item)}>
                         Edit
                       </button>
                     )}
                     {canDelete(item) && (
                       <button
-                        className="btn btn-sm btn-ghost danger-text"
+                        className={`${buttonClass} danger-text`}
                         onClick={() => {
                           setError("");
                           setDeleting(item);
@@ -105,6 +130,7 @@ export default function RecordSection({
                         Delete
                       </button>
                     )}
+                    {rowActions?.(item)}
                   </td>
                 </tr>
               ))}
@@ -112,6 +138,7 @@ export default function RecordSection({
           </table>
         </div>
       )}
+      {footer}
 
       {editing && (
         <Modal

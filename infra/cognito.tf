@@ -108,10 +108,11 @@ resource "aws_cognito_user_pool_client" "editor" {
 
   supported_identity_providers = concat(["COGNITO"], local.google_idp_enabled ? ["Google"] : [])
 
-  # The Hosted UI needs no explicit flows. CUSTOM_AUTH is local-dev
-  # impersonation: it only issues tokens to someone who answers with the
-  # impersonation secret (readable only with AWS access).
-  explicit_auth_flows = ["ALLOW_CUSTOM_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  # USER_SRP_AUTH is the Hosted UI's email + password sign-in: setting this
+  # list replaces Cognito's default, so leaving it out breaks sign-in.
+  # CUSTOM_AUTH is local-dev impersonation: it only issues tokens to someone
+  # who answers with the impersonation secret (readable only with AWS access).
+  explicit_auth_flows = ["ALLOW_USER_SRP_AUTH", "ALLOW_CUSTOM_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 
   # The editor handles the ?code= callback on its own root URL.
   callback_urls = ["${local.app_origin}/", "${local.local_dev_origin}/"]

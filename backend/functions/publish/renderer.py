@@ -998,12 +998,38 @@ RENDERERS = {
 }
 
 
+# Club info tags: {{club.email}}, {{club.instagram}}, ... in any block text
+# or link, filled from the club's Club Info (ctx["info"], live club data) and
+# its name. Filled before escaping and URL checks, so a tag can't get round
+# either. Unknown tags stay as typed, so a typo shows on the page.
+CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
+CLUB_INFO_KEYS = ("email", "phone", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads")
+
+
+def club_tags(site, info):
+    info = _obj(info)
+    return {"name": _str(_obj(site).get("name")), **{k: _str(info.get(k)) for k in CLUB_INFO_KEYS}}
+
+
+def _fill_tags(value, tags):
+    if isinstance(value, str):
+        return CLUB_TAG.sub(lambda m: tags[m.group(1)] if m.group(1) in tags else m.group(0), value)
+    if isinstance(value, list):
+        return [_fill_tags(v, tags) for v in value]
+    if isinstance(value, dict):
+        return {k: _fill_tags(v, tags) for k, v in value.items()}
+    return value
+
+
 def render_block(block, ctx):
     block = _obj(block)
     block_type = _str(block.get("type"))
     if block_type not in RENDERERS:
         return ""
-    return RENDERERS[block_type]({"id": _str(block.get("id")), "type": block_type}, _obj(block.get("props")), ctx)
+    props = _obj(block.get("props"))
+    if ctx.get("tags"):
+        props = _fill_tags(props, ctx["tags"])
+    return RENDERERS[block_type]({"id": _str(block.get("id")), "type": block_type}, props, ctx)
 
 
 def sort_pages(pages):
@@ -1027,7 +1053,7 @@ def resolve_theme(theme):
 
 
 def render_page(site, pages, page, ctx):
-    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "sign_in_url", "news", "staff", "schedule", "teams", "players", "locations", "albums"}"""
+    """ctx: {"base_path", "css_href" | "inline_css", "preview", "year", "today", "sign_in_url", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums"}"""
     site = _obj(site)
     page = _obj(page)
     theme = resolve_theme(site.get("theme"))
@@ -1060,6 +1086,7 @@ def render_page(site, pages, page, ctx):
         nav_links.append(f'<a class="sb-signin" href="{esc(sign_in)}">Sign in</a>')
     nav = "".join(nav_links)
 
+    ctx = dict(ctx, tags=club_tags(site, ctx.get("info")))
     main = "\n".join(html for html in (render_block(b, ctx) for b in _list(page.get("blocks"))) if html)
     if not main and ctx.get("preview"):
         main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>'

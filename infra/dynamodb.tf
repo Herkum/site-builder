@@ -368,3 +368,27 @@ resource "aws_dynamodb_table" "file_log" {
     enabled = true
   }
 }
+
+# Emails whose access to a club an admin disabled (Edit Access): checked by
+# the family, files, schedule, and sites Lambdas for family roles. Staff are
+# disabled on their Staff row (`disabled`), which every Lambda already reads.
+resource "aws_dynamodb_table" "access_blocks" {
+  name         = "${var.project_name}-AccessBlocks"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "email"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "email"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}

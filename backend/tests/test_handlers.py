@@ -206,6 +206,7 @@ TABLE_KEYS = {
     "Family": ("email", "link"),
     "PlayerFiles": ("site_id", "file_id"),
     "FileLog": ("site_id", "log_id"),
+    "AccessBlocks": ("site_id", "email"),
 }
 
 
@@ -255,6 +256,7 @@ def install_fakes():
             "FAMILY_TABLE_NAME": "Family",
             "PLAYER_FILES_TABLE_NAME": "PlayerFiles",
             "FILE_LOG_TABLE_NAME": "FileLog",
+            "ACCESS_BLOCKS_TABLE_NAME": "AccessBlocks",
             "FILES_BUCKET": "files-bucket",
             "IMPERSONATION_SECRET_PARAM": "/site-builder/impersonation-secret",
             "MEDIACONVERT_ROLE_ARN": "arn:aws:iam::1:role/mediaconvert",
@@ -342,6 +344,12 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 200, f)
         return f
 
+    def set_access(self, sid, email, disabled, user=ALICE):
+        e = event("PUT", user=user, body={"disabled": disabled}, site_id=sid, email=email)
+        e["routeKey"] = "PUT /sites/{site_id}/access/{email}"
+        result = self.staff.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
     def download(self, sid, pid, file_id, user=ALICE, body=None):
         e = event("POST", user=user, body=body or {}, site_id=sid, player_id=pid, file_id=file_id)
         e["routeKey"] = "POST /sites/{site_id}/players/{player_id}/files/{file_id}/download"
@@ -349,11 +357,12 @@ class HandlerTest(unittest.TestCase):
         return result["statusCode"], json.loads(result["body"])
 
     def family_club(self):
-        """A club with a team (coach BOB, team parent ERIN) and a player whose
-        guardians are DAN and FRAN and whose own email is KID's."""
+        """A club with a team (coach BOB, team parent ERIN, who is also Jo's
+        parent) and a player, Sam, whose guardians are DAN and FRAN and whose
+        own email is KID's."""
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "coach")
-        team = call(self.teams, "POST", body={"name": "U12", "coach_emails": [BOB], "team_parent_emails": [ERIN]}, site_id=sid)[1]
+        team = call(self.teams, "POST", body={"name": "U12", "coach_emails": [BOB]}, site_id=sid)[1]
         other = call(self.teams, "POST", body={"name": "U14"}, site_id=sid)[1]
         player = call(self.players, "POST", site_id=sid, body={
             "team_id": team["team_id"], "first_name": "Sam", "last_name": "Lee", "email": KID, "phone": "555-1000",
@@ -361,6 +370,9 @@ class HandlerTest(unittest.TestCase):
             "guardians": [{"name": "Dan Lee", "relationship": "Father", "phone": "555-2000", "email": "Dan@Example.com"},
                           {"name": "Fran Lee", "relationship": "Mother", "phone": "555-3000", "email": FRAN}]})[1]
         call(self.players, "POST", site_id=sid, body={"team_id": other["team_id"], "first_name": "Other", "guardians": [{"email": "x@y.com"}]})
+        call(self.players, "POST", site_id=sid, body={"team_id": team["team_id"], "first_name": "Jo", "guardians": [{"name": "Erin", "email": ERIN}]})
+        team = call(self.teams, "PUT", body={"team_parent_emails": [ERIN]}, site_id=sid, team_id=team["team_id"])[1]
+        self.assertEqual(team["team_parent_emails"], [ERIN])
         return sid, team, other, player
 
     def home_page(self, sid):
@@ -451,8 +463,10 @@ class HandlerTest(unittest.TestCase):
         call(self.schedule, "POST", body={"team_id": team_id, "date": "2026-01-01", "opponent": "X"}, site_id=sid)
         kid = call(self.players, "POST", body={"team_id": team_id, "first_name": "Kid", "guardians": [{"name": "P", "email": DAN}]},
                    site_id=sid)[1]
+        call(self.players, "POST", body={"team_id": team_id, "first_name": "Kid2", "guardians": [{"name": "E", "email": ERIN}]}, site_id=sid)
         call(self.teams, "PUT", body={"team_parent_emails": [ERIN]}, site_id=sid, team_id=team_id)
         self.add_file(sid, kid["player_id"])
+        self.set_access(sid, DAN, True)
         call(self.locations, "POST", body={"name": "Gym"}, site_id=sid)
         call(self.publish, "POST", site_id=sid)
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
@@ -939,7 +953,7 @@ class HandlerTest(unittest.TestCase):
         clubs = {u: call(self.sites, "GET", user=u)[1] for u in (DAN, FRAN, ERIN, KID, CAROL)}
         self.assertEqual([(c["site_id"], c["roles"], c["family_roles"]) for c in clubs[DAN]], [(sid, [], ["parent"])])
         self.assertNotIn("created_by", clubs[DAN][0])  # family get the club's public face only
-        self.assertEqual(clubs[ERIN][0]["family_roles"], ["team_parent"])
+        self.assertEqual(clubs[ERIN][0]["family_roles"], ["parent", "team_parent"])
         self.assertEqual(clubs[KID], [])  # 10 years old: needs a parent's approval
         self.assertEqual(clubs[CAROL], [])
         # Staff who are also family get both.
@@ -955,7 +969,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.sites, "GET", user=DAN)[1], [])
         self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 404)
         call(self.teams, "PUT", body={"team_parent_emails": []}, site_id=sid, team_id=team["team_id"])
-        self.assertEqual(call(self.sites, "GET", user=ERIN)[1], [])
+        self.assertEqual(call(self.sites, "GET", user=ERIN)[1][0]["family_roles"], ["parent"])
         # Deleting the player removes its index rows.
         call(self.players, "DELETE", site_id=sid, player_id=player["player_id"])
         self.assertEqual([k[0] for k in self.tables["Family"].items if k[1].endswith(player["player_id"])], [DAN])  # the stale one
@@ -1019,11 +1033,13 @@ class HandlerTest(unittest.TestCase):
     def test_team_parents_see_contacts_and_manage_only_their_events(self):
         sid, team, other, _ = self.family_club()
         status, view = call(self.family, "GET", user=ERIN, site_id=sid)
-        self.assertEqual((status, view["roles"], view["children"]), (200, ["team_parent"], []))
+        self.assertEqual((status, view["roles"], [c["first_name"] for c in view["children"]]), (200, ["parent", "team_parent"], ["Jo"]))
         self.assertTrue(view["teams"][0]["team_parent"])
         roster = view["rosters"][team["team_id"]]
-        self.assertEqual([(p["first_name"], [g["phone"] for g in p["guardians"]]) for p in roster], [("Sam", ["555-2000", "555-3000"])])
-        self.assertNotIn("birth_date", roster[0])
+        sam = next(p for p in roster if p["first_name"] == "Sam")
+        self.assertEqual(sorted(p["first_name"] for p in roster), ["Jo", "Sam"])
+        self.assertEqual([g["phone"] for g in sam["guardians"]], ["555-2000", "555-3000"])
+        self.assertNotIn("birth_date", sam)
         self.assertNotIn(other["team_id"], view["rosters"])
 
         event_body = {"kind": "event", "title": "Team dinner", "date": "2027-02-01", "team_id": team["team_id"]}
@@ -1048,8 +1064,125 @@ class HandlerTest(unittest.TestCase):
         tid = team["team_id"]
         self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": ["bad"]}, site_id=sid, team_id=tid)[0], 400)
         self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": [f"p{i}@x.com" for i in range(7)]}, site_id=sid, team_id=tid)[0], 400)
-        call(self.teams, "PUT", user=BOB, body={"team_parent_emails": [BOB]}, site_id=sid, team_id=tid)
-        self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [ERIN])
+        # Only parents of the team's own players; DAN is one, x@y.com is on another team.
+        self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": [ERIN, "x@y.com"]}, site_id=sid, team_id=tid)[0], 400)
+        self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": [ERIN, DAN]}, site_id=sid, team_id=tid)[1]["team_parent_emails"],
+                         [DAN, ERIN])
+        self.assertEqual(call(self.teams, "POST", body={"name": "New", "team_parent_emails": [DAN]}, site_id=sid)[0], 400)
+        # Already set stays, even once their child leaves the team.
+        jo = next(p for p in self.tables["Players"].items.values() if p["first_name"] == "Jo")
+        call(self.players, "DELETE", site_id=sid, player_id=jo["player_id"])
+        self.assertEqual(call(self.teams, "PUT", body={"name": "U12 Elite"}, site_id=sid, team_id=tid)[0], 200)
+        self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [DAN, ERIN])
+        call(self.teams, "PUT", user=BOB, body={"team_parent_emails": [DAN]}, site_id=sid, team_id=tid)
+        self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [DAN, ERIN])  # coaches can't change them
+
+    # Club Info
+
+    def test_club_info(self):
+        sid, team, _, _ = self.family_club()
+        self.add_staff(sid, CAROL, "site_builder")
+        info = {"email": "hello@club.example", "phone": "555-0100", "address": "1 Court St", "website": "https://club.example",
+                "instagram": "https://www.instagram.com/rowdy", "x": "https://twitter.com/rowdy", "evil": "x"}
+        bad = [dict(info, email="nope"), dict(info, instagram="https://evil.example/rowdy"), dict(info, website="javascript:alert(1)"),
+               dict(info, youtube="https://notyoutube.com/x"), "junk"]
+        for body in bad:
+            self.assertEqual(call(self.sites, "PUT", body={"info": body}, site_id=sid)[0], 400, body)
+        self.assertEqual(call(self.sites, "PUT", user=CAROL, body={"info": info}, site_id=sid)[0], 403)  # admins only
+        self.lambda_client.invocations.clear()
+        status, site = call(self.sites, "PUT", body={"info": info}, site_id=sid)
+        self.assertEqual(status, 200)
+        self.assertNotIn("evil", site["info"])
+        self.assertEqual(site["info"]["instagram"], "https://www.instagram.com/rowdy")
+        self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # live data: refresh the site
+        # Members see it on the club list, family included.
+        self.assertEqual(call(self.sites, "GET", user=DAN)[1][0]["info"]["email"], "hello@club.example")
+
+        # Tags on published pages, and edits to Club Info republish on their own.
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [
+            {"id": "c", "type": "cta", "props": {"heading": "Questions? {{club.email}}", "buttonText": "Instagram", "buttonUrl": "{{club.instagram}}"}}]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("Questions? hello@club.example", live)
+        self.assertIn('href="https://www.instagram.com/rowdy"', live)
+        self.assertEqual(self.refresh(sid), "unchanged")
+        call(self.sites, "PUT", body={"info": dict(info, email="team@club.example")}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Questions? team@club.example", self.s3.objects["my-club/index.html"].decode())
+
+    # Disabling access (Edit Access)
+
+    def test_disabled_staff_lose_everything_until_re_enabled(self):
+        sid, team, _, player = self.family_club()
+        home = self.home_page(sid)
+        call(self.staff, "PUT", body={"show_on_site": True, "name": "Bob B", "title": "Coach"}, site_id=sid, email=BOB)
+        self.assertEqual(self.set_access(sid, BOB, True)[0], 200)
+        # As if not on the staff, in every Lambda.
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[0], 404)
+        self.assertEqual(call(self.sites, "GET", user=BOB)[1], [])
+        self.assertEqual(call(self.players, "PUT", user=BOB, body={"first_name": "x"}, site_id=sid, player_id=player["player_id"])[0], 404)
+        self.assertEqual(call(self.schedule, "POST", user=BOB, body={"team_id": team["team_id"], "date": "2027-01-01", "opponent": "X"}, site_id=sid)[0], 404)
+        self.assertEqual(call(self.files, "GET", user=BOB, site_id=sid, player_id=player["player_id"])[0], 404)
+        # Kept: roles, profile, and team assignments, but off the website.
+        member = next(m for m in call(self.sites, "GET", site_id=sid)[1]["staff"] if m["email"] == BOB)
+        self.assertEqual((member["roles"], member["disabled"], member["disabled_by"]), (["coach"], True, ALICE))
+        self.assertIn(BOB, self.tables["Teams"].items[(sid, team["team_id"])]["coach_emails"])
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [{"id": "c", "type": "contact", "props": {"staff": "show"}}]})
+        call(self.publish, "POST", site_id=sid)
+        self.assertNotIn("Bob B", self.s3.objects["my-club/index.html"].decode())
+        # Re-enabling restores it all.
+        self.assertEqual(self.set_access(sid, BOB, False)[0], 200)
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["roles"], ["coach"])
+        self.assertNotIn("disabled", next(m for m in call(self.sites, "GET", site_id=sid)[1]["staff"] if m["email"] == BOB))
+
+    def test_disabled_family_lose_the_portal_files_and_events(self):
+        sid, team, _, player = self.family_club()
+        f = self.add_file(sid, player["player_id"])
+        for user in (DAN, ERIN):
+            self.assertEqual(self.set_access(sid, user, True)[0], 200)
+        self.assertEqual(call(self.sites, "GET", user=DAN)[1], [])
+        self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 404)
+        self.assertEqual(self.download(sid, player["player_id"], f["file_id"], user=DAN)[0], 404)
+        self.assertEqual(self.download(sid, player["player_id"], f["file_id"], user=FRAN)[0], 200)  # the other parent still can
+        self.assertEqual(call(self.family, "GET", user=ERIN, site_id=sid)[0], 404)
+        event_body = {"kind": "event", "title": "Dinner", "date": "2027-02-01", "team_id": team["team_id"]}
+        self.assertEqual(call(self.schedule, "POST", user=ERIN, body=event_body, site_id=sid)[0], 404)
+        # Admins see who's disabled; the guardian link itself is untouched.
+        self.assertEqual(sorted(b["email"] for b in call(self.sites, "GET", site_id=sid)[1]["blocks"]), [DAN, ERIN])
+        self.assertEqual(self.tables["Players"].items[(sid, player["player_id"])]["guardians"][0]["email"], "Dan@Example.com")
+        self.set_access(sid, DAN, False)
+        self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 200)
+        # Adding a disabled person as staff doesn't undo it.
+        self.add_staff(sid, ERIN, "coach")
+        self.assertEqual(call(self.sites, "GET", user=ERIN, site_id=sid)[0], 404)
+
+    def test_disabling_access_is_per_club(self):
+        one, _ = self.create_club()
+        two, _ = self.create_club(slug="second-club")
+        for sid in (one, two):
+            self.add_staff(sid, BOB, "coach")
+        self.set_access(one, BOB, True)
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=one)[0], 404)
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=two)[1]["roles"], ["coach"])
+        self.assertEqual([c["site_id"] for c in call(self.sites, "GET", user=BOB)[1]], [two])
+
+    def test_disabling_access_rules(self):
+        sid, _ = self.create_club()
+        self.assertEqual(self.set_access(sid, ALICE, True)[0], 400)  # not yourself
+        self.add_staff(sid, BOB, "admin")
+        self.assertEqual(self.set_access(sid, BOB, True)[0], 200)
+        # ALICE is now the only admin with access: BOB can't disable her (he can't
+        # get in), and her Admin role can't be removed.
+        self.assertEqual(self.set_access(sid, ALICE, True, user=BOB)[0], 404)
+        self.assertEqual(call(self.staff, "PUT", body={"roles": ["coach"]}, site_id=sid, email=ALICE)[0], 400)
+        self.add_staff(sid, CAROL, "admin")
+        self.assertEqual(self.set_access(sid, CAROL, True)[0], 200)
+        self.assertEqual(self.set_access(sid, "not-an-email", True)[0], 400)
+        self.assertEqual(self.set_access(sid, DAN, True, user=CAROL)[0], 404)  # disabled admins can't act
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)  # anyone, even before they're linked
+        self.add_staff(sid, KID, "coach")
+        self.assertEqual(self.set_access(sid, DAN, True, user=KID)[0], 403)  # admins only
 
     # Player files
 

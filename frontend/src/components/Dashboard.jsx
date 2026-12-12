@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { logout } from "../auth.js";
+import { ClubContact } from "./ClubInfo.jsx";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
-import { WORKSPACES, actionsFor, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
+import { actionsFor, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
 
 function slugify(name) {
   return name
@@ -82,49 +83,25 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
-// Club, then role, then the actions that role allows. With several roles,
-// buttons pick the role (remembered per club in this browser); each action
-// opens its own screen.
-function ClubRoles({ site }) {
-  const roles = clubRoles(site);
-  const storageKey = `role:${site.site_id}`;
-  const [picked, setPicked] = useState(() => {
-    try {
-      return localStorage.getItem(storageKey) || "";
-    } catch {
-      return "";
-    }
-  });
-  const role = roles.includes(picked) ? picked : roles[0];
-  if (!role) return null;
-
-  function pick(next) {
-    setPicked(next);
-    try {
-      localStorage.setItem(storageKey, next);
-    } catch {
-      // Private browsing: the choice just isn't remembered.
+// Every action from all of the person's roles in the club, as one set of
+// tiles. An action several roles share opens through the first of them in
+// clubRoles order (staff before family, Admin first), which has the most
+// access; the Lambdas decide what each role may really do.
+function ClubActions({ site }) {
+  const seen = new Set();
+  const tiles = [];
+  for (const role of clubRoles(site)) {
+    for (const [action, label, description, soon] of actionsFor(role)) {
+      if (seen.has(action)) continue;
+      seen.add(action);
+      tiles.push({ role, action, label, description, soon });
     }
   }
-
+  if (!tiles.length) return null;
   return (
     <div className="club-roles">
-      <div className="club-role-row">
-        <span className="muted small">Your role</span>
-        {roles.length > 1 ? (
-          <div className="segmented" role="tablist" aria-label={`Your roles in ${site.name}`}>
-            {roles.map((r) => (
-              <button key={r} role="tab" aria-selected={r === role} className={r === role ? "active" : ""} onClick={() => pick(r)}>
-                {WORKSPACES[r].label}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className="pill">{WORKSPACES[role].label}</span>
-        )}
-      </div>
       <div className="role-tiles">
-        {actionsFor(role).map(([action, label, description, soon]) =>
+        {tiles.map(({ role, action, label, description, soon }) =>
           soon ? (
             <div key={action} className="role-tile soon" aria-disabled="true">
               <strong>
@@ -189,7 +166,7 @@ export default function Dashboard({ email }) {
         <div className="dashboard-heading">
           <div>
             <h1>Your clubs</h1>
-            <p className="muted">Choose a club and your role there, then what you want to do.</p>
+            <p className="muted">Choose what you want to do in each club.</p>
           </div>
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             + New club
@@ -230,7 +207,8 @@ export default function Dashboard({ email }) {
                     <p className="muted small">/{site.slug}/</p>
                   </div>
                 </header>
-                <ClubRoles site={site} />
+                <ClubContact info={site.info} />
+                <ClubActions site={site} />
                 <footer>
                   {site.published_at ? (
                     <a href={publishedUrl(site)} target="_blank" rel="noreferrer" className="pill pill-live">

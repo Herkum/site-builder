@@ -61,9 +61,11 @@ DEV_IMPERSONATORS=you@example.com      # comma-separated; unset = off
 DEV_AWS_PROFILE=basketball-website     # optional
 ```
 
-the Home page shows **Switch account**: pick any account in the user pool
-(or type an `@example.com` address to create a test persona, with no
-email sent), and the app reloads as that person, with a "Viewing as …
+the Home page shows **Switch account**: a drop-down of the accounts in
+the user pool, each with its roles per club (from Staff and the Family
+index; a Player listed there may still need a parent's approval) (its
+last option, "New @example.com test account…",
+creates a test persona, with no email sent), and the app reloads as that person, with a "Viewing as …
 Switch back" bar on every screen. The API sees genuine Cognito tokens for
 that account, so what you see is exactly what they see.
 

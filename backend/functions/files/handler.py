@@ -17,6 +17,7 @@ teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
+blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 # Presigned URLs need SigV4 and the bucket's region (see gotchas.md).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
@@ -88,6 +89,8 @@ def _now():
 def _access(site_id, email, player):
     """"admin", "viewer" (the team's coaches, the player's guardians), or None."""
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     roles = _roles(member)
     if "admin" in roles:
         return "admin"
@@ -96,7 +99,9 @@ def _access(site_id, email, player):
         if email in (team.get("coach_emails") or []):
             return "viewer"
     guardians = {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []}
-    return "viewer" if email in guardians else None
+    if email not in guardians or blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
+        return None  # not a guardian, or their access is disabled (Edit Access)
+    return "viewer"
 
 
 def _key(site_id, player_id, file_id):

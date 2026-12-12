@@ -54,6 +54,10 @@ Carried over from basketball-website, plus this project's own.
   that adds a draft-able setting must add it to `SITE_SNAPSHOT_FIELDS`;
   anything that adds rendered club data must add it to `_club_data` *and*
   `_fingerprint`, or saves to it won't trigger a refresh.
+- **Disabled access must be checked everywhere access is granted.** A new
+  Lambda's staff check must treat `member.get("disabled") is True` as no
+  member, and anything that grants a family role must check AccessBlocks
+  (see "Edit Access and disabling access").
 - **The Family table grants nothing by itself.** It's an index from email
   to club; anything that gives a family member access must re-check the
   player or team row (as `_access` in the family Lambda and

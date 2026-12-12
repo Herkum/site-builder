@@ -5,12 +5,11 @@ import { PlayerFilesModal } from "./PlayerFiles.jsx";
 import { IconButton, IconLabel } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
-import { ROLE_ORDER, WORKSPACES, rolesOf } from "../workspaces.js";
+import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf } from "../workspaces.js";
 
 // Club data screens. Each gets the club's state from the Editor and
 // replaces records in it after the API confirms a save.
 
-const roleLabels = (member) => rolesOf(member).map((r) => WORKSPACES[r].label).join(", ") || "—";
 
 export function formatDate(iso) {
   if (!iso) return "";
@@ -40,6 +39,28 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
     emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—";
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
+  // Team parents are picked from the parents and guardians (with an email)
+  // of the team's own players: "Angela Hayes (Jordan Hayes)".
+  const parentNames = {};
+  const teamParentOptions = (team) => {
+    const byEmail = new Map();
+    for (const p of club.players || []) {
+      if (!team || p.team_id !== team.team_id) continue;
+      for (const g of p.guardians || []) {
+        const email = (g.email || "").trim().toLowerCase();
+        if (!email) continue;
+        const child = [p.first_name, p.last_name].filter(Boolean).join(" ");
+        const prior = byEmail.get(email);
+        byEmail.set(email, { name: g.name || email, children: [...(prior?.children || []), child] });
+      }
+    }
+    return [...byEmail]
+      .sort((a, b) => a[1].name.localeCompare(b[1].name))
+      .map(([email, { name, children }]) => {
+        parentNames[email] = name;
+        return [email, `${name} (${children.join(", ")}) · ${email}`];
+      });
+  };
 
   const fields = (team) => {
     // Coaches may edit only the description and photo of teams they coach.
@@ -59,19 +80,30 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       {
         name: "coach_emails",
         label: "Coaches",
-        type: "checklist",
-        options: staff.filter((m) => rolesOf(m).includes("coach")).map((m) => [m.email, staffLabel(m)]),
+        type: "multiselect",
+        options: staff
+          .filter((m) => rolesOf(m).includes("coach"))
+          .map((m) => [m.email, staffLabel(m)])
+          .sort((a, b) => a[1].localeCompare(b[1])),
+        placeholder: "Add a coach…",
         emptyText: "Give someone the Coach role on the Staff tab first.",
+        staleLabel: (email) => `${staffByEmail[email] ? staffLabel(staffByEmail[email]) : email} (no Coach role: remove, or give them the role)`,
         readOnly: locked,
         display: coachNames,
       },
       {
         name: "team_parent_emails",
         label: "Team parents",
-        type: "emails",
-        hint: "They sign in with these emails to see the team's contact list and add team events.",
+        type: "multiselect",
+        options: teamParentOptions(team),
+        placeholder: "Add a team parent…",
+        max: 6,
+        emptyText: team
+          ? "Add parent or guardian emails to this team's players (Edit Players) first."
+          : "Save the team and add its players first; team parents are chosen from their parents.",
+        hint: "They sign in to see the team's contact list and add team events.",
         readOnly: locked,
-        display: (emails = []) => emails.join(", ") || "—",
+        display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
       { name: "photo", label: "Team photo", type: "image" },
       { name: "description", label: "Description", type: "textarea", rows: 3 },
@@ -173,114 +205,565 @@ export function SeasonsSection({ club, setClub }) {
   );
 }
 
-export function StaffSection({ club, setClub, myEmail }) {
-  const { site, staff, teams } = club;
-  // Admins first, then by email.
-  const rank = (m) => (rolesOf(m).includes("admin") ? 0 : 1);
-  // Rows written before people could hold several roles have a single
-  // `role`; give every row a `roles` list for the form.
-  const sorted = staff
-    .map((m) => ({ ...m, roles: rolesOf(m) }))
-    .sort((a, b) => rank(a) - rank(b) || a.email.localeCompare(b.email));
-  const coachedTeams = (email) =>
-    teams
-      .filter((t) => (t.coach_emails || []).includes(email))
-      .map((t) => t.name)
-      .join(", ") || "—";
+// Under 13 by birth date (no birth date counts as under 13): the family
+// Lambda lets them sign in only once a parent approves.
+function needsApproval(player) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(player.birth_date || "");
+  if (!m) return true;
+  const now = new Date();
+  const age = now.getFullYear() - Number(m[1]) - (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3])) ? 1 : 0);
+  return age < 13;
+}
+
+const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
+const lower = (email) => String(email || "").trim().toLowerCase();
+const childName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
+
+// A parent or guardian, as Edit Access shows them: their entry on each of
+// their children's player records (matched by email). Name, email, and
+// phone are the same person, so editing them updates every child's
+// record; relationship can differ per child. A changed email moves their
+// team-parent assignments and any disabled-access block with them.
+function ParentModal({ club, setClub, email, disabled, onClose }) {
+  const { site, players, teams } = club;
+  const children = players.filter((p) => (p.guardians || []).some((g) => lower(g.email) === email));
+  const entry = (p) => p.guardians.find((g) => lower(g.email) === email);
+  const first = children[0] ? entry(children[0]) : {};
+  const [values, setValues] = useState({
+    name: first.name || "",
+    email: first.email || email,
+    phone: first.phone || "",
+    relationships: Object.fromEntries(children.map((p) => [p.player_id, entry(p).relationship || ""])),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "—";
+  const parentOf = teams.filter((t) => (t.team_parent_emails || []).includes(email));
+  const differs = children.some((p) => (entry(p).name || "") !== (first.name || "") || (entry(p).phone || "") !== (first.phone || ""));
+
+  async function save() {
+    const next = lower(values.email);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(next)) return setError("Check the email.");
+    setBusy(true);
+    setError("");
+    try {
+      const saved = [];
+      for (const p of children) {
+        const guardians = p.guardians.map((g) =>
+          lower(g.email) === email
+            ? { ...g, name: values.name.trim(), email: values.email.trim(), phone: values.phone.trim(), relationship: values.relationships[p.player_id] }
+            : g
+        );
+        saved.push(await api.updatePlayer(site.site_id, p.player_id, { guardians }));
+      }
+      const movedTeams = [];
+      if (next !== email) {
+        for (const t of parentOf) {
+          const emails = t.team_parent_emails.map((e) => (e === email ? next : e));
+          movedTeams.push(await api.updateTeam(site.site_id, t.team_id, { team_parent_emails: emails }));
+        }
+        if (disabled) {
+          await api.setAccess(site.site_id, next, true);
+          await api.setAccess(site.site_id, email, false);
+        }
+      }
+      setClub((c) => ({
+        ...c,
+        players: saved.reduce((list, p) => replaceIn(list, "player_id", p), c.players),
+        teams: movedTeams.reduce((list, t) => replaceIn(list, "team_id", t), c.teams),
+        blocks:
+          next !== email && disabled
+            ? [...(c.blocks || []).filter((b) => b.email !== email), { email: next }]
+            : c.blocks,
+      }));
+      onClose();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
 
   return (
-    <RecordSection
-      title="Staff"
-      intro="Give each person one or more roles. Admins manage everything; Site Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. People you add see this club as soon as they sign in with that email."
-      items={sorted}
-      rowKey={(m) => m.email}
-      columns={[
-        {
-          label: "Person",
-          render: (m) => (
-            <>
-              <strong>{m.name || m.email}</strong>
-              {m.name && <div className="muted small">{m.email}</div>}
-              {m.email === myEmail && <span className="pill">You</span>}
-            </>
-          ),
-        },
-        {
-          label: "Roles",
-          render: (m) => (
-            <>
-              {roleLabels(m)}
-              {m.title && <div className="muted small">{m.title}</div>}
-            </>
-          ),
-        },
-        { label: "Coaches", render: (m) => coachedTeams(m.email) },
-        { label: "On website", render: (m) => (m.show_on_site ? "Shown" : "Hidden") },
-      ]}
-      fields={(member) => [
-        member
-          ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
-          : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
-        { name: "name", label: "Name", type: "text", half: true },
-        {
-          name: "roles",
-          label: "Roles",
-          type: "checklist",
-          options: ROLE_ORDER.map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]),
-        },
-        { name: "title", label: "Title on the website", type: "text", placeholder: "e.g. Head Coach, 14U" },
-        {
-          name: "show_on_site",
-          label: "Website",
-          type: "checkbox",
-          text: "Show on the website (Contact blocks)",
-          half: true,
-        },
-        { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email", half: true },
-        { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
-        { name: "photo", label: "Photo", type: "image" },
-        { name: "bio", label: "Profile", type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
-      ]}
-      newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
-      addLabel="Staff member"
-      emptyText="No staff."
-      deleteMessage={(m) =>
-        m.email === myEmail
-          ? "You'll lose access to this club."
-          : `${m.email} will lose access to this club and be removed as coach from their teams.`
+    <Modal
+      title={values.name || email}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" onClick={save} disabled={busy || children.length === 0}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
       }
-      onSave={async (values, member) => {
-        const { name, show_on_site, title, photo, bio, phone, show_email } = values;
-        // Older rows have a single `role`; the form edits `roles`.
-        const roles = values.roles || rolesOf(values);
-        const profile = { name, roles, show_on_site: show_on_site === true, title, photo, bio, phone, show_email: show_email === true };
-        const saved = member
-          ? await api.updateStaff(site.site_id, member.email, profile)
-          : await api.addStaff(site.site_id, { email: values.email, ...profile });
-        setClub((c) => ({
-          ...c,
-          staff: replaceIn(c.staff, "email", saved),
-          // Losing the Coach role unassigns someone from their teams.
-          teams: rolesOf(saved).includes("coach")
-            ? c.teams
-            : c.teams.map((t) => ({ ...t, coach_emails: (t.coach_emails || []).filter((e) => e !== saved.email) })),
-        }));
-        // Dropping your own Admin role takes effect immediately: back home.
-        if (member?.email === myEmail && !rolesOf(saved).includes("admin")) window.location.hash = "#/";
-      }}
-      onDelete={async (member) => {
-        await api.removeStaff(site.site_id, member.email);
-        if (member.email === myEmail) {
-          window.location.hash = "#/";
-          return;
+    >
+      <div className="field-grid">
+        <label className="field half">
+          <span>Name</span>
+          <input value={values.name} maxLength={100} onChange={(e) => setValues({ ...values, name: e.target.value })} />
+        </label>
+        <label className="field half">
+          <span>Phone</span>
+          <input value={values.phone} maxLength={40} onChange={(e) => setValues({ ...values, phone: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>Email (sign-in)</span>
+          <input value={values.email} maxLength={254} onChange={(e) => setValues({ ...values, email: e.target.value })} />
+          <small>
+            They sign in with this. Changing it moves their access, including their children's files, to the new
+            address.
+          </small>
+        </label>
+      </div>
+      {differs && <p className="muted small">Their name or phone differs between children; saving uses these for all of them.</p>}
+
+      <h3 className="modal-subheading">Children</h3>
+      <table className="record-table">
+        <thead>
+          <tr>
+            <th>Player</th>
+            <th>Team</th>
+            <th>Relationship</th>
+          </tr>
+        </thead>
+        <tbody>
+          {children.map((p) => (
+            <tr key={p.player_id}>
+              <td>
+                {p.number && <span className="muted">#{p.number} </span>}
+                <strong>{childName(p)}</strong>
+              </td>
+              <td>{teamName(p.team_id)}</td>
+              <td>
+                <input
+                  className="grid-input"
+                  value={values.relationships[p.player_id]}
+                  maxLength={30}
+                  placeholder="e.g. Mother"
+                  aria-label={`Relationship to ${childName(p)}`}
+                  onChange={(e) => setValues({ ...values, relationships: { ...values.relationships, [p.player_id]: e.target.value } })}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {parentOf.length > 0 && (
+        <p className="small">
+          <strong>Team parent:</strong> {parentOf.map((t) => t.name).join(", ")}
+        </p>
+      )}
+      {error && <p className="error-text">{error}</p>}
+    </Modal>
+  );
+}
+
+// A player with their own email: read-only here (players are edited in
+// Edit Players).
+function PlayerInfoModal({ club, email, onClose }) {
+  const { players, teams } = club;
+  const rows = players.filter((p) => lower(p.email) === email);
+  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "—";
+  return (
+    <Modal
+      title={rows[0] ? childName(rows[0]) : email}
+      wide
+      onClose={onClose}
+      footer={
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      {rows.map((p) => (
+        <div key={p.player_id} className="field-grid">
+          <div className="field half">
+            <span>Team</span>
+            <p className="read-only">
+              {teamName(p.team_id)}
+              {p.number && ` · #${p.number}`}
+              {p.position && ` · ${p.position}`}
+            </p>
+          </div>
+          <div className="field half">
+            <span>Birth date</span>
+            <p className="read-only">{p.birth_date ? formatDate(p.birth_date) : "—"}</p>
+          </div>
+          <div className="field half">
+            <span>Email (sign-in)</span>
+            <p className="read-only">{p.email}</p>
+          </div>
+          <div className="field half">
+            <span>Phone</span>
+            <p className="read-only">{p.phone || "—"}</p>
+          </div>
+          <div className="field half">
+            <span>Sign-in</span>
+            <p className="read-only">
+              {!needsApproval(p) ? "13 or older" : p.sign_in_allowed === true ? "Approved by a parent" : "Waiting for a parent's OK"}
+            </p>
+          </div>
+          <div className="field half">
+            <span>Parents / guardians</span>
+            <p className="read-only">
+              {(p.guardians || []).map((g) => [g.name, g.relationship && `(${g.relationship})`].filter(Boolean).join(" ")).join(", ") || "—"}
+            </p>
+          </div>
+        </div>
+      ))}
+      <p className="muted small">Edit players in Edit Players.</p>
+    </Modal>
+  );
+}
+
+// Edit Access: everyone who can sign in to the club. Staff come from the
+// Staff table and are edited here; family (parents and guardians, players
+// with their own email, team parents) come from club data and are managed
+// in Edit Players and Edit Teams. Anyone's access can be disabled (and
+// re-enabled) without losing their roles or links.
+export function StaffSection({ club, setClub, myEmail }) {
+  const { site, staff, teams, players = [], blocks = [] } = club;
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [teamFilter, setTeamFilter] = useState("");
+  const [disabling, setDisabling] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [accessError, setAccessError] = useState("");
+  const [sort, setSort] = useState({ key: "name", dir: "asc" });
+  const [viewing, setViewing] = useState(null); // { kind: "parent" | "player", row }
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+
+  const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
+  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "";
+  const blocked = new Set(blocks.map((b) => b.email));
+
+  const people = new Map();
+  const person = (email) => {
+    const key = String(email).trim().toLowerCase();
+    if (!people.has(key)) people.set(key, { email: key, name: "", roles: new Set(), teamIds: new Set(), notes: [], member: null });
+    return people.get(key);
+  };
+  for (const m of staff) {
+    const p = person(m.email);
+    // Rows written before people could hold several roles have a single
+    // `role`; give every row a `roles` list for the form.
+    p.member = { ...m, roles: rolesOf(m) };
+    p.name = m.name || p.name;
+    rolesOf(m).forEach((r) => p.roles.add(r));
+    teams.filter((t) => (t.coach_emails || []).includes(m.email)).forEach((t) => p.teamIds.add(t.team_id));
+  }
+  for (const pl of players) {
+    const child = [pl.first_name, pl.last_name].filter(Boolean).join(" ") || "a player";
+    for (const g of pl.guardians || []) {
+      if (!g.email) continue;
+      const p = person(g.email);
+      p.name ||= g.name || "";
+      p.roles.add("parent");
+      p.teamIds.add(pl.team_id);
+      p.notes.push(`Parent of ${child}`);
+    }
+    if (pl.email) {
+      const p = person(pl.email);
+      p.name ||= child;
+      p.roles.add("player");
+      p.teamIds.add(pl.team_id);
+      if (needsApproval(pl) && pl.sign_in_allowed !== true) p.notes.push("Under 13: needs a parent's OK to sign in");
+    }
+  }
+  for (const t of teams) {
+    for (const e of t.team_parent_emails || []) {
+      const p = person(e);
+      p.roles.add("team_parent");
+      p.teamIds.add(t.team_id);
+    }
+  }
+
+  const rows = [...people.values()]
+    .map((p) => ({
+      ...(p.member || {}),
+      email: p.email,
+      name: p.name,
+      allRoles: ALL_ROLES.filter((r) => p.roles.has(r)),
+      teamIds: [...p.teamIds].filter(Boolean),
+      notes: p.notes,
+      isStaff: !!p.member,
+      accessDisabled: blocked.has(p.email) || p.member?.disabled === true,
+    }))
+  const words = search.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      (!words || `${r.name} ${r.email}`.toLowerCase().includes(words)) &&
+      (!roleFilter || r.allRoles.includes(roleFilter)) &&
+      (!teamFilter || (teamFilter === "none" ? r.teamIds.length === 0 : r.teamIds.includes(teamFilter)))
+  );
+  // Sorted by the chosen header (empty values last either way), then by
+  // name, then paged.
+  const sortValue = {
+    name: (r) => (r.name || r.email).toLowerCase(),
+    roles: (r) => r.allRoles.map((role) => WORKSPACES[role].label).join(", ").toLowerCase(),
+    teams: (r) => r.teamIds.map(teamName).filter(Boolean).sort().join(", ").toLowerCase(),
+    details: (r) => [r.accessDisabled ? "access disabled" : "", ...r.notes].join(" ").trim().toLowerCase(),
+  }[sort.key];
+  const byName = (a, b) => (a.name || a.email).localeCompare(b.name || b.email);
+  shown.sort((a, b) => {
+    const [x, y] = [sortValue(a), sortValue(b)];
+    if (!x !== !y) return x ? -1 : 1;
+    return (sort.dir === "asc" ? x.localeCompare(y) : y.localeCompare(x)) || byName(a, b);
+  });
+  const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+  const current = Math.min(page, pages - 1);
+  const pageRows = shown.slice(current * pageSize, (current + 1) * pageSize);
+  // A new search, filter, or sort starts again at the first page.
+  const refilter = (set) => (value) => {
+    set(value);
+    setPage(0);
+  };
+
+  // Everyone but yourself can be disabled, and re-enabled.
+  const accessButton = (r) =>
+    r.email === myEmail ? null : r.accessDisabled ? (
+      <button className="btn btn-sm" disabled={busy} onClick={() => setAccess(r, false)}>
+        Enable access
+      </button>
+    ) : (
+      <button
+        className="btn btn-sm"
+        onClick={() => {
+          setAccessError("");
+          setDisabling(r);
+        }}
+      >
+        Disable access
+      </button>
+    );
+
+  async function setAccess(row, disabled) {
+    setBusy(true);
+    setAccessError("");
+    try {
+      const result = await api.setAccess(site.site_id, row.email, disabled);
+      setClub((c) => ({
+        ...c,
+        blocks: disabled ? [...(c.blocks || []).filter((b) => b.email !== row.email), { email: row.email }] : (c.blocks || []).filter((b) => b.email !== row.email),
+        staff: result.staff ? replaceIn(c.staff, "email", result.staff) : c.staff,
+      }));
+      setDisabling(null);
+    } catch (e) {
+      setAccessError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <RecordSection
+        title="Access"
+        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Site Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents and players come from Edit Players (guardian and player emails) and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        toolbar={
+          <>
+            <input
+              className="access-search"
+              type="search"
+              value={search}
+              placeholder="Search by name or email"
+              aria-label="Search by name or email"
+              onChange={(e) => refilter(setSearch)(e.target.value)}
+            />
+            <label className="inline-field">
+              Role
+              <select value={roleFilter} onChange={(e) => refilter(setRoleFilter)(e.target.value)}>
+                <option value="">All roles</option>
+                {ALL_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {WORKSPACES[r].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="inline-field">
+              Team
+              <select value={teamFilter} onChange={(e) => refilter(setTeamFilter)(e.target.value)}>
+                <option value="">All teams</option>
+                {sortedTeams.map((t) => (
+                  <option key={t.team_id} value={t.team_id}>
+                    {t.name}
+                  </option>
+                ))}
+                <option value="none">No team</option>
+              </select>
+            </label>
+            <span className="muted small">
+              {shown.length === rows.length ? `${rows.length} people` : `${shown.length} of ${rows.length} people`}
+            </span>
+          </>
         }
-        setClub((c) => ({
-          ...c,
-          staff: c.staff.filter((m) => m.email !== member.email),
-          teams: c.teams.map((t) => ({ ...t, coach_emails: (t.coach_emails || []).filter((e) => e !== member.email) })),
-        }));
-      }}
-    />
+        items={pageRows}
+        sort={sort}
+        onSort={(key) => {
+          setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }));
+          setPage(0);
+        }}
+        footer={
+          shown.length > 0 && (
+            <div className="pager">
+              <span className="muted small">
+                {current * pageSize + 1}–{Math.min(shown.length, (current + 1) * pageSize)} of {shown.length}
+              </span>
+              <label className="inline-field">
+                Rows
+                <select value={pageSize} onChange={(e) => refilter(setPageSize)(Number(e.target.value))}>
+                  {[10, 25, 50].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="btn btn-sm" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                ‹ Previous
+              </button>
+              <span className="small">
+                Page {current + 1} of {pages}
+              </span>
+              <button className="btn btn-sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                Next ›
+              </button>
+            </div>
+          )
+        }
+        rowKey={(r) => r.email}
+        buttonClass="btn btn-sm"
+        rowClass={(r) => (r.accessDisabled ? "row-disabled" : "")}
+        columns={[
+          {
+            label: "Person",
+            sortKey: "name",
+            render: (r) => (
+              <>
+                <strong>{r.name || r.email}</strong>
+                {r.name && <div className="muted small">{r.email}</div>}
+                {r.email === myEmail && <span className="pill">You</span>}
+                {r.accessDisabled && <span className="pill pill-danger">Access disabled</span>}
+              </>
+            ),
+          },
+          {
+            label: "Roles",
+            sortKey: "roles",
+            render: (r) => (
+              <>
+                {r.allRoles.map((role) => WORKSPACES[role].label).join(", ") || "—"}
+                {r.title && <div className="muted small">{r.title}</div>}
+              </>
+            ),
+          },
+          { label: "Teams", sortKey: "teams", render: (r) => r.teamIds.map(teamName).filter(Boolean).join(", ") || "—" },
+          {
+            label: "Details",
+            sortKey: "details",
+            render: (r) => (
+              <>
+                {r.notes.map((n) => (
+                  <div key={n} className="small">
+                    {n}
+                  </div>
+                ))}
+                {r.isStaff && <div className="muted small">{r.show_on_site ? "Shown on the website" : "Not on the website"}</div>}
+              </>
+            ),
+          },
+        ]}
+        rowActions={(r) => (
+          <>
+            {r.allRoles.includes("parent") && (
+              <button className="btn btn-sm" onClick={() => setViewing({ kind: "parent", row: r })}>
+                Parent info
+              </button>
+            )}
+            {r.allRoles.includes("player") && !r.allRoles.includes("parent") && !r.isStaff && (
+              <button className="btn btn-sm" onClick={() => setViewing({ kind: "player", row: r })}>
+                View
+              </button>
+            )}
+            {accessButton(r)}
+          </>
+        )}
+        fields={(member) => [
+          member
+            ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
+            : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
+          { name: "name", label: "Name", type: "text", half: true },
+          {
+            name: "roles",
+            label: "Roles",
+            type: "checklist",
+            options: ROLE_ORDER.map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]),
+          },
+          { name: "title", label: "Title on the website", type: "text", placeholder: "e.g. Head Coach, 14U" },
+          {
+            name: "show_on_site",
+            label: "Website",
+            type: "checkbox",
+            text: "Show on the website (Contact blocks)",
+            half: true,
+          },
+          { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email", half: true },
+          { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
+          { name: "photo", label: "Photo", type: "image" },
+          { name: "bio", label: "Profile", type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
+        ]}
+        newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
+        addLabel="Staff member"
+        emptyText={rows.length ? "No one matches." : "No one yet."}
+        canEdit={(r) => r.isStaff}
+        canDelete={() => false}
+        onSave={async (values, member) => {
+          const { name, show_on_site, title, photo, bio, phone, show_email } = values;
+          // Older rows have a single `role`; the form edits `roles`.
+          const roles = values.roles || rolesOf(values);
+          const profile = { name, roles, show_on_site: show_on_site === true, title, photo, bio, phone, show_email: show_email === true };
+          const saved = member
+            ? await api.updateStaff(site.site_id, member.email, profile)
+            : await api.addStaff(site.site_id, { email: values.email, ...profile });
+          setClub((c) => ({
+            ...c,
+            staff: replaceIn(c.staff, "email", saved),
+            // Losing the Coach role unassigns someone from their teams.
+            teams: rolesOf(saved).includes("coach")
+              ? c.teams
+              : c.teams.map((t) => ({ ...t, coach_emails: (t.coach_emails || []).filter((e) => e !== saved.email) })),
+          }));
+          // Dropping your own Admin role takes effect immediately: back home.
+          if (member?.email === myEmail && !rolesOf(saved).includes("admin")) window.location.hash = "#/";
+        }}
+      />
+      {accessError && !disabling && <p className="error-text">{accessError}</p>}
+      {viewing?.kind === "parent" && (
+        <ParentModal
+          club={club}
+          setClub={setClub}
+          email={viewing.row.email}
+          disabled={viewing.row.accessDisabled}
+          onClose={() => setViewing(null)}
+        />
+      )}
+      {viewing?.kind === "player" && <PlayerInfoModal club={club} email={viewing.row.email} onClose={() => setViewing(null)} />}
+      {disabling && (
+        <ConfirmModal
+          title={`Disable access for ${disabling.name || disabling.email}?`}
+          message={`They won't be able to open ${site.name}${disabling.isStaff ? " or appear on its website" : ""}. Their account and any other clubs aren't affected. Their roles here (${disabling.allRoles.map((r) => WORKSPACES[r].label).join(", ")}) and links stay, so you can enable access again later.`}
+          confirmLabel="Disable access"
+          busy={busy}
+          error={accessError}
+          onConfirm={() => setAccess(disabling, true)}
+          onClose={() => setDisabling(null)}
+        />
+      )}
+    </>
   );
 }
 

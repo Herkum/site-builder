@@ -290,7 +290,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "news", "staff", "schedule", "teams", "players", "locations", "albums"):
+    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "signInUrl" in ctx:
@@ -312,6 +312,20 @@ class RendererParityTest(unittest.TestCase):
 
     def test_published(self):
         self.assert_same(SITE, PAGES, {"basePath": "/my-site/", "cssHref": "/_assets/site.css", "preview": False, "year": 2026})
+
+    def test_club_tags(self):
+        info = {"email": "hello@club.example", "instagram": "https://instagram.com/club", "x": NASTY, "phone": 5}
+        page = {"page_id": "t", "title": "Tags", "path": "", "blocks": [
+            {"id": "a", "type": "text", "props": {"heading": "{{club.name}} · {{ club.email }}", "body": "Call {{club.phone}}. {{club.nope}} {{club.x}}"}},
+            {"id": "b", "type": "cta", "props": {"heading": "Follow", "buttonText": "Instagram", "buttonUrl": "{{club.instagram}}"}},
+            {"id": "c", "type": "cta", "props": {"heading": "Mail", "buttonText": "Email", "buttonUrl": "mailto:{{club.email}}"}},
+            {"id": "d", "type": "features", "props": {"items": [{"title": "{{club.website}}", "text": "{{club.address}}"}, "junk"]}},
+        ]}
+        for ctx_info in (info, {}, None, "junk"):
+            ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
+            if ctx_info is not None:
+                ctx["info"] = ctx_info
+            self.assert_same(SITE, [page], ctx)
 
     def test_sign_in_link(self):
         for url in ("https://app.example/#/club/abc", "javascript:alert(1)", "", 5):
@@ -521,6 +535,19 @@ class RendererSafetyTest(unittest.TestCase):
         html = self.render([], site={"name": "S", "logo": "javascript:alert(1)"})
         self.assertNotIn("sb-logo", html)
         self.assertNotIn('rel="icon"', html)
+
+    def test_club_tags_fill_text_and_links_safely(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "a", "type": "text", "props": {"heading": "{{club.name}}: {{club.email}}", "body": "{{club.nope}}"}},
+            {"id": "b", "type": "cta", "props": {"buttonText": "IG", "buttonUrl": "{{club.instagram}}"}},
+            {"id": "c", "type": "cta", "props": {"buttonText": "Bad", "buttonUrl": "{{club.website}}"}},
+        ]}
+        info = {"email": "a@b.example", "instagram": "https://instagram.com/club", "website": "javascript:alert(1)", "x": "<b>"}
+        html = renderer.render_page({"name": "Bulldogs"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": info})
+        self.assertIn("Bulldogs: a@b.example", html)
+        self.assertIn('href="https://instagram.com/club"', html)
+        self.assertIn("{{club.nope}}", html)  # unknown tags stay, so typos show
+        self.assertNotIn("javascript:", html)  # tags go through the same URL checks
 
     def test_sign_in_link(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": []}

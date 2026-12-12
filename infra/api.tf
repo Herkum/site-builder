@@ -58,6 +58,7 @@ locals {
     "POST /sites/{site_id}/staff"                     = "staff"
     "PUT /sites/{site_id}/staff/{email}"              = "staff"
     "DELETE /sites/{site_id}/staff/{email}"           = "staff"
+    "PUT /sites/{site_id}/access/{email}"             = "staff"
     "POST /sites/{site_id}/seasons"                   = "seasons"
     "PUT /sites/{site_id}/seasons/{season_id}"        = "seasons"
     "DELETE /sites/{site_id}/seasons/{season_id}"     = "seasons"

@@ -99,6 +99,8 @@ def _club_for_admin(event, site_id, allowed=()):
     if not email:
         return None, _response(401, {"error": "unauthorized"})
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})
@@ -133,11 +135,15 @@ def _delete_keys(keys):
         )
 
 
-def _club_data(site_id):
-    """The club data that blocks render, read live at every publish."""
+def _club_data(site):
+    """The club data that blocks render, read live at every publish. Club
+    Info is live too (not a draft setting): blocks reach it through tags."""
+    site_id = site["site_id"]
     return {
+        "info": site.get("info") or {},
         "news": _query_all(news_table, site_id),
-        "staff": _query_all(staff_table, site_id),
+        # Staff whose access is disabled don't appear on the site either.
+        "staff": [m for m in _query_all(staff_table, site_id) if m.get("disabled") is not True],
         "schedule": _query_all(schedule_table, site_id),
         "teams": _query_all(teams_table, site_id),
         "players": [_public_player(p) for p in _query_all(players_table, site_id)],
@@ -185,6 +191,8 @@ def _fingerprint(data, today):
         for album_id, a in renderer._albums_by_id(data["albums"]).items()
     )
     shown = {
+        # Club Info, as tags show it.
+        "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
         "events": events,
         "news": news,
         "games": games,
@@ -236,7 +244,7 @@ def _publish(site):
     keeps a copy of both for automatic updates to render from."""
     site_id = site["site_id"]
     pages = _query_all(pages_table, site_id)
-    data = _club_data(site_id)
+    data = _club_data(site)
     now = datetime.now(timezone.utc)
     _write_site(site, pages, data, now)
 
@@ -270,7 +278,7 @@ def _refresh(site_id):
         return "not published"
     if "published_site" not in site:
         return "published before automatic updates; publish once to enable them"
-    data = _club_data(site_id)
+    data = _club_data(site)
     now = datetime.now(timezone.utc)
     fingerprint = _fingerprint(data, now.date().isoformat())
     if fingerprint == site.get("published_fingerprint"):

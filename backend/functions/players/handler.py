@@ -179,6 +179,8 @@ def handler(event, context):
     site_id, player_id = params.get("site_id"), params.get("player_id")
 
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return _response(404, {"error": "not found"})
     is_admin = "admin" in _roles(member)

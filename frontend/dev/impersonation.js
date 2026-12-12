@@ -12,7 +12,8 @@
 //   DEV_AWS_PROFILE=basketball-website  optional
 //
 // Endpoints, all requiring the impersonator's own id token (Bearer):
-//   GET  /__dev/accounts      the pool's accounts
+//   GET  /__dev/accounts      the pool's accounts, each with its roles per
+//                             club (Staff rows, and Family index rows)
 //   POST /__dev/impersonate   {email} -> {id_token, expires_in}; creates
 //                             the account first for @example.com emails
 //                             (test personas; never real addresses)
@@ -71,9 +72,47 @@ export default function impersonation(env) {
     return valid && String(claims.email_verified) === "true" ? String(claims.email).toLowerCase() : null;
   }
 
-  async function accounts() {
+  // DynamoDB items as plain values (strings, lists of strings, maps).
+  function plain(attr) {
+    if (!attr) return undefined;
+    if ("S" in attr) return attr.S;
+    if ("L" in attr) return attr.L.map(plain);
+    if ("M" in attr) return Object.fromEntries(Object.entries(attr.M).map(([k, v]) => [k, plain(v)]));
+    return undefined;
+  }
+
+  async function scan(region, table) {
+    const { Items = [] } = await aws("dynamodb", "scan", "--region", region, "--table-name", `site-builder-${table}`);
+    return Items.map((item) => Object.fromEntries(Object.entries(item).map(([k, v]) => [k, plain(v)])));
+  }
+
+  // email -> [{club, roles}]. Staff roles from Staff rows (or a single
+  // `role` on older rows); family roles from the Family index, which lists
+  // candidates (a Player under 13 still needs a parent's approval).
+  async function rolesByEmail(region) {
+    const [sites, staff, family] = await Promise.all(["Sites", "Staff", "Family"].map((t) => scan(region, t)));
+    const clubName = Object.fromEntries(sites.map((s) => [s.site_id, s.name || s.slug]));
+    const found = {};
+    const add = (email, siteId, role) => {
+      const clubs = (found[String(email).toLowerCase()] ||= {});
+      (clubs[siteId] ||= new Set()).add(role);
+    };
+    for (const m of staff) for (const role of Array.isArray(m.roles) ? m.roles : [m.role]) if (role) add(m.email, m.site_id, role);
+    for (const link of family) add(link.email, link.site_id, link.kind);
+    return Object.fromEntries(
+      Object.entries(found).map(([email, clubs]) => [
+        email,
+        Object.entries(clubs).map(([siteId, roles]) => ({ club: clubName[siteId] || "Deleted club", roles: [...roles] })),
+      ])
+    );
+  }
+
+  async function accounts({ withRoles = false } = {}) {
     const { region, poolId } = await config();
-    const { Users = [] } = await aws("cognito-idp", "list-users", "--region", region, "--user-pool-id", poolId);
+    const [{ Users = [] }, roles] = await Promise.all([
+      aws("cognito-idp", "list-users", "--region", region, "--user-pool-id", poolId),
+      withRoles ? rolesByEmail(region) : {},
+    ]);
     const attr = (u, name) => u.Attributes?.find((a) => a.Name === name)?.Value || "";
     return Users.map((u) => ({
       // The pool matches emails case-sensitively; sign in by Username.
@@ -83,6 +122,7 @@ export default function impersonation(env) {
       status: u.UserStatus,
       enabled: u.Enabled,
       created: u.UserCreateDate,
+      clubs: roles[attr(u, "email").toLowerCase()] || [],
     }))
       .filter((u) => u.email)
       .sort((a, b) => a.email.localeCompare(b.email));
@@ -134,7 +174,7 @@ export default function impersonation(env) {
           if (!me || !impersonators.includes(me)) return send(res, 403, { error: "Only impersonators can switch accounts." });
 
           const path = (req.originalUrl || req.url).split("?")[0].replace(/^\/__dev/, "");
-          if (req.method === "GET" && path === "/accounts") return send(res, 200, await accounts());
+          if (req.method === "GET" && path === "/accounts") return send(res, 200, await accounts({ withRoles: true }));
           if (req.method === "POST" && path === "/impersonate") {
             if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON only" });
             const email = String((await readJson(req)).email || "").trim().toLowerCase();

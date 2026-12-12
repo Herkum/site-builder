@@ -28,8 +28,8 @@ function useHashRoute() {
     : { name: "dashboard" };
 }
 
-// A club website's "Sign in" link: open the role this person last used
-// there (or their first), or say the club doesn't know their email.
+// A club website's "Sign in" link: open the person's first role there (see
+// clubRoles), or say the club doesn't know their email.
 function ClubLink({ siteId, email }) {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
@@ -39,13 +39,7 @@ function ClubLink({ siteId, email }) {
         const club = clubs.find((c) => c.site_id === siteId);
         const roles = clubRoles(club);
         if (!roles.length) return setMissing(true);
-        let remembered = "";
-        try {
-          remembered = localStorage.getItem(`role:${siteId}`) || "";
-        } catch {
-          // Private browsing.
-        }
-        window.location.replace(workspaceHref(siteId, roles.includes(remembered) ? remembered : roles[0]));
+        window.location.replace(workspaceHref(siteId, roles[0]));
       },
       (e) => setError(e.message)
     );

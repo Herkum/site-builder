@@ -14,6 +14,7 @@ schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
+blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 
 # The family portal (TODO.md §0): what Parents, Players, and Team Parents
 # see of a club, and the family's own contact edits. None of them are
@@ -109,6 +110,9 @@ def _access(site_id, email):
     {"parent": [players], "player": [players], "team_parent": [teams]}."""
     today = _today()
     access = {"parent": [], "player": [], "team_parent": []}
+    # An admin disabled this person's access to the club (Edit Access).
+    if blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
+        return access
     links = family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", [])
     for link in links:
         if link.get("site_id") != site_id:

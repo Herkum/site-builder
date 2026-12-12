@@ -871,11 +871,33 @@ const RENDERERS = {
   },
 };
 
+// Club info tags: {{club.email}}, {{club.instagram}}, ... in any block text
+// or link, filled from the club's Club Info (ctx.info, live club data) and
+// its name. Filled before escaping and URL checks, so a tag can't get round
+// either. Unknown tags stay as typed, so a typo shows on the page.
+const CLUB_TAG = /\{\{\s*club\.([a-z_]+)\s*\}\}/g;
+export const CLUB_INFO_KEYS = ["email", "phone", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads"];
+
+export function clubTags(site, info) {
+  info = obj(info);
+  return { name: str(obj(site).name), ...Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, str(info[k])])) };
+}
+
+function fillTags(value, tags) {
+  if (typeof value === "string") {
+    return value.replace(CLUB_TAG, (match, key) => (Object.prototype.hasOwnProperty.call(tags, key) ? tags[key] : match));
+  }
+  if (Array.isArray(value)) return value.map((v) => fillTags(v, tags));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillTags(v, tags)]));
+  return value;
+}
+
 export function renderBlock(block, ctx) {
   block = obj(block);
   const type = str(block.type);
   if (!Object.prototype.hasOwnProperty.call(RENDERERS, type)) return "";
-  return RENDERERS[type]({ id: str(block.id), type }, obj(block.props), ctx);
+  const props = ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props);
+  return RENDERERS[type]({ id: str(block.id), type }, props, ctx);
 }
 
 export function sortPages(pages) {
@@ -929,6 +951,7 @@ export function renderPage(site, pages, page, ctx) {
   if (signIn && signIn !== "#") navLinks.push(`<a class="sb-signin" href="${esc(signIn)}">Sign in</a>`);
   const nav = navLinks.join("");
 
+  ctx = { ...ctx, tags: clubTags(site, ctx.info) };
   let main = list(page.blocks)
     .map((block) => renderBlock(block, ctx))
     .filter((html) => html)

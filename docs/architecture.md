@@ -51,23 +51,25 @@ adding someone before they have an account work.
 
 ### Workspaces and actions
 
-After sign-in the home screen lists the person's clubs. In each, they pick
-one of their roles (buttons, remembered per club in localStorage), and
-see that role's **actions**: Web Builder (pages, design, publishing), Edit
-Content (schedule, events, news), Edit Players, Edit Teams, Edit Seasons,
-and Edit Access (staff and roles). Planned actions are listed with
-`soon: true` and show as "Coming soon" tiles that don't open: Billing
-(Admin) and Volunteer Sign-up (Admin creates sheets; Parent and Team
-Parent, roles defined in
-`WORKSPACES` but not grantable until family sign-in). Each action opens its own screen at
+After sign-in the home screen lists the person's clubs. Each shows one
+set of **action** tiles from all of their roles there, without
+duplicates: Web Builder (pages, design, publishing), Edit Content
+(schedule, events, news), Edit Players, Edit Teams, Edit Seasons, Edit
+Access (staff and roles), and the family portal's My Family, My Team,
+and My Profile. An action several roles share opens through the first
+role in `clubRoles` order (staff before family, Admin first), the one
+with the most access. There's no role picker. Planned actions are listed
+with `soon: true` and show as "Coming soon" tiles that don't open:
+Billing (Admin) and Volunteer Sign-up (Admin, Parent, Team Parent).
+Each action opens its own screen at
 `#/sites/<site_id>/<admin|site-builder|content|coach>/<action>`
 (`frontend/src/workspaces.js`: `WORKSPACES` lists each role's actions,
 `ACTIONS` names them). The editor's header shows only the current task:
 a Home button, "Club · Action" with the role underneath, and that task's
 own tools (Web Builder's save state, preview size, View live, Publish).
-Switching task or role goes through Home. Workspaces are presentation: an admin's Coach
-view shows only their teams, but the Lambdas decide what each role may
-actually do.
+Switching task goes through Home. Workspaces are presentation (a Coach's
+Edit Players shows only their teams); the Lambdas decide what each role
+may actually do.
 
 ### Families: Parent, Player, Team Parent
 
@@ -84,8 +86,8 @@ for workspaces marked `family: true`):
   `birth_date`, or a parent set `sign_in_allowed` (COPPA; no birth date
   counts as under 13). Changing the email clears the approval. Sees their
   profile (no guardians) and team schedule.
-- **Team Parent**: an email in a team's `team_parent_emails` (admins set
-  them on the team; not staff). Sees the team's contact list (guardian
+- **Team Parent**: an email in a team's `team_parent_emails` (admins pick
+  them from the team's parents; not staff). Sees the team's contact list (guardian
   names, phones, emails) and adds, edits, and deletes the team's events
   through the schedule Lambda, which lets them touch only `event` rows of
   their teams.
@@ -100,6 +102,56 @@ nothing. Published sites have a "Sign in" link (`sign_in_url` /
 to `#/club/<site_id>`, which opens the person's role there or says the
 club doesn't have their email; the hash survives the Cognito redirect
 (`return_hash` in `auth.js`).
+
+### Club Info and {{club.*}} tags
+
+**Club Info** (an Admin action) is how to reach the club: `info.email`,
+`phone`, `address`, `website`, and social links (`instagram`, `x`,
+`facebook`, `tiktok`, `youtube`, `threads`; the sites Lambda checks each
+is on that network's own site). It's for more than the website: every
+club card on the Home screen shows it to everyone with access (so a
+parent can email the club), and integrations (TODO §6) can read it.
+
+Pages use it through **tags** in any block text or link:
+`{{club.email}}`, `{{club.instagram}}`, ..., and `{{club.name}}`. Both
+renderers fill them (`club_tags`/`clubTags`, `_fill_tags`/`fillTags`)
+in every string prop before a block renders, so tags go through the same
+escaping and URL checks as typed text; unknown tags stay as typed. Club
+Info is **live club data**, not a draft setting: it's in `_club_data` and
+`_fingerprint`, and saving it (admins only, `PUT /sites/{id}` with
+`info`) refreshes the published site. The block editor lists the tags
+and their current values.
+
+### Edit Access and disabling access
+
+Edit Access lists **everyone who can sign in to the club** in one table,
+with a name/email search, Role and Team filters, sortable headers
+(RecordSection's `sort`/`onSort`), and paging (10/25/50 rows): staff (edited here),
+plus parents and guardians, players with their own email, and team
+parents, derived from club data. The editor builds it from the club GET.
+**Parent info** (any row with the Parent role) edits the person's
+guardian entry on every child's player record at once (name, email,
+phone; relationship per child) through the players Lambda; a changed
+email also moves their team-parent assignments and any disabled-access
+block. Players with their own email get a read-only **View** (they're
+edited in Edit Players).
+
+There's no Delete: **Disable access** turns off everything an email can
+do in **that club only** (their account and other clubs are untouched) and keeps their roles, profile, team assignments, and
+guardian links, so **Enable access** restores it. The staff Lambda's
+`PUT .../access/{email}` sets two things:
+
+- the Staff row's `disabled` (if they're staff), which **every Lambda's
+  staff check** treats as "not on the staff" (a disabled member is
+  `None`), the club list skips, and the publish Lambda leaves off the
+  website (Contact blocks);
+- an **AccessBlocks** row, which the family, files, schedule (Team
+  Parent events), and sites (club list) Lambdas check before granting any
+  family role.
+
+You can't disable yourself, or the last admin with access. Adding a
+disabled person as staff keeps them disabled. The club GET returns
+`blocks` to admins.
 
 ### Player files
 
@@ -129,7 +181,8 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   icon URL: header and favicon), `theme`
   (`primary`/`background`/`text` hex colors, `fonts` key from
   `FONT_PAIRS`, `nav` key from `NAV_LAYOUTS`: `top` header or `side`
-  bar, rendered as a `sb-nav-<key>` class on `<body>`), `created_by`, `created_at`/`updated_at`/`published_at`
+  bar, rendered as a `sb-nav-<key>` class on `<body>`), `info` (Club Info,
+  below), `created_by`, `created_at`/`updated_at`/`published_at`
   (epoch ms).
 - **Staff** - `site_id` + `email`. `role`, `name`, `added_at`, `added_by`,
   plus a public profile: `show_on_site`, `title` (falls back to the
@@ -146,7 +199,9 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   (`_earliest_today`) so a club's local "tomorrow" is never refused.
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
   `coach_emails` (must be staff; removing someone from staff unassigns
-  them), `team_parent_emails` (up to 6, any email; admins only), `photo`,
+  them), `team_parent_emails` (up to 6; admins pick them from a drop-down of the
+  team's players' parents and guardians, and the teams Lambda refuses a
+  new one who isn't, keeping ones already set), `photo`,
   `description`, `order` (set only on create, like basketball-website's
   lists).
 - **News** - `site_id` + `post_id`. Stories only: `title`, `date`,
@@ -226,6 +281,8 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   `birth_date_public` themselves, since the editor preview has them all). The
   sites Lambda strips them from a coach's GET for teams they don't coach.
   A team with players can't be deleted.
+- **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
+  Emails whose access an admin disabled (see "Disabling access").
 - **Family** - `email` + `link` (`<site_id>#parent|player#<player_id>` or
   `<site_id>#team_parent#<team_id>`), with `site_id`, `kind`, `ref_id`.
   GSI `by_site`. An index only; see "Families" above.
@@ -264,6 +321,7 @@ static files, not the API.
 | `POST /sites/{site_id}/pages`, `PUT/DELETE .../pages/{page_id}` | `pages` | admin, site builder |
 | `POST/DELETE /sites/{site_id}/publish` | `publish` | admin, site builder |
 | `POST /sites/{site_id}/staff`, `PUT/DELETE .../staff/{email}` | `staff` | admin |
+| `PUT /sites/{site_id}/access/{email}` | `staff` | admin (`{"disabled": true|false}`; see "Disabling access") |
 | `POST /sites/{site_id}/seasons`, `PUT/DELETE .../seasons/{season_id}` | `seasons` | admin |
 | `POST /sites/{site_id}/teams`, `PUT/DELETE .../teams/{team_id}` | `teams` | admin; coaches `PUT` their own teams |
 | `POST /sites/{site_id}/news`, `PUT/DELETE .../news/{post_id}` | `news` | admin, content editor |

@@ -216,20 +216,42 @@ function ListField({ field, value, onChange }) {
   );
 }
 
-// Email addresses, one per line (or separated by commas). The text is kept
-// as typed, so a half-typed line isn't tidied away; the list is what's saved.
-function EmailsField({ field, value, onChange }) {
-  const [text, setText] = useState(() => (Array.isArray(value) ? value.join("\n") : ""));
+// Several picks from a list: chips (× removes) and a drop-down of the rest.
+// A value no longer among the options (e.g. a coach who lost the Coach
+// role) still shows, flagged by `staleLabel`, so it can be removed.
+function MultiSelectField({ field, value, onChange }) {
+  const selected = Array.isArray(value) ? value : [];
+  const labels = Object.fromEntries(field.options);
+  const remaining = field.options.filter(([v]) => !selected.includes(v));
+  const full = field.max && selected.length >= field.max;
+  const label = (v) => labels[v] || (field.staleLabel ? field.staleLabel(v) : v);
   return (
-    <textarea
-      rows={field.rows || 3}
-      value={text}
-      placeholder={field.placeholder || "one email per line"}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(e.target.value.split(/[\s,;]+/).filter(Boolean));
-      }}
-    />
+    <div className="multi-select">
+      {selected.length > 0 && (
+        <div className="multi-select-chips">
+          {selected.map((v) => (
+            <span key={v} className={labels[v] ? "tag" : "tag tag-stale"}>
+              {label(v)}
+              <button type="button" aria-label={`Remove ${label(v)}`} onClick={() => onChange(selected.filter((x) => x !== v))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {field.options.length === 0 ? (
+        <p className="muted small">{field.emptyText}</p>
+      ) : (
+        <select value="" disabled={full || remaining.length === 0} onChange={(e) => e.target.value && onChange([...selected, e.target.value])}>
+          <option value="">{full ? `Up to ${field.max}` : remaining.length ? field.placeholder || "Add…" : "Everyone is added"}</option>
+          {remaining.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
   );
 }
 
@@ -259,14 +281,19 @@ function Field({ field, value, onChange }) {
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
-    case "emails":
-      return <EmailsField field={field} value={value} onChange={onChange} />;
+    case "multiselect":
+      return <MultiSelectField field={field} value={value} onChange={onChange} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
-      if (field.options.length === 0) return <p className="muted small">{field.emptyText}</p>;
+      // Ticked values that are no longer options (e.g. a coach who lost the
+      // Coach role) still show, so they can be unticked; saving with them
+      // would be refused.
+      const known = new Set(field.options.map(([v]) => v));
+      const stale = selected.filter((v) => !known.has(v)).map((v) => [v, field.staleLabel ? field.staleLabel(v) : `${v} (no longer available)`]);
+      if (field.options.length === 0 && stale.length === 0) return <p className="muted small">{field.emptyText}</p>;
       return (
         <div className="checklist">
-          {field.options.map(([optionValue, label]) => (
+          {[...field.options, ...stale].map(([optionValue, label]) => (
             <label key={optionValue} className="checkbox">
               <input
                 type="checkbox"

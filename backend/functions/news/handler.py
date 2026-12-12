@@ -69,6 +69,8 @@ def _club_for_admin(event, site_id, allowed=()):
     if not email:
         return None, _response(401, {"error": "unauthorized"})
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, _response(404, {"error": "not found"})

@@ -6,6 +6,7 @@ import { currentEmail } from "../auth.js";
 import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon } from "./Icons.jsx";
 import { PlayersSection, ScheduleNewsSection, SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { ClubInfoSection, ClubTagList } from "./ClubInfo.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -223,6 +224,7 @@ export default function Editor({ siteId, workspace, action }) {
     players: [],
     locations: [],
     albums: [],
+    blocks: [],
   });
   const [section, setSection] = useState(null); // "pages" | "schedule" | "players" | "teams" | "seasons" | "staff"
   const myEmail = (currentEmail() || "").toLowerCase();
@@ -260,6 +262,7 @@ export default function Editor({ siteId, workspace, action }) {
           players: data.players || [],
           locations: data.locations || [],
           albums: data.albums || [],
+          blocks: data.blocks || [],
         });
       },
       (e) => setLoadError(e.message)
@@ -414,8 +417,8 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums } = update({ site, ...current });
-      return { seasons, teams, staff, news, schedule, players, locations, albums };
+      const { seasons, teams, staff, news, schedule, players, locations, albums, blocks } = update({ site, ...current });
+      return { seasons, teams, staff, news, schedule, players, locations, albums, blocks };
     });
 
   return (
@@ -475,6 +478,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "players" && <PlayersSection club={club} setClub={setClub} isAdmin={!!ws.playersAll} myEmail={myEmail} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
+          {section === "info" && <ClubInfoSection site={site} onSaved={(saved) => setSite((s) => ({ ...s, info: saved.info }))} />}
         </main>
       )}
 
@@ -601,6 +605,14 @@ export default function Editor({ siteId, workspace, action }) {
                   values={block.props}
                   onChange={(props) => setBlocks(blocks.map((b) => (b.id === block.id ? { ...b, props } : b)))}
                 />
+                <details className="club-tags-help">
+                  <summary>Club info tags</summary>
+                  <p className="muted small">
+                    Type one into any text or link above, e.g. a button to <code>{"{{club.instagram}}"}</code> or{" "}
+                    <code>{"mailto:{{club.email}}"}</code>. Values come from Club Info (admins).
+                  </p>
+                  <ClubTagList site={site} />
+                </details>
               </div>
             ) : (
               <p className="muted">Click a block in the preview, or in the list on the left, to edit it.</p>

@@ -22,8 +22,9 @@ PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 # Fields a coach may edit on a team they coach. Name, season, and who
 # coaches it stay with admins.
 COACH_FIELDS = {"description", "photo"}
-# Team Parents (family role, TODO.md §0): any email, not staff. They sign in
-# to the family portal for the team's contact list and events.
+# Team Parents (family role, TODO.md §0): parents or guardians of the
+# team's players, not staff. They sign in to the family portal for the
+# team's contact list and events.
 MAX_TEAM_PARENTS = 6
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -109,6 +110,19 @@ def _apply_fields(team, body, site_id, fields):
         emails = sorted({str(e).strip().lower() for e in emails} - {""})
         if any(not EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
             return "Check the team parents' emails."
+        # New ones must be a parent or guardian of one of the team's players
+        # (ones already set stay, even if their child has moved on).
+        added = set(emails) - set(team.get("team_parent_emails") or [])
+        if added:
+            players = players_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+            parents = {
+                str(g.get("email") or "").strip().lower()
+                for p in players
+                if p.get("team_id") == team.get("team_id")
+                for g in p.get("guardians") or []
+            }
+            if added - parents:
+                return "Team parents must be a parent or guardian of one of the team's players."
         team["team_parent_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."
@@ -146,6 +160,8 @@ def handler(event, context):
     site_id, team_id = params.get("site_id"), params.get("team_id")
 
     member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    if member and member.get("disabled") is True:
+        member = None  # access disabled (Edit Access): as if not on the staff
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return _response(404, {"error": "not found"})
     is_admin = "admin" in _roles(member)

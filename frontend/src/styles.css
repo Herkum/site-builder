@@ -1186,6 +1186,7 @@ textarea {
 .record-toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -1238,6 +1239,10 @@ textarea {
 .row-actions {
   text-align: right;
   white-space: nowrap;
+}
+
+.row-actions .btn + .btn {
+  margin-left: 6px;
 }
 
 .danger-text {
@@ -1305,22 +1310,6 @@ textarea {
 
 .club-roles {
   padding: 10px 20px 18px;
-}
-
-.club-role-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.club-role-row .segmented {
-  padding: 3px;
-}
-
-.club-role-row .segmented button {
-  padding: 6px 14px;
-  font-size: 13px;
 }
 
 .role-tiles {
@@ -1712,8 +1701,10 @@ textarea {
   max-width: 480px;
 }
 
+.dev-impersonation-form select,
 .dev-impersonation-form input {
   flex: 1;
+  min-width: 0;
 }
 
 .dev-impersonation-banner {
@@ -1728,4 +1719,122 @@ textarea {
   background: #b45309;
   color: #fff;
   font-size: 0.9rem;
+}
+
+/* Multi-select field (Fields.jsx): chips, then a drop-down of the rest */
+
+.multi-select {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.multi-select-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A pick that's no longer an option (e.g. a coach without the Coach role). */
+.tag-stale {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+/* Chips here carry names and emails, so they may wrap. */
+.multi-select .tag {
+  white-space: normal;
+}
+
+/* Edit Access (StaffSection) */
+
+.access-search {
+  flex: 1 1 240px;
+  max-width: 360px;
+}
+
+.pill-danger {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.record-table tr.row-disabled td:not(.row-actions) {
+  opacity: 0.6;
+}
+
+/* Sortable table headers (RecordSection sort/onSort) */
+
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.th-sort-arrow {
+  font-size: 0.7em;
+  opacity: 0.6;
+}
+
+th[aria-sort="ascending"] .th-sort-arrow,
+th[aria-sort="descending"] .th-sort-arrow {
+  opacity: 1;
+}
+
+/* Paging under a table */
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pager > .muted:first-child {
+  margin-right: auto;
+}
+
+.modal-subheading {
+  margin: 20px 0 8px;
+  font-size: 1rem;
+}
+
+/* Club Info (ClubInfo.jsx) */
+
+.club-info {
+  max-width: 760px;
+}
+
+.club-info-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.club-tags td {
+  vertical-align: middle;
+}
+
+.club-tags-help summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.club-tags-help .club-tags td:last-child {
+  overflow-wrap: anywhere;
+}
+
+.club-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 12px;
 }

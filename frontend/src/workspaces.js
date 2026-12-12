@@ -14,6 +14,7 @@
 // differently (a coach's Edit Content is just their teams' schedule).
 export const ACTIONS = {
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
+  info: { label: "Club Info", description: "Contact details and social links members see, also usable on the website." },
   schedule: { label: "Edit Content", description: "Games, practices, events, and news for every team." },
   players: { label: "Edit Players", description: "Rosters and family contacts for every team." },
   teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
@@ -42,7 +43,7 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["pages", "schedule", "players", "teams", "seasons", "staff", "signups", "billing"],
+    actions: ["info", "pages", "schedule", "players", "teams", "seasons", "staff", "signups", "billing"],
     describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
     scheduleAll: true,
     playersAll: true,

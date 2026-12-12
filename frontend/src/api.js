@@ -53,6 +53,10 @@ export const api = {
   updateStaff: (siteId, email, fields) =>
     apiFetch(`/sites/${siteId}/staff/${encodeURIComponent(email)}`, { method: "PUT", body: fields }),
   removeStaff: (siteId, email) => apiFetch(`/sites/${siteId}/staff/${encodeURIComponent(email)}`, { method: "DELETE" }),
+  // Disable or re-enable everything an email can do in the club (staff and
+  // family roles), keeping their roles and links.
+  setAccess: (siteId, email, disabled) =>
+    apiFetch(`/sites/${siteId}/access/${encodeURIComponent(email)}`, { method: "PUT", body: { disabled } }),
 
   createSeason: (siteId, season) => apiFetch(`/sites/${siteId}/seasons`, { method: "POST", body: season }),
   updateSeason: (siteId, seasonId, fields) => apiFetch(`/sites/${siteId}/seasons/${seasonId}`, { method: "PUT", body: fields }),

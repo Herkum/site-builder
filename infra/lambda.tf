@@ -43,7 +43,15 @@ locals {
     FAMILY_TABLE_NAME          = aws_dynamodb_table.family.name
     PLAYER_FILES_TABLE_NAME    = aws_dynamodb_table.player_files.name
     FILE_LOG_TABLE_NAME        = aws_dynamodb_table.file_log.name
+    ACCESS_BLOCKS_TABLE_NAME   = aws_dynamodb_table.access_blocks.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
+  }
+
+  # Family roles are refused for emails an admin disabled (Edit Access).
+  access_blocks_read_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:GetItem"]
+    Resource = aws_dynamodb_table.access_blocks.arn
   }
 
   # Players and teams keep the Family index in step with their emails.
@@ -64,6 +72,8 @@ locals {
         FILES_BUCKET     = aws_s3_bucket.player_files.id
       })
       statements = [
+        # Saving Club Info refreshes the live site ({{club.*}} tags).
+        local.invoke_publish_statement,
         # Creates and deletes clubs, so it writes every club table.
         {
           Effect = "Allow"
@@ -85,6 +95,7 @@ locals {
             "${aws_dynamodb_table.family.arn}/index/*",
             aws_dynamodb_table.player_files.arn,
             aws_dynamodb_table.file_log.arn,
+            aws_dynamodb_table.access_blocks.arn,
           ]
         },
         # Deleting a club also removes every version of its player files.
@@ -196,6 +207,12 @@ locals {
           Action   = ["dynamodb:Query", "dynamodb:PutItem"]
           Resource = aws_dynamodb_table.teams.arn
         },
+        # Disabling and re-enabling access (Edit Access).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.access_blocks.arn
+        },
       ]
     }
 
@@ -264,6 +281,7 @@ locals {
           Action   = ["dynamodb:Query"]
           Resource = aws_dynamodb_table.teams.arn
         },
+        local.access_blocks_read_statement,
       ]
     }
 
@@ -335,6 +353,7 @@ locals {
           Resource = aws_dynamodb_table.players.arn
         },
         local.family_write_statement,
+        local.access_blocks_read_statement,
       ]
     }
 
@@ -374,6 +393,7 @@ locals {
           Action   = ["dynamodb:Query"]
           Resource = ["${aws_dynamodb_table.player_files.arn}/index/*", "${aws_dynamodb_table.file_log.arn}/index/*"]
         },
+        local.access_blocks_read_statement,
         # The log is append-only: no UpdateItem or DeleteItem.
         {
           Effect   = "Allow"
