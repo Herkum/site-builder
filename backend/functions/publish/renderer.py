@@ -8,6 +8,7 @@ input ever differs. Change both together.
 
 import re
 from datetime import date as Date
+from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -38,6 +39,50 @@ FONT_PAIRS = {
     },
 }
 
+# Website Style's Heading font and Body font: Google Fonts the club can
+# pick one by one (each has the 400/600/700 weights pages request, or
+# Google refuses the whole stylesheet). Unset, the FONT_PAIRS pair applies,
+# exactly as before. Mirrors render.js (parity).
+FONTS = {
+    "inter": {"label": "Inter", "family": "Inter", "stack": "'Inter', system-ui, sans-serif"},
+    "roboto": {"label": "Roboto", "family": "Roboto", "stack": "'Roboto', system-ui, sans-serif"},
+    "open-sans": {"label": "Open Sans", "family": "Open Sans", "stack": "'Open Sans', system-ui, sans-serif"},
+    "montserrat": {"label": "Montserrat", "family": "Montserrat", "stack": "'Montserrat', system-ui, sans-serif"},
+    "poppins": {"label": "Poppins", "family": "Poppins", "stack": "'Poppins', system-ui, sans-serif"},
+    "nunito": {"label": "Nunito", "family": "Nunito", "stack": "'Nunito', system-ui, sans-serif"},
+    "raleway": {"label": "Raleway", "family": "Raleway", "stack": "'Raleway', system-ui, sans-serif"},
+    "work-sans": {"label": "Work Sans", "family": "Work Sans", "stack": "'Work Sans', system-ui, sans-serif"},
+    "dm-sans": {"label": "DM Sans", "family": "DM Sans", "stack": "'DM Sans', system-ui, sans-serif"},
+    "rubik": {"label": "Rubik", "family": "Rubik", "stack": "'Rubik', system-ui, sans-serif"},
+    "barlow": {"label": "Barlow", "family": "Barlow", "stack": "'Barlow', system-ui, sans-serif"},
+    "archivo": {"label": "Archivo", "family": "Archivo", "stack": "'Archivo', system-ui, sans-serif"},
+    "ibm-plex-sans": {"label": "IBM Plex Sans", "family": "IBM Plex Sans", "stack": "'IBM Plex Sans', system-ui, sans-serif"},
+    "space-grotesk": {"label": "Space Grotesk", "family": "Space Grotesk", "stack": "'Space Grotesk', system-ui, sans-serif"},
+    "oswald": {"label": "Oswald", "family": "Oswald", "stack": "'Oswald', Impact, system-ui, sans-serif"},
+    "playfair-display": {"label": "Playfair Display", "family": "Playfair Display", "stack": "'Playfair Display', Georgia, serif"},
+    "source-serif-4": {"label": "Source Serif 4", "family": "Source Serif 4", "stack": "'Source Serif 4', Georgia, serif"},
+    "lora": {"label": "Lora", "family": "Lora", "stack": "'Lora', Georgia, serif"},
+}
+
+
+def font_stacks(theme):
+    """The page's fonts: {"families", "heading", "body"} from the chosen
+    fonts, or the FONT_PAIRS pair where none is chosen."""
+    pair = FONT_PAIRS[theme["fonts"]]
+    heading, body = FONTS.get(theme["heading_font"]), FONTS.get(theme["body_font"])
+    if not heading and not body:
+        return pair
+    families = []
+    for font, fallback in ((heading, pair["families"][0]), (body, pair["families"][-1])):
+        family = font["family"] if font else fallback
+        if family not in families:
+            families.append(family)
+    return {
+        "families": families,
+        "heading": heading["stack"] if heading else pair["heading"],
+        "body": body["stack"] if body else pair["body"],
+    }
+
 DEFAULT_THEME = {
     "primary": "#2f5bea",
     "background": "#ffffff",
@@ -50,6 +95,48 @@ DEFAULT_THEME = {
 # sidebar down the left (which falls back to the top bar on phones).
 NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar"}
 
+# Website Style's text styles: (theme key, CSS variable, choices, default).
+# Choices map to CSS values (or "color": text/accent/a hex color). The
+# default writes nothing, and site.css falls back to the original look, so
+# sites that never set these render exactly as before. Only these values
+# can reach the page, never what was typed. Mirrors render.js (parity).
+STYLE_VARS = [
+    ("body_size", "--sb-body-size", {"s": "1rem", "m": "", "l": "1.125rem", "xl": "1.25rem"}, "m"),
+    ("h1_size", "--sb-h1-size", {"s": "clamp(1.9rem, 5vw, 3rem)", "m": "", "l": "clamp(2.6rem, 7vw, 4.5rem)", "xl": "clamp(3rem, 8.5vw, 5.5rem)"}, "m"),
+    ("h2_size", "--sb-h2-size", {"s": "clamp(1.35rem, 3vw, 1.85rem)", "m": "", "l": "clamp(1.85rem, 4.2vw, 2.75rem)", "xl": "clamp(2.1rem, 5vw, 3.25rem)"}, "m"),
+    ("h3_size", "--sb-h3-size", {"s": "1.05rem", "m": "", "l": "1.4rem", "xl": "1.6rem"}, "m"),
+    ("h1_weight", "--sb-h1-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
+    ("h2_weight", "--sb-h2-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
+    ("h3_weight", "--sb-h3-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
+    ("h1_font", "--sb-h1-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("h2_font", "--sb-h2-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("h3_font", "--sb-h3-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("h1_case", "--sb-h1-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    ("h2_case", "--sb-h2-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    ("h3_case", "--sb-h3-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    ("heading_spacing", "--sb-heading-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
+    ("h1_color", "--sb-h1-color", "color", "text"),
+    ("h2_color", "--sb-h2-color", "color", "text"),
+    ("h3_color", "--sb-h3-color", "color", "text"),
+    ("link_color", "--sb-link-color", "color", "accent"),
+    ("link_underline", "--sb-link-decoration", {"always": "", "hover": "none"}, "always"),
+    ("button_color", "--sb-button-color", "color", "accent"),
+    ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
+    ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
+]
+STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)"}
+
+# Block layout: site defaults (Website Style) and each block's own Layout
+# override (props layout_*; "" = the site default). A section gets a class
+# only when it differs from the original look, so existing pages render as
+# before. The Hero keeps its own alignment and the Image its own width.
+LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
+                   "block_spacing": ("normal", "compact", "roomy")}
+LAYOUT_ALIGN = ("left", "center", "right")
+LAYOUT_WIDTH = ("narrow", "normal", "wide", "full")
+LAYOUT_SPACING = ("compact", "normal", "roomy")
+LAYOUT_BACKGROUND = ("light", "accent")
+
 # The one script on every published page. It runs in <head> and listens on
 # document, so it needs no DOM yet, and it tags <html> with sb-js so things
 # only hide when the script can bring them back.
@@ -57,6 +144,16 @@ NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar"}
 #   button, as basketball-website's initNavToggle does.
 # - Schedule team filter: shows one team's rows (data-team) and hides
 #   months left empty.
+# - News & Events popups: [data-dialog] opens that <dialog>; its close
+#   button or a click outside it closes it (Esc is the browser's).
+# - Schedule List / Calendar switch: shows that block's pane
+#   ([data-view-pane]); the other is hidden only once this has run.
+# - News and Schedule paging: the pager's buttons show one page of the
+#   list before it ([data-page], counting only rows the team filter
+#   left; it re-pages from 1 when the filter changes). Without this
+#   every row shows.
+# - Sponsor Spotlight: shows one random sponsor per visit
+#   ([data-spotlight]); without this, the first.
 SITE_SCRIPT = """(function () {
   var root = document.documentElement;
   root.classList.add("sb-js");
@@ -68,6 +165,27 @@ SITE_SCRIPT = """(function () {
       button.textContent = open ? "Close" : "Menu";
     }
     return button;
+  }
+  function paginate(pager, page) {
+    var size = Number(pager.getAttribute("data-size"));
+    var scope = pager.previousElementSibling;
+    var items = Array.prototype.filter.call(scope.querySelectorAll("[data-page]"), function (item) {
+      return !item.hidden;
+    });
+    var pages = Math.max(1, Math.ceil(items.length / size));
+    page = Math.min(pages, Math.max(1, page));
+    items.forEach(function (item, i) {
+      item.toggleAttribute("data-page-hidden", Math.floor(i / size) + 1 !== page);
+    });
+    scope.querySelectorAll(".sb-month-group").forEach(function (group) {
+      group.toggleAttribute("data-page-hidden", !group.querySelector("[data-page]:not([hidden]):not([data-page-hidden])"));
+    });
+    pager.setAttribute("data-page", String(page));
+    pager.setAttribute("data-pages", String(pages));
+    pager.toggleAttribute("data-page-hidden", pages < 2);
+    pager.querySelector(".sb-pager-status").textContent = "Page " + page + " of " + pages;
+    pager.querySelector('[data-page-go="-1"]').disabled = page === 1;
+    pager.querySelector('[data-page-go="1"]').disabled = page === pages;
   }
   document.addEventListener("click", function (e) {
     if (e.target.closest(".sb-menu-button")) setOpen(!root.classList.contains("sb-menu-open"));
@@ -92,6 +210,49 @@ SITE_SCRIPT = """(function () {
     });
     block.querySelectorAll(".sb-month-group").forEach(function (group) {
       group.hidden = !group.querySelector("[data-team]:not([hidden])");
+    });
+    block.querySelectorAll(".sb-pager").forEach(function (pager) {
+      paginate(pager, 1);
+    });
+  });
+  document.addEventListener("click", function (e) {
+    var opener = e.target.closest("[data-dialog]");
+    if (opener) {
+      var dialog = document.getElementById(opener.getAttribute("data-dialog"));
+      if (dialog && dialog.showModal) {
+        e.preventDefault();
+        dialog.showModal();
+      }
+      return;
+    }
+    var open = e.target.closest("dialog[open]");
+    if (open && (e.target === open || e.target.closest("[data-close]"))) open.close();
+  });
+  document.addEventListener("click", function (e) {
+    var view = e.target.closest(".sb-view-toggle button");
+    if (!view) return;
+    var block = view.closest(".sb-block");
+    var want = view.getAttribute("data-view");
+    block.querySelectorAll(".sb-view-toggle button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b === view));
+    });
+    block.querySelectorAll("[data-view-pane]").forEach(function (pane) {
+      pane.toggleAttribute("data-view-hidden", pane.getAttribute("data-view-pane") !== want);
+    });
+  });
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest(".sb-pager [data-page-go]");
+    if (!go) return;
+    var pager = go.closest(".sb-pager");
+    paginate(pager, Number(pager.getAttribute("data-page")) + Number(go.getAttribute("data-page-go")));
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-spotlight]").forEach(function (box) {
+      var cards = box.querySelectorAll(".sb-sponsor-spotlight");
+      var pick = Math.floor(Math.random() * cards.length);
+      cards.forEach(function (card, i) {
+        card.hidden = i !== pick;
+      });
     });
   });
 })();"""
@@ -171,8 +332,9 @@ def _placeholder(ctx, label):
 
 
 def _section(block, classes, inner, extra=""):
-    cls = " ".join(["sb-block", f"sb-{block['type']}"] + classes)
-    return f'<section class="{cls}" data-block-id="{esc(block["id"])}"{extra}><div class="sb-inner">{inner}</div></section>'
+    cls = " ".join(["sb-block", f"sb-{block['type']}"] + classes + block.get("layout", []))
+    panel = f' style="{block["panel_style"]}"' if block.get("panel_style") else ""
+    return f'<section class="{cls}" data-block-id="{esc(block["id"])}"{extra}><div class="sb-inner"{panel}>{inner}</div></section>'
 
 
 def _hero(block, p, ctx):
@@ -227,21 +389,48 @@ def _cta(block, p, ctx):
     )
 
 
+# Contact block: email, phone, and address, each from the block or else from
+# Club Info (ctx["info"]), plus the club's social links and a map link.
+# `show` (a list) picks what appears; blocks from before it show email,
+# phone, and address as they always did. Staff now have their own block;
+# a Contact block's old `staff` list still renders.
+CONTACT_SHOW = ("email", "phone", "address", "socials", "map")
+CONTACT_LAYOUTS = ("list", "cards", "inline")
+SOCIAL_LINKS = (("website", "Website"), ("instagram", "Instagram"), ("x", "X"), ("facebook", "Facebook"), ("tiktok", "TikTok"),
+                ("youtube", "YouTube"), ("threads", "Threads"))
+
+
 def _contact(block, p, ctx):
+    info = _obj(ctx.get("info"))
+    shown = [v for v in p["show"] if v in CONTACT_SHOW] if isinstance(p.get("show"), list) else ["email", "phone", "address"]
+    email = _str(p.get("email")) or _str(info.get("email"))
+    phone = _str(p.get("phone")) or _str(info.get("phone"))
+    address = _str(p.get("address")) or _str(info.get("address"))
     rows = []
-    email, phone, address = _str(p.get("email")), _str(p.get("phone")), _str(p.get("address"))
-    if email:
+    if "email" in shown and email:
         rows.append(f'<li><span>Email</span><a href="mailto:{esc(email.strip())}">{esc(email)}</a></li>')
-    if phone:
+    if "phone" in shown and phone:
         rows.append(f'<li><span>Phone</span><a href="tel:{esc(NOT_PHONE_CHAR.sub("", phone))}">{esc(phone)}</a></li>')
-    if address:
-        rows.append("<li><span>Address</span><div>" + esc(address.replace("\r\n", "\n")).replace("\n", "<br>") + "</div></li>")
-    details = f'<ul class="sb-contact">{"".join(rows)}</ul>' if rows else ""
+    if "address" in shown and address:
+        url = _maps_url(address) if "map" in shown else ""
+        directions = f'<a class="sb-directions" href="{esc(url)}">Get directions</a>' if url else ""
+        rows.append("<li><span>Address</span><div>" + esc(address.replace("\r\n", "\n")).replace("\n", "<br>") + directions + "</div></li>")
+    layout = p.get("layout") if p.get("layout") in CONTACT_LAYOUTS else "list"
+    cls = "sb-contact" if layout == "list" else f"sb-contact sb-contact-{layout}"
+    details = f'<ul class="{cls}">{"".join(rows)}</ul>' if rows else ""
+    socials = ""
+    if "socials" in shown:
+        links = []
+        for key, label in SOCIAL_LINKS:
+            url = safe_url(info.get(key))
+            if url and url != "#":
+                links.append(f'<a class="sb-social" href="{esc(url)}">{label}</a>')
+        socials = f'<p class="sb-socials">{"".join(links)}</p>' if links else ""
     which = p.get("staff") if p.get("staff") in STAFF_FILTERS else ""
-    people = _staff_cards(ctx.get("staff"), which) if which else ""
+    people = _staff_cards(_staff_people(ctx.get("staff"), which), STAFF_FIELDS) if which else ""
     if which and not people:
         people = _placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.")
-    return _section(block, [], f'<div class="sb-narrow">{_heading("h2", p.get("heading"))}{details}</div>{people}')
+    return _section(block, [], f'<div class="sb-narrow">{_heading("h2", p.get("heading"))}{details}{socials}</div>{people}')
 
 
 # Staff on the Contact block. ctx["staff"] is the club's Staff rows; only
@@ -264,7 +453,14 @@ def _role_title(m):
     return "Coach" if "coach" in roles else "Club admin" if "admin" in roles else ""
 
 
-def _staff_cards(staff, which):
+# The Staff block: people from the Staff table who chose to be on the site,
+# as photo cards, a compact list, or a table, with the fields the block
+# picks. Their email shows only with show_email, whatever the block says.
+STAFF_LAYOUTS = ("cards", "list", "table")
+STAFF_FIELDS = ("photo", "title", "bio", "phone", "email")
+
+
+def _staff_people(staff, which):
     people = [
         m
         for m in _list(staff)
@@ -274,23 +470,77 @@ def _staff_cards(staff, which):
     ]
     # Admins first, then by name (stable, like the JS sort).
     people.sort(key=lambda m: (0 if "admin" in _staff_roles(m) else 1, _str(m.get("name"))))
+    return people
+
+
+def _staff_links(m, fields):
+    links = []
+    if "email" in fields and m.get("show_email") is True and _str(m.get("email")):
+        links.append(f'<a href="mailto:{esc(m["email"])}">{esc(m["email"])}</a>')
+    if "phone" in fields and _str(m.get("phone")):
+        links.append(f'<a href="tel:{esc(NOT_PHONE_CHAR.sub("", m["phone"]))}">{esc(m["phone"])}</a>')
+    return links
+
+
+def _staff_photo(m, cls):
+    photo = safe_url(m.get("photo"))
+    return f'<img class="{cls}" src="{esc(photo)}" alt="" loading="lazy">' if photo and photo != "#" else ""
+
+
+def _staff_cards(people, fields):
     cards = []
     for m in people:
-        photo = safe_url(m.get("photo"))
-        image = f'<img class="sb-person-photo" src="{esc(photo)}" alt="" loading="lazy">' if photo and photo != "#" else ""
-        title = _str(m.get("title")) or _role_title(m)
-        links = []
-        if m.get("show_email") is True and _str(m.get("email")):
-            links.append(f'<a href="mailto:{esc(m["email"])}">{esc(m["email"])}</a>')
-        if _str(m.get("phone")):
-            links.append(f'<a href="tel:{esc(NOT_PHONE_CHAR.sub("", m["phone"]))}">{esc(m["phone"])}</a>')
+        image = _staff_photo(m, "sb-person-photo") if "photo" in fields else ""
+        title = (_str(m.get("title")) or _role_title(m)) if "title" in fields else ""
+        links = _staff_links(m, fields)
         contact = f'<p class="sb-person-contact">{"".join(links)}</p>' if links else ""
         cards.append(
             f'<div class="sb-person">{image}<div class="sb-person-text">{_heading("h3", m.get("name"))}'
             + (f'<p class="sb-person-title">{esc(title)}</p>' if title else "")
-            + f'{_paragraphs(m.get("bio"))}{contact}</div></div>'
+            + f'{_paragraphs(m.get("bio")) if "bio" in fields else ""}{contact}</div></div>'
         )
     return f'<div class="sb-people">{"".join(cards)}</div>' if cards else ""
+
+
+def _staff(block, p, ctx):
+    which = p.get("which") if p.get("which") in STAFF_FILTERS else "all"
+    layout = p.get("layout") if p.get("layout") in STAFF_LAYOUTS else "cards"
+    fields = [f for f in p["fields"] if f in STAFF_FIELDS] if isinstance(p.get("fields"), list) else list(STAFF_FIELDS)
+    people = _staff_people(ctx.get("staff"), which)
+    if not people:
+        body = _placeholder(ctx, "No staff to show yet: turn on “Show on the website” in Edit Access.")
+        return _section(block, [], _heading("h2", p.get("heading")) + body) if body else ""
+    if layout == "cards":
+        body = _staff_cards(people, fields)
+    elif layout == "list":
+        items = []
+        for m in people:
+            image = _staff_photo(m, "sb-staff-avatar") if "photo" in fields else ""
+            title = (_str(m.get("title")) or _role_title(m)) if "title" in fields else ""
+            links = _staff_links(m, fields)
+            items.append(
+                f"<li>{image}<div><strong>{esc(m.get('name'))}</strong>"
+                + (f'<span class="sb-staff-title">{esc(title)}</span>' if title else "")
+                + (f'<span class="sb-staff-links">{"".join(links)}</span>' if links else "")
+                + (_paragraphs(m.get("bio")) if "bio" in fields else "")
+                + "</div></li>"
+            )
+        body = f'<ul class="sb-staff-list">{"".join(items)}</ul>'
+    else:
+        cols = [("title", "Role"), ("phone", "Phone"), ("email", "Email")]
+        cols = [c for c in cols if c[0] in fields]
+        head = "<th>Name</th>" + "".join(f"<th>{label}</th>" for _key, label in cols)
+        rows = []
+        for m in people:
+            cells = [f"<td>{esc(m.get('name'))}</td>"]
+            for key, _label in cols:
+                if key == "title":
+                    cells.append(f"<td>{esc(_str(m.get('title')) or _role_title(m))}</td>")
+                else:
+                    cells.append(f"<td>{''.join(_staff_links(m, (key,)))}</td>")
+            rows.append(f"<tr>{''.join(cells)}</tr>")
+        body = f'<div class="sb-table-wrap"><table class="sb-staff-table"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    return _section(block, [], _heading("h2", p.get("heading")) + body)
 
 
 # News & Events. Stories are club data (the News table, ctx["news"]);
@@ -330,6 +580,7 @@ def _current_posts(posts, schedule, today, locations=None):
                 "time": _time_label(g),
                 "location": _place(g, places)[0],
                 "body": g.get("details"),
+                "link": g.get("link"),
                 "image": "",
                 "album_id": g.get("album_id"),
             }
@@ -351,6 +602,37 @@ def _current_posts(posts, schedule, today, locations=None):
         reverse=True,
     )
     return events, news
+
+
+def older_news(posts, today):
+    """Every story dated today or earlier, newest first, including ones past
+    their end date: what a News block's "Older news" pages through."""
+    return sorted(
+        (dict(p, kind="news") for p in _list(posts) if _str(p.get("date")) and _str(p.get("date")) <= today),
+        key=lambda p: _str(p.get("date")),
+        reverse=True,
+    )
+
+
+NEWS_PAGE_SIZE = 6
+
+
+def _pager(pages, size, back="‹ Newer", forward="Older ›"):
+    """Back / forward buttons for a paged list of `size` per page
+    (SITE_SCRIPT runs them; without it every item shows)."""
+    if pages < 2:
+        return ""
+    return (
+        f'<div class="sb-pager" data-pages="{pages}" data-page="1" data-size="{size}">'
+        f'<button type="button" data-page-go="-1" disabled>{back}</button>'
+        f'<span class="sb-pager-status">Page 1 of {pages}</span>'
+        f'<button type="button" data-page-go="1">{forward}</button></div>'
+    )
+
+
+def _page_attr(n):
+    """A paged item's data-page attributes; only page 1 shows at first."""
+    return f' data-page="{n}"' + (" data-page-hidden" if n > 1 else "")
 
 
 def _post_meta(post):
@@ -378,44 +660,75 @@ def _excerpt(post):
     return f'<p class="sb-post-excerpt">{esc(first)}</p>' if first else ""
 
 
-def _post_title(post, more_url):
-    """Cards and headlines link to the story's full version on the "Link
-    to" page (a List block there gives each story an id). The link is on
-    the title and CSS stretches it over the whole card, so a Photos link
-    can sit in the card too (links can't nest)."""
+def _post_title(post, more_url, dialog=""):
+    """Cards and rows open the item's popup (dialog: its id; SITE_SCRIPT
+    opens it). Without JavaScript the link goes to the story on the "Link
+    to" page (a List block there gives each story an id), or nowhere. The
+    link is on the title and CSS stretches it over the whole card, so a
+    Photos link can sit in the card too (links can't nest)."""
     base = safe_url(more_url)
-    if base and base != "#":
-        return f'<a class="sb-post-link" href="{esc(base)}#{_post_id(post)}">{esc(post.get("title"))}</a>'
+    href = f"{esc(base)}#{_post_id(post)}" if base and base != "#" else ""
+    if dialog:
+        return f'<a class="sb-post-link" href="{href or "#" + esc(dialog)}" data-dialog="{esc(dialog)}">{esc(post.get("title"))}</a>'
+    if href:
+        return f'<a class="sb-post-link" href="{href}">{esc(post.get("title"))}</a>'
     return esc(post.get("title"))
 
 
-def _post_card(post, more_url, photos, cls):
-    title = f"<h3>{_post_title(post, more_url)}</h3>" if _str(post.get("title")) else ""
+def _post_dialog(post, dialog, albums, base_path):
+    """The popup for one story or event: the whole item, and its album (up
+    to 12 thumbnails, which load when it opens, and a link to the album)."""
+    link = safe_url(post.get("link"))
+    more = f'<p><a class="sb-button" href="{esc(link)}">More info</a></p>' if link and link != "#" else ""
+    album = albums.get(_str(post.get("album_id"))) if _str(post.get("album_id")) else None
+    strip = ""
+    if album is not None:
+        items = _album_photos(album)
+        thumbs = "".join(
+            f'<img src="{esc(thumb)}" alt="" loading="lazy">' for thumb in [t for t in (_media_thumb(x) for x in items) if t][:12]
+        )
+        strip = (
+            f'<div class="sb-dialog-album"><h3>{esc(_str(album.get("title")) or "Photos")}</h3>'
+            + (f'<div class="sb-dialog-thumbs">{thumbs}</div>' if thumbs else "")
+            + f'<a href="{esc(_album_href(base_path, album["album_id"]))}">View the album ({_media_count(items)})</a></div>'
+        )
     return (
-        f'<div class="{cls}">{_post_image(post)}<div class="sb-post-text">'
+        f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
+        '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
+        f'{_post_image(post)}{_post_meta(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>'
+        f"{_paragraphs(post.get('body'))}{more}{strip}</div></dialog>"
+    )
+
+
+def _post_card(post, more_url, photos, cls, dialog="", page=""):
+    title = f"<h3>{_post_title(post, more_url, dialog)}</h3>" if _str(post.get("title")) else ""
+    return (
+        f'<div class="{cls}"{page}>{_post_image(post)}<div class="sb-post-text">'
         f"{_post_meta(post)}{title}{_excerpt(post)}{photos(post)}</div></div>"
     )
 
 
-def _render_posts(posts, layout, more_url, photos):
+def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: ""):
+    """dialog(post): the id of the post's popup (cards, featured, compact);
+    page(post): its data-page attributes when the list is paged."""
     if layout == "list":
         return "".join(
-            f'<article class="sb-post" id="{_post_id(p)}">{_post_image(p)}<div class="sb-post-text">'
+            f'<article class="sb-post" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
             f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "compact":
         rows = "".join(
-            f'<li><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url)}{photos(p)}</span></div></li>'
+            f'<li{page(p)}><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url, dialog(p))}{photos(p)}</span></div></li>'
             for p in posts
         )
         return f'<ul class="sb-post-compact">{rows}</ul>'
     rest, lead = posts, ""
     if layout == "featured":
-        lead = _post_card(posts[0], more_url, photos, "sb-post-card sb-post-lead")
+        lead = _post_card(posts[0], more_url, photos, "sb-post-card sb-post-lead", dialog(posts[0]), page(posts[0]))
         rest = posts[1:]
     grid = (
-        '<div class="sb-post-grid">' + "".join(_post_card(p, more_url, photos, "sb-post-card") for p in rest) + "</div>"
+        '<div class="sb-post-grid">' + "".join(_post_card(p, more_url, photos, "sb-post-card", dialog(p), page(p)) for p in rest) + "</div>"
         if rest
         else ""
     )
@@ -427,22 +740,48 @@ def _news(block, p, ctx):
     show = p.get("show") if p.get("show") in ("news", "events") else "both"
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
     events, news = _current_posts(ctx.get("news"), ctx.get("schedule"), _str(ctx.get("today")), ctx.get("locations"))
+    # "Older news": every past story, paged ("How many" per page).
+    paged = p.get("paging") == "on"
+    if paged:
+        news = older_news(ctx.get("news"), _str(ctx.get("today")))
+    page_size = (limit or NEWS_PAGE_SIZE) if paged else 0
     albums = _albums_by_id(ctx.get("albums"))
 
     def photos(post):
         return _photos_link(post, albums, ctx.get("base_path"), "sb-post-photos")
+
+    # Every layout but List (which shows the whole item) opens a popup.
+    def dialog(post):
+        return "" if layout == "list" else f"sb-dlg-{block['id']}-{_str(post.get('post_id'))}"
+
     groups = []
     if show != "news":
         groups.append(("Upcoming events", events))
     if show != "events":
         groups.append(("News", news))
-    filled = [(label, posts[:limit] if limit else posts) for label, posts in groups]
+    filled = [(label, posts if page_size and label == "News" else posts[:limit] if limit else posts) for label, posts in groups]
     filled = [(label, posts) for label, posts in filled if posts]
+
+    def render_group(label, posts):
+        if not (page_size and label == "News"):
+            return f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog)}</div>'
+        index = {id(post): i for i, post in enumerate(posts)}
+
+        def page(post):
+            n = index[id(post)] // page_size + 1
+            return f' data-page="{n}"' + (" data-page-hidden" if n > 1 else "")
+
+        pages = (len(posts) + page_size - 1) // page_size
+        return (
+            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, page)}</div>'
+            + _pager(pages, page_size)
+        )
+
     body = "".join(
-        (f'<h3 class="sb-post-group">{label}</h3>' if len(filled) > 1 else "")
-        + f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos)}</div>'
-        for label, posts in filled
+        (f'<h3 class="sb-post-group">{label}</h3>' if len(filled) > 1 else "") + render_group(label, posts) for label, posts in filled
     )
+    if layout != "list":
+        body += "".join(_post_dialog(post, dialog(post), albums, ctx.get("base_path")) for _label, posts in filled for post in posts)
     if not body:
         body = f'<p class="sb-post-empty">{"No upcoming events." if show == "events" else "No news right now."}</p>'
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
@@ -691,20 +1030,25 @@ def _kind_class(g):
     return " sb-kind-event" if g.get("kind") == "event" else " sb-kind-practice" if g.get("kind") == "practice" else ""
 
 
-def _render_schedule(rows, layout, team_label, show_team, places, photos):
+def _render_schedule(rows, layout, team_label, show_team, places, photos, page_no=None):
+    """page_no: each row's page number when the list is paged."""
+
     def team_attr(g):
         # Club-wide events (no team) match every team in the filter.
         return f' data-team="{esc(_str(g.get("team_id")) or "*")}"' if show_team else ""
 
+    def page_attr(i):
+        return _page_attr(page_no[i]) if page_no else ""
+
     if layout == "cards":
         cards = []
-        for g, date in rows:
+        for i, (g, date) in enumerate(rows):
             end = _event_end(g)
             meta = " · ".join(
                 part for part in (f"Through {_day_label(end)}" if end else "", esc(_time_label(g)), _game_location(g, places)) if part
             )
             cards.append(
-                f'<div class="sb-game-card{_kind_class(g)}"{team_attr(g)}>'
+                f'<div class="sb-game-card{_kind_class(g)}"{team_attr(g)}{page_attr(i)}>'
                 f'<div class="sb-game-date"><span>{WEEKDAYS[date["weekday"]]}</span><strong>{date["d"]}</strong>'
                 f'<span>{MONTHS[date["mo"] - 1]}</span></div>'
                 '<div class="sb-game-text">'
@@ -720,11 +1064,11 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos):
         return f'<div class="sb-game-grid">{"".join(cards)}</div>'
     if layout == "compact":
         items = []
-        for g, date in rows:
+        for i, (g, date) in enumerate(rows):
             when = " · ".join(part for part in (_when_label(g, date), _time_label(g)) if part)
             who = (f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g)
             items.append(
-                f'<li class="{_kind_class(g).strip()}"{team_attr(g)}><span class="sb-game-when">{esc(when)}</span>'
+                f'<li class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}><span class="sb-game-when">{esc(when)}</span>'
                 f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}{_event_link(g)}{photos(g)}</li>'
             )
         return f'<ul class="sb-game-list">{"".join(items)}</ul>'
@@ -738,28 +1082,99 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos):
         + "</tr></thead>"
     )
     months = []
-    for g, date in rows:
+    for i, (g, date) in enumerate(rows):
         key = (date["y"], date["mo"])
         if not months or months[-1]["key"] != key:
             months.append({"key": key, "date": date, "rows": []})
-        months[-1]["rows"].append((g, date))
+        months[-1]["rows"].append((i, g, date))
     html = []
     for month in months:
         body = "".join(
-            f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}><td>{esc(_when_label(g, date))}</td><td>{esc(_time_label(g))}</td>'
+            f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}><td>{esc(_when_label(g, date))}</td><td>{esc(_time_label(g))}</td>'
             + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
             + f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
             f"{_event_details(g, True)}{_event_link(g)}{photos(g)}</td>"
             f"<td>{_game_location(g, places)}</td>"
             + (f"<td>{_game_result(g)}</td>" if has_results else "")
             + "</tr>"
-            for g, date in month["rows"]
+            for i, g, date in month["rows"]
         )
+        # A month whose rows are all past page 1 starts hidden too.
+        hidden = " data-page-hidden" if page_no and page_no[month["rows"][0][0]] > 1 else ""
         html.append(
-            f'<div class="sb-month-group"><h3 class="sb-month">{LONG_MONTHS[month["date"]["mo"] - 1]} {month["date"]["y"]}</h3>'
+            f'<div class="sb-month-group"{hidden}><h3 class="sb-month">{LONG_MONTHS[month["date"]["mo"] - 1]} {month["date"]["y"]}</h3>'
             f'<div class="sb-table-wrap"><table class="sb-schedule">{head}<tbody>{body}</tbody></table></div></div>'
         )
     return "".join(html)
+
+
+# Schedule Calendar view: month grids (Sunday first) of the same rows the
+# list shows, one per month that has any, beside the list with a List /
+# Calendar switch (SITE_SCRIPT). Each month is a .sb-month-group, so the
+# team filter hides months it empties, as in the table.
+SCHEDULE_CALENDAR = ("list", "calendar")
+
+
+def _calendar(rows, team_label, show_team):
+    by_day, months = {}, []
+    for g, d in sorted(rows, key=lambda row: row[0]["date"]):
+        if (d["y"], d["mo"]) not in months:
+            months.append((d["y"], d["mo"]))
+        by_day.setdefault(g["date"], []).append(g)
+    out = []
+    for y, mo in sorted(months):
+        first = Date(y, mo, 1)
+        lead = (first.weekday() + 1) % 7
+        days = (Date(y + mo // 12, mo % 12 + 1, 1) - first).days
+        cells = ['<div class="sb-cal-pad" aria-hidden="true"></div>'] * lead
+        for day in range(1, days + 1):
+            iso = f"{y:04d}-{mo:02d}-{day:02d}"
+            items = "".join(
+                f'<li class="{_kind_class(g).strip()}"'
+                + (f' data-team="{esc(_str(g.get("team_id")) or "*")}"' if show_team else "")
+                + f'><span class="sb-cal-time">{esc(_time_label(g))}</span> '
+                + esc((f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g))
+                + "</li>"
+                for g in by_day.get(iso, [])
+            )
+            weekday = WEEKDAYS[(lead + day - 1) % 7]
+            cells.append(
+                f'<div class="sb-cal-day{" sb-cal-busy" if items else ""}"><span class="sb-cal-date">'
+                f'<span class="sb-cal-dow">{weekday} </span>{day}</span>'
+                + (f'<ul class="sb-cal-items">{items}</ul>' if items else "")
+                + "</div>"
+            )
+        head = "".join(f"<span>{d}</span>" for d in WEEKDAYS)
+        out.append(
+            f'<div class="sb-cal-month sb-month-group"><h3 class="sb-month">{LONG_MONTHS[mo - 1]} {y}</h3>'
+            f'<div class="sb-cal-head" aria-hidden="true">{head}</div><div class="sb-cal-grid">{"".join(cells)}</div></div>'
+        )
+    return "".join(out)
+
+
+# Schedule "Days ahead": upcoming rows no later than today + N days.
+SCHEDULE_DAYS = (7, 14, 30, 60, 90)
+
+# Schedule paging: rows per page when "How many" is All.
+SCHEDULE_PAGE_SIZE = 10
+
+
+def add_days(iso, days):
+    """iso + days as YYYY-MM-DD, or "" for a date that doesn't parse."""
+    d = _parse_date(iso)
+    if not d:
+        return ""
+    return (Date(d["y"], d["mo"], d["d"]) + timedelta(days=days)).isoformat()
+
+
+def days_window(date_iso, today):
+    """The smallest SCHEDULE_DAYS window an upcoming date falls in (0 past
+    the largest), so the publish fingerprint changes when a row enters one."""
+    for days in SCHEDULE_DAYS:
+        end = add_days(today, days)
+        if end and _str(date_iso) <= end:
+            return days
+    return 0
 
 
 def _schedule(block, p, ctx):
@@ -788,11 +1203,19 @@ def _schedule(block, p, ctx):
         rows = [(g, date) for g, date in rows if not schedule_past(g, today)]
     if show == "results":
         rows = [(g, date) for g, date in rows if schedule_past(g, today)]
+    days = int(p["days"]) if _str(p.get("days")) in {str(n) for n in SCHEDULE_DAYS} else 0
+    cutoff = add_days(today, days) if days and show != "results" else ""
+    if cutoff:
+        rows = [(g, date) for g, date in rows if g["date"] <= cutoff]
     rows.sort(key=lambda row: row[0]["date"])
     if show == "results":
         rows.reverse()
-    if limit:
+    # Paging: every row, "How many" per page; otherwise "How many" is a cap.
+    page_size = (limit or SCHEDULE_PAGE_SIZE) if p.get("paging") == "on" else 0
+    if limit and not page_size:
         rows = rows[:limit]
+    pages = (len(rows) + page_size - 1) // page_size if page_size else 0
+    page_no = [i // page_size + 1 for i in range(len(rows))] if pages > 1 else None
 
     # The team filter appears when the block shows every team and more than
     # one is on it; without JavaScript every row just stays visible.
@@ -823,10 +1246,28 @@ def _schedule(block, p, ctx):
             show_team,
             _places_by_id(ctx.get("locations")),
             lambda g: _photos_link(g, _albums_by_id(ctx.get("albums")), ctx.get("base_path"), "sb-game-link"),
+            page_no,
         )
         if rows
         else f'<p class="sb-post-empty">{empty}</p>'
     )
+    if page_no:
+        back, forward = ("‹ Newer", "Older ›") if show == "results" else ("‹ Earlier", "Later ›")
+        body = f'<div class="sb-paged">{body}</div>' + _pager(pages, page_size, back, forward)
+    first = p.get("calendar") if p.get("calendar") in SCHEDULE_CALENDAR else ""
+    if first and rows:
+        def pane(view, html):
+            return f'<div class="sb-view" data-view-pane="{view}"{"" if first == view else " data-view-hidden"}>{html}</div>'
+
+        toggle = (
+            '<div class="sb-view-toggle" role="group" aria-label="View">'
+            + "".join(
+                f'<button type="button" data-view="{view}" aria-pressed="{"true" if first == view else "false"}">{label}</button>'
+                for view, label in (("list", "List"), ("calendar", "Calendar"))
+            )
+            + "</div>"
+        )
+        body = toggle + pane("list", body) + pane("calendar", _calendar(rows, team_label, show_team))
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
     return _section(block, [], _heading("h2", p.get("heading")) + filter_html + body + more)
 
@@ -982,6 +1423,261 @@ def _album(block, p, ctx):
     )
 
 
+# Custom HTML block: the club's own HTML, filtered to safe markup. Kept:
+# the tags in HTML_TAGS with only the attributes in HTML_ATTRS (links and
+# images through safe_url, numbers as digits); unknown tags are dropped but
+# their text kept; HTML_DROP tags go with everything inside them. No
+# class/style/id/on* attributes, so nothing can run or restyle the page.
+# Stray end tags are dropped and open ones closed, so a mistake can't break
+# the page around it. Mirrors sanitizeHtml in render.js exactly (parity).
+HTML_MAX = 20000
+HTML_TAGS = {"p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup", "blockquote",
+             "ul", "ol", "li", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "span", "div",
+             "code", "pre", "figure", "figcaption"}
+HTML_VOID = {"br", "hr", "img"}
+HTML_DROP = {"script", "style", "iframe", "object", "embed", "template", "noscript", "textarea", "title", "svg", "math",
+             "form", "select", "button", "head"}
+HTML_ATTRS = {"a": ("href", "title"), "img": ("src", "alt", "width", "height", "title"), "td": ("colspan", "rowspan"),
+              "th": ("colspan", "rowspan"), "ol": ("start",)}
+HTML_URL_ATTRS = ("href", "src")
+HTML_NUMBER_ATTRS = ("width", "height", "colspan", "rowspan", "start")
+_WS = "[ \\t\\n\\r\\f]"
+HTML_TAG = re.compile(
+    r"<(/?)([a-zA-Z][a-zA-Z0-9]*)((?:" + _WS + r"+[^ \t\n\r\f/>\"'=]+(?:" + _WS + r"*=" + _WS
+    + r"*(?:\"[^\"]*\"|'[^']*'|[^ \t\n\r\f\"'=<>`]+))?)*)" + _WS + r"*(/?)>"
+)
+HTML_ATTR = re.compile(
+    r"([^ \t\n\r\f/>\"'=]+)(?:" + _WS + r"*=" + _WS + r"*(?:\"([^\"]*)\"|'([^']*)'|([^ \t\n\r\f\"'=<>`]+)))?"
+)
+HTML_ENTITY = re.compile(r"&(?!(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});)")
+HTML_DIGITS = re.compile(r"[0-9]{1,4}")
+
+
+def _html_text(text):
+    """Text between tags: entities kept, a bare & or < > escaped."""
+    return HTML_ENTITY.sub("&amp;", text).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _html_attr_value(raw):
+    """A few common entities decoded, so esc() doesn't double them (others
+    stay as text, e.g. &#106;avascript: never becomes a scheme)."""
+    return raw.replace("&quot;", '"').replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _html_close(name):
+    """</name, ASCII letters in either case (no Unicode case folding, which
+    differs between Python and JS)."""
+    return re.compile("</" + "".join(f"[{c}{c.upper()}]" if c.isalpha() else c for c in name))
+
+
+def sanitize_html(source):
+    source = _str(source)[:HTML_MAX]
+    out, stack, i, n = [], [], 0, len(source)
+    while i < n:
+        lt = source.find("<", i)
+        if lt == -1:
+            out.append(_html_text(source[i:]))
+            break
+        out.append(_html_text(source[i:lt]))
+        if source.startswith("<!--", lt):
+            end = source.find("-->", lt + 4)
+            i = n if end == -1 else end + 3
+            continue
+        if source.startswith("<!", lt) or source.startswith("<?", lt):
+            end = source.find(">", lt)
+            i = n if end == -1 else end + 1
+            continue
+        m = HTML_TAG.match(source, lt)
+        if not m:
+            out.append("&lt;")
+            i = lt + 1
+            continue
+        i = m.end()
+        closing, name = m.group(1) == "/", m.group(2).lower()
+        if name in HTML_DROP:
+            if not closing:
+                end = _html_close(name).search(source, i)
+                if end is None:
+                    i = n
+                else:
+                    close = source.find(">", end.start())
+                    i = n if close == -1 else close + 1
+            continue
+        if name not in HTML_TAGS:
+            continue
+        if closing:
+            if name in stack:
+                while stack:
+                    top = stack.pop()
+                    out.append(f"</{top}>")
+                    if top == name:
+                        break
+            continue
+        attrs = []
+        allowed = HTML_ATTRS.get(name, ())
+        seen = set()
+        for a in HTML_ATTR.finditer(m.group(3)):
+            key = a.group(1).lower()
+            if key not in allowed or key in seen:
+                continue
+            seen.add(key)
+            raw = a.group(2) if a.group(2) is not None else a.group(3) if a.group(3) is not None else a.group(4) or ""
+            value = _html_attr_value(raw)
+            if key in HTML_URL_ATTRS:
+                value = safe_url(value)
+                if not value:
+                    continue
+            elif key in HTML_NUMBER_ATTRS and not HTML_DIGITS.fullmatch(value):
+                continue
+            attrs.append(f' {key}="{esc(value)}"')
+        if name == "img" and not any(a.startswith(' src="') for a in attrs):
+            continue
+        out.append(f"<{name}{''.join(attrs)}>")
+        if name not in HTML_VOID:
+            stack.append(name)
+    while stack:
+        out.append(f"</{stack.pop()}>")
+    return "".join(out)
+
+
+def _html(block, p, ctx):
+    content = sanitize_html(p.get("html"))
+    if re.fullmatch(r"[ \t\n\r\f]*", content):  # not .strip(): its whitespace differs from JS's trim()
+        empty = _placeholder(ctx, "Add some HTML.")
+        return _section(block, [], empty) if empty else ""
+    return _section(block, [], f'<div class="sb-rich">{content}</div>')
+
+
+# Video block: a YouTube video. Only the 11-character video ID is taken
+# from the link (watch, youtu.be, shorts, live, embed), plus a start time;
+# the player URL is built here on YouTube's privacy-enhanced domain, so a
+# link can never embed anything else. Mirrors render.js (parity).
+YOUTUBE_URL = re.compile(
+    r"[ \t\n\r\f]*https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|embed/|shorts/|live/)"
+    r"|youtube-nocookie\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&#][^ \t\n\r\f]*)?[ \t\n\r\f]*"
+)
+YOUTUBE_START = re.compile(r"[?&#](?:t|start)=([0-9]{1,6})")
+VIDEO_ALLOW = "accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+
+
+def youtube_embed(url):
+    """The privacy-enhanced embed URL for a YouTube link, or ""."""
+    url = _str(url)
+    m = YOUTUBE_URL.fullmatch(url)
+    if not m:
+        return ""
+    start = YOUTUBE_START.search(url)
+    return f"https://www.youtube-nocookie.com/embed/{m.group(1)}" + (f"?start={int(start.group(1))}" if start else "")
+
+
+def _video(block, p, ctx):
+    src = youtube_embed(p.get("url"))
+    if not src:
+        empty = _placeholder(ctx, "Paste a YouTube link.")
+        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
+    title = _str(p.get("heading")) or "YouTube video"
+    caption = f'<p class="sb-video-caption">{esc(p.get("caption"))}</p>' if _str(p.get("caption")) else ""
+    player = (
+        f'<div class="sb-video"><iframe src="{esc(src)}" title="{esc(title)}" loading="lazy" allow="{VIDEO_ALLOW}" '
+        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>'
+    )
+    return _section(block, [], _heading("h2", p.get("heading")) + player + caption)
+
+
+# Content block: a heading (large = the page title, h1; else h2), text,
+# an optional button, and an optional background photo, every part
+# optional. Alignment, spacing, and a background tint come from the
+# block's Layout. It replaces the older hero / text / cta blocks, which
+# still render for pages that have them.
+def _content(block, p, ctx):
+    image = _css_url(p.get("image"))
+    large = p.get("heading_size") == "large"
+    text = _paragraphs(p.get("text"))
+    inner = (
+        _heading("h1" if large else "h2", p.get("heading"))
+        + (f'<div class="sb-content-text">{text}</div>' if text else "")
+        # The "Show a button" toggle; blocks from before it show one when it has text.
+        + (_button(p.get("buttonText"), p.get("buttonUrl")) if p.get("show_button") is not False else "")
+    )
+    if not inner and not image:
+        empty = _placeholder(ctx, "Add a heading or some text.")
+        return _section(block, [], empty) if empty else ""
+    classes = (["sb-content-large"] if large else []) + (["sb-has-image"] if image else [])
+    style = f" style=\"background-image:url('{esc(image)}')\"" if image else ""
+    return _section(block, classes, f'<div class="sb-content-body">{inner}</div>', style)
+
+
+def _drawn_as(block_type, p):
+    """The block type a block is drawn as (Photos draws as an older block),
+    so layout exceptions like the Image's own width apply."""
+    if block_type == "photos":
+        return PHOTO_SOURCES.get(_str(p.get("source")), "gallery")
+    return block_type
+
+
+# Photos block: one block for photos uploaded into it (the Gallery), one
+# album's photos, or all albums as cards. It renders exactly as the older
+# gallery / album / albums blocks do (same classes, same HTML), so pages
+# using those keep their look and editing one turns it into this block.
+PHOTO_SOURCES = {"upload": "gallery", "album": "album", "albums": "albums"}
+
+
+def _photos(block, p, ctx):
+    kind = PHOTO_SOURCES.get(_str(p.get("source")), "gallery")
+    return RENDERERS[kind](dict(block, type=kind), p, ctx)
+
+
+# Sponsors (ctx["sponsors"], ctx["sponsor_tiers"]), as basketball-website
+# shows them: by the club's tiers in order (unknown tiers last, under
+# "Other sponsors"), or one Spotlight sponsor, picked at random by
+# SITE_SCRIPT on each visit (without it, the first).
+SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
+SPONSOR_LAYOUTS = ("tiers", "spotlight")
+
+
+def _sponsor_card(s, cls, tier="", hidden=False):
+    logo = safe_url(s.get("logo"))
+    image = f'<img class="sb-sponsor-logo" src="{esc(logo)}" alt="" loading="lazy">' if logo and logo != "#" else ""
+    site = safe_url(s.get("website"))
+    link = f'<a class="sb-sponsor-link" href="{esc(site)}" rel="noopener">Visit website →</a>' if site and site != "#" else ""
+    return (
+        f'<div class="{cls}"{" hidden" if hidden else ""}>{image}<div class="sb-sponsor-text">'
+        + (f'<span class="sb-sponsor-tier">{esc(tier)}</span>' if tier else "")
+        + f"<h3>{esc(s.get('name'))}</h3>"
+        + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if _str(s.get("kind")) else "")
+        + link
+        + "</div></div>"
+    )
+
+
+def _sponsors(block, p, ctx):
+    tiers = [t for t in ctx["sponsor_tiers"] if isinstance(t, str) and t] if isinstance(ctx.get("sponsor_tiers"), list) else SPONSOR_TIERS
+    sponsors = sorted(
+        (s for s in _list(ctx.get("sponsors")) if _str(s.get("name"))),
+        key=lambda s: (_num(s.get("order")), _str(s.get("name"))),
+    )
+    layout = p.get("layout") if p.get("layout") in SPONSOR_LAYOUTS else "tiers"
+    if not sponsors:
+        body = '<p class="sb-post-empty">No sponsors listed yet.</p>'
+    elif layout == "spotlight":
+        name = _str((ctx.get("tags") or {}).get("name"))
+        cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0) for i, s in enumerate(sponsors))
+        thanks = f'<p class="sb-sponsor-thanks">Thank you for supporting {esc(name)}.</p>' if name else ""
+        more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
+        body = f'<div class="sb-spotlight" data-spotlight>{cards}{thanks}</div>{more}'
+    else:
+        groups = [(tier, [s for s in sponsors if _str(s.get("tier")) == tier]) for tier in tiers]
+        groups.append(("Other sponsors", [s for s in sponsors if _str(s.get("tier")) not in tiers]))
+        body = "".join(
+            f'<h3 class="sb-sponsor-group">{esc(tier)}</h3><div class="sb-sponsor-grid">'
+            + "".join(_sponsor_card(s, "sb-sponsor") for s in group)
+            + "</div>"
+            for tier, group in groups
+            if group
+        )
+    return _section(block, [], _heading("h2", p.get("heading")) + body)
+
+
 RENDERERS = {
     "hero": _hero,
     "text": _text,
@@ -995,6 +1691,12 @@ RENDERERS = {
     "roster": _roster,
     "albums": _albums,
     "album": _album,
+    "html": _html,
+    "video": _video,
+    "staff": _staff,
+    "photos": _photos,
+    "content": _content,
+    "sponsors": _sponsors,
 }
 
 
@@ -1021,6 +1723,49 @@ def _fill_tags(value, tags):
     return value
 
 
+def _layout_classes(block_type, p, theme):
+    """A block's layout classes: its own Layout choice, else the site's."""
+    classes = []
+    if block_type != "hero":
+        align = p.get("layout_align") if p.get("layout_align") in LAYOUT_ALIGN else theme["block_align"]
+        if align != "left":
+            classes.append(f"sb-lay-{align}")
+    if block_type != "image":
+        width = p.get("layout_width") if p.get("layout_width") in LAYOUT_WIDTH else theme["block_width"]
+        if width != "normal":
+            classes.append(f"sb-lay-w-{width}")
+    spacing = p.get("layout_spacing") if p.get("layout_spacing") in LAYOUT_SPACING else theme["block_spacing"]
+    if spacing != "normal":
+        classes.append(f"sb-lay-sp-{spacing}")
+    if p.get("layout_background") in LAYOUT_BACKGROUND:
+        classes.append(f"sb-lay-bg-{p['layout_background']}")
+    return classes
+
+
+def _panel(p):
+    """(classes, style) for a block's Background panel (Layout): a colored
+    or photo box around the content, with an optional border and rounded
+    corners. Only listed values, a hex color, or a safe photo URL get in."""
+    if p.get("layout_bg_on") is not True:
+        return [], ""
+    classes, style = ["sb-lay-panel"], ""
+    if p.get("layout_bg_kind") == "photo":
+        url = _css_url(p.get("layout_bg_photo"))
+        if url:
+            classes.append("sb-lay-panel-photo")
+            style = f"background-image:linear-gradient(rgba(0,0,0,.45),rgba(0,0,0,.45)),url('{esc(url)}')"
+    elif p.get("layout_bg_color") == "custom" and HEX_COLOR.fullmatch(_str(p.get("layout_bg_hex"))):
+        classes.append("sb-lay-panel-custom")
+        style = f"--sb-panel-bg:{p['layout_bg_hex']}"
+    else:
+        classes.append("sb-lay-panel-accent" if p.get("layout_bg_color") == "accent" else "sb-lay-panel-light")
+    if p.get("layout_border") is True:
+        classes.append("sb-lay-panel-border")
+    if p.get("layout_rounded") is True:
+        classes.append("sb-lay-panel-rounded")
+    return classes, style
+
+
 def render_block(block, ctx):
     block = _obj(block)
     block_type = _str(block.get("type"))
@@ -1029,7 +1774,10 @@ def render_block(block, ctx):
     props = _obj(block.get("props"))
     if ctx.get("tags"):
         props = _fill_tags(props, ctx["tags"])
-    return RENDERERS[block_type]({"id": _str(block.get("id")), "type": block_type}, props, ctx)
+    layout = _layout_classes(_drawn_as(block_type, props), props, ctx["theme"]) if ctx.get("theme") else []
+    panel, panel_style = _panel(props)
+    info = {"id": _str(block.get("id")), "type": block_type, "layout": layout + panel, "panel_style": panel_style}
+    return RENDERERS[block_type](info, props, ctx)
 
 
 def sort_pages(pages):
@@ -1045,11 +1793,32 @@ def resolve_theme(theme):
     theme = _obj(theme)
 
     def color(key):
-        return theme[key] if HEX_COLOR.match(_str(theme.get(key))) else DEFAULT_THEME[key]
+        return theme[key] if HEX_COLOR.fullmatch(_str(theme.get(key))) else DEFAULT_THEME[key]
 
     fonts = theme["fonts"] if _str(theme.get("fonts")) in FONT_PAIRS else DEFAULT_THEME["fonts"]
     nav = theme["nav"] if _str(theme.get("nav")) in NAV_LAYOUTS else DEFAULT_THEME["nav"]
-    return {"primary": color("primary"), "background": color("background"), "text": color("text"), "fonts": fonts, "nav": nav}
+    resolved = {"primary": color("primary"), "background": color("background"), "text": color("text"), "fonts": fonts, "nav": nav}
+    for key, _var, choices, default in STYLE_VARS:
+        value = _str(theme.get(key))
+        ok = (value in STYLE_COLORS or HEX_COLOR.fullmatch(value)) if choices == "color" else value in choices
+        resolved[key] = value if ok else default
+    for key, choices in LAYOUT_DEFAULTS.items():
+        resolved[key] = theme[key] if _str(theme.get(key)) in choices else choices[0]
+    for key in ("heading_font", "body_font"):
+        resolved[key] = theme[key] if _str(theme.get(key)) in FONTS else ""
+    return resolved
+
+
+def style_vars(theme):
+    """The text-style CSS variables a resolved theme sets (only changed ones)."""
+    out = []
+    for key, var, choices, default in STYLE_VARS:
+        value = theme[key]
+        if value == default:
+            continue
+        css = (STYLE_COLORS.get(value) or value) if choices == "color" else choices[value]
+        out.append(f";{var}:{css}")
+    return "".join(out)
 
 
 def render_page(site, pages, page, ctx):
@@ -1057,7 +1826,7 @@ def render_page(site, pages, page, ctx):
     site = _obj(site)
     page = _obj(page)
     theme = resolve_theme(site.get("theme"))
-    pair = FONT_PAIRS[theme["fonts"]]
+    pair = font_stacks(theme)
     base_path = ctx["base_path"]
     site_name = _str(site.get("name")) or "Untitled site"
     page_title = _str(page.get("title")) or "Untitled"
@@ -1086,7 +1855,7 @@ def render_page(site, pages, page, ctx):
         nav_links.append(f'<a class="sb-signin" href="{esc(sign_in)}">Sign in</a>')
     nav = "".join(nav_links)
 
-    ctx = dict(ctx, tags=club_tags(site, ctx.get("info")))
+    ctx = dict(ctx, tags=club_tags(site, ctx.get("info")), theme=theme)
     main = "\n".join(html for html in (render_block(b, ctx) for b in _list(page.get("blocks"))) if html)
     if not main and ctx.get("preview"):
         main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>'
@@ -1106,7 +1875,7 @@ def render_page(site, pages, page, ctx):
         f'<link rel="stylesheet" href="{esc(fonts_url)}">',
         f"<style>{inline_css}</style>" if isinstance(inline_css, str) else f'<link rel="stylesheet" href="{esc(ctx.get("css_href"))}">',
         f"<style>:root{{--sb-primary:{theme['primary']};--sb-bg:{theme['background']};--sb-text:{theme['text']};"
-        f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}}}</style>",
+        f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{style_vars(theme)}}}</style>",
         f"<script>{SITE_SCRIPT}</script>",
         "</head>",
         f'<body class="sb-nav-{theme["nav"]}">',

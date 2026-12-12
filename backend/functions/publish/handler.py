@@ -19,6 +19,7 @@ teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
+sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
@@ -29,10 +30,12 @@ SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 APP_ORIGIN = os.environ.get("APP_ORIGIN", "")
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
-# What Publish freezes from the club settings. Like pages, edits to these
-# stay drafts until the next manual Publish; automatic updates reuse the
-# frozen copy.
-SITE_SNAPSHOT_FIELDS = ("name", "description", "logo", "theme")
+# What Publish freezes from the club settings: the Website Style. Like
+# pages, edits to it stay drafts until the next manual Publish; automatic
+# updates reuse the frozen copy. The club's identity (name, description,
+# icon) is Club Info, which is live: refreshes render the current one.
+SITE_SNAPSHOT_FIELDS = ("theme",)
+IDENTITY_FIELDS = ("name", "description", "logo")
 # A staff member's fields that a Contact block can show (email only with
 # show_email); see _staff_cards in renderer.py.
 STAFF_PUBLIC_FIELDS = ("name", "title", "role", "roles", "photo", "bio", "phone")
@@ -140,6 +143,7 @@ def _club_data(site):
     Info is live too (not a draft setting): blocks reach it through tags."""
     site_id = site["site_id"]
     return {
+        "identity": {f: site.get(f, "") for f in IDENTITY_FIELDS},
         "info": site.get("info") or {},
         "news": _query_all(news_table, site_id),
         # Staff whose access is disabled don't appear on the site either.
@@ -149,6 +153,9 @@ def _club_data(site):
         "players": [_public_player(p) for p in _query_all(players_table, site_id)],
         "locations": _query_all(locations_table, site_id),
         "albums": _query_all(albums_table, site_id),
+        # Sponsors and the club's tier names (live, like the rest).
+        "sponsors": _query_all(sponsors_table, site_id),
+        "sponsor_tiers": site.get("sponsor_tiers"),
     }
 
 
@@ -163,9 +170,17 @@ def _fingerprint(data, today):
     updates skip it. Dates matter only through those windows, so a story
     scheduled for next month doesn't count until its day comes."""
     events, news = renderer._current_posts(data["news"], data["schedule"], today, data["locations"])
+    # News blocks paging "Older news" show every past story.
+    older = sorted(renderer.older_news(data["news"], today), key=lambda post: str(post.get("post_id")))
+    # Each game: whether it's a result yet, and which "Days ahead" window
+    # it's in, so a Schedule block with one updates as games enter it.
     games = sorted(
-        ([g, renderer.schedule_past(g, today)] for g in data["schedule"] if renderer._parse_date(g.get("date"))),
-        key=lambda pair: str(pair[0].get("game_id")),
+        (
+            [g, renderer.schedule_past(g, today), renderer.days_window(g.get("date"), today)]
+            for g in data["schedule"]
+            if renderer._parse_date(g.get("date"))
+        ),
+        key=lambda row: str(row[0].get("game_id")),
     )
     staff = sorted(
         (
@@ -175,13 +190,13 @@ def _fingerprint(data, today):
         ),
         key=lambda m: (str(m["email"]), str(m["name"])),
     )
-    scheduled = {str(g.get("team_id")) for g, _ in games}
+    scheduled = {str(g.get("team_id")) for g, *_ in games}
     teams = sorted(
         [str(t.get("team_id")), t.get("name"), t.get("order")] for t in data["teams"] if str(t.get("team_id")) in scheduled
     )
     players = sorted(data["players"], key=lambda p: str(p.get("player_id")))
     # Venues show only through the schedule rows that use them.
-    used = {str(g.get("location_id")) for g, _ in games}
+    used = {str(g.get("location_id")) for g, *_ in games}
     locations = sorted(
         [str(v.get("location_id")), v.get("name"), v.get("address")] for v in data["locations"] if str(v.get("location_id")) in used
     )
@@ -191,10 +206,17 @@ def _fingerprint(data, today):
         for album_id, a in renderer._albums_by_id(data["albums"]).items()
     )
     shown = {
-        # Club Info, as tags show it.
+        # Club Info: the identity in every page's header, and what tags show.
+        "identity": data["identity"],
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
         "events": events,
         "news": news,
+        "older_news": older,
+        "sponsors": sorted(
+            ([s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order")] for s in data["sponsors"]),
+            key=lambda row: str(row[0]),
+        ),
+        "sponsor_tiers": data["sponsor_tiers"] if isinstance(data["sponsor_tiers"], list) else None,
         "games": games,
         "staff": staff,
         "teams": teams,
@@ -283,7 +305,7 @@ def _refresh(site_id):
     fingerprint = _fingerprint(data, now.date().isoformat())
     if fingerprint == site.get("published_fingerprint"):
         return "unchanged"
-    frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"])
+    frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"], **{f: site.get(f, "") for f in IDENTITY_FIELDS})
     _write_site(frozen, _query_all(published_table, site_id), data, now)
     sites_table.update_item(
         Key={"site_id": site_id},

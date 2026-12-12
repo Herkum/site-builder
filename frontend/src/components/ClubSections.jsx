@@ -1585,9 +1585,133 @@ function AlbumsList({ club, setClub }) {
   );
 }
 
+// Sponsors (as basketball-website's): the club's own tiers, in order, and
+// its sponsors (name, kind, website, tier, logo). Sponsors blocks show them
+// by tier or as a random Spotlight; saves update the live site.
+const DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
+
+function SponsorTiers({ club, setClub }) {
+  const saved = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
+  const [tiers, setTiers] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const changed = JSON.stringify(tiers) !== JSON.stringify(saved);
+  const move = (i, d) => {
+    const next = [...tiers];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    setTiers(next);
+  };
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const { sponsor_tiers } = await api.setSponsorTiers(club.site.site_id, tiers);
+      setTiers(sponsor_tiers);
+      setClub((c) => ({ ...c, sponsor_tiers }));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="sponsor-tiers">
+      <h3>Tiers</h3>
+      <p className="muted small">Sponsors blocks list sponsors by these tiers, top first. Rename, reorder, add, or remove them.</p>
+      <ol>
+        {tiers.map((tier, i) => (
+          <li key={i}>
+            <input value={tier} maxLength={60} aria-label={`Tier ${i + 1}`} onChange={(e) => setTiers(tiers.map((t, j) => (j === i ? e.target.value : t)))} />
+            <button className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+              ↑
+            </button>
+            <button className="icon-btn" title="Move down" disabled={i === tiers.length - 1} onClick={() => move(i, 1)}>
+              ↓
+            </button>
+            <button className="icon-btn" title="Remove" onClick={() => setTiers(tiers.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="sponsor-tiers-actions">
+        <button className="btn btn-sm" disabled={tiers.length >= 10} onClick={() => setTiers([...tiers, ""])}>
+          + Tier
+        </button>
+        <button className="btn btn-sm btn-primary" disabled={busy || !changed} onClick={save}>
+          {busy ? "Saving…" : "Save tiers"}
+        </button>
+      </div>
+      {error && <p className="error-text">{error}</p>}
+    </div>
+  );
+}
+
+function SponsorsList({ club, setClub }) {
+  const tiers = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
+  const rank = (s) => (tiers.includes(s.tier) ? tiers.indexOf(s.tier) : tiers.length);
+  const sorted = [...(club.sponsors || [])].sort((a, b) => rank(a) - rank(b) || (a.order || 0) - (b.order || 0) || (a.name || "").localeCompare(b.name || ""));
+  return (
+    <>
+      <SponsorTiers key={JSON.stringify(tiers)} club={club} setClub={setClub} />
+      <RecordSection
+        title="Sponsors"
+        intro="Businesses and families who support the club. Add a Sponsors block to a page to show them by tier, or one at a time as a Spotlight."
+        items={sorted}
+        rowKey={(s) => s.sponsor_id}
+        columns={[
+          {
+            label: "Sponsor",
+            render: (s) => (
+              <span className="sponsor-cell">
+                {s.logo && <img src={s.logo} alt="" />}
+                <span>
+                  <strong>{s.name}</strong>
+                  {s.kind && <div className="muted small">{s.kind}</div>}
+                </span>
+              </span>
+            ),
+          },
+          { label: "Tier", render: (s) => (tiers.includes(s.tier) ? s.tier : <span className="muted">{s.tier || "—"} (not a tier)</span>) },
+          { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(/^https?:\/\//, "")}</a> : "—") },
+        ]}
+        fields={(sponsor) => [
+          { name: "name", label: "Name", type: "text", half: true },
+          {
+            name: "tier",
+            label: "Tier",
+            type: "select",
+            options: [...tiers.map((t) => [t, t]), ...(sponsor?.tier && !tiers.includes(sponsor.tier) ? [[sponsor.tier, `${sponsor.tier} (not a tier)`]] : [])],
+            half: true,
+          },
+          { name: "kind", label: "Kind", type: "text", placeholder: "e.g. Orthodontics · Thousand Oaks" },
+          { name: "website", label: "Website", type: "url", placeholder: "https://…" },
+          { name: "logo", label: "Logo", type: "image" },
+        ]}
+        newRecord={{ name: "", tier: tiers[0] || "", kind: "", website: "", logo: "" }}
+        addLabel="Sponsor"
+        emptyText="No sponsors yet."
+        deleteMessage={(s) => `“${s.name}” will be removed from the website.`}
+        onSave={async (values, sponsor) => {
+          const { name, tier, kind, website, logo } = values;
+          const body = { name, tier, kind, website, logo };
+          const saved = sponsor ? await api.updateSponsor(club.site.site_id, sponsor.sponsor_id, body) : await api.createSponsor(club.site.site_id, body);
+          setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
+        }}
+        onDelete={async (sponsor) => {
+          await api.deleteSponsor(club.site.site_id, sponsor.sponsor_id);
+          setClub((c) => ({ ...c, sponsors: c.sponsors.filter((s) => s.sponsor_id !== sponsor.sponsor_id) }));
+        }}
+      />
+    </>
+  );
+}
+
 export function ScheduleNewsSection(props) {
   const views = props.isAdmin
-    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["photos", "Photos"], ["locations", "Locations"]]
+    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["photos", "Photos"], ["sponsors", "Sponsors"], ["locations", "Locations"]]
     : [["games", "Schedule"], ["events", "Events"]];
   const [view, setView] = useState("games");
   return (
@@ -1616,6 +1740,11 @@ export function ScheduleNewsSection(props) {
       {props.isAdmin && (
         <div hidden={view !== "photos"}>
           <AlbumsList club={props.club} setClub={props.setClub} />
+        </div>
+      )}
+      {props.isAdmin && (
+        <div hidden={view !== "sponsors"}>
+          <SponsorsList club={props.club} setClub={props.setClub} />
         </div>
       )}
       {props.isAdmin && (

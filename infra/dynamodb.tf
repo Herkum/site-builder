@@ -392,3 +392,26 @@ resource "aws_dynamodb_table" "access_blocks" {
     enabled = true
   }
 }
+
+# Sponsors (as basketball-website's): name, kind, website, tier, logo, order.
+# The club's tier names are the site's `sponsor_tiers`.
+resource "aws_dynamodb_table" "sponsors" {
+  name         = "${var.project_name}-Sponsors"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "sponsor_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "sponsor_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}

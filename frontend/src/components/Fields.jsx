@@ -279,6 +279,8 @@ function Field({ field, value, onChange }) {
       return <PhotosField field={field} value={value} onChange={onChange} />;
     case "date":
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
+    case "color":
+      return <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(value || "") ? value : "#eef1f6"} onChange={(e) => onChange(e.target.value)} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "multiselect":

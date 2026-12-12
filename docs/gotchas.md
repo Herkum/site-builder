@@ -6,6 +6,14 @@ Carried over from basketball-website, plus this project's own.
   match byte for byte; run the parity test after touching either. Pass
   only strings in block props - `String(true)` and `str(True)` differ,
   which is why both treat non-string props as empty.
+- **Only the Video block makes iframes, and only YouTube's.** Keep it
+  building the URL from the extracted ID; never pass a user's URL into
+  `src`, and never allow `iframe` in the Custom HTML block.
+- **The Custom HTML sanitizer must stay identical in both renderers**, and
+  only ever loosen with care: no attribute that can run code or load
+  styles (`on*`, `style`, `class`), no `iframe`/`svg`/`script`. Use only
+  ASCII-explicit character classes there (`[ \t\n\r\f]`, not `\s`;
+  no Unicode case-folding): Python and JS differ on both.
 - **Never serve user content from the editor's origin** or add
   `allow-same-origin` to the preview iframe (see "Two origins").
 - **CSS `url()` needs its own encoding.** In a `style` attribute, HTML-

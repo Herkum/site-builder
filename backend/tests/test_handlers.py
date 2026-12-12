@@ -203,6 +203,7 @@ TABLE_KEYS = {
     "Players": ("site_id", "player_id"),
     "Locations": ("site_id", "location_id"),
     "Albums": ("site_id", "album_id"),
+    "Sponsors": ("site_id", "sponsor_id"),
     "Family": ("email", "link"),
     "PlayerFiles": ("site_id", "file_id"),
     "FileLog": ("site_id", "log_id"),
@@ -253,6 +254,7 @@ def install_fakes():
             "PLAYERS_TABLE_NAME": "Players",
             "LOCATIONS_TABLE_NAME": "Locations",
             "ALBUMS_TABLE_NAME": "Albums",
+            "SPONSORS_TABLE_NAME": "Sponsors",
             "FAMILY_TABLE_NAME": "Family",
             "PLAYER_FILES_TABLE_NAME": "PlayerFiles",
             "FILE_LOG_TABLE_NAME": "FileLog",
@@ -321,6 +323,7 @@ class HandlerTest(unittest.TestCase):
         self.albums = load_handler("albums")
         self.media = load_handler("media")
         self.family = load_handler("family")
+        self.sponsors = load_handler("sponsors")
         self.files = load_handler("files")
 
     def create_club(self, slug="my-club", user=ALICE):
@@ -382,7 +385,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_requires_signed_in_verified_user(self):
         for module in (self.sites, self.pages, self.publish, self.uploads, self.staff, self.seasons, self.teams, self.news, self.schedule,
-                       self.players, self.locations, self.albums, self.family, self.files):
+                       self.players, self.locations, self.albums, self.family, self.files, self.sponsors):
             self.assertEqual(call(module, "GET", user=None, site_id="x")[0], 401)
             self.assertEqual(call(module, "GET", verified="false", site_id="x")[0], 401)
 
@@ -1077,6 +1080,38 @@ class HandlerTest(unittest.TestCase):
         call(self.teams, "PUT", user=BOB, body={"team_parent_emails": [DAN]}, site_id=sid, team_id=tid)
         self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [DAN, ERIN])  # coaches can't change them
 
+    # Sponsors
+
+    def test_sponsors(self):
+        sid = self.published_club()
+        self.add_staff(sid, BOB, "content_editor")
+        self.add_staff(sid, CAROL, "coach")
+        # Admins and content editors; coaches can't.
+        self.assertEqual(call(self.sponsors, "POST", user=CAROL, body={"name": "X"}, site_id=sid)[0], 403)
+        for bad in ({"name": ""}, {"name": "X", "website": "smiles.example"}):
+            self.assertEqual(call(self.sponsors, "POST", body=bad, site_id=sid)[0], 400, bad)
+        self.lambda_client.invocations.clear()
+        status, s1 = call(self.sponsors, "POST", user=BOB, body={"name": "Bright Smiles", "kind": "Orthodontics", "website": "https://smiles.example"},
+                          site_id=sid)
+        self.assertEqual((status, s1["tier"]), (201, "Banner"))  # the first of the default tiers
+        self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # live data: refresh
+        e = event("PUT", body={"tiers": [" Gold ", "Silver", "Gold", ""]}, site_id=sid)
+        e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
+        result = self.sponsors.handler(e, None)
+        self.assertEqual(json.loads(result["body"]), {"sponsor_tiers": ["Gold", "Silver"]})
+        self.assertEqual(call(self.sponsors, "POST", body={"name": "Cafe"}, site_id=sid)[1]["tier"], "Gold")
+        call(self.sponsors, "PUT", body={"tier": "Silver"}, site_id=sid, sponsor_id=s1["sponsor_id"])
+        club = call(self.sites, "GET", site_id=sid)[1]
+        self.assertEqual((club["site"]["sponsor_tiers"], len(club["sponsors"])), (["Gold", "Silver"], 2))
+        # On the live site without a Publish.
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [{"id": "s", "type": "sponsors", "props": {"layout": "tiers"}}]})
+        call(self.publish, "POST", site_id=sid)
+        call(self.sponsors, "POST", body={"name": "New Friend"}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("New Friend", self.s3.objects["my-club/index.html"].decode())
+        self.assertEqual(call(self.sponsors, "DELETE", site_id=sid, sponsor_id=s1["sponsor_id"])[0], 204)
+
     # Club Info
 
     def test_club_info(self):
@@ -1494,16 +1529,40 @@ class HandlerTest(unittest.TestCase):
         home = self.home_page(sid)
         call(self.pages, "PUT", body={"blocks": [{"id": "x", "type": "text", "props": {"body": "DRAFT TEXT"}}]},
              site_id=sid, page_id=home["page_id"])
-        call(self.sites, "PUT", body={"name": "Draft Name"}, site_id=sid)
+        call(self.sites, "PUT", body={"theme": {"primary": "#123456"}}, site_id=sid)
         call(self.news, "POST", body={"title": "Real news", "date": "2026-12-01"}, site_id=sid)
         self.assertEqual(self.refresh(sid), "republished")
         live_home = self.s3.objects["my-club/index.html"].decode()
         self.assertNotIn("DRAFT TEXT", live_home)
-        self.assertNotIn("Draft Name", live_home)
+        self.assertNotIn("#123456", live_home)  # the look waits for Publish
         self.assertIn("Real news", self.s3.objects["my-club/news/index.html"].decode())
         # Publishing puts the drafts live.
         call(self.publish, "POST", site_id=sid)
         self.assertIn("DRAFT TEXT", self.s3.objects["my-club/index.html"].decode())
+        self.assertIn("#123456", self.s3.objects["my-club/index.html"].decode())
+
+    def test_website_style_keys_are_saved(self):
+        sid, _ = self.create_club()
+        theme = {"h1_size": "xl", "button_shape": "square", "block_align": "center", "h2_color": "#123456", "evil": "x", "h1_case": 5}
+        saved = call(self.sites, "PUT", body={"theme": theme}, site_id=sid)[1]["theme"]
+        self.assertEqual(saved, {"h1_size": "xl", "button_shape": "square", "block_align": "center", "h2_color": "#123456"})
+        call(self.publish, "POST", site_id=sid)
+        home = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("--sb-h1-size:clamp(3rem, 8.5vw, 5.5rem)", home)
+        self.assertIn("sb-lay-center", home)
+
+    def test_club_identity_is_live_and_admins_only(self):
+        sid = self.published_club()
+        self.add_staff(sid, BOB, "site_builder")
+        for body in ({"name": "x"}, {"description": "x"}, {"logo": "https://x/l.png"}, {"name": "x", "theme": {}}):
+            self.assertEqual(call(self.sites, "PUT", user=BOB, body=body, site_id=sid)[0], 403, body)
+        self.assertEqual(call(self.sites, "PUT", user=BOB, body={"theme": {"primary": "#000000"}}, site_id=sid)[0], 200)
+        self.lambda_client.invocations.clear()
+        call(self.sites, "PUT", body={"name": "Renamed Club"}, site_id=sid)
+        self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})
+        self.assertEqual(self.refresh(sid), "republished")  # no Publish needed
+        self.assertIn("Renamed Club", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("#000000", self.s3.objects["my-club/index.html"].decode())  # the look still waits
 
     def test_nightly_checks_each_published_club(self):
         published = self.published_club()

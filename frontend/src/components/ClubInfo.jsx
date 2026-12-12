@@ -3,8 +3,9 @@ import { api } from "../api.js";
 import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
 import { FieldList } from "./Fields.jsx";
 
-// Club Info: how to reach the club, shown to members on the Home screen and
-// usable on the website through {{club.*}} tags (both renderers fill them
+// Club Info: the club's identity (name, description, icon: the header and
+// browser-tab icon of every page) and how to reach it, usable on the
+// website through {{club.*}} tags (both renderers fill them
 // in). Live data, not a draft: saving refreshes the published site. The
 // sites Lambda checks each social link is on that network's own site.
 
@@ -22,21 +23,37 @@ export const INFO_FIELDS = [
 ];
 const LABELS = Object.fromEntries([["name", "Club name"], ...INFO_FIELDS.map((f) => [f.name, f.label])]);
 
+const IDENTITY_FIELDS = [
+  { name: "name", label: "Club name", type: "text" },
+  { name: "description", label: "Club description", type: "textarea", rows: 3, hint: "Used by search engines and link previews." },
+  {
+    name: "logo",
+    label: "Club icon",
+    type: "image",
+    hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
+  },
+];
+const IDENTITY_KEYS = ["name", "description", "logo"];
+
 export function ClubInfoSection({ site, onSaved }) {
   const blank = Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, ""]));
+  const [identity, setIdentity] = useState(() => Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""])));
   const [values, setValues] = useState({ ...blank, ...(site.info || {}) });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const changed = CLUB_INFO_KEYS.some((k) => (values[k] || "") !== (site.info?.[k] || ""));
+  const changed =
+    CLUB_INFO_KEYS.some((k) => (values[k] || "") !== (site.info?.[k] || "")) ||
+    IDENTITY_KEYS.some((k) => (identity[k] || "") !== (site[k] || ""));
 
   async function save() {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      onSaved(await api.updateSite(site.site_id, { info: values }));
-      setMessage("Saved. Members see it now, and the website's tags update with it.");
+      if (!identity.name.trim()) throw new Error("Give your club a name.");
+      onSaved(await api.updateSite(site.site_id, { ...identity, info: values }));
+      setMessage("Saved. The website updates with it.");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -50,11 +67,15 @@ export function ClubInfoSection({ site, onSaved }) {
         <div>
           <h1>Club Info</h1>
           <p className="muted">
-            How to reach the club. Everyone with access sees it on their Home screen (so a parent can email you), and pages
-            can use it through tags like <code>{"{{club.email}}"}</code> in any block. Saving updates the live website.
+            The club's identity and how to reach it. Pages show the name and icon in their header, and can use the rest
+            through tags like <code>{"{{club.email}}"}</code> in any block; integrations can read it too. Saving updates
+            the live website right away.
           </p>
         </div>
       </div>
+      <h2 className="modal-subheading">Club identity</h2>
+      <FieldList fields={IDENTITY_FIELDS} values={identity} onChange={setIdentity} />
+      <h2 className="modal-subheading">Contact &amp; social</h2>
       <FieldList fields={INFO_FIELDS} values={values} onChange={setValues} />
       <div className="club-info-actions">
         <button className="btn btn-primary" disabled={busy || !changed} onClick={save}>
@@ -64,7 +85,7 @@ export function ClubInfoSection({ site, onSaved }) {
       </div>
       {error && <p className="error-text">{error}</p>}
       <h2 className="modal-subheading">Tags for the website</h2>
-      <ClubTagList site={{ ...site, info: values }} />
+      <ClubTagList site={{ ...site, name: identity.name, info: values }} />
     </div>
   );
 }
@@ -100,34 +121,5 @@ export function ClubTagList({ site }) {
         ))}
       </tbody>
     </table>
-  );
-}
-
-// Contact details and social links for the Home screen's club card.
-const SOCIALS = [
-  ["website", "Website"],
-  ["instagram", "Instagram"],
-  ["x", "X"],
-  ["facebook", "Facebook"],
-  ["tiktok", "TikTok"],
-  ["youtube", "YouTube"],
-  ["threads", "Threads"],
-];
-
-export function ClubContact({ info }) {
-  if (!info) return null;
-  const links = SOCIALS.filter(([k]) => /^https?:\/\//i.test(info[k] || ""));
-  if (!info.email && !info.phone && !info.address && !links.length) return null;
-  return (
-    <div className="club-contact small">
-      {info.email && <a href={`mailto:${info.email}`}>{info.email}</a>}
-      {info.phone && <a href={`tel:${info.phone.replace(/[^\d+]/g, "")}`}>{info.phone}</a>}
-      {info.address && <span className="muted">{info.address}</span>}
-      {links.map(([k, label]) => (
-        <a key={k} href={info[k]} target="_blank" rel="noreferrer">
-          {label} ↗
-        </a>
-      ))}
-    </div>
   );
 }

@@ -18,29 +18,42 @@ body {
   background: var(--sb-bg);
   color: var(--sb-text);
   font-family: var(--sb-body-font);
-  font-size: 1.0625rem;
+  font-size: var(--sb-body-size, 1.0625rem);
   line-height: 1.65;
 }
 
+/* Text styles: each falls back to the original look when Website Style
+   doesn't set it (the renderers write only changed --sb-* variables). */
 h1,
 h2,
 h3 {
-  font-family: var(--sb-heading-font);
   line-height: 1.15;
   margin: 0 0 0.5em;
-  font-weight: 700;
+  letter-spacing: var(--sb-heading-spacing, normal);
 }
 
 h1 {
-  font-size: clamp(2.25rem, 6vw, 3.75rem);
+  font-family: var(--sb-h1-font, var(--sb-heading-font));
+  font-size: var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem));
+  font-weight: var(--sb-h1-weight, 700);
+  color: var(--sb-h1-color, inherit);
+  text-transform: var(--sb-h1-case, none);
 }
 
 h2 {
-  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+  font-family: var(--sb-h2-font, var(--sb-heading-font));
+  font-size: var(--sb-h2-size, clamp(1.6rem, 3.5vw, 2.25rem));
+  font-weight: var(--sb-h2-weight, 700);
+  color: var(--sb-h2-color, inherit);
+  text-transform: var(--sb-h2-case, none);
 }
 
 h3 {
-  font-size: 1.2rem;
+  font-family: var(--sb-h3-font, var(--sb-heading-font));
+  font-size: var(--sb-h3-size, 1.2rem);
+  font-weight: var(--sb-h3-weight, 700);
+  color: var(--sb-h3-color, inherit);
+  text-transform: var(--sb-h3-case, none);
 }
 
 p {
@@ -52,7 +65,13 @@ p:last-child {
 }
 
 a {
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
+  text-decoration: var(--sb-link-decoration, underline);
+}
+
+/* With "underline on hover", plain links in blocks still underline on hover. */
+.sb-block a:not([class]):hover {
+  text-decoration: underline;
 }
 
 img {
@@ -74,6 +93,70 @@ img {
 
 .sb-narrow {
   max-width: 720px;
+}
+
+/* Video block: a 16:9 YouTube player that resizes with the page. */
+.sb-video {
+  position: relative;
+  max-width: 960px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+}
+
+.sb-video iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.sb-video-caption {
+  margin-top: 8px;
+  opacity: 0.75;
+  font-size: 0.9rem;
+}
+
+/* Custom HTML block: the club's own (filtered) markup. */
+.sb-rich {
+  max-width: 820px;
+}
+
+.sb-rich img {
+  max-width: 100%;
+  height: auto;
+}
+
+.sb-rich table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+}
+
+.sb-rich th,
+.sb-rich td {
+  border: 1px solid color-mix(in srgb, var(--sb-text) 15%, transparent);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.sb-rich blockquote {
+  margin: 1em 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--sb-primary);
+}
+
+.sb-rich pre {
+  overflow-x: auto;
+  padding: 12px;
+  background: color-mix(in srgb, var(--sb-text) 6%, transparent);
+  border-radius: 6px;
+}
+
+.sb-rich a {
+  color: var(--sb-primary);
 }
 
 /* Header & footer */
@@ -245,11 +328,12 @@ img {
   display: inline-block;
   margin-top: 8px;
   padding: 12px 26px;
-  border-radius: 999px;
-  background: var(--sb-primary);
+  border-radius: var(--sb-button-radius, 999px);
+  background: var(--sb-button-color, var(--sb-primary));
   color: #fff;
   font-weight: 600;
   text-decoration: none;
+  text-transform: var(--sb-button-case, none);
 }
 
 .sb-button:hover {
@@ -295,6 +379,44 @@ img {
 
 .sb-hero.sb-has-image .sb-lead {
   opacity: 0.92;
+}
+
+/* Content block: heading, text, button, optional background photo.
+   Alignment, spacing, and tint come from the block's Layout. */
+.sb-content-body {
+  max-width: 720px;
+}
+
+.sb-content-large {
+  padding: 112px 0;
+}
+
+.sb-content-large .sb-content-text {
+  font-size: 1.25rem;
+  opacity: 0.85;
+}
+
+.sb-content.sb-has-image {
+  position: relative;
+  color: #fff;
+  background-size: cover;
+  background-position: center;
+}
+
+.sb-content.sb-has-image::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.sb-content.sb-has-image .sb-inner {
+  position: relative;
+}
+
+.sb-content.sb-has-image h1,
+.sb-content.sb-has-image h2 {
+  color: #fff;
 }
 
 .sb-image {
@@ -468,6 +590,116 @@ img {
 .sb-contact span {
   font-weight: 600;
   opacity: 0.6;
+}
+
+/* Contact layouts: cards side by side, or everything on one line. */
+.sb-contact-cards {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.sb-contact-cards li {
+  grid-template-columns: 1fr;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+}
+
+.sb-contact-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+
+.sb-contact-inline li {
+  display: flex;
+  gap: 8px;
+}
+
+.sb-directions {
+  display: inline-block;
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.sb-socials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.sb-social {
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
+  border-radius: 999px;
+  color: inherit;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.sb-social:hover {
+  border-color: var(--sb-primary);
+  color: var(--sb-primary);
+}
+
+/* Staff block: compact list and table (cards reuse .sb-people). */
+.sb-staff-list {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 18px;
+}
+
+.sb-staff-list li {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.sb-staff-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+
+.sb-staff-list strong {
+  display: block;
+}
+
+.sb-staff-title {
+  display: block;
+  color: var(--sb-primary);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.sb-staff-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 0.95rem;
+}
+
+.sb-staff-list p {
+  margin: 6px 0 0;
+}
+
+.sb-staff-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 16px;
+}
+
+.sb-staff-table th,
+.sb-staff-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  text-align: left;
 }
 
 .sb-placeholder,
@@ -1059,4 +1291,453 @@ p.sb-game-details {
     min-height: 0;
     aspect-ratio: 16 / 10;
   }
+}
+
+/* Block layout (Website Style defaults, or a block's own Layout). Classes
+   appear only for non-default choices, so pages without them look as they
+   always have. */
+.sb-lay-center .sb-inner {
+  text-align: center;
+}
+
+.sb-lay-right .sb-inner {
+  text-align: right;
+}
+
+.sb-lay-center .sb-narrow,
+.sb-lay-center .sb-content-body,
+.sb-lay-center .sb-rich,
+.sb-lay-center .sb-video,
+.sb-lay-center .sb-lead {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.sb-lay-right .sb-narrow,
+.sb-lay-right .sb-content-body,
+.sb-lay-right .sb-rich,
+.sb-lay-right .sb-video,
+.sb-lay-right .sb-lead {
+  margin-left: auto;
+}
+
+.sb-lay-w-narrow .sb-inner {
+  max-width: 760px;
+}
+
+.sb-lay-w-wide .sb-inner {
+  max-width: 1320px;
+}
+
+.sb-lay-w-full .sb-inner {
+  max-width: none;
+}
+
+/* Content width also loosens the limits inside a block (text runs, HTML,
+   video, lead text), or widening the section alone changes nothing. */
+.sb-lay-w-wide .sb-narrow,
+.sb-lay-w-wide .sb-content-body,
+.sb-lay-w-wide .sb-rich,
+.sb-lay-w-wide .sb-lead,
+.sb-lay-w-wide.sb-cta p {
+  max-width: 960px;
+}
+
+.sb-lay-w-wide .sb-video {
+  max-width: 1200px;
+}
+
+.sb-lay-w-full .sb-narrow,
+.sb-lay-w-full .sb-content-body,
+.sb-lay-w-full .sb-rich,
+.sb-lay-w-full .sb-lead,
+.sb-lay-w-full .sb-video,
+.sb-lay-w-full.sb-cta p {
+  max-width: none;
+}
+
+.sb-block.sb-lay-sp-compact {
+  padding-top: 36px;
+  padding-bottom: 36px;
+}
+
+.sb-block.sb-lay-sp-roomy {
+  padding-top: 120px;
+  padding-bottom: 120px;
+}
+
+.sb-lay-bg-light {
+  background: color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg));
+}
+
+.sb-lay-bg-accent {
+  background: var(--sb-primary);
+  color: #fff;
+}
+
+.sb-lay-bg-accent h1,
+.sb-lay-bg-accent h2,
+.sb-lay-bg-accent h3,
+.sb-lay-bg-accent a:not(.sb-button) {
+  color: #fff;
+}
+
+.sb-lay-bg-accent .sb-button {
+  background: #fff;
+  color: var(--sb-primary);
+}
+
+/* News & Events popups (opened by SITE_SCRIPT from a card or row). */
+.sb-post-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 30%);
+}
+
+.sb-post-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.sb-dialog-inner {
+  position: relative;
+  padding: 28px;
+}
+
+.sb-dialog-inner .sb-post-photo {
+  width: calc(100% + 56px);
+  max-width: none;
+  margin: -28px -28px 20px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.sb-dialog-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sb-dialog-album {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+}
+
+.sb-dialog-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.sb-dialog-thumbs img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+@media (max-width: 719.98px) {
+  .sb-dialog-inner {
+    padding: 22px;
+  }
+
+  .sb-dialog-inner .sb-post-photo {
+    width: calc(100% + 44px);
+    margin: -22px -22px 16px;
+  }
+}
+
+/* Block Background panel (Layout): a box around the block's content. */
+.sb-lay-panel > .sb-inner {
+  padding-top: 32px;
+  padding-bottom: 32px;
+}
+
+.sb-lay-panel-light > .sb-inner {
+  background: color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg));
+}
+
+.sb-lay-panel-accent > .sb-inner {
+  background: var(--sb-primary);
+  color: #fff;
+}
+
+.sb-lay-panel-custom > .sb-inner {
+  background: var(--sb-panel-bg);
+}
+
+.sb-lay-panel-photo > .sb-inner {
+  background-size: cover;
+  background-position: center;
+  color: #fff;
+}
+
+.sb-lay-panel-accent > .sb-inner :is(h1, h2, h3, a:not(.sb-button)),
+.sb-lay-panel-photo > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
+  color: #fff;
+}
+
+.sb-lay-panel-accent .sb-button {
+  background: #fff;
+  color: var(--sb-primary);
+}
+
+.sb-lay-panel-border > .sb-inner {
+  border: 1px solid color-mix(in srgb, var(--sb-text) 18%, transparent);
+}
+
+.sb-lay-panel-rounded > .sb-inner {
+  border-radius: 16px;
+}
+
+/* Schedule List / Calendar switch. Without SITE_SCRIPT both views show and
+   the switch stays hidden; with it, the inactive view hides. */
+.sb-view-toggle {
+  display: none;
+  gap: 4px;
+  margin: 12px 0 4px;
+}
+
+.sb-js .sb-view-toggle {
+  display: flex;
+}
+
+.sb-view-toggle button {
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.sb-view-toggle button[aria-pressed="true"] {
+  background: var(--sb-primary);
+  border-color: var(--sb-primary);
+  color: #fff;
+}
+
+.sb-js [data-view-hidden] {
+  display: none;
+}
+
+/* Schedule calendar: a month grid, Sunday first. */
+.sb-cal-head,
+.sb-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.sb-cal-head span {
+  padding: 6px 8px;
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.sb-cal-grid {
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+}
+
+.sb-cal-day,
+.sb-cal-pad {
+  min-height: 92px;
+  padding: 6px 8px;
+  border-right: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  font-size: 0.85rem;
+}
+
+.sb-cal-pad {
+  background: color-mix(in srgb, var(--sb-text) 3%, var(--sb-bg));
+}
+
+.sb-cal-date {
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.sb-cal-dow {
+  display: none;
+}
+
+.sb-cal-items {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.sb-cal-items li {
+  padding: 3px 6px;
+  border-left: 3px solid var(--sb-primary);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sb-primary) 10%, var(--sb-bg));
+  line-height: 1.3;
+}
+
+.sb-cal-items li.sb-kind-event {
+  border-left-color: #b45309;
+}
+
+.sb-cal-items li.sb-kind-practice {
+  border-left-color: color-mix(in srgb, var(--sb-text) 40%, transparent);
+}
+
+.sb-cal-time {
+  font-weight: 600;
+}
+
+/* Phones: just the days with something on, as a list. */
+@media (max-width: 719.98px) {
+  .sb-cal-head,
+  .sb-cal-pad,
+  .sb-cal-day:not(.sb-cal-busy) {
+    display: none;
+  }
+
+  .sb-cal-grid {
+    display: block;
+    border: 0;
+  }
+
+  .sb-cal-day {
+    min-height: 0;
+    padding: 10px 0;
+    border-right: 0;
+  }
+
+  .sb-cal-dow {
+    display: inline;
+  }
+}
+
+/* News "Older news" and Schedule paging. Without SITE_SCRIPT everything shows. */
+.sb-js [data-page-hidden] {
+  display: none;
+}
+
+.sb-pager {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.sb-js .sb-pager {
+  display: flex;
+}
+
+/* The script hides the pager when the team filter leaves one page. */
+.sb-js .sb-pager[data-page-hidden] {
+  display: none;
+}
+
+.sb-pager button {
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.sb-pager button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sb-pager-status {
+  font-size: 0.9rem;
+  opacity: 0.7;
+}
+
+/* Sponsors block: by tier, or a Spotlight card. */
+.sb-sponsor-group {
+  margin: 28px 0 12px;
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.sb-sponsor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.sb-sponsor,
+.sb-sponsor-spotlight {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+}
+
+.sb-sponsor-logo {
+  width: 100%;
+  max-height: 96px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.sb-sponsor h3,
+.sb-sponsor-spotlight h3 {
+  margin: 0;
+}
+
+.sb-sponsor-kind {
+  margin: 2px 0 6px;
+  opacity: 0.7;
+  font-size: 0.95rem;
+}
+
+.sb-sponsor-tier {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--sb-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sb-sponsor-link {
+  font-weight: 600;
+}
+
+.sb-spotlight {
+  max-width: 520px;
+}
+
+.sb-sponsor-thanks {
+  margin-top: 12px;
+  opacity: 0.75;
 }

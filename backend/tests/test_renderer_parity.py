@@ -6,6 +6,7 @@ Run from the repo root: python3 -m unittest discover backend/tests
 """
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -290,7 +291,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums"):
+    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums", "sponsors", "sponsor_tiers"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "signInUrl" in ctx:
@@ -312,6 +313,281 @@ class RendererParityTest(unittest.TestCase):
 
     def test_published(self):
         self.assert_same(SITE, PAGES, {"basePath": "/my-site/", "cssHref": "/_assets/site.css", "preview": False, "year": 2026})
+
+    def test_html_block(self):
+        samples = [
+            "<h2>Tryouts</h2><p>Bring <b>water</b> &amp; shoes &copy; 2026 &#169; &#xA9; & more</p>",
+            "<script>alert(1)</script><SCRIPT >x</ScRiPt ><p onclick=\"x\" class=\"y\" style=\"color:red\" id=z>ok</p>",
+            "<a href=\"javascript:alert(1)\">x</a><a href=' JavaScript:1'>y</a><a href=\"&#106;avascript:1\">z</a>",
+            "<a href=\"https://a.example/?x=1&amp;y=2\" title=t target=_blank>link</a><a href=mailto:a@b.example>m</a><a>no href</a>",
+            "<div><p>unclosed<ul><li>one<li>two</ul>", "</p>stray</div></b>", "a < b & c > d <3 <", "<<p>>",
+            "<img src=x onerror=alert(1)><img src=\"/u/a.png\" width=\"300px\" height=200 alt=\"A &quot;q&quot;\"><img alt=nosrc>",
+            "<!-- hidden --><!DOCTYPE html><?xml ?><svg><script>1</script></svg>after<iframe src=//x></iframe><style>p{}",
+            "<table><caption>C</caption><thead><tr><th colspan=2 rowspan=x>H</th></tr></thead><tbody><tr><td colspan=\"2\">1</td></tr></tbody></table>",
+            "<ol start=3><li>x</li></ol><ol start=-1></ol><br/><hr /><pre><code>if (a < b) {}</code></pre><blockquote>q</blockquote>",
+            "<P TITLE=x>Caps</P><A HREF=\"https://x.example\" HREF=\"javascript:1\">dup</A><span title=x>s</span>",
+            "<custom-el>kept text</custom-el><form><input></form>after form<textarea><b>x</b></textarea>ok",
+            "<p>Emoji 🏀 and ſcript <ſcript>x</ſcript> K</p>", "{{club.name}} <a href=\"{{club.instagram}}\">IG</a>",
+            "", "   \n ", "<br>", "<script>", 5, None, ["<b>x</b>"],
+        ]
+        page = {"page_id": "h", "title": "HTML", "path": "", "blocks": [
+            {"id": f"h{i}", "type": "html", "props": {"html": html}} for i, html in enumerate(samples)]}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026,
+                                            "info": {"instagram": "https://instagram.com/club"}})
+
+    def test_video_block(self):
+        urls = [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?t=42", " https://m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ&t=0012s ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ", "https://youtube.com/live/dQw4w9WgXcQ?start=90", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+            "http://www.youtube.com/embed/dQw4w9WgXcQ#t=5", "https://evil.example/watch?v=dQw4w9WgXcQ", "https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXc", "https://youtu.be/dQw4w9WgXcQQ", "javascript:alert(1)//youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ\"><script>alert(1)</script>", "https://www.youtube.com/watch?v=dQw4w9WgXcQ\nhttps://evil.example", "", 5, None,
+        ]
+        page = {"page_id": "v", "title": "Video", "path": "", "blocks": [
+            {"id": f"v{i}", "type": "video", "props": {"url": url, "heading": NASTY if i == 0 else ("Highlights" if i % 2 else ""), "caption": "Cap" if i % 3 else ""}}
+            for i, url in enumerate(urls)]}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+
+    def test_fonts(self):
+        for theme in ({}, {"fonts": "classic"}, {"heading_font": "oswald", "body_font": "lora"}, {"heading_font": "inter", "body_font": "inter"},
+                      {"fonts": "classic", "heading_font": "montserrat"}, {"fonts": "friendly", "body_font": "dm-sans"},
+                      {"heading_font": "comic-sans", "body_font": "x');}*{display:none"}, {"heading_font": "__proto__", "body_font": 5}):
+            self.assert_same(dict(SITE, theme=theme), PAGES[:1], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
+
+    def test_contact_and_staff_blocks(self):
+        info = {"email": "info@club.example", "phone": "(555) 010-0123", "address": "1 Court St\nSpringfield",
+                "instagram": "https://instagram.com/club", "x": "https://x.com/club", "website": "javascript:alert(1)", "threads": ""}
+        blocks = []
+        for i, props in enumerate([
+            {"heading": "Old", "email": "a@b.example", "staff": "all"},
+            {"heading": "Club Info", "show": ["email", "phone", "address", "socials", "map"]},
+            {"heading": "Cards", "layout": "cards", "show": ["email", "address", "map"], "email": "typed@club.example"},
+            {"heading": "Inline", "layout": "inline", "show": ["phone", "socials", "bogus", 5]},
+            {"heading": "Nothing", "show": []}, {"heading": "Bad", "show": "email", "layout": "grid", "staff": "coaches"},
+        ]):
+            blocks.append({"id": f"c{i}", "type": "contact", "props": props})
+        for i, props in enumerate([
+            {}, {"heading": "Coaches", "which": "coaches", "layout": "list"}, {"which": "admins", "layout": "table"},
+            {"layout": "table", "fields": ["title", "email"]}, {"layout": "list", "fields": ["photo", "bio", "phone"]},
+            {"layout": "cards", "fields": []}, {"layout": "cards", "fields": "photo", "which": "bogus"},
+        ]):
+            blocks.append({"id": f"s{i}", "type": "staff", "props": props})
+        page = {"page_id": "c", "title": "Contact", "path": "", "blocks": blocks}
+        for staff in (STAFF, []):
+            for ctx_info in (info, None):
+                for preview in (False, True):
+                    ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "staff": staff}
+                    if ctx_info is not None:
+                        ctx["info"] = ctx_info
+                    self.assert_same(SITE, [page], ctx)
+
+    def test_content_block(self):
+        blocks = [{"id": f"c{i}", "type": "content", "props": props} for i, props in enumerate([
+            {"heading": "Welcome", "heading_size": "large", "text": "Building players.", "buttonText": "Register", "buttonUrl": "/r",
+             "image": "/u/h.png", "layout_align": "center", "layout_spacing": "roomy"},
+            {"heading": "About", "text": "One.\n\nTwo\nlines."}, {"heading": "Join", "text": "Now", "buttonText": "Sign up", "buttonUrl": "javascript:x",
+             "layout_background": "light"},
+            {"image": "/u/only.png"}, {"buttonText": "Just a button", "buttonUrl": "https://x.example"}, {}, {"text": "   \n  "},
+            {"heading": NASTY, "heading_size": "huge", "text": NASTY, "image": "x');}*{color:red", "buttonText": 5},
+            {"heading": "Toggle off", "show_button": False, "buttonText": "Hidden", "buttonUrl": "/x"},
+            {"heading": "Toggle on", "show_button": True, "buttonText": "Shown", "buttonUrl": "/x"},
+            {"heading": "Odd toggle", "show_button": "false", "buttonText": "Shown", "buttonUrl": "/x"},
+        ])]
+        page = {"page_id": "c", "title": "Content", "path": "", "blocks": blocks}
+        for theme in ({}, {"block_align": "center", "block_width": "full"}):
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+
+    def test_photos_block_renders_like_the_old_blocks(self):
+        album_id = next(a["album_id"] for a in ALBUMS if isinstance(a, dict) and a.get("photos"))
+        old = [
+            {"id": "g", "type": "gallery", "props": {"heading": "Gym", "images": [{"src": "/u/a.png", "alt": "A"}]}},
+            {"id": "a", "type": "album", "props": {"album": album_id}},
+            {"id": "l", "type": "albums", "props": {"heading": "Photos", "limit": "2"}},
+        ]
+        source = {"gallery": "upload", "album": "album", "albums": "albums"}
+        new = [{"id": b["id"], "type": "photos", "props": dict(b["props"], source=source[b["type"]])} for b in old]
+        weird = [{"id": "w", "type": "photos", "props": {"source": src, "images": [{"src": "/u/b.png"}]}} for src in ("", "bogus", ["album"], 5)]
+        ctx_py = {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "albums": ALBUMS}
+        page = lambda blocks: {"page_id": "p", "title": "Home", "path": "", "blocks": blocks}  # noqa: E731
+        self.assertEqual(renderer.render_page({"name": "S"}, [page(old)], page(old), ctx_py),
+                         renderer.render_page({"name": "S"}, [page(new)], page(new), ctx_py))
+        for preview in (False, True):
+            self.assert_same(SITE, [page(new + weird)], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "albums": ALBUMS})
+
+    def test_schedule_days_ahead(self):
+        rows = [{"game_id": f"g{i}", "kind": kind, "team_id": "t1", "date": date, "opponent": "X", "title": "E"}
+                for i, (kind, date) in enumerate([("game", "2026-12-12"), ("game", "2026-12-19"), ("game", "2026-12-26"), ("event", "2027-01-10"),
+                                                   ("game", "2027-02-27"), ("game", "2027-03-12"), ("practice", "2027-06-01"), ("game", "2026-11-30")])]
+        teams = [{"team_id": "t1", "name": "Black", "order": 1}]
+        blocks = [{"id": f"s{i}", "type": "schedule", "props": {"heading": "S", "team": "", "show": show, "layout": layout, "days": days}}
+                  for i, (show, layout, days) in enumerate([("upcoming", "table", "7"), ("upcoming", "cards", "14"), ("all", "compact", "30"),
+                                                             ("upcoming", "table", "90"), ("results", "table", "7"), ("upcoming", "table", "5"),
+                                                             ("upcoming", "table", 30), ("upcoming", "table", "")])]
+        page = {"page_id": "s", "title": "Schedule", "path": "", "blocks": blocks}
+        for today in ("2026-12-12", "2026-12-31", "2027-02-28", "", "bad"):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
+                                            "schedule": rows, "teams": teams})
+
+    def test_news_popups(self):
+        album_id = next(a["album_id"] for a in ALBUMS if isinstance(a, dict) and a.get("photos"))
+        news = [{"post_id": "n1", "title": "Big win", "date": "2026-12-01", "body": "First.\n\nSecond <b>para</b>.", "image": "/u/n.png", "album_id": album_id},
+                {"post_id": "n2", "title": NASTY, "date": "2026-12-02", "body": NASTY, "album_id": "missing"}]
+        events = [{"game_id": "e1", "kind": "event", "title": "Picnic", "date": TODAY, "details": "Bring food", "link": "https://x.example/p",
+                   "album_id": album_id, "team_id": ""},
+                  {"game_id": "e2", "kind": "event", "title": "Bad link", "date": TODAY, "link": "javascript:alert(1)", "team_id": ""}]
+        blocks = [{"id": f"b{i}", "type": "news", "props": {"layout": layout, "show": "both", "moreUrl": more}}
+                  for i, (layout, more) in enumerate([("cards", ""), ("featured", "/s/news/"), ("compact", ""), ("list", "")])]
+        page = {"page_id": "n", "title": "News", "path": "", "blocks": blocks}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": TODAY,
+                                            "news": news, "schedule": events, "albums": ALBUMS})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY,
+                                                                   "news": news, "schedule": events, "albums": ALBUMS})
+        self.assertEqual(html.count("<script"), 1)
+        self.assertNotIn("javascript:", html)
+        self.assertIn('<dialog class="sb-post-dialog" id="sb-dlg-b0-n1"', html)
+        self.assertIn('href="/s/news/#news-n1" data-dialog="sb-dlg-b1-n1"', html)  # no-JS fallback: the "Link to" page
+        self.assertIn('<a class="sb-button" href="https://x.example/p">More info</a>', html)
+        self.assertIn(f'href="/s/photos/{album_id}/">View the album', html)
+        self.assertNotIn('id="sb-dlg-b3-', html)  # List shows the whole item; no popups
+
+    def test_background_panels(self):
+        combos = [
+            {"layout_bg_on": True}, {"layout_bg_on": True, "layout_bg_color": "accent", "layout_border": True, "layout_rounded": True},
+            {"layout_bg_on": True, "layout_bg_color": "custom", "layout_bg_hex": "#123abc", "layout_rounded": True},
+            {"layout_bg_on": True, "layout_bg_color": "custom", "layout_bg_hex": "red;}*{display:none"},
+            {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "/u/bg.png", "layout_border": True},
+            {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "javascript:x"},
+            {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "x') ;}*{color:red"},
+            {"layout_bg_on": "true", "layout_border": True}, {"layout_bg_on": False, "layout_background": "accent"},
+        ]
+        blocks = [{"id": f"p{i}", "type": kind, "props": dict(base, **c)}
+                  for i, c in enumerate(combos)
+                  for kind, base in (("content", {"heading": "H", "text": "T"}), ("photos", {"source": "upload", "images": [{"src": "/u/a.png"}]}))]
+        page = {"page_id": "b", "title": "Backgrounds", "path": "", "blocks": blocks}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn('<div class="sb-inner" style="--sb-panel-bg:#123abc">', html)
+        self.assertNotIn("display:none", html)
+        self.assertNotIn("javascript:", html)
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_schedule_calendar(self):
+        rows = [{"game_id": f"g{i}", "kind": kind, "team_id": team, "date": date, "time": time, "opponent": "Hawks", "title": "Picnic",
+                 "home_away": "away" if i % 2 else "home"}
+                for i, (kind, team, date, time) in enumerate([
+                    ("game", "t1", "2026-12-12", "18:00"), ("practice", "t2", "2026-12-12", "17:00"), ("event", "", "2026-12-25", ""),
+                    ("game", "t2", "2027-01-31", "09:30"), ("game", "t1", "2027-02-01", ""), ("game", "t1", "2028-02-29", "12:00"),
+                    ("game", "t1", "2026-11-30", "")])]
+        teams = [{"team_id": "t1", "name": "Black", "order": 1}, {"team_id": "t2", "name": "White", "order": 2}]
+        blocks = [{"id": f"s{i}", "type": "schedule", "props": {"heading": "S", "team": team, "show": show, "layout": layout, "calendar": cal}}
+                  for i, (team, show, layout, cal) in enumerate([("", "all", "table", "list"), ("", "upcoming", "cards", "calendar"),
+                                                                  ("t1", "all", "compact", "calendar"), ("", "results", "table", "list"),
+                                                                  ("", "all", "table", "bogus"), ("", "all", "table", "")])]
+        page = {"page_id": "s", "title": "Schedule", "path": "", "blocks": blocks}
+        for today in ("2026-12-12", "2030-01-01"):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
+                                            "schedule": rows, "teams": teams})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                   "today": "2026-12-12", "schedule": rows, "teams": teams})
+        self.assertIn("<h3 class=\"sb-month\">February 2028</h3>", html)
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_schedule_paging(self):
+        rows = [{"game_id": f"g{i}", "kind": "game", "team_id": "t1" if i % 3 else "t2", "opponent": f"Team {i}",
+                 "date": f"2027-0{(i // 9) + 1}-{(i % 9) * 3 + 1:02d}", "time": "18:00", "our_score": "50" if i < 4 else "", "opponent_score": "40" if i < 4 else ""}
+                for i in range(25)]
+        teams = [{"team_id": "t1", "name": "Black", "order": 1}, {"team_id": "t2", "name": "White", "order": 2}]
+        cases = [("table", "all", "", "on", ""), ("cards", "upcoming", "", "on", "4"), ("compact", "results", "", "on", "1"),
+                 ("table", "all", "t1", "on", "8"), ("table", "all", "", "on", "list"), ("cards", "all", "", "", "6"), ("compact", "all", "", "on", "100")]
+        blocks = [{"id": f"p{i}", "type": "schedule", "props": {"layout": layout, "show": show, "team": team, "paging": paging,
+                                                                "limit": "" if limit == "list" else limit, "calendar": "list" if limit == "list" else ""}}
+                  for i, (layout, show, team, paging, limit) in enumerate(cases)]
+        page = {"page_id": "p", "title": "Schedule", "path": "", "blocks": blocks}
+        self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": "2027-01-05",
+                                        "schedule": rows, "teams": teams})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                   "today": "2027-01-05", "schedule": rows, "teams": teams})
+        self.assertIn('<div class="sb-pager" data-pages="3" data-page="1" data-size="10">', html)  # 25 rows, 10 a page
+        self.assertIn('<div class="sb-month-group" data-page-hidden>', html)  # a month only on page 2+
+        self.assertIn("‹ Earlier", html)
+        self.assertIn("‹ Newer", html)  # results run newest first
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_news_paging(self):
+        news = [{"post_id": f"n{i}", "title": f"Story {i}", "date": f"2026-{(i % 12) + 1:02d}-0{(i % 9) + 1}", "body": "B",
+                 "end_date": "2026-02-01" if i % 3 == 0 else ""} for i in range(15)]
+        blocks = [{"id": f"b{i}", "type": "news", "props": {"layout": layout, "show": show, "paging": paging, "limit": limit}}
+                  for i, (layout, show, paging, limit) in enumerate([("cards", "news", "on", "4"), ("list", "both", "on", ""), ("compact", "news", "on", "10"),
+                                                                     ("featured", "news", "on", "3"), ("cards", "news", "", "4"), ("cards", "news", "on", "20")])]
+        page = {"page_id": "n", "title": "News", "path": "", "blocks": blocks}
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": "2026-11-15", "news": news, "schedule": NEWS_EVENTS}
+        self.assert_same(SITE, [page], ctx)
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-11-15",
+                                                                   "news": news, "schedule": NEWS_EVENTS})
+        self.assertIn('<div class="sb-pager" data-pages="4" data-page="1" data-size="4">', html)  # 14 past stories, 4 a page
+        self.assertIn("Story 0", html)  # past its end date, but older news shows it
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_sponsors_block(self):
+        sponsors = [
+            {"sponsor_id": "a", "name": "Bright Smiles", "kind": "Orthodontics · Thousand Oaks", "website": "https://smiles.example", "tier": "Gold",
+             "logo": "/u/s.png", "order": 2},
+            {"sponsor_id": "b", "name": "Corner Cafe", "tier": "Silver", "website": "javascript:x", "order": 1},
+            {"sponsor_id": "c", "name": NASTY, "kind": NASTY, "tier": "Retired tier", "order": 3},
+            {"sponsor_id": "d", "name": "", "tier": "Gold"}, {"sponsor_id": "e", "name": "Ace Hardware", "tier": "Gold", "order": 2},
+            "junk",
+        ]
+        blocks = [{"id": f"s{i}", "type": "sponsors", "props": props} for i, props in enumerate([
+            {"heading": "Our sponsors", "layout": "tiers"}, {"heading": "Spotlight", "layout": "spotlight", "moreText": "All sponsors", "moreUrl": "/s/sponsors/"},
+            {"layout": "bogus"}])]
+        page = {"page_id": "sp", "title": "Sponsors", "path": "", "blocks": blocks}
+        for tiers in (["Gold", "Silver"], None, [], ["Silver", 5, "Gold"]):
+            for spons in (sponsors, []):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "sponsors": spons}
+                if tiers is not None:
+                    ctx["sponsor_tiers"] = tiers
+                self.assert_same(SITE, [page], ctx)
+        html = renderer.render_page({"name": "Bulldogs"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                          "sponsors": sponsors, "sponsor_tiers": ["Gold", "Silver"]})
+        self.assertLess(html.index(">Gold</h3>"), html.index(">Silver</h3>"))
+        self.assertLess(html.index(">Silver</h3>"), html.index(">Other sponsors</h3>"))
+        self.assertIn("Thank you for supporting Bulldogs.", html)
+        self.assertNotIn("javascript:", html)
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_text_styles(self):
+        themes = [
+            {},
+            {"body_size": "xl", "h1_size": "s", "h2_size": "l", "h3_size": "xl", "h1_weight": "regular", "h2_weight": "semibold",
+             "h1_font": "body", "h3_font": "body", "h1_case": "upper", "h2_case": "upper", "heading_spacing": "wide",
+             "h1_color": "accent", "h2_color": "#ff0000", "h3_color": "text", "link_color": "text", "link_underline": "hover",
+             "button_color": "#00AA00", "button_shape": "square", "button_case": "upper"},
+            {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
+             "h3_color": "accent;--x:1", "button_color": ["#000000"], "h1_weight": "__proto__", "block_align": "justify"},
+        ]
+        for theme in themes:
+            self.assert_same(dict(SITE, theme=theme), PAGES[:2], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
+
+    def test_block_layout(self):
+        blocks = []
+        for i, props in enumerate([
+            {}, {"layout_align": "center"}, {"layout_align": "right", "layout_width": "full"}, {"layout_width": "narrow", "layout_spacing": "roomy"},
+            {"layout_spacing": "compact", "layout_background": "light"}, {"layout_background": "accent", "layout_align": "left"},
+            {"layout_align": "bogus", "layout_width": 5, "layout_spacing": None, "layout_background": "none"},
+        ]):
+            for block_type, base in (("text", {"heading": f"T{i}", "body": "x"}), ("hero", {"heading": f"H{i}", "align": "left"}),
+                                     ("image", {"src": "/u/a.png", "width": "narrow"}), ("cta", {"heading": "C", "buttonText": "B", "buttonUrl": "/x"})):
+                blocks.append({"id": f"{block_type}{i}", "type": block_type, "props": dict(base, **props)})
+        page = {"page_id": "l", "title": "Layout", "path": "", "blocks": blocks}
+        for theme in ({}, {"block_align": "center", "block_width": "wide", "block_spacing": "compact"},
+                      {"block_align": "right", "block_width": "full", "block_spacing": "huge"}):
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
 
     def test_club_tags(self):
         info = {"email": "hello@club.example", "instagram": "https://instagram.com/club", "x": NASTY, "phone": 5}
@@ -423,8 +699,9 @@ class RendererSafetyTest(unittest.TestCase):
             self.assertNotIn(hidden, html)
         # Events soonest first, then news newest first.
         titles = ("Ongoing", "Today", "Tournament", "No kind = news", "Tom &amp; Jerry", "Same day")
-        order = [html.index(f'<span class="sb-post-title">{t}') for t in titles]
-        self.assertIn('<p class="sb-post-meta">Dec 2, 2026</p><span class="sb-post-title">Old-style', html)
+        # Each compact row's title opens its popup (the popups come after the rows).
+        order = [re.search(f'data-dialog="[^"]*">{re.escape(t)}', html).start() for t in titles]
+        self.assertIn('<p class="sb-post-meta">Dec 2, 2026</p><span class="sb-post-title"><a class="sb-post-link"', html)
         self.assertEqual(order, sorted(order))
         self.assertIn("Dec 20, 2026 – Dec 22, 2026 · 9:00 AM · Main Gym", html)
 
@@ -535,6 +812,82 @@ class RendererSafetyTest(unittest.TestCase):
         html = self.render([], site={"name": "S", "logo": "javascript:alert(1)"})
         self.assertNotIn("sb-logo", html)
         self.assertNotIn('rel="icon"', html)
+
+    def test_html_block_is_safe(self):
+        hostile = ("<script>alert(1)</script><img src=x onerror=alert(1)><a href=\"javascript:alert(1)\" onmouseover=x>a</a>"
+                   "<iframe src=https://evil.example></iframe><p style=\"background:url(javascript:1)\" class=x>p</p>"
+                   "<svg onload=alert(1)><circle/></svg><object data=x></object><a href=\"&#106;avascript:1\">b</a>"
+                   "<div><p>unclosed")
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [{"id": "h", "type": "html", "props": {"html": hostile}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertEqual(html.count("<script"), 1)  # only the platform's own
+        for bad in ("onerror", "onmouseover", "onload", "<iframe", "<svg", "<object", "javascript:", "style=\"background", 'class="x"'):
+            self.assertNotIn(bad, html)
+        self.assertIn('<div class="sb-rich"><img src="#"><a href="#">a</a><p>p</p><a href="#">b</a><div><p>unclosed</p></div></div>', html)
+
+    def test_video_block_embeds_only_youtube(self):
+        def render(url):
+            page = {"page_id": "p", "title": "Home", "path": "", "blocks": [{"id": "v", "type": "video", "props": {"url": url, "heading": "Game"}}]}
+            return renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        html = render("https://youtu.be/dQw4w9WgXcQ?t=42")
+        self.assertIn('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42" title="Game"', html)
+        for bad in ("https://evil.example/watch?v=dQw4w9WgXcQ", "https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+                    "https://youtu.be/dQw4w9WgXcQ\"><script>alert(1)</script>", "javascript:alert(1)"):
+            html = render(bad)
+            self.assertNotIn("<iframe", html, bad)
+            self.assertEqual(html.count("<script"), 1, bad)
+
+    def test_chosen_fonts(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": []}
+        def render(theme):
+            return renderer.render_page({"name": "S", "theme": theme}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        html = render({"fonts": "classic", "heading_font": "oswald"})
+        self.assertIn("family=Oswald:wght@400;600;700&amp;family=Source+Serif+4:wght@400;600;700", html)
+        self.assertIn("--sb-heading-font:'Oswald', Impact, system-ui, sans-serif;--sb-body-font:'Source Serif 4', Georgia, serif", html)
+        self.assertIn("family=Lora:wght@400;600;700&amp;display", render({"heading_font": "lora", "body_font": "lora"}))
+        self.assertEqual(render({"heading_font": "nope"}), render({}))  # unknown: the pair, as before
+
+    def test_contact_uses_club_info_and_staff_privacy_holds(self):
+        info = {"email": "info@club.example", "address": "1 Court St", "instagram": "https://instagram.com/club", "website": "javascript:x"}
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "c", "type": "contact", "props": {"show": ["email", "address", "map", "socials"]}},
+            {"id": "s", "type": "staff", "props": {"layout": "table", "fields": ["title", "email", "phone"]}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                  "info": info, "staff": STAFF})
+        self.assertIn('href="mailto:info@club.example"', html)
+        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1%20Court%20St">Get directions', html)
+        self.assertIn('<a class="sb-social" href="https://instagram.com/club">Instagram</a>', html)
+        self.assertNotIn("javascript:", html)
+        for m in STAFF:
+            if isinstance(m, dict) and m.get("email") and m.get("show_email") is not True:
+                self.assertNotIn(m["email"], html)  # email only when they allow it
+
+    def test_days_ahead_window(self):
+        self.assertEqual(renderer.add_days("2026-12-25", 7), "2027-01-01")
+        self.assertEqual(renderer.add_days("2028-02-27", 2), "2028-02-29")
+        self.assertEqual(renderer.add_days("nope", 7), "")
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "s", "type": "schedule", "props": {"show": "upcoming", "layout": "compact", "days": "7"}}]}
+        rows = [{"game_id": "a", "team_id": "t", "date": "2026-12-19", "opponent": "Near"}, {"game_id": "b", "team_id": "t", "date": "2026-12-20", "opponent": "Far"}]
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-12-12",
+                                                                  "schedule": rows, "teams": [{"team_id": "t", "name": "T"}]})
+        self.assertIn("Near", html)
+        self.assertNotIn("Far", html)
+        self.assertEqual([renderer.days_window(d, "2026-12-12") for d in ("2026-12-19", "2026-12-20", "2027-03-12", "2027-03-13")], [7, 14, 90, 0])
+
+    def test_style_settings_are_values_from_a_list(self):
+        page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
+            {"id": "t", "type": "text", "props": {"body": "x", "layout_align": "center\" onclick=\"x", "layout_background": "accent"}}]}
+        def render(theme):
+            return renderer.render_page({"name": "S", "theme": theme}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        plain = render({})
+        self.assertIn("--sb-body-font:'Inter', system-ui, sans-serif}</style>", plain)  # defaults add nothing
+        self.assertIn('class="sb-block sb-text sb-lay-bg-accent"', plain)
+        self.assertNotIn("onclick", plain)
+        styled = render({"h1_color": "#ff0000", "button_shape": "square", "h2_color": "red;}body{display:none", "block_align": "center"})
+        self.assertIn(";--sb-h1-color:#ff0000;--sb-button-radius:0}", styled)
+        self.assertNotIn("display:none", styled)
+        self.assertIn('class="sb-block sb-text sb-lay-center sb-lay-bg-accent"', styled)
 
     def test_club_tags_fill_text_and_links_safely(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [

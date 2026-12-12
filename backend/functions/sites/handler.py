@@ -23,6 +23,7 @@ published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
+sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
@@ -41,7 +42,16 @@ PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 # can't collide with the folders the platform itself serves from.
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
-THEME_KEYS = ("primary", "background", "text", "fonts", "nav")
+# Website Style. Stored as short strings; the renderers accept only their
+# listed choices or a hex color for each (STYLE_VARS, LAYOUT_DEFAULTS), so
+# nothing stored here reaches a page as raw CSS.
+THEME_KEYS = (
+    "primary", "background", "text", "fonts", "nav", "heading_font", "body_font",
+    "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
+    "h1_case", "h2_case", "h3_case", "heading_spacing", "h1_color", "h2_color", "h3_color", "link_color", "link_underline",
+    "button_color", "button_shape", "button_case",
+    "block_align", "block_width", "block_spacing",
+)
 
 # Club Info (admins): how to reach the club, for members in the app and for
 # the website's {{club.*}} tags. Live data, not a draft setting: saving it
@@ -172,8 +182,8 @@ def _club_template(site_id, name, slug):
     link = lambda path: f"/{slug}/{path}/"  # noqa: E731
     pages = [
         ("Home", "", [
-            _block("hero", heading=name, subheading="Building players, teams, and community.",
-                   buttonText="Register now", buttonUrl=link("register"), image="", align="center"),
+            _block("content", heading=name, heading_size="large", text="Building players, teams, and community.",
+                   buttonText="Register now", buttonUrl=link("register"), image="", layout_align="center", layout_spacing="roomy"),
             _block("features", heading="Why play with us", items=[
                 {"title": "Player development", "text": "Coaching focused on skills, confidence, and love of the game."},
                 {"title": "Teamwork", "text": "Every player learns to compete, support teammates, and win together."},
@@ -183,14 +193,18 @@ def _club_template(site_id, name, slug):
                    moreText="Full schedule", moreUrl=link("schedule")),
             _block("news", heading="Latest news", show="both", layout="featured", limit="4",
                    moreText="All news & events", moreUrl=link("news")),
-            _block("cta", heading="Join us this season", text="Registration is open for players of all levels.",
+            _block("content", layout_align="center", layout_background="light", heading="Join us this season", text="Registration is open for players of all levels.",
                    buttonText="Register", buttonUrl=link("register")),
         ]),
         ("About Us", "about", [
-            _block("text", heading="About us",
-                   body="Tell families who you are: when the club started, who it serves, and what makes it special."
+            _block("content", heading="About us",
+                   text="Tell families who you are: when the club started, who it serves, and what makes it special."
                         "\n\nAdd your coaching philosophy and the age groups you offer."),
-            _block("contact", heading="Contact", email="", phone="", address="", staff="all"),
+            # Email, phone, address, and socials come from Club Info.
+            _block("contact", heading="Contact", show=["email", "phone", "address", "socials"], layout="list", email="", phone="",
+                   address=""),
+            _block("staff", heading="Our coaches and staff", which="all", layout="cards",
+                   fields=["photo", "title", "bio", "phone", "email"]),
         ]),
         ("Schedule", "schedule", [
             _block("schedule", heading="Schedule", team="", show="all", layout="table", limit="",
@@ -200,21 +214,23 @@ def _club_template(site_id, name, slug):
             _block("news", heading="News & events", show="both", layout="list", limit="", moreText="", moreUrl=""),
         ]),
         ("Sponsors", "sponsors", [
-            _block("text", heading="Our sponsors", body="Thank you to the businesses and families who support our players."),
-            _block("cta", heading="Become a sponsor", text="Sponsorships help cover uniforms, gym time, and tournament fees.",
+            _block("content", heading="Our sponsors", text="Thank you to the businesses and families who support our players."),
+            # From Edit Content > Sponsors, by the club's tiers.
+            _block("sponsors", heading="", layout="tiers"),
+            _block("content", layout_align="center", layout_background="light", heading="Become a sponsor", text="Sponsorships help cover uniforms, gym time, and tournament fees.",
                    buttonText="Get in touch", buttonUrl=link("about")),
         ]),
         ("Team Store", "store", [
-            _block("cta", heading="Team store", text="Uniforms, warm-ups, and fan gear.",
+            _block("content", layout_align="center", layout_background="light", heading="Team store", text="Uniforms, warm-ups, and fan gear.",
                    buttonText="Visit the store", buttonUrl="#"),
         ]),
         ("Donate", "donate", [
-            _block("cta", heading="Support the club", text="Donations keep fees low and help every player take part.",
+            _block("content", layout_align="center", layout_background="light", heading="Support the club", text="Donations keep fees low and help every player take part.",
                    buttonText="Donate", buttonUrl="#"),
         ]),
         ("Register", "register", [
-            _block("text", heading="Player registration",
-                   body="Online registration is coming soon. In the meantime, contact us to sign up for the season."),
+            _block("content", heading="Player registration",
+                   text="Online registration is coming soon. In the meantime, contact us to sign up for the season."),
         ]),
     ]
     return [
@@ -323,7 +339,7 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "staff": [member], "blocks": []})
+    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
 
 
 def _update_club(site, body):
@@ -346,7 +362,8 @@ def _update_club(site, body):
         site["info"] = info
     site["updated_at"] = _now()
     sites_table.put_item(Item=site)
-    if "info" in body:
+    # Club Info is live: the published site follows it (the look waits for Publish).
+    if {"info", "name", "description", "logo"} & set(body):
         _refresh_site(site["site_id"])
     return _response(200, site)
 
@@ -381,6 +398,7 @@ def _delete_club(site):
         (players_table, "player_id"),
         (locations_table, "location_id"),
         (albums_table, "album_id"),
+        (sponsors_table, "sponsor_id"),
         (files_table, "file_id"),
         (file_log_table, "log_id"),
         (blocks_table, "email"),
@@ -442,6 +460,7 @@ def handler(event, context):
             "players": players,
             "locations": _query_all(locations_table, site_id),
             "albums": _query_all(albums_table, site_id),
+            "sponsors": _query_all(sponsors_table, site_id),
             "staff": _query_all(staff_table, site_id),
             # Emails whose access an admin disabled (Edit Access).
             "blocks": _query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
@@ -453,7 +472,8 @@ def handler(event, context):
     if method == "PUT" and not {"admin", "site_builder"} & set(roles):
         return _response(403, {"error": "Only admins and site builders can change club settings."})
     body = _body(event) if method == "PUT" else {}
-    if method == "PUT" and "info" in body and "admin" not in roles:
+    # Club Info (identity and contacts) is admins'; the look is Site Builders' too.
+    if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and "admin" not in roles:
         return _response(403, {"error": "Only club admins can change the club's info."})
     if method == "DELETE" and "admin" not in roles:
         return _response(403, {"error": "Only club admins can delete the club."})

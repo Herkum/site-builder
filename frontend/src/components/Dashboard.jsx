@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { logout } from "../auth.js";
-import { ClubContact } from "./ClubInfo.jsx";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import { actionsFor, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
@@ -207,7 +206,6 @@ export default function Dashboard({ email }) {
                     <p className="muted small">/{site.slug}/</p>
                   </div>
                 </header>
-                <ClubContact info={site.info} />
                 <ClubActions site={site} />
                 <footer>
                   {site.published_at ? (

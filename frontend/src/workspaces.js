@@ -14,7 +14,7 @@
 // differently (a coach's Edit Content is just their teams' schedule).
 export const ACTIONS = {
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
-  info: { label: "Club Info", description: "Contact details and social links members see, also usable on the website." },
+  info: { label: "Club Info", description: "Contact details and social links, usable on the website through tags." },
   schedule: { label: "Edit Content", description: "Games, practices, events, and news for every team." },
   players: { label: "Edit Players", description: "Rosters and family contacts for every team." },
   teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },

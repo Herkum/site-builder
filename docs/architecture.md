@@ -32,8 +32,9 @@ reader, including both renderers, accepts either):
 
 - **Admin** (`admin`): everything. The staff Lambda refuses to remove the
   Admin role from, or delete, a club's last admin.
-- **Site Builder** (`site_builder`): pages, club settings (name,
-  description, icon, theme), and publishing. Nothing else.
+- **Site Builder** (`site_builder`): pages, the Website Style (theme),
+  and publishing. Nothing else (the club's name, description, and icon
+  are Club Info, admins only).
 - **Content Editor** (`content_editor`): news, and the schedule (games,
   practices, events, scores) for every team including club-wide events.
   Not pages or publishing: the content reaches the site through
@@ -67,6 +68,15 @@ Each action opens its own screen at
 `ACTIONS` names them). The editor's header shows only the current task:
 a Home button, "Club · Action" with the role underneath, and that task's
 own tools (Web Builder's save state, preview size, View live, Publish).
+Web Builder has two modes, toggled in its header: **Pages & Blocks**
+(pages on the left with the current page's blocks nested under it, the
+preview, and on the right the form for the page or block being edited,
+under a "Page › Block" trail) and **Website Style** (`WebsiteStyle` in Editor.jsx: a whole page,
+no preview, of section cards: page-link layout, colors, fonts, **Block
+layout** defaults, **Text styles**, and publishing;
+`WebsiteStyleSections.jsx`). Both are drafts until Publish; clicking a block in the
+preview switches back to Pages & Blocks. The club's name, description,
+and icon are in Club Info, not here.
 Switching task goes through Home. Workspaces are presentation (a Coach's
 Edit Players shows only their teams); the Lambdas decide what each role
 may actually do.
@@ -105,12 +115,14 @@ club doesn't have their email; the hash survives the Cognito redirect
 
 ### Club Info and {{club.*}} tags
 
-**Club Info** (an Admin action) is how to reach the club: `info.email`,
+**Club Info** (an Admin action) is the club's identity (`name`,
+`description`, `logo`: every page's header and browser-tab icon) and how
+to reach it: `info.email`,
 `phone`, `address`, `website`, and social links (`instagram`, `x`,
 `facebook`, `tiktok`, `youtube`, `threads`; the sites Lambda checks each
-is on that network's own site). It's for more than the website: every
-club card on the Home screen shows it to everyone with access (so a
-parent can email the club), and integrations (TODO §6) can read it.
+is on that network's own site). It's for more than the website:
+integrations (TODO §6) can read it, and the club list returns it to
+everyone with access (family included), though Home doesn't show it.
 
 Pages use it through **tags** in any block text or link:
 `{{club.email}}`, `{{club.instagram}}`, ..., and `{{club.name}}`. Both
@@ -179,8 +191,9 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
 
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo` (club
   icon URL: header and favicon), `theme`
-  (`primary`/`background`/`text` hex colors, `fonts` key from
-  `FONT_PAIRS`, `nav` key from `NAV_LAYOUTS`: `top` header or `side`
+  (`primary`/`background`/`text` hex colors, `heading_font` and
+  `body_font` (keys of `FONTS`, Google Fonts picked one by one; unset, the
+  `fonts` pair from `FONT_PAIRS` applies, as before), `nav` key from `NAV_LAYOUTS`: `top` header or `side`
   bar, rendered as a `sb-nav-<key>` class on `<body>`), `info` (Club Info,
   below), `created_by`, `created_at`/`updated_at`/`published_at`
   (epoch ms).
@@ -244,6 +257,15 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   stories, games, and events link to one by `album_id`, and the renderers
   add a "Photos (n)" link to them. One that's linked can't be deleted.
   Managed by admins and content editors (Edit Content > Photos).
+- **Sponsors** - `site_id` + `sponsor_id`. As basketball-website's:
+  `name`, `kind` (a category line), `website`, `tier`, plus `logo` and
+  `order`. Each club names and orders its own tiers (the site's
+  `sponsor_tiers`; unset, Banner / Court / Friend of the Program).
+  Managed by admins and content editors (Edit Content > Sponsors, the
+  sponsors Lambda, which also sets the tiers); saves refresh the live
+  site. The **Sponsors** block shows them by tier ("Other sponsors" for a
+  tier that no longer exists) or as a Spotlight: one sponsor at random on
+  each visit (SITE_SCRIPT; without it, the first).
 - **Schedule** - `site_id` + `game_id`. `kind` (`game`/`practice`/
   `event`), `team_id`, `date`, `time` (24-hour `HH:MM` from a time picker,
   shown "6:00 PM" by `clock()`/`_clock()`; empty = not set; older rows'
@@ -331,6 +353,7 @@ static files, not the API.
 | `POST /sites/{site_id}/albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
 | `GET /sites/{site_id}/family`, `PUT .../family/players/{player_id}` | `family` | parents (their children), players, team parents |
 | `GET/POST /sites/{site_id}/players/{player_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins; download also the team's coaches and the player's guardians |
+| `POST /sites/{site_id}/sponsors`, `PUT/DELETE .../sponsors/{sponsor_id}`, `PUT .../sponsor-tiers` | `sponsors` | admin, content editor |
 | `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB only with `video: true`; `preview: true` adds a presigned JPEG preview beside it) |
 
 There are no separate GET routes for staff/seasons/teams/news/schedule/players; the club GET
@@ -356,6 +379,94 @@ and requires byte-identical output, so the preview is exactly what goes
 live. Both escape every user string, allow only `http(s)`/`mailto`/`tel`/
 relative URLs, and treat unexpected prop types as empty.
 
+The **Custom HTML** block (`html`) takes the club's own HTML and keeps
+only safe markup (`sanitize_html` / `sanitizeHtml`, the same tokenizer in
+both renderers): an allowlist of tags (headings, text, lists, tables,
+links, images), a few attributes per tag (URLs through the usual safe-URL
+check, numbers as digits), no class/style/id/on* attributes, and
+script/style/iframe/svg/form and the like dropped with their contents.
+Unknown tags keep their text; unclosed tags are closed. The parity test
+runs a pile of hostile samples through both.
+
+**Text styles and block layout** live in `theme` (drafts until Publish):
+per-element size, weight, font, case, and color for H1-H3, body size,
+link color/underline, button color/shape/case, heading letter spacing,
+and the default block alignment, width, and spacing. The renderers
+(`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
+`--sb-*` variables, which `shared/site.css` reads with the original look
+as each fallback, so a site that never sets them renders exactly as
+before. Each block can override the layout with `layout_align`,
+`layout_width`, `layout_spacing`, and `layout_background` props (empty =
+site default); sections get `sb-lay-*` classes only for non-default
+choices. The Hero keeps its own alignment and the Image its own width.
+Every value is from a fixed list or a hex color, never typed CSS. A
+Columns block (blocks side by side, stacking on phones) is planned next.
+
+The **Contact** block shows email, phone, and address from the block or,
+where left empty, from Club Info, plus a "Get directions" map link and
+the club's social links; `show` (a list) picks which, and `layout` is
+list, cards, or one line (blocks from before `show` render as they did).
+Staff have their own **Staff** block (`staff`: who, layout cards / list /
+table, and which fields); a Contact block's old `staff` setting still
+renders and stays editable where it's set. Staff privacy holds either
+way: only `show_on_site` people, and email only with `show_email`.
+
+The **Content** block (`content`) is one block, every part optional: a
+heading (`heading_size` `large` = the page's h1, else h2), `text`
+(paragraphs), a button (`show_button` toggle; blocks from before it show
+one when it has text), and a background photo. Alignment, spacing, and
+background come from its Layout. It replaces the older `hero`, `text`, and
+`cta` blocks, which still render for pages that have them and convert on
+first edit (`becomes(props)` in blockTypes.js maps their fields: a Hero
+becomes a large, centered, roomy Content block; a Call to action a
+centered one on a light panel).
+
+**Block backgrounds** (Layout): `layout_bg_on` turns on a panel around
+the block's content (`_panel`/`panel()`): a color (`layout_bg_color`
+light / accent / custom with `layout_bg_hex`) or a darkened photo
+(`layout_bg_kind` photo, `layout_bg_photo`), with an optional border
+(`layout_border`) and rounded corners (`layout_rounded`). The older
+full-width `layout_background` still renders where it's set.
+
+**News & Events popups**: in the cards, featured, and compact layouts a
+story or event opens a `<dialog>` (rendered into the page, opened by
+`SITE_SCRIPT` from `data-dialog`) with the whole item (photo, date and
+place, full text, an event's "More info" link) and its album (up to 12
+thumbnails and a link to the album page). Without JavaScript the title
+still links to the "Link to" page. The List layout shows items in full.
+
+**Schedule Calendar view** (`calendar`: `list` or `calendar` first) adds a
+List / Calendar switch (SITE_SCRIPT) and month grids of the same rows
+(`_calendar`/`calendar()`), each a `.sb-month-group` so the team filter
+applies; phones get a list of the busy days. **News "Older news"**
+(`paging: on`) pages through every past story (`older_news`), "How many"
+per page, with Newer / Older buttons (SITE_SCRIPT); the fingerprint
+includes those stories. **Schedule paging** (`paging: on`) does the same
+for the Schedule list (all rows, "How many" per page, 10 if All; Earlier /
+Later, or Newer / Older for results); the calendar isn't paged. The
+script counts only rows the team filter left and starts again at page 1
+when it changes. Without JavaScript all of these just show everything.
+
+**Schedule "Days ahead"** (`days`: 7/14/30/60/90) hides rows later than
+today + N days. The publish fingerprint records which of those windows
+each upcoming game is in (`days_window`), so the nightly refresh
+republishes when a game enters one.
+
+The **Photos** block (`photos`) covers every photo grid: `source` is
+`upload` (photos uploaded into the block), `album` (one album), or
+`albums` (all albums as cards). It renders through the older `gallery`,
+`album`, and `albums` renderers, byte for byte, so blocks of those types
+already on pages keep working; the editor no longer offers them, shows
+them as Photos (`hidden`, `becomes` in blockTypes.js), and turns one
+into a Photos block on its first edit.
+
+The **Video** block (`video`) is the only thing that puts an `<iframe>`
+on a page: it takes just the 11-character video ID (and a start time)
+from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
+`youtube-nocookie.com/embed/...` URL itself, so a link can't embed any
+other site. In the editor preview (a sandboxed iframe) the player may
+not play; published pages are unaffected.
+
 Published pages carry exactly one script, the platform's own
 `SITE_SCRIPT` (in both renderers): below 720px it hides the page links
 behind a Menu button, like basketball-website's `initNavToggle`, and it
@@ -374,9 +485,12 @@ just write (deleted or renamed pages).
 
 ### Publishing and automatic updates
 
-Page edits and club settings (name, description, icon, theme) are drafts
-until an admin clicks Publish. Club data (schedule, news, staff profiles,
-team names) goes live on its own:
+Page edits and the Website Style (`theme`, the only field in
+`SITE_SNAPSHOT_FIELDS`) are drafts until an admin clicks Publish. Club
+data (schedule, news, staff profiles, team names) and Club Info (name,
+description, icon, contacts) go live on their own: refreshes render the
+live identity over the frozen theme (`IDENTITY_FIELDS`), and it's in the
+fingerprint.
 
 - **Publish** renders the current pages and settings, then saves a copy:
   pages to **PublishedPages** (`site_id` + `page_id`), settings to the

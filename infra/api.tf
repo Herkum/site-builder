@@ -80,6 +80,10 @@ locals {
     "POST /sites/{site_id}/albums"                    = "albums"
     "PUT /sites/{site_id}/albums/{album_id}"          = "albums"
     "DELETE /sites/{site_id}/albums/{album_id}"       = "albums"
+    "POST /sites/{site_id}/sponsors"                  = "sponsors"
+    "PUT /sites/{site_id}/sponsors/{sponsor_id}"      = "sponsors"
+    "DELETE /sites/{site_id}/sponsors/{sponsor_id}"   = "sponsors"
+    "PUT /sites/{site_id}/sponsor-tiers"              = "sponsors"
     "GET /sites/{site_id}/family"                     = "family"
     "PUT /sites/{site_id}/family/players/{player_id}" = "family"
 
