@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -346,6 +347,104 @@ def _unpublish(site):
     return _response(204, {})
 
 
+# What's changed since the last Publish (GET /sites/{site_id}/publish), for
+# the editor's status and its review before publishing: the draft pages and
+# Website Style against the copies Publish keeps (published_table and
+# published_site). Only what Publish puts live: club data, Club Info, and
+# date roll-overs go live by themselves, so they never count.
+PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order")
+
+
+def _same(a, b):
+    return json.dumps(a, cls=DecimalEncoder, sort_keys=True) == json.dumps(b, cls=DecimalEncoder, sort_keys=True)
+
+
+def _page_field(page, field):
+    # Missing and empty mean the same thing to the renderers.
+    if field == "showInNav":
+        return page.get("showInNav") is not False
+    if field == "order":
+        return renderer._num(page.get("order"))
+    return str(page.get(field) or "")
+
+
+def _block_name(block):
+    """A block's own title, as the editor's outline shows it (blockSummary
+    in blockTypes.js): its heading, caption, ...; "" when it has none."""
+    props = block.get("props") if isinstance(block.get("props"), dict) else {}
+    if block.get("type") == "html":
+        return " ".join(re.sub(r"<[^>]*>", " ", str(props.get("html") or "")).split())[:60]
+    for key in ("heading", "caption", "alt", "email"):
+        if props.get(key):
+            return str(props[key])[:60]
+    return ""
+
+
+def _blocks_by_id(page):
+    blocks = page.get("blocks") if isinstance(page.get("blocks"), list) else []
+    return [b for b in blocks if isinstance(b, dict) and b.get("id")]
+
+
+def _page_changes(live, draft):
+    """How a page differs from its live copy, or None if it doesn't."""
+    ref = lambda b: {"id": b["id"], "type": b.get("type", ""), "name": _block_name(b)}
+    content = lambda b: {"type": b.get("type"), "props": b.get("props")}
+    old, new = _blocks_by_id(live), _blocks_by_id(draft)
+    old_by_id, new_by_id = {b["id"]: b for b in old}, {b["id"]: b for b in new}
+    change = {
+        "fields": [f for f in PAGE_CHANGE_FIELDS if _page_field(live, f) != _page_field(draft, f)],
+        "blocks_added": [ref(b) for b in new if b["id"] not in old_by_id],
+        "blocks_removed": [ref(b) for b in old if b["id"] not in new_by_id],
+        "blocks_edited": [ref(b) for b in new if b["id"] in old_by_id and not _same(content(b), content(old_by_id[b["id"]]))],
+        # The blocks on both, in a different order.
+        "blocks_moved": [b["id"] for b in old if b["id"] in new_by_id] != [b["id"] for b in new if b["id"] in old_by_id],
+    }
+    return change if any(change.values()) else None
+
+
+def _style_group(key):
+    """Website Style settings as the editor groups them (h1_size and
+    h1_color are both "h1", the Page title style)."""
+    for prefix in ("h1_", "h2_", "h3_", "link_", "button_", "block_"):
+        if key.startswith(prefix):
+            return prefix[:-1]
+    return "fonts" if key in ("fonts", "heading_font", "body_font") else key
+
+
+def _changes(site):
+    site_id = site["site_id"]
+    drafts = renderer.sort_pages(_query_all(pages_table, site_id))
+    if "published_at" not in site:
+        return {"published": False, "page_count": len(drafts), "pages": [], "style": [], "count": 0}
+    live = {p["page_id"]: p for p in _query_all(published_table, site_id)}
+    pages, count = [], 0
+    for draft in drafts:
+        entry = {"page_id": draft["page_id"], "title": draft.get("title", ""), "path": draft.get("path", "")}
+        if draft["page_id"] not in live:
+            pages.append(dict(entry, status="added"))
+            count += 1
+            continue
+        change = _page_changes(live[draft["page_id"]], draft)
+        if change:
+            pages.append(dict(entry, status="edited", **change))
+            count += len(change["fields"]) + len(change["blocks_added"]) + len(change["blocks_removed"])
+            count += len(change["blocks_edited"]) + (1 if change["blocks_moved"] else 0)
+    draft_ids = {p["page_id"] for p in drafts}
+    for page in renderer.sort_pages(list(live.values())):
+        if page["page_id"] not in draft_ids:
+            pages.append({"page_id": page["page_id"], "title": page.get("title", ""), "path": page.get("path", ""), "status": "removed"})
+            count += 1
+    # A site last published before Publish kept a copy of its style can't
+    # tell; its next Publish starts keeping one.
+    style = []
+    if "published_site" in site:
+        was = renderer.resolve_theme((site["published_site"] or {}).get("theme"))
+        now = renderer.resolve_theme(site.get("theme"))
+        style = sorted({_style_group(k) for k in set(was) | set(now) if was.get(k) != now.get(k)})
+    count += len(style)
+    return {"published": True, "published_at": site["published_at"], "pages": pages, "style": style, "count": count}
+
+
 def handler(event, context):
     # Direct invocations (no API Gateway requestContext) come from our own
     # Lambdas after a club data save ({"site_id"}) and from the nightly
@@ -366,6 +465,8 @@ def handler(event, context):
     if error:
         return error
 
+    if method == "GET":
+        return _response(200, _changes(site))
     if method == "POST":
         return _publish(site)
     if method == "DELETE":

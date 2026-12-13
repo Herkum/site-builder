@@ -255,7 +255,143 @@ function MultiSelectField({ field, value, onChange }) {
   );
 }
 
-function Field({ field, value, onChange }) {
+// --- Visual controls (block settings: FieldList with `visual`) -------------
+// The same values as the drop-downs they replace, so saved blocks and the
+// published site don't change; only how the choice is shown.
+
+// "Table: number, name, ..." -> "Table" and "number, name, ...";
+// "Normal (a section heading)" -> "Normal" and "a section heading".
+function splitLabel(label) {
+  const m = String(label).match(/^([^:(,]+?)\s*(?:[:,]\s*|\(\s*)(.+?)\)?$/);
+  return m ? [m[1], m[2]] : [String(label), ""];
+}
+
+// A small drawing of each block layout (see LayoutPicture in styles.css).
+const PICTURES = {
+  table: ["row", "row", "row", "row"],
+  cards: ["cards"],
+  compact: ["line", "line", "line"],
+  list: ["media", "media"],
+  featured: ["featured"],
+  inline: ["pills"],
+  tiers: ["tier-big", "tier-small"],
+  spotlight: ["spot"],
+};
+
+function LayoutPicture({ kind }) {
+  return (
+    <span className="pic" aria-hidden="true">
+      {PICTURES[kind].map((part, i) => (
+        <span key={i} className={`pic-${part}`}>
+          {part === "cards" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "pills" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "tier-big" && [0, 1].map((n) => <i key={n} />)}
+          {part === "tier-small" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "featured" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "media" && <i />}
+          {part === "line" && <i />}
+          {part === "spot" && <i />}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// Shorter words where a row of buttons has little room (the full label is
+// the button's tooltip).
+const SHORT_TITLES = { "Site default": "Default", "Full width": "Full" };
+
+// One choice from a few, as radio buttons drawn as cards or pills.
+function Choices({ field, value, onChange, kind }) {
+  const current = value ?? field.options[0][0];
+  return (
+    <div className={`choices choices-${kind}`} role="radiogroup" aria-label={field.label}>
+      {field.options.map(([optionValue, label]) => {
+        const [title, detail] = splitLabel(label);
+        const on = optionValue === current;
+        return (
+          <button
+            key={optionValue}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            className={on ? "choice on" : "choice"}
+            title={kind === "segmented" ? label : undefined}
+            onClick={() => onChange(optionValue)}
+          >
+            {kind === "pictures" && <LayoutPicture kind={optionValue} />}
+            <span className="choice-title">{kind === "segmented" ? SHORT_TITLES[title] || title : title}</span>
+            {kind === "cards" && detail && <span className="choice-detail">{detail}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// How many: − / + through the options, with "All" (the empty value) last.
+function Stepper({ field, value, onChange }) {
+  const steps = [...field.options.filter(([v]) => v !== ""), ...field.options.filter(([v]) => v === "")];
+  const index = Math.max(0, steps.findIndex(([v]) => v === (value ?? "")));
+  const go = (i) => onChange(steps[Math.max(0, Math.min(steps.length - 1, i))][0]);
+  return (
+    <div className="stepper" role="group" aria-label={field.label}>
+      <button type="button" aria-label="Fewer" disabled={index === 0} onClick={() => go(index - 1)}>
+        −
+      </button>
+      <output aria-live="polite">{steps[index][1]}</output>
+      <button type="button" aria-label="More" disabled={index === steps.length - 1} onClick={() => go(index + 1)}>
+        +
+      </button>
+    </div>
+  );
+}
+
+// Several picks from a short list, as chips that toggle.
+function ToggleChips({ field, value, onChange }) {
+  const selected = Array.isArray(value) ? value : [];
+  return (
+    <div className="toggle-chips" role="group" aria-label={field.label}>
+      {field.options.map(([optionValue, label]) => {
+        const on = selected.includes(optionValue);
+        return (
+          <button
+            key={optionValue}
+            type="button"
+            aria-pressed={on}
+            className={on ? "chip on" : "chip"}
+            title={label}
+            onClick={() => onChange(on ? selected.filter((v) => v !== optionValue) : [...selected, optionValue])}
+          >
+            {on && <span aria-hidden="true">✓ </span>}
+            {splitLabel(label)[0]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Which visual control a field gets, or null for the plain one. Long lists
+// (teams, albums) stay drop-downs.
+function visualKind(field) {
+  const options = Array.isArray(field.options) ? field.options : null;
+  if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
+  if (field.type !== "select" || !options || options.length < 2) return null;
+  if (field.name === "layout" && options.every(([v]) => PICTURES[v])) return "pictures";
+  if (field.name === "limit" || field.name === "days") return "stepper";
+  const short = options.every(([, label]) => splitLabel(label)[0].length <= 12);
+  const plain = options.every(([, label]) => !splitLabel(label)[1]);
+  if (options.length <= 5 && short && (plain || field.name.startsWith("layout_"))) return "segmented";
+  if (options.length <= 4) return "cards";
+  return null;
+}
+
+function Field({ field, value, onChange, visual }) {
+  const kind = visual ? visualKind(field) : null;
+  if (kind === "chips") return <ToggleChips field={field} value={value} onChange={onChange} />;
+  if (kind === "stepper") return <Stepper field={field} value={value} onChange={onChange} />;
+  if (kind) return <Choices field={field} value={value} onChange={onChange} kind={kind} />;
   switch (field.type) {
     case "textarea":
       return (
@@ -327,17 +463,19 @@ function Field({ field, value, onChange }) {
 }
 
 // Fields sit in a two-column grid: `half: true` takes one column (pair two
-// short fields, like date and time), anything else the full width.
-export function FieldList({ fields, values, onChange }) {
+// short fields, like date and time), anything else the full width. With
+// `visual` (block settings), choices show as pictures, buttons, cards,
+// steppers, and chips instead of drop-downs where they fit.
+export function FieldList({ fields, values, onChange, visual = false }) {
   return (
-    <div className="field-grid">
+    <div className={visual ? "field-grid visual" : "field-grid"}>
       {fields.map((field) => (
         <div key={field.name} className={field.half ? "field half" : "field"}>
           <span>{field.label}</span>
           {field.readOnly ? (
             <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
           ) : (
-            <Field field={field} value={values?.[field.name]} onChange={(v) => onChange({ ...values, [field.name]: v })} />
+            <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v) => onChange({ ...values, [field.name]: v })} />
           )}
           {field.hint && <small>{field.hint}</small>}
         </div>

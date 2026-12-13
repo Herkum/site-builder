@@ -4,6 +4,7 @@
   --bg: #f5f6f8;
   --surface: #ffffff;
   --border: #e2e5ea;
+  --border-strong: #d5d9e0;
   --text: #1d2330;
   --muted: #69707d;
   --accent: #2f5bea;
@@ -11,6 +12,9 @@
   --danger: #d23b3b;
   --ok: #1f8a4c;
   --radius: 8px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 16px rgba(16, 24, 40, 0.08);
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --topbar-h: 56px;
   color-scheme: light;
 }
@@ -29,7 +33,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* A display rule on a class would otherwise beat the browser's [hidden]. */
@@ -66,17 +71,33 @@ select {
   width: 100%;
   font: inherit;
   color: inherit;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
   background: var(--surface);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+input:hover,
+textarea:hover,
+select:hover {
+  border-color: #c3c9d3;
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* A visible ring for keyboard focus on everything clickable. */
+button:focus-visible,
+a:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 textarea {
@@ -110,8 +131,8 @@ textarea {
   justify-content: center;
   gap: 6px;
   padding: 7px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -119,10 +140,13 @@ textarea {
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
 }
 
 .btn:hover:not(:disabled) {
   background: var(--bg);
+  border-color: #c3c9d3;
 }
 
 .btn:disabled {
@@ -134,10 +158,13 @@ textarea {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(47, 91, 234, 0.3);
 }
 
 .btn-primary:hover:not(:disabled) {
   background: #2449c9;
+  border-color: #2449c9;
 }
 
 .btn-danger {
@@ -159,6 +186,7 @@ textarea {
 .btn-ghost {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
 }
 
 .btn-sm {
@@ -172,10 +200,10 @@ textarea {
 }
 
 .icon-btn {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font-size: 14px;
@@ -203,6 +231,7 @@ textarea {
 .field > span {
   font-weight: 600;
   font-size: 13px;
+  color: var(--text);
 }
 
 .field small {
@@ -585,12 +614,14 @@ textarea {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 260px 1fr 320px;
+  /* Pages mode: one side panel (Outline / Settings) and a wide preview. */
+  grid-template-columns: 340px 1fr;
 }
 
-/* Web Builder's Website Style mode: a whole page of settings, no preview. */
+/* Web Builder's Website Style mode: the settings in a wider side panel,
+   beside the same live preview. */
 .editor-body.style-mode {
-  grid-template-columns: 1fr;
+  grid-template-columns: 420px 1fr;
 }
 
 .website-style {
@@ -747,13 +778,43 @@ textarea {
   min-width: 0;
   overflow: hidden;
   display: flex;
-  justify-content: center;
-  padding: 16px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+
+/* Above the preview: which page, add a page, and the preview size. */
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.preview-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.page-picker {
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
 }
 
 .preview-stage {
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
+  align-self: center;
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.06);
@@ -803,8 +864,8 @@ textarea {
   width: min(480px, calc(100% - 32px));
   padding: 0;
   border: 0;
-  border-radius: 12px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(16, 24, 40, 0.22);
   color: var(--text);
 }
 
@@ -881,7 +942,8 @@ textarea {
     min-height: 100%;
   }
 
-  .editor-body {
+  .editor-body,
+  .editor-body.style-mode {
     grid-template-columns: 1fr;
   }
 
@@ -965,27 +1027,28 @@ textarea {
 
 .segmented {
   display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  gap: 2px;
+  padding: 3px;
+  background: #eef0f3;
+  border: 0;
   border-radius: 10px;
 }
 
 .segmented button {
-  padding: 8px 20px;
+  padding: 7px 18px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: #4a5160;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 
 .segmented button.active {
-  background: var(--accent);
-  color: #fff;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
 }
 
 /* Games grid: inline-editable rows. */
@@ -2150,4 +2213,648 @@ th[aria-sort="descending"] .th-sort-arrow {
   border-radius: 6px;
   background: #fff;
   border: 1px solid var(--border);
+}
+
+/* Pages mode's side panel: tabs on top (they stay put while the panel
+   scrolls), then the outline or the settings form. */
+.builder-panel {
+  padding: 0;
+  gap: 0;
+}
+
+.builder-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  background: var(--surface);
+}
+
+.builder-tabs button {
+  padding: 12px 0;
+}
+
+.builder-panel [role="tabpanel"] {
+  padding: 16px;
+}
+
+/* The top bar's one status: saving, then whether the latest is live. */
+.publish-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-live {
+  color: var(--ok);
+  border-color: #bfe3cd;
+  background: #effaf3;
+}
+
+.status-pending {
+  color: #8a4b00;
+  border-color: #f3c98b;
+  background: #fff8ee;
+}
+
+.status-pending .status-dot {
+  background: #c2570c;
+}
+
+.status-error {
+  color: var(--danger);
+  border-color: #f2c0c0;
+  background: #fdf1f1;
+}
+
+/* Website Style beside the preview: its sections stack in one column. */
+.style-panel {
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.style-panel .dashboard-heading {
+  margin-bottom: 16px;
+}
+
+.style-panel .dashboard-heading h2 {
+  font-size: 1.15rem;
+}
+
+.style-panel .dashboard-heading p {
+  margin: 4px 0 0;
+}
+
+.style-panel .style-sections {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.style-panel .style-section {
+  padding: 16px;
+}
+
+.style-panel .text-style-row {
+  grid-template-columns: 1fr;
+}
+
+.style-panel .style-reset {
+  justify-content: flex-start;
+}
+
+/* Colors that make text hard to read (ContrastNotes). */
+.contrast-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #f3c98b;
+  border-radius: 8px;
+  background: #fff8ee;
+  color: #6b4a1a;
+  font-size: 13px;
+}
+
+.contrast-note strong {
+  color: #8a4b00;
+}
+
+.contrast-note ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* Undo / Redo in the top bar (Redo is the Undo arrow, mirrored). */
+.undo-buttons {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.redo-button svg {
+  transform: scaleX(-1);
+}
+
+/* "Deleted ... Undo", bottom left over the editor. */
+.toast {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 10px;
+  background: var(--text);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.25);
+}
+
+.toast .btn {
+  background: #fff;
+  color: var(--text);
+  border-color: #fff;
+  font-weight: 600;
+}
+
+.toast .toast-close {
+  color: #b6bcc7;
+}
+
+.toast .toast-close:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+/* The status pill opens the review, so it's a button. */
+button.publish-status {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.publish-status:disabled {
+  cursor: default;
+}
+
+/* Review before publishing: what's changed, page by page. */
+.change-list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.change-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.change-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.change-main ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.change-badge {
+  flex: none;
+  width: 72px;
+  padding: 2px 0;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.change-added {
+  background: #e7f5ec;
+  color: #1a6b3c;
+}
+
+.change-edited {
+  background: var(--accent-soft);
+  color: #2448c4;
+}
+
+.change-removed {
+  background: #fdecec;
+  color: #a92323;
+}
+
+/* "Add a block": groups of block types, each with an icon (BlockMenu). */
+.block-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.block-menu-head p {
+  margin: 0;
+}
+
+.block-menu-search {
+  min-width: 220px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.block-menu-group {
+  margin-bottom: 16px;
+}
+
+.block-menu-group h3 {
+  margin: 0 0 8px;
+}
+
+.block-menu-group .block-menu {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  padding-bottom: 0;
+}
+
+.block-menu-group .block-menu-item {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.block-menu-item .block-menu-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+
+.block-menu-item .tint-media {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.block-menu-item .tint-data {
+  background: #e7f5ec;
+  color: #1a6b3c;
+}
+
+.block-menu-item .tint-other {
+  background: #f1f2f4;
+  color: #4a5160;
+}
+
+.block-menu-item .block-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: inherit;
+  color: inherit;
+}
+
+.block-menu-text strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+/* Dragging a block in the Outline: the line shows where it will land. */
+.drag-handle {
+  align-self: center;
+  padding-right: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: grab;
+  user-select: none;
+}
+
+.block-children li.dragging {
+  opacity: 0.4;
+}
+
+.block-children li.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.block-children li.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* Block settings' visual controls (FieldList with `visual`, Fields.jsx). */
+.choices {
+  display: grid;
+  gap: 6px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.choice:hover {
+  border-color: #b9c3d6;
+}
+
+.choice.on {
+  border-color: var(--accent);
+  background: #f7f9ff;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.choice-title {
+  font-weight: 500;
+}
+
+.choice.on .choice-title {
+  font-weight: 600;
+}
+
+.choice-detail {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* Few, short options: one row of buttons. */
+.choices-segmented {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #eef0f3;
+}
+
+.choices-segmented .choice {
+  align-items: center;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: #4a5160;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.choices-segmented .choice-title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.choices-segmented .choice.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
+}
+
+/* Layouts: a small drawing of each. */
+.choices-pictures {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.choices-pictures .choice {
+  gap: 6px;
+  padding: 8px;
+}
+
+.pic {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  height: 46px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.pic i {
+  display: block;
+  border-radius: 2px;
+  background: #c9d6fb;
+}
+
+.choice.on .pic i {
+  background: #9db1f5;
+}
+
+.pic-row {
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d9e0;
+}
+
+.pic-cards,
+.pic-pills,
+.pic-tier-big,
+.pic-tier-small {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.pic-cards i {
+  height: 26px;
+}
+
+.pic-pills i {
+  height: 8px;
+  border-radius: 999px;
+}
+
+.pic-tier-big i {
+  height: 14px;
+}
+
+.pic-tier-small i {
+  height: 8px;
+}
+
+.pic-line,
+.pic-media {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pic-line i {
+  width: 8px;
+  height: 6px;
+  flex: none;
+}
+
+.pic-line::after,
+.pic-media::after {
+  content: "";
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d9e0;
+}
+
+.pic-media i {
+  width: 18px;
+  height: 14px;
+  flex: none;
+}
+
+.pic-featured {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 4px;
+  height: 100%;
+}
+
+.pic-featured i:first-child {
+  grid-row: span 2;
+}
+
+.pic-spot {
+  display: flex;
+  justify-content: center;
+}
+
+.pic-spot i {
+  width: 40%;
+  height: 26px;
+}
+
+/* How many: − value + */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.stepper button {
+  width: 36px;
+  height: 34px;
+  border: 0;
+  background: var(--surface);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.stepper button:hover:not(:disabled) {
+  background: var(--bg);
+}
+
+.stepper button:disabled {
+  color: #b6bcc7;
+  cursor: default;
+}
+
+.stepper output {
+  min-width: 64px;
+  padding: 0 8px;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* Several picks: chips that toggle. */
+.toggle-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chip.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* Block settings' checkboxes as switches. */
+.field-grid.visual .checkbox input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #cfd4dc;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.field-grid.visual .checkbox input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
+  transition: transform 0.15s;
+}
+
+.field-grid.visual .checkbox input:checked {
+  background: var(--accent);
+}
+
+.field-grid.visual .checkbox input:checked::after {
+  transform: translateX(14px);
+}
+
+.field-grid.visual .checkbox input:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* A row of buttons needs the panel's full width to keep its labels. */
+.field-grid.visual > .field.half:has(.choices-segmented, .choices-pictures) {
+  grid-column: span 2;
+}
+
+.choices-segmented .choice {
+  font-size: 12.5px;
 }

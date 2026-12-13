@@ -52,6 +52,7 @@ locals {
     "POST /sites/{site_id}/pages"                     = "pages"
     "PUT /sites/{site_id}/pages/{page_id}"            = "pages"
     "DELETE /sites/{site_id}/pages/{page_id}"         = "pages"
+    "GET /sites/{site_id}/publish"                    = "publish"
     "POST /sites/{site_id}/publish"                   = "publish"
     "DELETE /sites/{site_id}/publish"                 = "publish"
     "POST /uploads"                                   = "uploads"

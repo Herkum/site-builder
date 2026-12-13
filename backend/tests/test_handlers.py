@@ -523,6 +523,48 @@ class HandlerTest(unittest.TestCase):
         call(self.publish, "POST", site_id=sid)
         self.assertIn("shop-two/index.html", self.s3.objects)
 
+    def test_changes_since_publish(self):
+        sid, _ = self.create_club()
+        changes = lambda: call(self.publish, "GET", site_id=sid)[1]
+        self.assertEqual(changes(), {"published": False, "page_count": 8, "pages": [], "style": [], "count": 0})
+        home = self.home_page(sid)
+        ids = dict(site_id=sid, page_id=home["page_id"])
+        a = {"id": "a", "type": "text", "props": {"heading": "Hi", "body": "one"}}
+        b = {"id": "b", "type": "text", "props": {"body": "two"}}
+        call(self.pages, "PUT", body={"blocks": [a, b]}, **ids)
+        call(self.publish, "POST", site_id=sid)
+        self.assertEqual(changes()["count"], 0)
+
+        # Block edits, moves, and page settings.
+        call(self.pages, "PUT", body={"title": "Welcome", "blocks": [b, dict(a, props={"heading": "Hey"})]}, **ids)
+        page = changes()["pages"][0]
+        self.assertEqual((page["status"], page["fields"], page["blocks_moved"]), ("edited", ["title"], True))
+        self.assertEqual(page["blocks_edited"], [{"id": "a", "type": "text", "name": "Hey"}])
+        self.assertEqual((page["blocks_added"], page["blocks_removed"]), ([], []))
+        self.assertEqual(changes()["count"], 3)
+
+        # New and deleted pages, and Website Style (grouped as the editor shows it).
+        about = next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["path"] == "about")
+        call(self.pages, "DELETE", site_id=sid, page_id=about["page_id"])
+        call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)
+        call(self.sites, "PUT", body={"theme": {"primary": "#000000", "h1_size": "l", "h1_color": "accent"}}, site_id=sid)
+        result = changes()
+        status = {p["title"]: p["status"] for p in result["pages"]}
+        self.assertEqual((status["Camps"], status[about["title"]]), ("added", "removed"))
+        self.assertEqual(result["style"], ["h1", "primary"])
+        self.assertEqual(result["count"], 3 + 2 + 2)
+
+        # After Publish nothing is pending. A theme saved in full with the
+        # default values, and Club Info (live already), don't count.
+        call(self.publish, "POST", site_id=sid)
+        call(self.sites, "PUT", body={"theme": {"primary": "#000000", "h1_size": "l", "h1_color": "accent", "h2_size": "m", "nav": "top"}}, site_id=sid)
+        call(self.sites, "PUT", body={"name": "Renamed Club"}, site_id=sid)
+        self.assertEqual(changes()["count"], 0)
+
+        # Same roles as Publish.
+        self.add_staff(sid, BOB, "content_editor")
+        self.assertEqual(call(self.publish, "GET", user=BOB, site_id=sid)[0], 403)
+
     # Staff
 
     def test_staff_rules(self):

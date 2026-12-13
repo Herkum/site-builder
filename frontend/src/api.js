@@ -122,6 +122,8 @@ export const api = {
     window.location.assign(url);
   },
 
+  // What's changed since the last Publish (pages and Website Style only).
+  getChanges: (siteId) => apiFetch(`/sites/${siteId}/publish`),
   publish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "POST" }),
   unpublish: (siteId) => apiFetch(`/sites/${siteId}/publish`, { method: "DELETE" }),
 

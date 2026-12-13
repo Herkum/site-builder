@@ -389,6 +389,53 @@ export function FontPickers({ theme, setTheme }) {
   );
 }
 
+// Contrast between two #rrggbb colors, as WCAG measures it (1 to 21).
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrastRatio(a, b) {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+// The pairs of the site's colors that carry text, as the renderers draw
+// them: body text on the background, the buttons' white text on the button
+// color (site.css), and links on the background.
+const CONTRAST_MIN = 4.5;
+const colorOf = (value, theme) => (value === "text" ? theme.text : value === "accent" ? theme.primary : value);
+
+// A note under the colors when one of those pairs is hard to read; nothing
+// when they're all fine.
+export function ContrastNotes({ theme }) {
+  const low = [
+    ["Text on the background", theme.text, theme.background],
+    ["White button text on the button color", "#ffffff", colorOf(theme.button_color, theme)],
+    ["Links on the background", colorOf(theme.link_color, theme), theme.background],
+  ]
+    .map(([label, a, b]) => [label, contrastRatio(a, b)])
+    .filter(([, ratio]) => ratio < CONTRAST_MIN);
+  if (!low.length) return null;
+  return (
+    <div className="contrast-note" role="note">
+      <strong>Some text may be hard to read</strong>
+      <ul>
+        {low.map(([label, ratio]) => (
+          <li key={label}>
+            {label}: {ratio.toFixed(1)} : 1
+          </li>
+        ))}
+      </ul>
+      <span>Aim for at least {CONTRAST_MIN} : 1. Try a darker color, or a lighter background.</span>
+    </div>
+  );
+}
+
 export const ALIGN_LABELS = { left: "Left", center: "Centered", right: "Right" };
 export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide", full: "Full width" };
 export const SPACING_LABELS = { compact: "Compact", normal: "Normal", roomy: "Roomy" };
