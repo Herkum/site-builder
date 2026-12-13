@@ -44,6 +44,16 @@ export const DEFAULT_THEME = {
 // sidebar down the left (which falls back to the top bar on phones).
 export const NAV_LAYOUTS = { top: "Top header", side: "Left sidebar" };
 
+// Header & footer (Website Style). The defaults - the "bar" header and no
+// footer extras - render exactly the original header and footer. The banner
+// (a large logo, the name, and a tagline above the page links) applies with
+// the top header only; the sidebar layout keeps its own. The footer can add
+// the club's email and phone and its social links, from Club Info. Mirrors
+// renderer.py (parity).
+export const HEADER_STYLES = ["bar", "banner"];
+export const LOGO_SIZES = ["m", "s", "l"];
+const FOOTER_OPTIONS = ["footer_contact", "footer_socials"];
+
 // Website Style's text styles: [theme key, CSS variable, choices, default].
 // Choices map to CSS values (or "color": text/accent/a hex color). The
 // default writes nothing, and site.css falls back to the original look, so
@@ -73,7 +83,17 @@ export const STYLE_VARS = [
   ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
 ];
-const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)" };
+const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))" };
+
+// Two optional site colors beside the accent, background, and text:
+// secondary (card details: titles, numbers, tags, date tiles, calendar
+// marks, social icons) and surface, the card color (cards and light
+// panels). Unset (""), site.css falls back to the accent and a light tint,
+// so sites without them look as they always have.
+export const EXTRA_COLORS = [
+  ["secondary", "--sb-secondary"],
+  ["surface", "--sb-surface"],
+];
 
 // Block layout: site defaults (Website Style) and each block's own Layout
 // override (props layout_*; "" = the site default). A section gets a class
@@ -145,6 +165,8 @@ export function fontStacks(theme) {
 //   list before it ([data-page], counting only rows the team filter
 //   left; it re-pages from 1 when the filter changes). Without this
 //   every row shows.
+// - Schedule calendar: one month at a time, with ‹ › and the arrow keys
+//   ([data-cal-hidden]); without this every month shows.
 // - Sponsor Spotlight: shows one random sponsor per visit
 //   ([data-spotlight]); without this, the first.
 const SITE_SCRIPT = `(function () {
@@ -232,6 +254,33 @@ const SITE_SCRIPT = `(function () {
     block.querySelectorAll("[data-view-pane]").forEach(function (pane) {
       pane.toggleAttribute("data-view-hidden", pane.getAttribute("data-view-pane") !== want);
     });
+  });
+  // Schedule calendar: one month at a time ([data-cal-hidden] on the
+  // others), changed with its ‹ › buttons or the arrow keys.
+  function calMonth(cal, step) {
+    var months = cal.querySelectorAll(".sb-cal-month");
+    var at = -1;
+    for (var i = 0; i < months.length; i++) if (!months[i].hasAttribute("data-cal-hidden")) at = i;
+    var to = at + step;
+    if (at < 0 || to < 0 || to >= months.length) return false;
+    months[at].setAttribute("data-cal-hidden", "");
+    months[to].removeAttribute("data-cal-hidden");
+    return true;
+  }
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest(".sb-cal [data-cal-go]");
+    if (!go) return;
+    var cal = go.closest(".sb-cal");
+    var step = go.getAttribute("data-cal-go");
+    calMonth(cal, Number(step));
+    var again = cal.querySelector(".sb-cal-month:not([data-cal-hidden]) [data-cal-go='" + step + "']");
+    if (again && !again.disabled) again.focus();
+    else cal.focus();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    var cal = e.target.closest && e.target.closest(".sb-cal");
+    if (cal && calMonth(cal, e.key === "ArrowLeft" ? -1 : 1)) e.preventDefault();
   });
   document.addEventListener("click", function (e) {
     var go = e.target.closest(".sb-pager [data-page-go]");
@@ -397,12 +446,13 @@ function staffCards(people, fields) {
   return cards.length ? `<div class="sb-people">${cards.join("")}</div>` : "";
 }
 
-// Contact block: email, phone, and address, each from the block or else
-// from Club Info (ctx.info), plus the club's social links and a map link.
-// `show` (a list) picks what appears; blocks from before it show email,
-// phone, and address as they always did. Staff now have their own block; a
-// Contact block's old `staff` list still renders.
-const CONTACT_SHOW = ["email", "phone", "address", "socials", "map"];
+// Contact block: the club's email, phone, street address (a Google Maps
+// link), mailing address, and social links, all from Club Info (ctx.info).
+// `show` (a list) picks which; blocks from before it show email, phone,
+// and the mailing address as they always did. Older blocks' own email,
+// phone, and address, and a "map" choice, are ignored. Staff now have their
+// own block; a Contact block's old `staff` list still renders.
+const CONTACT_SHOW = ["email", "phone", "street", "address", "socials"];
 const CONTACT_LAYOUTS = ["list", "cards", "inline"];
 const SOCIAL_LINKS = [
   ["website", "Website"],
@@ -413,6 +463,12 @@ const SOCIAL_LINKS = [
   ["youtube", "YouTube"],
   ["threads", "Threads"],
 ];
+
+// A social link: an icon (site.css draws it from the key) with the site's
+// name as its tooltip and its name for screen readers.
+function socialLink([url, label, key]) {
+  return `<a class="sb-social sb-social-${key}" href="${esc(url)}" title="${label}" aria-label="${label}"></a>`;
+}
 
 // Schedule. Games, practices, and events are club data (the Schedule
 // table), passed in as ctx.schedule, with ctx.teams for team names. Like
@@ -446,24 +502,31 @@ function parseDate(iso) {
 }
 
 // Schedule Calendar view: month grids (Sunday first) of the same rows the
-// list shows, one per month that has any, beside the list with a List /
-// Calendar switch (SITE_SCRIPT). Each month is a .sb-month-group, so the
-// team filter hides months it empties, as in the table.
+// list shows, every month from the first row's to the last's, beside the
+// list with a List / Calendar switch (SITE_SCRIPT). One month shows at a
+// time - today's, or the nearest end - with ‹ › buttons and the arrow keys
+// (SITE_SCRIPT); without the script they all show. The team filter hides
+// rows, not months, so the months stay in step.
 const SCHEDULE_CALENDAR = ["list", "calendar"];
 
-function calendar(rows, teamLabel, showTeam) {
+function calendar(rows, teamLabel, showTeam, today) {
   const byDay = new Map();
-  const months = [];
   const sorted = [...rows].sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
-  for (const { g, date } of sorted) {
-    if (!months.some(([y, mo]) => y === date.y && mo === date.mo)) months.push([date.y, date.mo]);
+  for (const { g } of sorted) {
     if (!byDay.has(g.date)) byDay.set(g.date, []);
     byDay.get(g.date).push(g);
   }
-  months.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!sorted.length) return "";
+  const first = sorted[0].date;
+  const last = sorted[sorted.length - 1].date;
+  const months = [];
+  for (let y = first.y, mo = first.mo; y * 12 + mo <= last.y * 12 + last.mo; mo === 12 ? ((mo = 1), y++) : mo++) months.push([y, mo]);
+  const now = /^(\d{4})-(\d{2})/.exec(str(today));
+  const start = now ? Math.max(0, Math.min(months.length - 1, Number(now[1]) * 12 + Number(now[2]) - (first.y * 12 + first.mo))) : 0;
   const kindClass = (g) => (g.kind === "event" ? "sb-kind-event" : g.kind === "practice" ? "sb-kind-practice" : "");
-  return months
-    .map(([y, mo]) => {
+  const html = months
+    .map(([y, mo], i) => {
+      let busy = false;
       const lead = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
       const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
       const cells = Array(lead).fill('<div class="sb-cal-pad" aria-hidden="true"></div>');
@@ -479,6 +542,7 @@ function calendar(rows, teamLabel, showTeam) {
               "</li>"
           )
           .join("");
+        if (items) busy = true;
         const weekday = WEEKDAYS[(lead + day - 1) % 7];
         cells.push(
           `<div class="sb-cal-day${items ? " sb-cal-busy" : ""}"><span class="sb-cal-date">` +
@@ -489,11 +553,17 @@ function calendar(rows, teamLabel, showTeam) {
       }
       const head = WEEKDAYS.map((d) => `<span>${d}</span>`).join("");
       return (
-        `<div class="sb-cal-month sb-month-group"><h3 class="sb-month">${LONG_MONTHS[mo - 1]} ${y}</h3>` +
-        `<div class="sb-cal-head" aria-hidden="true">${head}</div><div class="sb-cal-grid">${cells.join("")}</div></div>`
+        `<div class="sb-cal-month"${i === start ? "" : " data-cal-hidden"}><div class="sb-cal-nav">` +
+        `<button type="button" data-cal-go="-1" aria-label="Previous month"${i === 0 ? " disabled" : ""}>‹</button>` +
+        `<h3 class="sb-month">${LONG_MONTHS[mo - 1]} ${y}</h3>` +
+        `<button type="button" data-cal-go="1" aria-label="Next month"${i === months.length - 1 ? " disabled" : ""}>›</button></div>` +
+        `<div class="sb-cal-head" aria-hidden="true">${head}</div><div class="sb-cal-grid">${cells.join("")}</div>` +
+        (busy ? "" : '<p class="sb-cal-none">Nothing this month.</p>') +
+        "</div>"
       );
     })
     .join("");
+  return `<div class="sb-cal" tabindex="0" aria-label="Calendar. Use the arrow keys to change the month.">${html}</div>`;
 }
 
 // Schedule "Days ahead": upcoming rows no later than today + N days.
@@ -831,15 +901,6 @@ function currentPosts(posts, schedule, today, locations) {
   return { events, news };
 }
 
-// Every story dated today or earlier, newest first, including ones past
-// their end date: what a News block's "Older news" pages through.
-function olderNews(posts, today) {
-  return list(posts)
-    .filter((p) => str(p.date) && str(p.date) <= today)
-    .map((p) => ({ ...p, kind: "news" }))
-    .sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
-}
-
 const NEWS_PAGE_SIZE = 6;
 
 // Back / forward buttons for a paged list of `size` per page (SITE_SCRIPT
@@ -1165,10 +1226,17 @@ const RENDERERS = {
   },
 
   features(block, p) {
-    const cards = list(p.items)
-      .map((item) => `<div class="sb-card">${heading("h3", item.title)}${paragraphs(item.text)}</div>`)
-      .join("");
-    return section(block, [], `${heading("h2", p.heading)}<div class="sb-grid">${cards}</div>`);
+    // Collapsible unless turned off: a card with a title and text shows its
+    // title and opens to its text (<details>, so no script is needed).
+    const fold = p.collapse !== false;
+    const card = (item) => {
+      const title = heading("h3", item.title);
+      const text = paragraphs(item.text);
+      if (fold && title && text) return `<details class="sb-card sb-card-fold"><summary>${title}</summary>${text}</details>`;
+      return `<div class="sb-card">${title}${text}</div>`;
+    };
+    const cards = list(p.items).map(card).join("");
+    return section(block, [], `${heading("h2", p.heading)}<div class="${fold ? "sb-grid sb-grid-fold" : "sb-grid"}">${cards}</div>`);
   },
 
   gallery(block, p, ctx) {
@@ -1187,9 +1255,12 @@ const RENDERERS = {
   contact(block, p, ctx) {
     const info = obj(ctx.info);
     const shown = Array.isArray(p.show) ? p.show.filter((v) => CONTACT_SHOW.includes(v)) : ["email", "phone", "address"];
-    const email = str(p.email) || str(info.email);
-    const phone = str(p.phone) || str(info.phone);
-    const address = str(p.address) || str(info.address);
+    // Always Club Info's; what older blocks typed in is ignored.
+    const email = str(info.email);
+    const phone = str(info.phone);
+    const street = str(info.street_address);
+    const address = str(info.address);
+    const lines = (text) => esc(text.replace(/\r\n/g, "\n")).replace(/\n/g, "<br>");
     const rows = [];
     if (shown.includes("email") && email) {
       rows.push(`<li><span>Email</span><a href="mailto:${esc(email.trim())}">${esc(email)}</a></li>`);
@@ -1197,19 +1268,22 @@ const RENDERERS = {
     if (shown.includes("phone") && phone) {
       rows.push(`<li><span>Phone</span><a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a></li>`);
     }
+    if (shown.includes("street") && street) {
+      const url = mapsUrl(street);
+      const text = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${lines(street)}</a>` : lines(street);
+      rows.push(`<li><span>Street address</span><div>${text}</div></li>`);
+    }
     if (shown.includes("address") && address) {
-      const url = shown.includes("map") ? mapsUrl(address) : "";
-      const directions = url ? `<a class="sb-directions" href="${esc(url)}">Get directions</a>` : "";
-      rows.push(`<li><span>Address</span><div>${esc(address.replace(/\r\n/g, "\n")).replace(/\n/g, "<br>")}${directions}</div></li>`);
+      rows.push(`<li><span>Mailing address</span><div>${lines(address)}</div></li>`);
     }
     const layout = CONTACT_LAYOUTS.includes(p.layout) ? p.layout : "list";
     const cls = layout === "list" ? "sb-contact" : `sb-contact sb-contact-${layout}`;
     const details = rows.length ? `<ul class="${cls}">${rows.join("")}</ul>` : "";
     let socials = "";
     if (shown.includes("socials")) {
-      const links = SOCIAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label])
+      const links = SOCIAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label, key])
         .filter(([url]) => url && url !== "#")
-        .map(([url, label]) => `<a class="sb-social" href="${esc(url)}">${label}</a>`);
+        .map(socialLink);
       socials = links.length ? `<p class="sb-socials">${links.join("")}</p>` : "";
     }
     const which = STAFF_FILTERS.includes(p.staff) ? p.staff : "";
@@ -1323,10 +1397,12 @@ const RENDERERS = {
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
     const current = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
     const events = current.events;
-    // "Older news": every past story, paged ("How many" per page).
-    const paged = p.paging === "on";
-    const news = paged ? olderNews(ctx.news, str(ctx.today)) : current.news;
-    const pageSize = paged ? limit || NEWS_PAGE_SIZE : 0;
+    // News always pages, never one endless list: "How many" per page for
+    // blocks that still have one, else NEWS_PAGE_SIZE. Only current stories
+    // show (from "Goes up" to "Comes down"); past ones never do. Events go
+    // by themselves once their day has passed.
+    const news = current.news;
+    const pageSize = limit || NEWS_PAGE_SIZE;
     const albums = albumsById(ctx.albums);
     const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
     // Every layout but List (which shows the whole item) opens a popup.
@@ -1421,7 +1497,7 @@ const RENDERERS = {
           .map(([view, label]) => `<button type="button" data-view="${view}" aria-pressed="${first === view ? "true" : "false"}">${label}</button>`)
           .join("") +
         "</div>";
-      body = toggle + pane("list", body) + pane("calendar", calendar(rows, teamLabel, showTeam));
+      body = toggle + pane("list", body) + pane("calendar", calendar(rows, teamLabel, showTeam, ctx.today));
     }
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], heading("h2", p.heading) + filter + body + more);
@@ -1503,66 +1579,123 @@ const RENDERERS = {
     }
     return section(block, [], `<div class="sb-rich">${content}</div>`);
   },
+  // One or more teams' rosters, in the order picked (props.teams; older
+  // blocks have one props.team). With two or more, each team's roster has
+  // its name above it.
   roster(block, p, ctx) {
     const layout = ROSTER_LAYOUTS.includes(p.layout) ? p.layout : "table";
     const showSize = p.size === "show";
-    const team = str(p.team);
-    if (!team) {
-      const empty = placeholder(ctx, "Choose a team for this roster.");
+    const teams = rosterTeams(p);
+    if (!teams.length) {
+      const empty = placeholder(ctx, "Choose the teams for this roster.");
       return empty ? section(block, [], heading("h2", p.heading) + empty) : "";
     }
-    const players = sortRoster(list(ctx.players).filter((x) => str(x.team_id) === team && playerName(x)));
-    let body;
-    if (!players.length) {
-      body = '<p class="sb-post-empty">Roster coming soon.</p>';
-    } else if (layout === "cards") {
-      const cards = players.map((x) => {
-        const photo = safeUrl(x.photo);
-        const image =
-          photo && photo !== "#"
-            ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
-            : `<div class="sb-player-photo sb-player-nophoto">${hasNumber(x) ? esc(x.number) : ""}</div>`;
-        const sizes = showSize ? [str(x.height), withUnit(x.weight, ["", " lb"])] : [];
-        const born = birthDate(x) ? `Born ${birthDate(x)}` : "";
-        const meta = [str(x.position), withUnit(x.grade, ["Grade ", ""]), born, ...sizes].filter((part) => part);
-        return (
-          `<div class="sb-player">${image}<div class="sb-player-text">` +
-          (hasNumber(x) ? `<p class="sb-player-number">#${esc(x.number)}</p>` : "") +
-          `<h3>${esc(playerName(x))}</h3>` +
-          (meta.length ? `<p class="sb-player-meta">${esc(meta.join(" · "))}</p>` : "") +
-          paragraphs(x.bio) +
-          "</div></div>"
-        );
-      });
-      body = `<div class="sb-roster-grid">${cards.join("")}</div>`;
-    } else {
-      // The Born column shows only when someone on the team has a public birth date.
-      const showBorn = players.some((x) => birthDate(x));
-      const head =
-        "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>" +
-        (showBorn ? "<th>Born</th>" : "") +
-        (showSize ? "<th>Height</th><th>Weight (lb)</th>" : "") +
-        "</tr></thead>";
-      const rows = players.map(
-        (x) =>
-          `<tr><td class="sb-roster-number">${hasNumber(x) ? esc(x.number) : ""}</td><td>${esc(playerName(x))}</td>` +
-          `<td>${esc(x.position)}</td><td>${esc(x.grade)}</td>` +
-          (showBorn ? `<td>${esc(birthDate(x))}</td>` : "") +
-          (showSize ? `<td>${esc(x.height)}</td><td>${esc(x.weight)}</td>` : "") +
-          "</tr>"
+    const names = new Map(list(ctx.teams).map((t) => [str(t.team_id), str(t.name)]));
+    const rosterOf = (team, i) =>
+      rosterBody(
+        sortRoster(list(ctx.players).filter((x) => str(x.team_id) === team && playerName(x))),
+        layout,
+        showSize,
+        `sb-dlg-${block.id}-${i}`
       );
-      body = `<div class="sb-table-wrap"><table class="sb-roster">${head}<tbody>${rows.join("")}</tbody></table></div>`;
-    }
+    const body =
+      teams.length === 1
+        ? rosterOf(teams[0], 0)
+        : teams
+            .map((team, i) => {
+              const name = names.get(team) || "";
+              return `<div class="sb-roster-team">${name ? `<h3 class="sb-roster-team-name">${esc(name)}</h3>` : ""}${rosterOf(team, i)}</div>`;
+            })
+            .join("");
     return section(block, [], heading("h2", p.heading) + body);
   },
 };
+
+// A Roster block's teams, in order, each once.
+function rosterTeams(p) {
+  const ids = Array.isArray(p.teams) ? p.teams : [p.team];
+  const out = [];
+  for (const id of ids) {
+    const team = str(id);
+    if (team && !out.includes(team)) out.push(team);
+  }
+  return out;
+}
+
+// A player's photo (or their number on a tint), number, and details line,
+// shared by roster cards and the table's popups.
+function playerParts(x, showSize) {
+  const photo = safeUrl(x.photo);
+  const image =
+    photo && photo !== "#"
+      ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
+      : `<div class="sb-player-photo sb-player-nophoto">${hasNumber(x) ? esc(x.number) : ""}</div>`;
+  const sizes = showSize ? [str(x.height), withUnit(x.weight, ["", " lb"])] : [];
+  const born = birthDate(x) ? `Born ${birthDate(x)}` : "";
+  const meta = [str(x.position), withUnit(x.grade, ["Grade ", ""]), born, ...sizes].filter((part) => part);
+  return {
+    image,
+    number: hasNumber(x) ? `<p class="sb-player-number">#${esc(x.number)}</p>` : "",
+    meta: meta.length ? `<p class="sb-player-meta">${esc(meta.join(" · "))}</p>` : "",
+  };
+}
+
+// One team's players, as a table or cards. In the table each name opens a
+// popup with the player's photo, details, and bio (dialog ids start with
+// `ids`; SITE_SCRIPT opens them, as News & Events popups).
+function rosterBody(players, layout, showSize, ids) {
+  let body;
+  if (!players.length) {
+    body = '<p class="sb-post-empty">Roster coming soon.</p>';
+  } else if (layout === "cards") {
+    const cards = players.map((x) => {
+      const { image, number, meta } = playerParts(x, showSize);
+      return `<div class="sb-player">${image}<div class="sb-player-text">${number}<h3>${esc(playerName(x))}</h3>${meta}${paragraphs(x.bio)}</div></div>`;
+    });
+    body = `<div class="sb-roster-grid">${cards.join("")}</div>`;
+  } else {
+    // The Born column shows only when someone on the team has a public birth date.
+    const showBorn = players.some((x) => birthDate(x));
+    const head =
+      "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>" +
+      (showBorn ? "<th>Born</th>" : "") +
+      (showSize ? "<th>Height</th><th>Weight (lb)</th>" : "") +
+      "</tr></thead>";
+    const rows = players.map(
+      (x, i) =>
+        `<tr><td class="sb-roster-number">${hasNumber(x) ? esc(x.number) : ""}</td>` +
+        `<td><a class="sb-player-link" href="#${esc(`${ids}-${i}`)}" data-dialog="${esc(`${ids}-${i}`)}">${esc(playerName(x))}</a></td>` +
+        `<td>${esc(x.position)}</td><td>${esc(x.grade)}</td>` +
+        (showBorn ? `<td>${esc(birthDate(x))}</td>` : "") +
+        (showSize ? `<td>${esc(x.height)}</td><td>${esc(x.weight)}</td>` : "") +
+        "</tr>"
+    );
+    const dialogs = players.map((x, i) => {
+      const id = `${ids}-${i}`;
+      const { image, number, meta } = playerParts(x, showSize);
+      return (
+        `<dialog class="sb-post-dialog sb-player-dialog" id="${esc(id)}" aria-labelledby="${esc(id)}-title"><div class="sb-dialog-inner">` +
+        '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
+        `<div class="sb-player-detail">${image}<div class="sb-player-text">${number}` +
+        `<h2 id="${esc(id)}-title">${esc(playerName(x))}</h2>${meta}${paragraphs(x.bio)}</div></div></div></dialog>`
+      );
+    });
+    body = `<div class="sb-table-wrap"><table class="sb-roster">${head}<tbody>${rows.join("")}</tbody></table></div>${dialogs.join("")}`;
+  }
+  return body;
+}
 
 // Club info tags: {{club.email}}, {{club.instagram}}, ... in any block text
 // or link, filled from the club's Club Info (ctx.info, live club data) and
 // its name. Filled before escaping and URL checks, so a tag can't get round
 // either. Unknown tags stay as typed, so a typo shows on the page.
 const CLUB_TAG = /\{\{\s*club\.([a-z_]+)\s*\}\}/g;
-export const CLUB_INFO_KEYS = ["email", "phone", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads"];
+export const CLUB_INFO_KEYS = ["email", "phone", "street_address", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms"];
+// The footer's legal links, from Club Info: on every page when set.
+const LEGAL_LINKS = [
+  ["privacy", "Privacy policy"],
+  ["terms", "Terms"],
+];
 
 export function clubTags(site, info) {
   info = obj(info);
@@ -1595,7 +1728,8 @@ function panel(p) {
     classes.push("sb-lay-panel-custom");
     style = `--sb-panel-bg:${p.layout_bg_hex}`;
   } else {
-    classes.push(p.layout_bg_color === "accent" ? "sb-lay-panel-accent" : "sb-lay-panel-light");
+    const kind = ["accent", "secondary"].includes(p.layout_bg_color) ? p.layout_bg_color : "light";
+    classes.push(`sb-lay-panel-${kind}`);
   }
   if (p.layout_border === true) classes.push("sb-lay-panel-border");
   if (p.layout_rounded === true) classes.push("sb-lay-panel-rounded");
@@ -1650,6 +1784,9 @@ export function resolveTheme(theme) {
   const fonts = Object.prototype.hasOwnProperty.call(FONT_PAIRS, str(theme.fonts)) ? theme.fonts : DEFAULT_THEME.fonts;
   const nav = Object.prototype.hasOwnProperty.call(NAV_LAYOUTS, str(theme.nav)) ? theme.nav : DEFAULT_THEME.nav;
   const resolved = { primary: color("primary"), background: color("background"), text: color("text"), fonts, nav };
+  for (const [key] of EXTRA_COLORS) {
+    resolved[key] = HEX_COLOR.test(str(theme[key])) ? theme[key] : "";
+  }
   for (const [key, , choices, fallback] of STYLE_VARS) {
     const value = str(theme[key]);
     const ok = choices === "color" ? own(STYLE_COLORS, value) || HEX_COLOR.test(value) : own(choices, value);
@@ -1658,20 +1795,75 @@ export function resolveTheme(theme) {
   for (const [key, choices] of Object.entries(LAYOUT_DEFAULTS)) {
     resolved[key] = choices.includes(str(theme[key])) ? theme[key] : choices[0];
   }
+  resolved.header_style = HEADER_STYLES.includes(str(theme.header_style)) ? theme.header_style : HEADER_STYLES[0];
+  resolved.header_logo_size = LOGO_SIZES.includes(str(theme.header_logo_size)) ? theme.header_logo_size : LOGO_SIZES[0];
+  resolved.header_tagline = str(theme.header_tagline);
+  for (const key of FOOTER_OPTIONS) {
+    resolved[key] = theme[key] === "on" ? "on" : "";
+  }
   for (const key of ["heading_font", "body_font"]) {
     resolved[key] = own(FONTS, str(theme[key])) ? theme[key] : "";
   }
   return resolved;
 }
 
-// The text-style CSS variables a resolved theme sets (only changed ones).
+// The text-style CSS variables a resolved theme sets (only changed ones),
+// after the optional extra colors that are set.
 export function styleVars(theme) {
-  return STYLE_VARS.filter(([key, , , fallback]) => theme[key] !== fallback)
+  const extra = EXTRA_COLORS.filter(([key]) => theme[key])
+    .map(([key, cssVar]) => `;${cssVar}:${theme[key]}`)
+    .join("");
+  return extra + STYLE_VARS.filter(([key, , , fallback]) => theme[key] !== fallback)
     .map(([key, cssVar, choices]) => `;${cssVar}:${choices === "color" ? STYLE_COLORS[theme[key]] || theme[key] : choices[theme[key]]}`)
     .join("");
 }
 
 // ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations, albums }
+function header(theme, siteName, logo, basePath, nav) {
+  const img = logo ? `<img class="sb-logo" src="${esc(logo)}" alt="">` : "";
+  const menu =
+    `<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>` +
+    `<nav class="sb-nav" id="sb-nav">${nav}</nav></div></header>`;
+  if (theme.header_style === "banner" && theme.nav === "top") {
+    const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
+    return (
+      `<header class="sb-header sb-header-banner sb-logo-${theme.header_logo_size}"><div class="sb-inner">` +
+      `<a class="sb-brand" href="${esc(basePath)}">${img}` +
+      `<span class="sb-brand-text"><span class="sb-brand-name">${esc(siteName)}</span>${tagline}</span></a>` +
+      menu
+    );
+  }
+  return `<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="${esc(basePath)}">${img}${esc(siteName)}</a>` + menu;
+}
+
+function footer(theme, siteName, year, info) {
+  info = obj(info);
+  let extras = "";
+  if (theme.footer_contact) {
+    const email = str(info.email);
+    const phone = str(info.phone);
+    const links =
+      (email ? `<a href="mailto:${esc(email.trim())}">${esc(email)}</a>` : "") +
+      (phone ? `<a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a>` : "");
+    extras += links ? `<span class="sb-footer-contact">${links}</span>` : "";
+  }
+  if (theme.footer_socials) {
+    const links = SOCIAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label, key])
+      .filter(([url]) => url && url !== "#")
+      .map(socialLink)
+      .join("");
+    extras += links ? `<span class="sb-socials">${links}</span>` : "";
+  }
+  const legal = LEGAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label])
+    .filter(([url]) => url && url !== "#")
+    .map(([url, label]) => `<a href="${esc(url)}">${label}</a>`)
+    .join("");
+  extras += legal ? `<span class="sb-footer-legal">${legal}</span>` : "";
+  const copyright = `&copy; ${year} ${esc(siteName)}`;
+  if (!extras) return `<footer class="sb-footer"><div class="sb-inner">${copyright}</div></footer>`;
+  return `<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>${copyright}</span>${extras}</div></footer>`;
+}
+
 export function renderPage(site, pages, page, ctx) {
   site = obj(site);
   page = obj(page);
@@ -1726,15 +1918,11 @@ export function renderPage(site, pages, page, ctx) {
     `<script>${SITE_SCRIPT}</script>`,
     "</head>",
     `<body class="sb-nav-${theme.nav}">`,
-    `<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="${esc(ctx.basePath)}">` +
-      (logo ? `<img class="sb-logo" src="${esc(logo)}" alt="">` : "") +
-      `${esc(siteName)}</a>` +
-      `<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>` +
-      `<nav class="sb-nav" id="sb-nav">${nav}</nav></div></header>`,
+    header(theme, siteName, logo, ctx.basePath, nav),
     "<main>",
     main,
     "</main>",
-    `<footer class="sb-footer"><div class="sb-inner">&copy; ${ctx.year} ${esc(siteName)}</div></footer>`,
+    footer(theme, siteName, ctx.year, ctx.info),
     "</body>",
     "</html>",
   ];

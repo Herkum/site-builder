@@ -136,6 +136,68 @@ def _apply_fields(page, body, siblings):
     return None
 
 
+# Links to a page are written with the club's address in front
+# ("/my-club/about/", or a full https://.../my-club/about/), so a page's
+# address can't change while any block still links to it: those links
+# would break. Every text in every block counts (buttons, "more" links,
+# custom HTML, ...).
+def _block_name(block):
+    props = block.get("props") if isinstance(block.get("props"), dict) else {}
+    for key in ("heading", "caption", "alt", "buttonText"):
+        if isinstance(props.get(key), str) and props[key].strip():
+            return f"“{props[key].strip()[:60]}”"
+    return f"a {str(block.get('type') or 'untitled')} block"
+
+
+def _mentions(value, pattern):
+    if isinstance(value, str):
+        return bool(pattern.search(value))
+    if isinstance(value, dict):
+        return any(_mentions(v, pattern) for v in value.values())
+    if isinstance(value, list):
+        return any(_mentions(v, pattern) for v in value)
+    return False
+
+
+def _links_to(slug, path, pages):
+    """Where blocks link to the page at `path`: ["“Join us” on Home", ...]."""
+    pattern = re.compile("/" + re.escape(slug) + "/" + re.escape(path) + r"(?=[/?#\"'\s<>)]|$)")
+    found = []
+    for p in sorted(pages, key=lambda p: (int(p.get("order") or 0), str(p.get("path") or ""))):
+        for block in p.get("blocks") or []:
+            if isinstance(block, dict) and _mentions(block.get("props"), pattern):
+                found.append(f"{_block_name(block)} on {p.get('title') or 'Untitled'}")
+    return found
+
+
+def _address_in_use(slug, path, links):
+    shown = ", ".join(links[:3]) + (f", and {len(links) - 3} more" if len(links) > 3 else "")
+    return (
+        f"Other blocks link to this page's address (/{slug}/{path}/): {shown}. "
+        "Change or remove those links first, then change the address."
+    )
+
+
+# Two people editing one page: each save names the version it was based on
+# (base_updated_at, the updated_at it last saw). If the page was saved since
+# by someone else, the save is refused with a conflict instead of silently
+# overwriting their work; the editor then offers to reload or to save over
+# it (a save without base_updated_at).
+def _conflict(page, body):
+    if "base_updated_at" not in body:
+        return None
+    if body.get("base_updated_at") == page.get("updated_at"):
+        return None
+    by = str(page.get("updated_by") or "")
+    who = f"by {by}" if by else "somewhere else"
+    return _response(409, {
+        "error": f"This page was changed {who} since you opened it.",
+        "conflict": True,
+        "updated_by": by,
+        "updated_at": page.get("updated_at"),
+    })
+
+
 def _save(site, page):
     try:
         pages_table.put_item(Item=page)
@@ -181,6 +243,8 @@ def handler(event, context):
             error = str(e)
         if error:
             return _response(400, {"error": error})
+        page["updated_at"] = int(time.time() * 1000)
+        page["updated_by"] = _caller_email(event)
         return _save(site, page) or _response(201, page)
 
     page = next((p for p in pages if p["page_id"] == page_id), None)
@@ -189,12 +253,24 @@ def handler(event, context):
 
     if method == "PUT":
         siblings = [p for p in pages if p["page_id"] != page_id]
+        old_path = page.get("path")
+        body = _body(event)
+        clash = _conflict(page, body)
+        if clash:
+            return clash
         try:
-            error = _apply_fields(page, _body(event), siblings)
+            error = _apply_fields(page, body, siblings)
         except ValueError as e:
             error = str(e)
         if error:
             return _response(400, {"error": error})
+        if page.get("path") != old_path:
+            # This page's own blocks as they're being saved, too.
+            links = _links_to(site["slug"], old_path, siblings + [page])
+            if links:
+                return _response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
+        page["updated_at"] = int(time.time() * 1000)
+        page["updated_by"] = _caller_email(event)
         return _save(site, page) or _response(200, page)
 
     if method == "DELETE":

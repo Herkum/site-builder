@@ -48,6 +48,8 @@ PAGES = [
                 "type": "features",
                 "props": {"heading": "Why", "items": [{"title": "A", "text": "one\n\ntwo"}, {"text": "no title"}, "junk", None]},
             },
+            {"id": "b6b", "type": "features", "props": {"collapse": False, "items": [{"title": "Open", "text": "always"}]}},
+            {"id": "b6c", "type": "features", "props": {"collapse": "false", "items": [{"title": "T", "text": "folds"}, {"title": "Title only"}]}},
             {"id": "b7", "type": "gallery", "props": {"images": [{"src": "https://x/1.jpg", "alt": "1"}, {"src": ""}, {"src": "data:x"}]}},
             {"id": "b8", "type": "gallery", "props": {"heading": "Empty"}},
             {"id": "b9", "type": "cta", "props": {"heading": "Ready?", "text": "Do it", "buttonText": "Now", "buttonUrl": "mailto:a@b.c"}},
@@ -357,13 +359,14 @@ class RendererParityTest(unittest.TestCase):
             self.assert_same(dict(SITE, theme=theme), PAGES[:1], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
 
     def test_contact_and_staff_blocks(self):
-        info = {"email": "info@club.example", "phone": "(555) 010-0123", "address": "1 Court St\nSpringfield",
+        info = {"email": "info@club.example", "phone": "(555) 010-0123", "address": "PO Box 9\nSpringfield",
+                "street_address": "1 Court St & Main\r\nSpringfield <b>",
                 "instagram": "https://instagram.com/club", "x": "https://x.com/club", "website": "javascript:alert(1)", "threads": ""}
         blocks = []
         for i, props in enumerate([
             {"heading": "Old", "email": "a@b.example", "staff": "all"},
-            {"heading": "Club Info", "show": ["email", "phone", "address", "socials", "map"]},
-            {"heading": "Cards", "layout": "cards", "show": ["email", "address", "map"], "email": "typed@club.example"},
+            {"heading": "Club Info", "show": ["email", "phone", "street", "address", "socials", "map"]},
+            {"heading": "Cards", "layout": "cards", "show": ["street", "email", "map"], "email": "typed@club.example", "street_address": "typed"},
             {"heading": "Inline", "layout": "inline", "show": ["phone", "socials", "bogus", 5]},
             {"heading": "Nothing", "show": []}, {"heading": "Bad", "show": "email", "layout": "grid", "staff": "coaches"},
         ]):
@@ -463,6 +466,8 @@ class RendererParityTest(unittest.TestCase):
             {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "javascript:x"},
             {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "x') ;}*{color:red"},
             {"layout_bg_on": "true", "layout_border": True}, {"layout_bg_on": False, "layout_background": "accent"},
+            {"layout_bg_on": True, "layout_bg_color": "secondary", "layout_border": True},
+            {"layout_bg_on": True, "layout_bg_color": "toString"}, {"layout_bg_on": True, "layout_bg_color": ["accent"]},
         ]
         blocks = [{"id": f"p{i}", "type": kind, "props": dict(base, **c)}
                   for i, c in enumerate(combos)
@@ -496,6 +501,17 @@ class RendererParityTest(unittest.TestCase):
                                                                    "today": "2026-12-12", "schedule": rows, "teams": teams})
         self.assertIn("<h3 class=\"sb-month\">February 2028</h3>", html)
         self.assertEqual(html.count("<script"), 1)
+        # One month at a time: every month from Nov 2026 to Feb 2028 (16),
+        # opening on today's (December 2026); the empty ones say so.
+        self.assertEqual(html.count('<div class="sb-cal-month"><div class="sb-cal-nav">'), 4)  # four calendar blocks, one month open each
+        self.assertIn('<div class="sb-cal-month"><div class="sb-cal-nav"><button type="button" data-cal-go="-1" aria-label="Previous month">‹</button>'
+                      '<h3 class="sb-month">December 2026</h3>', html)
+        self.assertIn('<h3 class="sb-month">June 2027</h3>', html)  # a month with nothing on
+        self.assertIn("Nothing this month.", html)
+        later = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                    "today": "2030-01-01", "schedule": rows, "teams": teams})
+        self.assertIn('<div class="sb-cal-month"><div class="sb-cal-nav"><button type="button" data-cal-go="-1" aria-label="Previous month">‹</button>'
+                      '<h3 class="sb-month">February 2028</h3><button type="button" data-cal-go="1" aria-label="Next month" disabled>›</button>', later)
 
     def test_schedule_paging(self):
         rows = [{"game_id": f"g{i}", "kind": "game", "team_id": "t1" if i % 3 else "t2", "opponent": f"Team {i}",
@@ -529,8 +545,13 @@ class RendererParityTest(unittest.TestCase):
         self.assert_same(SITE, [page], ctx)
         html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-11-15",
                                                                    "news": news, "schedule": NEWS_EVENTS})
-        self.assertIn('<div class="sb-pager" data-pages="4" data-page="1" data-size="4">', html)  # 14 past stories, 4 a page
-        self.assertIn("Story 0", html)  # past its end date, but older news shows it
+        # News always pages: the 9 current stories (between "Goes up" and
+        # "Comes down"), "How many" a page where a block still has one, else 6.
+        self.assertIn('<div class="sb-pager" data-pages="3" data-page="1" data-size="4">', html)
+        self.assertIn('<div class="sb-pager" data-pages="2" data-page="1" data-size="6">', html)
+        self.assertNotIn("Story 0<", html)  # came down Feb 1: never shown, paging or not
+        self.assertNotIn("Story 3<", html)
+        self.assertNotIn("Story 11<", html)  # not up until Dec 3
         self.assertEqual(html.count("<script"), 1)
 
     def test_sponsors_block(self):
@@ -567,11 +588,45 @@ class RendererParityTest(unittest.TestCase):
              "h1_font": "body", "h3_font": "body", "h1_case": "upper", "h2_case": "upper", "heading_spacing": "wide",
              "h1_color": "accent", "h2_color": "#ff0000", "h3_color": "text", "link_color": "text", "link_underline": "hover",
              "button_color": "#00AA00", "button_shape": "square", "button_case": "upper"},
+            {"secondary": "#e11d48", "surface": "#f4f1ea", "h1_color": "secondary", "button_color": "secondary"},
+            {"secondary": "red;}*{x:1", "surface": ["#ffffff"], "link_color": "secondary"},
             {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
              "h3_color": "accent;--x:1", "button_color": ["#000000"], "h1_weight": "__proto__", "block_align": "justify"},
         ]
         for theme in themes:
             self.assert_same(dict(SITE, theme=theme), PAGES[:2], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
+
+    def test_header_and_footer(self):
+        info = {"email": " hi@club.example ", "phone": "(555) 010-0123", "instagram": "https://instagram.com/club",
+                "facebook": "javascript:alert(1)", "youtube": NASTY, "privacy": "/my-club/privacy/", "terms": "javascript:x"}
+        themes = [
+            {"header_style": "banner", "header_tagline": NASTY, "header_logo_size": "l", "footer_contact": "on", "footer_socials": "on"},
+            {"header_style": "banner", "nav": "side", "footer_contact": "on"},
+            {"header_style": "banner", "header_logo_size": "huge", "header_tagline": ["x"], "footer_socials": True},
+            {"header_style": "__proto__", "header_logo_size": "constructor", "footer_contact": "yes"},
+        ]
+        for theme in themes:
+            for ctx_info in (info, {}, None):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
+                if ctx_info is not None:
+                    ctx["info"] = ctx_info
+                self.assert_same(dict(SITE, theme=theme), PAGES[:1], ctx)
+                self.assert_same(dict(SITE, theme=theme, logo=""), PAGES[:1], ctx)
+
+    def test_header_and_footer_defaults_are_unchanged(self):
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "preview": False, "year": 2026, "info": {"email": "a@b.co"}}
+        html = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="/s/">Club</a>', html)
+        self.assertIn('<footer class="sb-footer"><div class="sb-inner">&copy; 2026 Club</div></footer>', html)
+        banner = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "header_tagline": "<Go>", "footer_contact": "on"}},
+                                      PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', banner)
+        self.assertIn('<span class="sb-tagline">&lt;Go&gt;</span>', banner)
+        self.assertIn('<span class="sb-footer-contact"><a href="mailto:a@b.co">a@b.co</a></span>', banner)
+        legal = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": "/c/privacy/", "terms": "https://t.example/"}))
+        self.assertIn('<span class="sb-footer-legal"><a href="/c/privacy/">Privacy policy</a><a href="https://t.example/">Terms</a></span>', legal)
+        side = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "side"}}, PAGES[:1], PAGES[0], ctx)
+        self.assertNotIn("sb-header-banner", side)
 
     def test_block_layout(self):
         blocks = []
@@ -654,6 +709,49 @@ class RendererParityTest(unittest.TestCase):
         self.assert_same(SITE, [ROSTER_PAGE], ctx)
         self.assert_same(SITE, [ROSTER_PAGE], dict(ctx, preview=True, players=[]))
 
+    def test_roster_table_player_popups(self):
+        """In the table, each name opens a popup with that player's details;
+        cards have no popups."""
+        page = {"page_id": "r", "title": "R", "path": "", "blocks": [
+            {"id": "t", "type": "roster", "props": {"teams": ["t1", "t2"], "layout": "table", "size": "show"}},
+            {"id": "c", "type": "roster", "props": {"team": "t1", "layout": "cards"}}]}
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "players": PLAYERS})
+        table = html[html.index('data-block-id="t"'):html.index('data-block-id="c"')]
+        links = re.findall(r'<a class="sb-player-link" href="#([^"]+)" data-dialog="\1">', table)
+        self.assertTrue(links)
+        self.assertEqual(len(set(links)), len(links))  # one popup each, ids unique across teams
+        for dialog_id in links:
+            self.assertIn(f'<dialog class="sb-post-dialog sb-player-dialog" id="{dialog_id}" aria-labelledby="{dialog_id}-title">', table)
+        cards = html[html.index('data-block-id="c"'):]
+        self.assertNotIn("sb-player-dialog", cards)
+
+    def test_roster_several_teams(self):
+        """Teams in the order picked, each once, with names above them; old
+        blocks' one `team` still works; a lone team has no name heading."""
+        teams = [{"team_id": "t1", "name": "Black <14U>"}, {"team_id": "t2", "name": "Gold"}, {"team_id": "t9"}, "junk"]
+        page = {"page_id": "r", "title": "R", "path": "", "blocks": [
+            {"id": f"m{i}", "type": "roster", "props": dict({"heading": "Rosters", "layout": layout}, **props)}
+            for i, (props, layout) in enumerate([
+                ({"teams": ["t2", "t1"]}, "table"), ({"teams": ["t1", "t2", "t1", 5, "", "t9", "gone"]}, "cards"),
+                ({"teams": ["t1"]}, "table"), ({"teams": [], "team": "t1"}, "table"), ({"teams": "t1", "team": "t2"}, "table"),
+                ({"team": "t1"}, "cards"), ({"teams": None}, "table"),
+            ])
+        ]}
+        for preview in (False, True):
+            for ctx_teams in (teams, None):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "players": PLAYERS}
+                if ctx_teams is not None:
+                    ctx["teams"] = ctx_teams
+                self.assert_same(SITE, [page], ctx)
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
+                                                                  "players": PLAYERS, "teams": teams})
+        first = html[html.index('data-block-id="m0"'):html.index('data-block-id="m1"')]
+        self.assertLess(first.index("Gold</h3>"), first.index("Black &lt;14U&gt;</h3>"))
+        third = html[html.index('data-block-id="m2"'):html.index('data-block-id="m4"')]
+        self.assertNotIn("sb-roster-team-name", third)
+        # An emptied team list means no teams, even with an old `team` left.
+        self.assertNotIn('data-block-id="m3"', html)
+
     def test_every_nav_layout(self):
         for nav in list(renderer.NAV_LAYOUTS) + ["bogus", None]:
             site = dict(SITE, theme={"nav": nav})
@@ -686,6 +784,17 @@ class RendererSafetyTest(unittest.TestCase):
         html = self.render([], site={"name": "S", "theme": {"primary": "red;}</style><script>", "fonts": "__proto__"}})
         self.assertEqual(html.count("<script"), 1)  # only the menu script
         self.assertIn("--sb-primary:#2f5bea", html)
+
+    def test_extra_colors(self):
+        """Secondary and card colors are written only when set (and valid)."""
+        plain = self.render([], site={"name": "S", "theme": {}})
+        self.assertNotIn("--sb-secondary", plain)
+        self.assertNotIn("--sb-surface", plain)
+        html = self.render([], site={"name": "S", "theme": {"secondary": "#e11d48", "surface": "#f4f1ea", "h1_color": "secondary"}})
+        self.assertIn(";--sb-secondary:#e11d48;--sb-surface:#f4f1ea;--sb-h1-color:var(--sb-secondary, var(--sb-primary))", html)
+        bad = self.render([], site={"name": "S", "theme": {"secondary": "red;}</style><script>", "surface": "nope"}})
+        self.assertNotIn("--sb-secondary", bad)
+        self.assertEqual(bad.count("<script"), 1)
 
     def test_news_windows(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
@@ -848,15 +957,23 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertEqual(render({"heading_font": "nope"}), render({}))  # unknown: the pair, as before
 
     def test_contact_uses_club_info_and_staff_privacy_holds(self):
-        info = {"email": "info@club.example", "address": "1 Court St", "instagram": "https://instagram.com/club", "website": "javascript:x"}
+        info = {"email": "info@club.example", "street_address": "1 Court St", "address": "PO Box 9", "instagram": "https://instagram.com/club",
+                "website": "javascript:x"}
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
-            {"id": "c", "type": "contact", "props": {"show": ["email", "address", "map", "socials"]}},
+            {"id": "c", "type": "contact", "props": {"show": ["email", "street", "address", "map", "socials"], "email": "typed@club.example"}},
             {"id": "s", "type": "staff", "props": {"layout": "table", "fields": ["title", "email", "phone"]}}]}
         html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026,
                                                                   "info": info, "staff": STAFF})
         self.assertIn('href="mailto:info@club.example"', html)
-        self.assertIn('href="https://www.google.com/maps/search/?api=1&amp;query=1%20Court%20St">Get directions', html)
-        self.assertIn('<a class="sb-social" href="https://instagram.com/club">Instagram</a>', html)
+        # Club Info's email, not what the block once had typed in.
+        self.assertNotIn("typed@club.example", html)
+        # The street address links to Google Maps; the mailing address is text.
+        self.assertIn('<span>Street address</span><div><a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Court%20St" '
+                      'target="_blank" rel="noopener">1 Court St</a></div>', html)
+        self.assertIn("<span>Mailing address</span><div>PO Box 9</div>", html)
+        # "map" is still in this block's show list, but the old link is gone.
+        self.assertNotIn("Get directions", html)
+        self.assertIn('<a class="sb-social sb-social-instagram" href="https://instagram.com/club" title="Instagram" aria-label="Instagram"></a>', html)
         self.assertNotIn("javascript:", html)
         for m in STAFF:
             if isinstance(m, dict) and m.get("email") and m.get("show_email") is not True:

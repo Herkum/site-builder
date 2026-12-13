@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { renderPage } from "../render/render.js";
 import siteCss from "../../../shared/site.css?raw";
 
+// The generic player picture for development (frontend/public/dev/player.svg),
+// as a full URL since the preview frame has no address of its own.
+const DEV_PLAYER_PHOTO = import.meta.env.DEV ? `${window.location.origin}/dev/player.svg` : "";
+
 // Injected into the preview's <head> only (never published): reports clicks
 // on blocks, nav links, and "+ Add block here" to the editor, swallows link
 // navigation, restores the scroll position after a reload, and swaps in new
@@ -24,26 +28,108 @@ function previewScript(scrollY) {
     g.appendChild(b);
     return g;
   }
+  // The text that can be typed in (see editTarget): a text cursor and a
+  // dashed outline on hover (styles in selectionCss, only in Pages mode).
+  function markEditable() {
+    var blocks = document.querySelectorAll("[data-block-id]");
+    for (var i = 0; i < blocks.length; i++) {
+      var found = [blocks[i].querySelector("h1, h2")];
+      found.push.apply(found, blocks[i].querySelectorAll(".sb-content-body > a.sb-button, .sb-content-text > p"));
+      for (var j = 0; j < found.length; j++) {
+        if (!found[j]) continue;
+        found[j].classList.add("sb-editable");
+      }
+    }
+  }
   function addInserts() {
+    markEditable();
     var main = document.querySelector("main");
     if (!main) return;
     var blocks = main.querySelectorAll(":scope > [data-block-id]");
     main.insertBefore(gap(""), main.firstChild);
     for (var i = 0; i < blocks.length; i++) blocks[i].after(gap(blocks[i].getAttribute("data-block-id")));
   }
-  addEventListener("DOMContentLoaded", function () { addInserts(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
+  addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
   addEventListener("load", restore);
   addEventListener("scroll", function () { parent.postMessage({ sb: "scroll", y: scrollY }, "*"); }, { passive: true });
-  addEventListener("message", function (e) {
-    if (e.source !== parent || !e.data || e.data.sb !== "update") return;
+  // Typing in the preview: a double-click on a block's heading, a Content
+  // block's paragraph, or its button makes that text editable. Each change
+  // goes to the editor, which can refuse at the start (edit-refused); new
+  // content from the editor waits until the typing ends, so the text being
+  // typed in isn't replaced under the cursor.
+  var shown = null, pending = null, editing = null, lastClick = null;
+  function applyUpdate(data) {
     var top = window.scrollY;
-    if (typeof e.data.body === "string") { document.body.innerHTML = e.data.body; addInserts(); }
+    if (typeof data.body === "string" && data.body !== shown) { document.body.innerHTML = data.body; shown = data.body; addInserts(); }
+    window.scrollTo(0, top);
+  }
+  function editTarget(el) {
+    var block = el.closest("[data-block-id]");
+    if (!block) return null;
+    var id = block.getAttribute("data-block-id");
+    var h = el.closest("h1, h2");
+    if (h && block.querySelector("h1, h2") === h) return { el: h, blockId: id, role: "heading", index: 0 };
+    var button = el.closest(".sb-content-body > a.sb-button");
+    if (button) return { el: button, blockId: id, role: "button", index: 0 };
+    var para = el.closest(".sb-content-text > p");
+    if (para) return { el: para, blockId: id, role: "para", index: Array.prototype.indexOf.call(para.parentNode.children, para) };
+    return null;
+  }
+  function startEdit(t) {
+    var el = t.el;
+    editing = { el: el, original: el.innerText, oneLine: t.role !== "para" };
+    try { el.contentEditable = "plaintext-only"; } catch (err) {}
+    if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
+    el.classList.add("sb-editing");
+    el.focus();
+    parent.postMessage({ sb: "edit-start", blockId: t.blockId, role: t.role, index: t.index, text: editing.original }, "*");
+  }
+  function endEdit(revert) {
+    if (!editing) return;
+    var e = editing;
+    editing = null;
+    if (revert) { e.el.innerText = e.original; parent.postMessage({ sb: "edit", text: e.original }, "*"); }
+    e.el.removeAttribute("contenteditable");
+    e.el.classList.remove("sb-editing");
+    parent.postMessage({ sb: "edit-end" }, "*");
+    if (pending) { applyUpdate(pending); pending = null; }
+  }
+  addEventListener("input", function (e) {
+    if (editing && e.target === editing.el) parent.postMessage({ sb: "edit", text: editing.el.innerText }, "*");
+  });
+  addEventListener("keydown", function (e) {
+    if (!editing) return;
+    if (e.key === "Escape") { e.preventDefault(); endEdit(true); }
+    else if (e.key === "Enter" && editing.oneLine) { e.preventDefault(); editing.el.blur(); }
+  });
+  addEventListener("focusout", function (e) {
+    if (editing && e.target === editing.el) endEdit(false);
+  });
+  addEventListener("blur", function () { endEdit(false); });
+  addEventListener("message", function (e) {
+    if (e.source !== parent || !e.data) return;
+    if (e.data.sb === "edit-refused") { if (editing) { var el = editing.el; editing.original = el.innerText; endEdit(false); } return; }
+    if (e.data.sb !== "update") return;
     var sel = document.getElementById("sb-selection");
     if (sel && typeof e.data.css === "string") sel.textContent = e.data.css;
-    window.scrollTo(0, top);
+    if (editing) pending = e.data;
+    else applyUpdate(e.data);
   });
   addEventListener("click", function (e) {
+    if (editing && editing.el.contains(e.target)) return;
     if (e.target.closest("a")) e.preventDefault();
+    // Two clicks on the same text within a moment: edit it (the page may
+    // have been redrawn between them, so it's matched by block and place).
+    var t = editTarget(e.target);
+    if (t) {
+      var key = t.blockId + "|" + t.role + "|" + t.index;
+      if (lastClick && lastClick.key === key && Date.now() - lastClick.at < 450) {
+        lastClick = null;
+        startEdit(editTarget(e.target) || t);
+        return;
+      }
+      lastClick = { key: key, at: Date.now() };
+    } else lastClick = null;
     var insert = e.target.closest(".sb-insert button");
     if (insert) { parent.postMessage({ sb: "insert", after: insert.parentNode.getAttribute("data-after") }, "*"); return; }
     var nav = e.target.closest("[data-page-id]");
@@ -85,11 +171,26 @@ const INSERT_CSS =
   '.sb-insert:hover::after{content:"";position:absolute;left:24px;right:24px;top:-1px;border-top:2px solid #2f5bea}' +
   ".sb-insert:hover button,.sb-insert button:focus-visible{opacity:1}";
 
-function selectionCss(blockId, insertable) {
-  const selected = blockId
-    ? `[data-block-id="${CSS.escape(blockId)}"]{outline:3px solid #2f5bea;outline-offset:-3px}`
+// As a CSS string: quotes and backslashes escaped, and "<" too, so the
+// text can't end the <style> element it sits in.
+const cssString = (text) => `"${String(text).replace(/[\\"]/g, "\\$&").replace(/</g, "\\3c ").replace(/\s+/g, " ")}"`;
+
+function selectionCss(blockId, insertable, label) {
+  const sel = blockId ? `[data-block-id="${CSS.escape(blockId)}"]` : "";
+  const selected = sel
+    ? `${sel}{outline:3px solid #2f5bea;outline-offset:-3px;position:relative}` +
+      (label
+        ? `${sel}::before{content:${cssString(label)};position:absolute;z-index:6;top:0;left:0;max-width:70%;overflow:hidden;` +
+          "text-overflow:ellipsis;white-space:nowrap;padding:3px 10px;background:#2f5bea;color:#fff;" +
+          "font:600 12px/1.4 system-ui,sans-serif;border-radius:0 0 6px 0;pointer-events:none}"
+        : "")
     : "";
-  const inserts = insertable ? INSERT_CSS : ".sb-insert{display:none}";
+  const inserts = insertable
+    ? INSERT_CSS +
+      ".sb-editable{cursor:text}" +
+      ".sb-editable:hover{outline:1px dashed #2f5bea99;outline-offset:4px;border-radius:2px}" +
+      ".sb-editing,.sb-editing:hover{outline:2px solid #2f5bea;outline-offset:4px;border-radius:2px;cursor:text}"
+    : ".sb-insert{display:none}";
   return `[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}${inserts}`;
 }
 
@@ -113,10 +214,23 @@ export default function Preview({
   // Called with the id of the block to add after ("" for the top); none
   // hides the "+ Add block here" points.
   onInsertBlock,
+  // Text typed in the preview: called with the preview's edit-start, edit,
+  // and edit-end messages; false refuses (see inlineEdit.js).
+  onEditText,
+  // The selected block's name, shown on its outline.
+  selectedLabel = "",
 }) {
   const iframeRef = useRef(null);
   const scrollRef = useRef({ pageId: page?.page_id, y: 0 });
   const [html, setHtml] = useState("");
+
+  // In development (npm run dev) players without a photo get a generic one,
+  // so roster cards look filled in. Only in the preview, and never in a
+  // build: real players and published sites are unchanged.
+  const previewPlayers = useMemo(
+    () => (DEV_PLAYER_PHOTO && Array.isArray(players) ? players.map((x) => (x && !x.photo ? { ...x, photo: DEV_PLAYER_PHOTO } : x)) : players),
+    [players]
+  );
 
   const rendered = useMemo(
     () =>
@@ -133,14 +247,14 @@ export default function Preview({
             staff,
             schedule,
             teams,
-            players,
+            players: previewPlayers,
             locations,
             albums,
             sponsors,
             sponsor_tiers: sponsorTiers,
           })
         : "",
-    [site, pages, page, news, staff, schedule, teams, players, locations, albums, sponsors, sponsorTiers]
+    [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers]
   );
 
   // What the frame has loaded: its <head> (theme, fonts, styles) and page.
@@ -159,19 +273,25 @@ export default function Preview({
         if (reload) {
           // A newly opened page starts at the top.
           if (scrollRef.current.pageId !== page?.page_id) scrollRef.current = { pageId: page?.page_id, y: 0 };
-          loaded.current = { key, ready: false, pending: null };
-          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock)}</style>${previewScript(scrollRef.current.y)}\n</head>`;
+          loaded.current = { key, ready: false, pending: null, body: parts.body };
+          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel)}</style>${previewScript(scrollRef.current.y)}\n</head>`;
           setHtml(parts.head.replace("</head>", inject) + parts.body + parts.tail);
         } else {
-          const message = { sb: "update", body: parts.body, css: selectionCss(selectedBlockId, !!onInsertBlock) };
+          // Only new content redraws the page; a selection change alone
+          // just restyles it (so a calendar keeps its month, say).
+          const message = { sb: "update", css: selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel) };
+          if (parts.body !== loaded.current.body) {
+            message.body = parts.body;
+            loaded.current.body = parts.body;
+          }
           if (loaded.current.ready) send(message);
-          else loaded.current.pending = message;
+          else loaded.current.pending = { ...loaded.current.pending, ...message };
         }
       },
       reload ? 120 : 30
     );
     return () => clearTimeout(id);
-  }, [rendered, selectedBlockId, page?.page_id, !!onInsertBlock]);
+  }, [rendered, selectedBlockId, selectedLabel, page?.page_id, !!onInsertBlock]);
 
   useEffect(() => {
     function onMessage(e) {
@@ -185,10 +305,14 @@ export default function Preview({
       if (e.data.sb === "block") onSelectBlock(e.data.id);
       if (e.data.sb === "page") onSelectPage(e.data.id);
       if (e.data.sb === "insert" && onInsertBlock) onInsertBlock(String(e.data.after || ""));
+      if (["edit-start", "edit", "edit-end"].includes(e.data.sb)) {
+        const ok = onEditText ? onEditText(e.data) : false;
+        if (!ok && e.data.sb === "edit-start") send({ sb: "edit-refused" });
+      }
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onSelectBlock, onSelectPage, onInsertBlock]);
+  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText]);
 
   // Desktop: draw the page at a real desktop width and scale it to fit, so
   // layout widths look as they will on a laptop (the column is narrower

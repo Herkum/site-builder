@@ -12,7 +12,22 @@ import { FieldList } from "./Fields.jsx";
 export const INFO_FIELDS = [
   { name: "email", label: "Contact email", type: "text", placeholder: "e.g. info@yourclub.org", half: true },
   { name: "phone", label: "Contact phone", type: "text", half: true },
-  { name: "address", label: "Mailing address", type: "textarea", rows: 2 },
+  {
+    name: "street_address",
+    label: "Street address",
+    type: "textarea",
+    rows: 2,
+    hint: "Where the club is: its gym, field, or office. On the website it links to Google Maps.",
+    half: true,
+  },
+  {
+    name: "address",
+    label: "Mailing address",
+    type: "textarea",
+    rows: 2,
+    hint: "Where post goes, if it's different (a PO box, say). Shown as plain text.",
+    half: true,
+  },
   { name: "website", label: "Main website", type: "url", placeholder: "https://… (if the club has its own)" },
   { name: "instagram", label: "Instagram", type: "url", placeholder: "https://instagram.com/yourclub", half: true },
   { name: "x", label: "X (Twitter)", type: "url", placeholder: "https://x.com/yourclub", half: true },
@@ -20,6 +35,22 @@ export const INFO_FIELDS = [
   { name: "tiktok", label: "TikTok", type: "url", placeholder: "https://tiktok.com/@yourclub", half: true },
   { name: "youtube", label: "YouTube", type: "url", placeholder: "https://youtube.com/@yourclub", half: true },
   { name: "threads", label: "Threads", type: "url", placeholder: "https://threads.net/@yourclub", half: true },
+  {
+    name: "privacy",
+    label: "Privacy policy",
+    type: "url",
+    placeholder: "https://… or /your-club/privacy/",
+    hint: "Linked in the website's footer on every page.",
+    half: true,
+  },
+  {
+    name: "terms",
+    label: "Terms",
+    type: "url",
+    placeholder: "https://… or /your-club/terms/",
+    hint: "Linked in the website's footer on every page.",
+    half: true,
+  },
 ];
 const LABELS = Object.fromEntries([["name", "Club name"], ...INFO_FIELDS.map((f) => [f.name, f.label])]);
 

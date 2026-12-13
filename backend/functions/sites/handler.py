@@ -46,17 +46,22 @@ RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static
 # listed choices or a hex color for each (STYLE_VARS, LAYOUT_DEFAULTS), so
 # nothing stored here reaches a page as raw CSS.
 THEME_KEYS = (
-    "primary", "background", "text", "fonts", "nav", "heading_font", "body_font",
+    "primary", "background", "text", "secondary", "surface", "fonts", "nav", "heading_font", "body_font",
     "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
     "h1_case", "h2_case", "h3_case", "heading_spacing", "h1_color", "h2_color", "h3_color", "link_color", "link_underline",
     "button_color", "button_shape", "button_case",
     "block_align", "block_width", "block_spacing",
+    "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
 )
+# Theme values are short choices (32 characters is plenty), except these
+# texts, which the renderers escape.
+THEME_TEXT_LIMITS = {"header_tagline": 120}
 
 # Club Info (admins): how to reach the club, for members in the app and for
 # the website's {{club.*}} tags. Live data, not a draft setting: saving it
 # refreshes the published site. Socials must be on the network's own site.
-INFO_TEXT = {"phone": 40, "address": 300}
+# "address" is the mailing address; "street_address" where the club is.
+INFO_TEXT = {"phone": 40, "street_address": 300, "address": 300}
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 INFO_LINKS = {
     "website": None,
@@ -66,9 +71,14 @@ INFO_LINKS = {
     "tiktok": ("tiktok.com",),
     "youtube": ("youtube.com", "youtu.be"),
     "threads": ("threads.net", "threads.com"),
+    # The footer's legal links: anywhere on the web, or a page of the
+    # club's own site ("/my-club/privacy/").
+    "privacy": None,
+    "terms": None,
 }
+INFO_PAGE_LINKS = ("privacy", "terms")
 INFO_LABELS = {"website": "website", "instagram": "Instagram", "x": "X", "facebook": "Facebook", "tiktok": "TikTok",
-               "youtube": "YouTube", "threads": "Threads"}
+               "youtube": "YouTube", "threads": "Threads", "privacy": "Privacy policy", "terms": "Terms"}
 LINK_RE = re.compile(r"https?://([^/\s?#:]+)(:\d+)?([/?#]\S*)?", re.IGNORECASE)
 
 
@@ -95,11 +105,13 @@ def _clean_info(body):
         info[field] = str(body.get(field) or "").strip()[:limit]
     for field, hosts in INFO_LINKS.items():
         url = str(body.get(field) or "").strip()[:500]
-        if url:
+        if url and field in INFO_PAGE_LINKS and re.fullmatch(r"/[^\s]*", url):
+            pass  # a page of the club's site
+        elif url:
             m = LINK_RE.fullmatch(url)
             host = m.group(1).lower() if m else ""
             if not m or (hosts and not any(host == h or host.endswith("." + h) for h in hosts)):
-                example = f"https://{hosts[0]}/yourclub" if hosts else "https://…"
+                example = f"https://{hosts[0]}/yourclub" if hosts else "https://… or /your-club/page/" if field in INFO_PAGE_LINKS else "https://…"
                 return None, f"The {INFO_LABELS[field]} link should look like {example}."
         info[field] = url
     return info, None
@@ -169,7 +181,11 @@ def _query_all(table, site_id, **extra):
 def _clean_theme(theme):
     if not isinstance(theme, dict):
         return {}
-    return {k: theme[k][:32] for k in THEME_KEYS if isinstance(theme.get(k), str)}
+    return {
+        k: theme[k].strip()[: THEME_TEXT_LIMITS[k]] if k in THEME_TEXT_LIMITS else theme[k][:32]
+        for k in THEME_KEYS
+        if isinstance(theme.get(k), str)
+    }
 
 
 def _block(block_type, **props):
@@ -201,8 +217,7 @@ def _club_template(site_id, name, slug):
                    text="Tell families who you are: when the club started, who it serves, and what makes it special."
                         "\n\nAdd your coaching philosophy and the age groups you offer."),
             # Email, phone, address, and socials come from Club Info.
-            _block("contact", heading="Contact", show=["email", "phone", "address", "socials"], layout="list", email="", phone="",
-                   address=""),
+            _block("contact", heading="Contact", show=["email", "phone", "street", "socials"], layout="list"),
             _block("staff", heading="Our coaches and staff", which="all", layout="cards",
                    fields=["photo", "title", "bio", "phone", "email"]),
         ]),
@@ -342,7 +357,7 @@ def _create_club(email, body):
     return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
 
 
-def _update_club(site, body):
+def _update_club(site, body, email=""):
     # slug is fixed at creation: changing it would move every published URL.
     if "name" in body:
         name = str(body.get("name") or "").strip()[:100]
@@ -354,7 +369,19 @@ def _update_club(site, body):
     if "logo" in body:
         site["logo"] = str(body.get("logo") or "").strip()[:1000]
     if "theme" in body:
+        # Two people changing the Website Style at once: as for pages (see
+        # _conflict in the pages Lambda), a save based on an older version
+        # (base_theme_updated_at) is refused instead of overwriting.
+        if "base_theme_updated_at" in body and body.get("base_theme_updated_at") != site.get("theme_updated_at"):
+            by = str(site.get("theme_updated_by") or "")
+            return _response(409, {
+                "error": f"The Website Style was changed {'by ' + by if by else 'somewhere else'} since you opened it.",
+                "conflict": True,
+                "updated_by": by,
+            })
         site["theme"] = _clean_theme(body.get("theme"))
+        site["theme_updated_at"] = _now()
+        site["theme_updated_by"] = email
     if "info" in body:
         info, error = _clean_info(body.get("info"))
         if error:
@@ -478,7 +505,7 @@ def handler(event, context):
     if method == "DELETE" and "admin" not in roles:
         return _response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":
-        return _update_club(site, body)
+        return _update_club(site, body, email)
     if method == "DELETE":
         return _delete_club(site)
     return _response(400, {"error": "unsupported request"})

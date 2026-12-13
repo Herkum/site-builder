@@ -492,6 +492,69 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.pages, "DELETE", site_id=sid, page_id=home["page_id"])[0], 400)
         self.assertEqual(call(self.pages, "DELETE", site_id=sid, page_id=page["page_id"])[0], 204)
 
+    def test_address_in_use_cannot_change(self):
+        sid, _ = self.create_club()
+        pages = call(self.sites, "GET", site_id=sid)[1]["pages"]
+        home = next(p for p in pages if p["path"] == "")
+        camps = call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)[1]
+        linking = [{"id": "a", "type": "content", "props": {"heading": "Summer", "buttonUrl": "/my-club/camps/"}},
+                   {"id": "b", "type": "html", "props": {"html": '<a href="https://sites.example/my-club/camps?x=1">x</a>'}}]
+        call(self.pages, "PUT", body={"blocks": linking}, site_id=sid, page_id=home["page_id"])
+        status, body = call(self.pages, "PUT", body={"path": "summer-camps"}, site_id=sid, page_id=camps["page_id"])
+        self.assertEqual(status, 409)
+        self.assertEqual(body["links"], ["“Summer” on Home", "a html block on Home"])
+        self.assertIn("/my-club/camps/", body["error"])
+        self.assertEqual(self.home_page(sid)["blocks"], linking)  # nothing saved
+        camps_now = next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["page_id"] == camps["page_id"])
+        self.assertEqual(camps_now["path"], "camps")
+        # A link to a longer address isn't this page's ("/camps-2/").
+        call(self.pages, "PUT", body={"blocks": [{"id": "c", "type": "content", "props": {"buttonUrl": "/my-club/camps-2/"}}]},
+             site_id=sid, page_id=home["page_id"])
+        self.assertEqual(call(self.pages, "PUT", body={"path": "summer-camps"}, site_id=sid, page_id=camps["page_id"])[0], 200)
+        # Its own blocks count too, as they're being saved.
+        status, _ = call(self.pages, "PUT", body={"path": "camps", "blocks": [{"id": "d", "type": "content", "props": {"text": "/my-club/summer-camps"}}]},
+                         site_id=sid, page_id=camps["page_id"])
+        self.assertEqual(status, 409)
+
+    def test_two_editors_conflict_instead_of_overwriting(self):
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "site_builder")
+        home = self.home_page(sid)
+        ids = dict(site_id=sid, page_id=home["page_id"])
+        seen = home.get("updated_at")
+        # Alice saves on top of the version she saw: fine.
+        status, mine = call(self.pages, "PUT", body={"title": "One", "base_updated_at": seen}, **ids)
+        self.assertEqual((status, mine["updated_by"]), (200, ALICE))
+        # Bob still has the old version: refused, naming who changed it.
+        status, body = call(self.pages, "PUT", user=BOB, body={"title": "Two", "base_updated_at": seen}, **ids)
+        self.assertEqual((status, body["conflict"], body["updated_by"]), (409, True, ALICE))
+        self.assertEqual(self.home_page(sid)["title"], "One")
+        # Saving over it on purpose (no base), or from the new version, works.
+        self.assertEqual(call(self.pages, "PUT", user=BOB, body={"title": "Two"}, **ids)[0], 200)
+        latest = self.home_page(sid)
+        self.assertEqual(call(self.pages, "PUT", body={"title": "Three", "base_updated_at": latest["updated_at"]}, **ids)[0], 200)
+
+        # The Website Style, the same way.
+        site = call(self.sites, "GET", site_id=sid)[1]["site"]
+        base = site.get("theme_updated_at")
+        status, saved = call(self.sites, "PUT", body={"theme": {"primary": "#111111"}, "base_theme_updated_at": base}, site_id=sid)
+        self.assertEqual(status, 200)
+        status, body = call(self.sites, "PUT", user=BOB, body={"theme": {"primary": "#222222"}, "base_theme_updated_at": base}, site_id=sid)
+        self.assertEqual((status, body["conflict"], body["updated_by"]), (409, True, ALICE))
+        status, saved = call(self.sites, "PUT", user=BOB,
+                             body={"theme": {"primary": "#222222"}, "base_theme_updated_at": saved["theme_updated_at"]}, site_id=sid)
+        self.assertEqual((status, saved["theme"]["primary"]), (200, "#222222"))
+
+    def test_club_info_legal_links(self):
+        sid, _ = self.create_club()
+        put = lambda info: call(self.sites, "PUT", body={"info": info}, site_id=sid)
+        status, site = put({"privacy": "/my-club/privacy/", "terms": "https://terms.example/club"})
+        self.assertEqual((status, site["info"]["privacy"], site["info"]["terms"]), (200, "/my-club/privacy/", "https://terms.example/club"))
+        for bad in ("javascript:alert(1)", "privacy page", "/has space/"):
+            status, body = put({"privacy": bad})
+            self.assertEqual(status, 400, bad)
+            self.assertIn("Privacy policy", body["error"])
+
     def test_blocks_are_validated(self):
         sid, _ = self.create_club()
         ids = dict(site_id=sid, page_id=self.home_page(sid)["page_id"])
@@ -507,11 +570,14 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(len(self.s3.objects), 8)
         self.assertIn(b'href="/my-club/about/"', self.s3.objects["my-club/index.html"])
 
-        about = next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["path"] == "about")
-        call(self.pages, "PUT", body={"path": "who-we-are"}, site_id=sid, page_id=about["page_id"])
+        # A page nothing links to (the template's pages link to each other).
+        camps = call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)[1]
         call(self.publish, "POST", site_id=sid)
-        self.assertIn("my-club/who-we-are/index.html", self.s3.objects)
-        self.assertNotIn("my-club/about/index.html", self.s3.objects)
+        self.assertIn("my-club/camps/index.html", self.s3.objects)
+        call(self.pages, "PUT", body={"path": "summer-camps"}, site_id=sid, page_id=camps["page_id"])
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn("my-club/summer-camps/index.html", self.s3.objects)
+        self.assertNotIn("my-club/camps/index.html", self.s3.objects)
 
         self.assertEqual(call(self.publish, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
@@ -560,6 +626,13 @@ class HandlerTest(unittest.TestCase):
         call(self.sites, "PUT", body={"theme": {"primary": "#000000", "h1_size": "l", "h1_color": "accent", "h2_size": "m", "nav": "top"}}, site_id=sid)
         call(self.sites, "PUT", body={"name": "Renamed Club"}, site_id=sid)
         self.assertEqual(changes()["count"], 0)
+
+        # Header & footer settings count as one Website Style change each.
+        call(self.sites, "PUT", body={"theme": {"primary": "#000000", "h1_size": "l", "h1_color": "accent",
+                                                "header_style": "banner", "header_tagline": "  " + "x" * 200, "footer_socials": "on"}}, site_id=sid)
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["site"]["theme"]["header_tagline"], "x" * 120)
+        self.assertEqual(changes()["style"], ["footer", "header"])
+        call(self.publish, "POST", site_id=sid)
 
         # Same roles as Publish.
         self.add_staff(sid, BOB, "content_editor")

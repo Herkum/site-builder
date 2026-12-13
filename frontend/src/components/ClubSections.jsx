@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { teamLabel } from "../teams.js";
 import { api } from "../api.js";
 import { FieldList } from "./Fields.jsx";
 import { PlayerFilesModal } from "./PlayerFiles.jsx";
@@ -105,7 +106,8 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         readOnly: locked,
         display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
-      { name: "photo", label: "Team photo", type: "image" },
+      // Cropped to 3:2 when picked: a group photo's usual shape.
+      { name: "photo", label: "Team photo", type: "image", crop: 3 / 2 },
       { name: "description", label: "Description", type: "textarea", rows: 3 },
     ].filter((f) => team || !f.readOnly);
   };
@@ -590,7 +592,7 @@ export function StaffSection({ club, setClub, myEmail }) {
                 <option value="">All teams</option>
                 {sortedTeams.map((t) => (
                   <option key={t.team_id} value={t.team_id}>
-                    {t.name}
+                    {teamLabel(t)}
                   </option>
                 ))}
                 <option value="none">No team</option>
@@ -713,7 +715,8 @@ export function StaffSection({ club, setClub, myEmail }) {
           },
           { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email", half: true },
           { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
-          { name: "photo", label: "Photo", type: "image" },
+          // Cropped square when picked, as Staff and Contact blocks show it.
+          { name: "photo", label: "Photo", type: "image", crop: 1 },
           { name: "bio", label: "Profile", type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
         ]}
         newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
@@ -893,7 +896,7 @@ function TeamFilter({ teams, value, onChange }) {
         <option value="">All teams</option>
         {teams.map((t) => (
           <option key={t.team_id} value={t.team_id}>
-            {t.name}
+            {teamLabel(t)}
           </option>
         ))}
       </select>
@@ -1138,7 +1141,7 @@ function GamesGrid(props) {
               {!v.team_id && <option value="">Team…</option>}
               {teamOptions.map((t) => (
                 <option key={t.team_id} value={t.team_id}>
-                  {t.name}
+                  {teamLabel(t)}
                 </option>
               ))}
             </select>
@@ -1402,7 +1405,7 @@ function EventsList(props) {
   const sorted = club.schedule
     .filter((g) => g.kind === "event" && (!teamFilter || g.team_id === teamFilter || !g.team_id))
     .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  const teamOptions = [...(isAdmin ? [["", "All teams"]] : []), ...myTeams.map((t) => [t.team_id, t.name])];
+  const teamOptions = [...(isAdmin ? [["", "All teams"]] : []), ...myTeams.map((t) => [t.team_id, teamLabel(t)])];
   const mayChange = (g) => isAdmin || (g.team_id && myTeamIds.has(g.team_id));
 
   return (
@@ -1890,6 +1893,19 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
     const filled = v.photo || v.bio || v.birth_date || v.email || v.phone || (v.guardians || []).length;
     return (
       <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
+        <td className="photo-cell">
+          {/* The player's public photo; click to add or change it (with bio and contacts). */}
+          <button
+            type="button"
+            className={v.photo ? "player-thumb" : "player-thumb empty"}
+            aria-label={v.photo ? "Change photo" : "Add a photo"}
+            title={v.photo ? "Change photo" : "Add a photo"}
+            disabled={!canEdit}
+            onClick={() => setMore({ key: row.key, values: { ...v, guardians: structuredClone(v.guardians || []) } })}
+          >
+            {v.photo ? <img src={v.photo} alt="" /> : <span aria-hidden="true">+</span>}
+          </button>
+        </td>
         <td>{input("number", "#", { inputMode: "numeric", "aria-label": "Jersey number" })}</td>
         <td>{input("first_name", "First name")}</td>
         <td>{input("last_name", "Last name")}</td>
@@ -1982,7 +1998,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
               <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
                 {sortedTeams.map((t) => (
                   <option key={t.team_id} value={t.team_id}>
-                    {t.name}
+                    {teamLabel(t)}
                   </option>
                 ))}
               </select>
@@ -2009,6 +2025,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
                 </colgroup>
                 <thead>
                   <tr>
+                    <th>Photo</th>
                     <th>#</th>
                     <th>First name</th>
                     <th>Last name</th>
@@ -2053,7 +2070,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
         >
           <FieldList
             fields={[
-              { name: "photo", label: "Photo (public)", type: "image" },
+              // Cropped square when picked, as Roster cards show it.
+              { name: "photo", label: "Photo (public)", type: "image", crop: 1 },
               { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
               { name: "birth_date", label: "Birth date", type: "date", half: true },
               {

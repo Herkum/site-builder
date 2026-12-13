@@ -10,7 +10,7 @@ const GROUPS = [
   ["Other", ["contact", "html"]],
 ];
 
-// Stroke icons (24×24), one per block type.
+// Stroke icons (24×24), one per block type; also the Settings header's.
 const ICONS = {
   content: "M4 6h16M4 11h16M4 16h10",
   features: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -28,7 +28,7 @@ const ICONS = {
 };
 const GROUP_TINT = ["tint-media", "tint-data", "tint-other"];
 
-function BlockIcon({ type }) {
+export function BlockIcon({ type }) {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={ICONS[type] || ICONS.content} />

@@ -164,7 +164,7 @@ def _fingerprint(data, today):
     """A hash of the club data as the site shows it on `today`: which news
     posts and events are current, each game and whether it's upcoming or a
     result yet, public staff profiles, and the names and order of teams
-    with games (where team names show), public player fields, and photo
+    with games or players (where team names show), public player fields, and photo
     albums (each has a page). If this
     matches the
     last publish, republishing would produce the same pages, so automatic
@@ -191,9 +191,10 @@ def _fingerprint(data, today):
         ),
         key=lambda m: (str(m["email"]), str(m["name"])),
     )
-    scheduled = {str(g.get("team_id")) for g, *_ in games}
+    # Team names show with their games, and above each team's roster.
+    shown_teams = {str(g.get("team_id")) for g, *_ in games} | {str(p.get("team_id")) for p in data["players"]}
     teams = sorted(
-        [str(t.get("team_id")), t.get("name"), t.get("order")] for t in data["teams"] if str(t.get("team_id")) in scheduled
+        [str(t.get("team_id")), t.get("name"), t.get("order")] for t in data["teams"] if str(t.get("team_id")) in shown_teams
     )
     players = sorted(data["players"], key=lambda p: str(p.get("player_id")))
     # Venues show only through the schedule rows that use them.
@@ -405,7 +406,7 @@ def _page_changes(live, draft):
 def _style_group(key):
     """Website Style settings as the editor groups them (h1_size and
     h1_color are both "h1", the Page title style)."""
-    for prefix in ("h1_", "h2_", "h3_", "link_", "button_", "block_"):
+    for prefix in ("h1_", "h2_", "h3_", "link_", "button_", "block_", "header_", "footer_"):
         if key.startswith(prefix):
             return prefix[:-1]
     return "fonts" if key in ("fonts", "heading_font", "body_font") else key

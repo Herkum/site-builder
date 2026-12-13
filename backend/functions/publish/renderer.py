@@ -95,6 +95,15 @@ DEFAULT_THEME = {
 # sidebar down the left (which falls back to the top bar on phones).
 NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar"}
 
+# Header & footer (Website Style). The defaults - the "bar" header and no
+# footer extras - render exactly the original header and footer. The banner
+# (a large logo, the name, and a tagline above the page links) applies with
+# the top header only; the sidebar layout keeps its own. The footer can add
+# the club's email and phone and its social links, from Club Info.
+HEADER_STYLES = ("bar", "banner")
+LOGO_SIZES = ("m", "s", "l")
+FOOTER_OPTIONS = ("footer_contact", "footer_socials")
+
 # Website Style's text styles: (theme key, CSS variable, choices, default).
 # Choices map to CSS values (or "color": text/accent/a hex color). The
 # default writes nothing, and site.css falls back to the original look, so
@@ -124,7 +133,12 @@ STYLE_VARS = [
     ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
 ]
-STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)"}
+STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))"}
+
+# Two optional site colors beside the accent, background, and text:
+# secondary (card details) and surface, the card color. Unset (""), site.css
+# falls back to the accent and a light tint. Mirrors render.js.
+EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"))
 
 # Block layout: site defaults (Website Style) and each block's own Layout
 # override (props layout_*; "" = the site default). A section gets a class
@@ -239,6 +253,33 @@ SITE_SCRIPT = """(function () {
     block.querySelectorAll("[data-view-pane]").forEach(function (pane) {
       pane.toggleAttribute("data-view-hidden", pane.getAttribute("data-view-pane") !== want);
     });
+  });
+  // Schedule calendar: one month at a time ([data-cal-hidden] on the
+  // others), changed with its ‹ › buttons or the arrow keys.
+  function calMonth(cal, step) {
+    var months = cal.querySelectorAll(".sb-cal-month");
+    var at = -1;
+    for (var i = 0; i < months.length; i++) if (!months[i].hasAttribute("data-cal-hidden")) at = i;
+    var to = at + step;
+    if (at < 0 || to < 0 || to >= months.length) return false;
+    months[at].setAttribute("data-cal-hidden", "");
+    months[to].removeAttribute("data-cal-hidden");
+    return true;
+  }
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest(".sb-cal [data-cal-go]");
+    if (!go) return;
+    var cal = go.closest(".sb-cal");
+    var step = go.getAttribute("data-cal-go");
+    calMonth(cal, Number(step));
+    var again = cal.querySelector(".sb-cal-month:not([data-cal-hidden]) [data-cal-go='" + step + "']");
+    if (again && !again.disabled) again.focus();
+    else cal.focus();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    var cal = e.target.closest && e.target.closest(".sb-cal");
+    if (cal && calMonth(cal, e.key === "ArrowLeft" ? -1 : 1)) e.preventDefault();
   });
   document.addEventListener("click", function (e) {
     var go = e.target.closest(".sb-pager [data-page-go]");
@@ -366,11 +407,19 @@ def _image(block, p, ctx):
 
 
 def _features(block, p, ctx):
-    cards = "".join(
-        f'<div class="sb-card">{_heading("h3", item.get("title"))}{_paragraphs(item.get("text"))}</div>'
-        for item in _list(p.get("items"))
-    )
-    return _section(block, [], f'{_heading("h2", p.get("heading"))}<div class="sb-grid">{cards}</div>')
+    # Collapsible unless turned off: a card with a title and text shows its
+    # title and opens to its text (<details>, so no script is needed).
+    fold = p.get("collapse") is not False
+
+    def card(item):
+        title, text = _heading("h3", item.get("title")), _paragraphs(item.get("text"))
+        if fold and title and text:
+            return f'<details class="sb-card sb-card-fold"><summary>{title}</summary>{text}</details>'
+        return f'<div class="sb-card">{title}{text}</div>'
+
+    cards = "".join(card(item) for item in _list(p.get("items")))
+    grid = "sb-grid sb-grid-fold" if fold else "sb-grid"
+    return _section(block, [], f'{_heading("h2", p.get("heading"))}<div class="{grid}">{cards}</div>')
 
 
 def _gallery(block, p, ctx):
@@ -389,32 +438,47 @@ def _cta(block, p, ctx):
     )
 
 
-# Contact block: email, phone, and address, each from the block or else from
-# Club Info (ctx["info"]), plus the club's social links and a map link.
-# `show` (a list) picks what appears; blocks from before it show email,
-# phone, and address as they always did. Staff now have their own block;
-# a Contact block's old `staff` list still renders.
-CONTACT_SHOW = ("email", "phone", "address", "socials", "map")
+# Contact block: the club's email, phone, street address (a Google Maps
+# link), mailing address, and social links, all from Club Info
+# (ctx["info"]). `show` (a list) picks which; blocks from before it show
+# email, phone, and the mailing address as they always did. Older blocks'
+# own email, phone, and address, and a "map" choice, are ignored. Staff now
+# have their own block; a Contact block's old `staff` list still renders.
+CONTACT_SHOW = ("email", "phone", "street", "address", "socials")
 CONTACT_LAYOUTS = ("list", "cards", "inline")
 SOCIAL_LINKS = (("website", "Website"), ("instagram", "Instagram"), ("x", "X"), ("facebook", "Facebook"), ("tiktok", "TikTok"),
                 ("youtube", "YouTube"), ("threads", "Threads"))
 
 
+def _social_link(url, label, key):
+    """An icon (site.css draws it from the key), with the site's name as its
+    tooltip and its name for screen readers. Mirrors render.js."""
+    return f'<a class="sb-social sb-social-{key}" href="{esc(url)}" title="{label}" aria-label="{label}"></a>'
+
+
 def _contact(block, p, ctx):
     info = _obj(ctx.get("info"))
     shown = [v for v in p["show"] if v in CONTACT_SHOW] if isinstance(p.get("show"), list) else ["email", "phone", "address"]
-    email = _str(p.get("email")) or _str(info.get("email"))
-    phone = _str(p.get("phone")) or _str(info.get("phone"))
-    address = _str(p.get("address")) or _str(info.get("address"))
+    # Always Club Info's; what older blocks typed in is ignored.
+    email = _str(info.get("email"))
+    phone = _str(info.get("phone"))
+    street = _str(info.get("street_address"))
+    address = _str(info.get("address"))
+
+    def lines(text):
+        return esc(text.replace("\r\n", "\n")).replace("\n", "<br>")
+
     rows = []
     if "email" in shown and email:
         rows.append(f'<li><span>Email</span><a href="mailto:{esc(email.strip())}">{esc(email)}</a></li>')
     if "phone" in shown and phone:
         rows.append(f'<li><span>Phone</span><a href="tel:{esc(NOT_PHONE_CHAR.sub("", phone))}">{esc(phone)}</a></li>')
+    if "street" in shown and street:
+        url = _maps_url(street)
+        text = f'<a href="{esc(url)}" target="_blank" rel="noopener">{lines(street)}</a>' if url else lines(street)
+        rows.append(f"<li><span>Street address</span><div>{text}</div></li>")
     if "address" in shown and address:
-        url = _maps_url(address) if "map" in shown else ""
-        directions = f'<a class="sb-directions" href="{esc(url)}">Get directions</a>' if url else ""
-        rows.append("<li><span>Address</span><div>" + esc(address.replace("\r\n", "\n")).replace("\n", "<br>") + directions + "</div></li>")
+        rows.append(f"<li><span>Mailing address</span><div>{lines(address)}</div></li>")
     layout = p.get("layout") if p.get("layout") in CONTACT_LAYOUTS else "list"
     cls = "sb-contact" if layout == "list" else f"sb-contact sb-contact-{layout}"
     details = f'<ul class="{cls}">{"".join(rows)}</ul>' if rows else ""
@@ -424,7 +488,7 @@ def _contact(block, p, ctx):
         for key, label in SOCIAL_LINKS:
             url = safe_url(info.get(key))
             if url and url != "#":
-                links.append(f'<a class="sb-social" href="{esc(url)}">{label}</a>')
+                links.append(_social_link(url, label, key))
         socials = f'<p class="sb-socials">{"".join(links)}</p>' if links else ""
     which = p.get("staff") if p.get("staff") in STAFF_FILTERS else ""
     people = _staff_cards(_staff_people(ctx.get("staff"), which), STAFF_FIELDS) if which else ""
@@ -740,11 +804,11 @@ def _news(block, p, ctx):
     show = p.get("show") if p.get("show") in ("news", "events") else "both"
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
     events, news = _current_posts(ctx.get("news"), ctx.get("schedule"), _str(ctx.get("today")), ctx.get("locations"))
-    # "Older news": every past story, paged ("How many" per page).
-    paged = p.get("paging") == "on"
-    if paged:
-        news = older_news(ctx.get("news"), _str(ctx.get("today")))
-    page_size = (limit or NEWS_PAGE_SIZE) if paged else 0
+    # News always pages, never one endless list: "How many" per page for
+    # blocks that still have one, else NEWS_PAGE_SIZE. Only current stories
+    # show (from "Goes up" to "Comes down"); past ones never do. Events go
+    # by themselves once their day has passed.
+    page_size = limit or NEWS_PAGE_SIZE
     albums = _albums_by_id(ctx.get("albums"))
 
     def photos(post):
@@ -1115,17 +1179,31 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
 SCHEDULE_CALENDAR = ("list", "calendar")
 
 
-def _calendar(rows, team_label, show_team):
-    by_day, months = {}, []
-    for g, d in sorted(rows, key=lambda row: row[0]["date"]):
-        if (d["y"], d["mo"]) not in months:
-            months.append((d["y"], d["mo"]))
+def _calendar(rows, team_label, show_team, today):
+    """Schedule Calendar view: every month from the first row's to the
+    last's, one showing at a time (today's, or the nearest end) with ‹ ›
+    buttons and the arrow keys (SITE_SCRIPT). Mirrors calendar() in
+    render.js (parity)."""
+    by_day = {}
+    ordered = sorted(rows, key=lambda row: row[0]["date"])
+    for g, d in ordered:
         by_day.setdefault(g["date"], []).append(g)
+    if not ordered:
+        return ""
+    first, last = ordered[0][1], ordered[-1][1]
+    months = []
+    y, mo = first["y"], first["mo"]
+    while y * 12 + mo <= last["y"] * 12 + last["mo"]:
+        months.append((y, mo))
+        y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+    now = re.match(r"(\d{4})-(\d{2})", _str(today))
+    start = max(0, min(len(months) - 1, int(now.group(1)) * 12 + int(now.group(2)) - (first["y"] * 12 + first["mo"]))) if now else 0
     out = []
-    for y, mo in sorted(months):
-        first = Date(y, mo, 1)
-        lead = (first.weekday() + 1) % 7
-        days = (Date(y + mo // 12, mo % 12 + 1, 1) - first).days
+    for i, (y, mo) in enumerate(months):
+        busy = False
+        first_day = Date(y, mo, 1)
+        lead = (first_day.weekday() + 1) % 7
+        days = (Date(y + mo // 12, mo % 12 + 1, 1) - first_day).days
         cells = ['<div class="sb-cal-pad" aria-hidden="true"></div>'] * lead
         for day in range(1, days + 1):
             iso = f"{y:04d}-{mo:02d}-{day:02d}"
@@ -1137,6 +1215,7 @@ def _calendar(rows, team_label, show_team):
                 + "</li>"
                 for g in by_day.get(iso, [])
             )
+            busy = busy or bool(items)
             weekday = WEEKDAYS[(lead + day - 1) % 7]
             cells.append(
                 f'<div class="sb-cal-day{" sb-cal-busy" if items else ""}"><span class="sb-cal-date">'
@@ -1146,10 +1225,15 @@ def _calendar(rows, team_label, show_team):
             )
         head = "".join(f"<span>{d}</span>" for d in WEEKDAYS)
         out.append(
-            f'<div class="sb-cal-month sb-month-group"><h3 class="sb-month">{LONG_MONTHS[mo - 1]} {y}</h3>'
-            f'<div class="sb-cal-head" aria-hidden="true">{head}</div><div class="sb-cal-grid">{"".join(cells)}</div></div>'
+            f'<div class="sb-cal-month"{"" if i == start else " data-cal-hidden"}><div class="sb-cal-nav">'
+            f'<button type="button" data-cal-go="-1" aria-label="Previous month"{" disabled" if i == 0 else ""}>‹</button>'
+            f'<h3 class="sb-month">{LONG_MONTHS[mo - 1]} {y}</h3>'
+            f'<button type="button" data-cal-go="1" aria-label="Next month"{" disabled" if i == len(months) - 1 else ""}>›</button></div>'
+            f'<div class="sb-cal-head" aria-hidden="true">{head}</div><div class="sb-cal-grid">{"".join(cells)}</div>'
+            + ("" if busy else '<p class="sb-cal-none">Nothing this month.</p>')
+            + "</div>"
         )
-    return "".join(out)
+    return '<div class="sb-cal" tabindex="0" aria-label="Calendar. Use the arrow keys to change the month.">' + "".join(out) + "</div>"
 
 
 # Schedule "Days ahead": upcoming rows no later than today + N days.
@@ -1267,7 +1351,7 @@ def _schedule(block, p, ctx):
             )
             + "</div>"
         )
-        body = toggle + pane("list", body) + pane("calendar", _calendar(rows, team_label, show_team))
+        body = toggle + pane("list", body) + pane("calendar", _calendar(rows, team_label, show_team, ctx.get("today")))
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
     return _section(block, [], _heading("h2", p.get("heading")) + filter_html + body + more)
 
@@ -1314,54 +1398,102 @@ def _sort_roster(players):
     )
 
 
-def _roster(block, p, ctx):
-    layout = p.get("layout") if p.get("layout") in ROSTER_LAYOUTS else "table"
-    show_size = p.get("size") == "show"
-    team = _str(p.get("team"))
-    if not team:
-        empty = _placeholder(ctx, "Choose a team for this roster.")
-        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
-    players = _sort_roster([x for x in _list(ctx.get("players")) if _str(x.get("team_id")) == team and _player_name(x)])
+def _roster_teams(p):
+    """A Roster block's teams, in order, each once (older blocks have one
+    "team"). Mirrors rosterTeams in render.js."""
+    ids = p["teams"] if isinstance(p.get("teams"), list) else [p.get("team")]
+    out = []
+    for team in (_str(i) for i in ids):
+        if team and team not in out:
+            out.append(team)
+    return out
+
+
+def _player_parts(x, show_size):
+    """A player's photo (or their number on a tint), number, and details
+    line, shared by roster cards and the table's popups."""
+    photo = safe_url(x.get("photo"))
+    if photo and photo != "#":
+        image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
+    else:
+        image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"]) if _has_number(x) else ""}</div>'
+    sizes = [_str(x.get("height")), _with_unit(x.get("weight"), ("", " lb"))] if show_size else []
+    born = f"Born {_birth_date(x)}" if _birth_date(x) else ""
+    meta = [part for part in [_str(x.get("position")), _with_unit(x.get("grade"), ("Grade ", "")), born, *sizes] if part]
+    number = f'<p class="sb-player-number">#{esc(x["number"])}</p>' if _has_number(x) else ""
+    meta_line = f'<p class="sb-player-meta">{esc(" · ".join(meta))}</p>' if meta else ""
+    return image, number, meta_line
+
+
+def _roster_body(players, layout, show_size, ids):
+    """One team's players, as a table or cards. In the table each name opens
+    a popup with the player's photo, details, and bio (dialog ids start with
+    `ids`). Mirrors rosterBody in render.js."""
     if not players:
-        body = '<p class="sb-post-empty">Roster coming soon.</p>'
-    elif layout == "cards":
+        return '<p class="sb-post-empty">Roster coming soon.</p>'
+    if layout == "cards":
         cards = []
         for x in players:
-            photo = safe_url(x.get("photo"))
-            if photo and photo != "#":
-                image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
-            else:
-                image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"]) if _has_number(x) else ""}</div>'
-            sizes = [_str(x.get("height")), _with_unit(x.get("weight"), ("", " lb"))] if show_size else []
-            born = f"Born {_birth_date(x)}" if _birth_date(x) else ""
-            meta = [part for part in [_str(x.get("position")), _with_unit(x.get("grade"), ("Grade ", "")), born, *sizes] if part]
+            image, number, meta = _player_parts(x, show_size)
             cards.append(
-                f'<div class="sb-player">{image}<div class="sb-player-text">'
-                + (f'<p class="sb-player-number">#{esc(x["number"])}</p>' if _has_number(x) else "")
-                + f"<h3>{esc(_player_name(x))}</h3>"
-                + (f'<p class="sb-player-meta">{esc(" · ".join(meta))}</p>' if meta else "")
-                + _paragraphs(x.get("bio"))
-                + "</div></div>"
+                f'<div class="sb-player">{image}<div class="sb-player-text">{number}<h3>{esc(_player_name(x))}</h3>'
+                f'{meta}{_paragraphs(x.get("bio"))}</div></div>'
             )
-        body = f'<div class="sb-roster-grid">{"".join(cards)}</div>'
-    else:
-        # The Born column shows only when someone on the team has a public birth date.
-        show_born = any(_birth_date(x) for x in players)
-        head = (
-            "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>"
-            + ("<th>Born</th>" if show_born else "")
-            + ("<th>Height</th><th>Weight (lb)</th>" if show_size else "")
-            + "</tr></thead>"
-        )
-        rows = "".join(
-            f'<tr><td class="sb-roster-number">{esc(x["number"]) if _has_number(x) else ""}</td><td>{esc(_player_name(x))}</td>'
+        return f'<div class="sb-roster-grid">{"".join(cards)}</div>'
+    # The Born column shows only when someone on the team has a public birth date.
+    show_born = any(_birth_date(x) for x in players)
+    head = (
+        "<thead><tr><th>#</th><th>Name</th><th>Position</th><th>Grade</th>"
+        + ("<th>Born</th>" if show_born else "")
+        + ("<th>Height</th><th>Weight (lb)</th>" if show_size else "")
+        + "</tr></thead>"
+    )
+    rows, dialogs = [], []
+    for i, x in enumerate(players):
+        dialog_id = esc(f"{ids}-{i}")
+        rows.append(
+            f'<tr><td class="sb-roster-number">{esc(x["number"]) if _has_number(x) else ""}</td>'
+            f'<td><a class="sb-player-link" href="#{dialog_id}" data-dialog="{dialog_id}">{esc(_player_name(x))}</a></td>'
             f'<td>{esc(x.get("position"))}</td><td>{esc(x.get("grade"))}</td>'
             + (f"<td>{esc(_birth_date(x))}</td>" if show_born else "")
             + (f'<td>{esc(x.get("height"))}</td><td>{esc(x.get("weight"))}</td>' if show_size else "")
             + "</tr>"
-            for x in players
         )
-        body = f'<div class="sb-table-wrap"><table class="sb-roster">{head}<tbody>{rows}</tbody></table></div>'
+        image, number, meta = _player_parts(x, show_size)
+        dialogs.append(
+            f'<dialog class="sb-post-dialog sb-player-dialog" id="{dialog_id}" aria-labelledby="{dialog_id}-title"><div class="sb-dialog-inner">'
+            '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
+            f'<div class="sb-player-detail">{image}<div class="sb-player-text">{number}'
+            f'<h2 id="{dialog_id}-title">{esc(_player_name(x))}</h2>{meta}{_paragraphs(x.get("bio"))}</div></div></div></dialog>'
+        )
+    return f'<div class="sb-table-wrap"><table class="sb-roster">{head}<tbody>{"".join(rows)}</tbody></table></div>{"".join(dialogs)}'
+
+
+
+def _roster(block, p, ctx):
+    """One or more teams' rosters, in the order picked. With two or more,
+    each team's roster has its name above it."""
+    layout = p.get("layout") if p.get("layout") in ROSTER_LAYOUTS else "table"
+    show_size = p.get("size") == "show"
+    teams = _roster_teams(p)
+    if not teams:
+        empty = _placeholder(ctx, "Choose the teams for this roster.")
+        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
+    names = {_str(t.get("team_id")): _str(t.get("name")) for t in _list(ctx.get("teams"))}
+
+    def roster_of(team, i):
+        players = _sort_roster([x for x in _list(ctx.get("players")) if _str(x.get("team_id")) == team and _player_name(x)])
+        return _roster_body(players, layout, show_size, f"sb-dlg-{block['id']}-{i}")
+
+    if len(teams) == 1:
+        body = roster_of(teams[0], 0)
+    else:
+        parts = []
+        for i, team in enumerate(teams):
+            name = names.get(team) or ""
+            title = f'<h3 class="sb-roster-team-name">{esc(name)}</h3>' if name else ""
+            parts.append(f'<div class="sb-roster-team">{title}{roster_of(team, i)}</div>')
+        body = "".join(parts)
     return _section(block, [], _heading("h2", p.get("heading")) + body)
 
 
@@ -1705,7 +1837,9 @@ RENDERERS = {
 # its name. Filled before escaping and URL checks, so a tag can't get round
 # either. Unknown tags stay as typed, so a typo shows on the page.
 CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
-CLUB_INFO_KEYS = ("email", "phone", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads")
+CLUB_INFO_KEYS = ("email", "phone", "street_address", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
+# The footer's legal links, from Club Info: on every page when set.
+LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"))
 
 
 def club_tags(site, info):
@@ -1758,7 +1892,8 @@ def _panel(p):
         classes.append("sb-lay-panel-custom")
         style = f"--sb-panel-bg:{p['layout_bg_hex']}"
     else:
-        classes.append("sb-lay-panel-accent" if p.get("layout_bg_color") == "accent" else "sb-lay-panel-light")
+        kind = p["layout_bg_color"] if p.get("layout_bg_color") in ("accent", "secondary") else "light"
+        classes.append(f"sb-lay-panel-{kind}")
     if p.get("layout_border") is True:
         classes.append("sb-lay-panel-border")
     if p.get("layout_rounded") is True:
@@ -1798,20 +1933,28 @@ def resolve_theme(theme):
     fonts = theme["fonts"] if _str(theme.get("fonts")) in FONT_PAIRS else DEFAULT_THEME["fonts"]
     nav = theme["nav"] if _str(theme.get("nav")) in NAV_LAYOUTS else DEFAULT_THEME["nav"]
     resolved = {"primary": color("primary"), "background": color("background"), "text": color("text"), "fonts": fonts, "nav": nav}
+    for key, _var in EXTRA_COLORS:
+        resolved[key] = theme[key] if HEX_COLOR.fullmatch(_str(theme.get(key))) else ""
     for key, _var, choices, default in STYLE_VARS:
         value = _str(theme.get(key))
         ok = (value in STYLE_COLORS or HEX_COLOR.fullmatch(value)) if choices == "color" else value in choices
         resolved[key] = value if ok else default
     for key, choices in LAYOUT_DEFAULTS.items():
         resolved[key] = theme[key] if _str(theme.get(key)) in choices else choices[0]
+    resolved["header_style"] = theme["header_style"] if _str(theme.get("header_style")) in HEADER_STYLES else HEADER_STYLES[0]
+    resolved["header_logo_size"] = theme["header_logo_size"] if _str(theme.get("header_logo_size")) in LOGO_SIZES else LOGO_SIZES[0]
+    resolved["header_tagline"] = _str(theme.get("header_tagline"))
+    for key in FOOTER_OPTIONS:
+        resolved[key] = "on" if theme.get(key) == "on" else ""
     for key in ("heading_font", "body_font"):
         resolved[key] = theme[key] if _str(theme.get(key)) in FONTS else ""
     return resolved
 
 
 def style_vars(theme):
-    """The text-style CSS variables a resolved theme sets (only changed ones)."""
-    out = []
+    """The text-style CSS variables a resolved theme sets (only changed ones),
+    after the optional extra colors that are set."""
+    out = [f";{var}:{theme[key]}" for key, var in EXTRA_COLORS if theme.get(key)]
     for key, var, choices, default in STYLE_VARS:
         value = theme[key]
         if value == default:
@@ -1819,6 +1962,50 @@ def style_vars(theme):
         css = (STYLE_COLORS.get(value) or value) if choices == "color" else choices[value]
         out.append(f";{var}:{css}")
     return "".join(out)
+
+
+def _header(theme, site_name, logo, base_path, nav):
+    img = f'<img class="sb-logo" src="{esc(logo)}" alt="">' if logo else ""
+    menu = (
+        '<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>'
+        f'<nav class="sb-nav" id="sb-nav">{nav}</nav></div></header>'
+    )
+    if theme["header_style"] == "banner" and theme["nav"] == "top":
+        tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
+        return (
+            f'<header class="sb-header sb-header-banner sb-logo-{theme["header_logo_size"]}"><div class="sb-inner">'
+            f'<a class="sb-brand" href="{esc(base_path)}">{img}'
+            f'<span class="sb-brand-text"><span class="sb-brand-name">{esc(site_name)}</span>{tagline}</span></a>' + menu
+        )
+    return f'<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="{esc(base_path)}">{img}{esc(site_name)}</a>' + menu
+
+
+def _footer(theme, site_name, year, info):
+    info = _obj(info)
+    extras = ""
+    if theme["footer_contact"]:
+        email, phone = _str(info.get("email")), _str(info.get("phone"))
+        links = (f'<a href="mailto:{esc(email.strip())}">{esc(email)}</a>' if email else "") + (
+            f'<a href="tel:{esc(NOT_PHONE_CHAR.sub("", phone))}">{esc(phone)}</a>' if phone else ""
+        )
+        extras += f'<span class="sb-footer-contact">{links}</span>' if links else ""
+    if theme["footer_socials"]:
+        links = "".join(
+            _social_link(url, label, key)
+            for url, label, key in ((safe_url(info.get(key)), label, key) for key, label in SOCIAL_LINKS)
+            if url and url != "#"
+        )
+        extras += f'<span class="sb-socials">{links}</span>' if links else ""
+    legal = "".join(
+        f'<a href="{esc(url)}">{label}</a>'
+        for url, label in ((safe_url(info.get(key)), label) for key, label in LEGAL_LINKS)
+        if url and url != "#"
+    )
+    extras += f'<span class="sb-footer-legal">{legal}</span>' if legal else ""
+    copyright = f"&copy; {year} {esc(site_name)}"
+    if not extras:
+        return f'<footer class="sb-footer"><div class="sb-inner">{copyright}</div></footer>'
+    return f'<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>{copyright}</span>{extras}</div></footer>'
 
 
 def render_page(site, pages, page, ctx):
@@ -1879,15 +2066,11 @@ def render_page(site, pages, page, ctx):
         f"<script>{SITE_SCRIPT}</script>",
         "</head>",
         f'<body class="sb-nav-{theme["nav"]}">',
-        f'<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="{esc(base_path)}">'
-        + (f'<img class="sb-logo" src="{esc(logo)}" alt="">' if logo else "")
-        + f'{esc(site_name)}</a>'
-        '<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>'
-        f'<nav class="sb-nav" id="sb-nav">{nav}</nav></div></header>',
+        _header(theme, site_name, logo, base_path, nav),
         "<main>",
         main,
         "</main>",
-        f'<footer class="sb-footer"><div class="sb-inner">&copy; {ctx["year"]} {esc(site_name)}</div></footer>',
+        _footer(theme, site_name, ctx["year"], ctx.get("info")),
         "</body>",
         "</html>",
     ]

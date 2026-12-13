@@ -1,11 +1,26 @@
 import { useRef, useState } from "react";
 import { api, tooLarge } from "../api.js";
 import { imagePreview, videoStill } from "../media.js";
+import { TipLabel } from "./InfoTip.jsx";
+import { CropDialog } from "./CropDialog.jsx";
 
-function ImageField({ value, onChange }) {
+// An image: upload one, or paste a URL. With `crop` (the shape the site
+// shows it in, width / height), a picked file is cropped first.
+function ImageField({ field = {}, value, onChange }) {
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [cropping, setCropping] = useState(null); // the picked file, while it's cropped
+
+  function pick(file) {
+    if (!file) return;
+    if (field.crop && file.type !== "image/gif") {
+      inputRef.current.value = "";
+      setCropping(file);
+    } else {
+      upload(file);
+    }
+  }
 
   async function upload(file) {
     if (!file) return;
@@ -23,6 +38,17 @@ function ImageField({ value, onChange }) {
 
   return (
     <div className="image-field">
+      {cropping && (
+        <CropDialog
+          file={cropping}
+          aspect={field.crop}
+          onClose={() => setCropping(null)}
+          onUse={(cropped) => {
+            setCropping(null);
+            upload(cropped);
+          }}
+        />
+      )}
       {value ? <img src={value} alt="" className="image-thumb" /> : <div className="image-thumb empty">No image</div>}
       <div className="image-actions">
         <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={busy}>
@@ -39,7 +65,7 @@ function ImageField({ value, onChange }) {
         type="file"
         accept="image/jpeg,image/png,image/webp,image/gif"
         hidden
-        onChange={(e) => upload(e.target.files[0])}
+        onChange={(e) => pick(e.target.files[0])}
       />
       <input
         className="image-url"
@@ -374,6 +400,67 @@ function ToggleChips({ field, value, onChange }) {
 
 // Which visual control a field gets, or null for the plain one. Long lists
 // (teams, albums) stay drop-downs.
+// Pick some of the options and put them in order: the picked ones as a
+// list with ↑ ↓ and ×, and a menu (or "Add all") for the rest. Picked values
+// that are no longer options (a deleted team) show so they can be removed.
+function OrderedField({ field, value, onChange }) {
+  const options = field.options || [];
+  const labels = new Map(options);
+  const picked = Array.isArray(value) ? value : [];
+  const rest = options.filter(([v]) => !picked.includes(v));
+  const move = (i, delta) => {
+    const next = [...picked];
+    [next[i], next[i + delta]] = [next[i + delta], next[i]];
+    onChange(next);
+  };
+  return (
+    <div className="ordered-field">
+      {picked.length ? (
+        <ol className="ordered-list">
+          {picked.map((v, i) => {
+            const label = labels.get(v) || field.missingLabel || v;
+            return (
+              <li key={v} className={labels.has(v) ? "" : "missing"}>
+                <span className="ordered-label">{label}</span>
+                <span className="ordered-actions">
+                  <button type="button" className="icon-btn" aria-label={`Move ${label} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                    ↑
+                  </button>
+                  <button type="button" className="icon-btn" aria-label={`Move ${label} down`} disabled={i === picked.length - 1} onClick={() => move(i, 1)}>
+                    ↓
+                  </button>
+                  <button type="button" className="icon-btn" aria-label={`Remove ${label}`} onClick={() => onChange(picked.filter((x) => x !== v))}>
+                    ×
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="muted small">{field.emptyText}</p>
+      )}
+      {rest.length > 0 && (
+        <div className="ordered-add">
+          <select value="" aria-label={field.addLabel} onChange={(e) => e.target.value && onChange([...picked, e.target.value])}>
+            <option value="">{field.addLabel}</option>
+            {rest.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+          {rest.length > 1 && (
+            <button type="button" className="btn btn-sm" onClick={() => onChange([...picked, ...rest.map(([v]) => v)])}>
+              Add all
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function visualKind(field) {
   const options = Array.isArray(field.options) ? field.options : null;
   if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
@@ -408,7 +495,7 @@ function Field({ field, value, onChange, visual }) {
         </select>
       );
     case "image":
-      return <ImageField value={value} onChange={onChange} />;
+      return <ImageField field={field} value={value} onChange={onChange} />;
     case "list":
       return <ListField field={field} value={value} onChange={onChange} />;
     case "photos":
@@ -421,6 +508,8 @@ function Field({ field, value, onChange, visual }) {
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "multiselect":
       return <MultiSelectField field={field} value={value} onChange={onChange} />;
+    case "ordered":
+      return <OrderedField field={field} value={value} onChange={onChange} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
       // Ticked values that are no longer options (e.g. a coach who lost the
@@ -471,13 +560,12 @@ export function FieldList({ fields, values, onChange, visual = false }) {
     <div className={visual ? "field-grid visual" : "field-grid"}>
       {fields.map((field) => (
         <div key={field.name} className={field.half ? "field half" : "field"}>
-          <span>{field.label}</span>
+          <TipLabel hint={field.hint}>{field.label}</TipLabel>
           {field.readOnly ? (
             <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
           ) : (
             <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v) => onChange({ ...values, [field.name]: v })} />
           )}
-          {field.hint && <small>{field.hint}</small>}
         </div>
       ))}
     </div>

@@ -228,7 +228,8 @@ textarea {
   gap: 5px;
 }
 
-.field > span {
+.field > span,
+.field > label {
   font-weight: 600;
   font-size: 13px;
   color: var(--text);
@@ -1994,9 +1995,9 @@ th[aria-sort="descending"] .th-sort-arrow {
   font-weight: 600;
 }
 
-.page-row:hover .item-actions,
-.page-row.selected .item-actions,
-.page-row.current .item-actions {
+/* Page buttons (settings, move, delete) always show; block buttons
+   still wait for hover. */
+.page-row .item-actions {
   opacity: 1;
 }
 
@@ -2314,28 +2315,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .style-panel .style-reset {
   justify-content: flex-start;
-}
-
-/* Colors that make text hard to read (ContrastNotes). */
-.contrast-note {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid #f3c98b;
-  border-radius: 8px;
-  background: #fff8ee;
-  color: #6b4a1a;
-  font-size: 13px;
-}
-
-.contrast-note strong {
-  color: #8a4b00;
-}
-
-.contrast-note ul {
-  margin: 0;
-  padding-left: 18px;
 }
 
 /* Undo / Redo in the top bar (Redo is the Undo arrow, mirrored). */
@@ -2810,7 +2789,8 @@ button.publish-status:disabled {
 }
 
 /* Block settings' checkboxes as switches. */
-.field-grid.visual .checkbox input {
+.field-grid.visual .checkbox input,
+.checkbox.switch input {
   appearance: none;
   position: relative;
   flex: none;
@@ -2825,7 +2805,8 @@ button.publish-status:disabled {
   transition: background 0.15s;
 }
 
-.field-grid.visual .checkbox input::after {
+.field-grid.visual .checkbox input::after,
+.checkbox.switch input::after {
   content: "";
   position: absolute;
   top: 3px;
@@ -2838,15 +2819,18 @@ button.publish-status:disabled {
   transition: transform 0.15s;
 }
 
-.field-grid.visual .checkbox input:checked {
+.field-grid.visual .checkbox input:checked,
+.checkbox.switch input:checked {
   background: var(--accent);
 }
 
-.field-grid.visual .checkbox input:checked::after {
+.field-grid.visual .checkbox input:checked::after,
+.checkbox.switch input:checked::after {
   transform: translateX(14px);
 }
 
-.field-grid.visual .checkbox input:focus-visible {
+.field-grid.visual .checkbox input:focus-visible,
+.checkbox.switch input:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
@@ -2857,4 +2841,631 @@ button.publish-status:disabled {
 
 .choices-segmented .choice {
   font-size: 12.5px;
+}
+
+/* Website Style > Header & footer: a drawing of each header. */
+.header-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.hdr-pic {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  height: 54px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.hdr-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  background: #c9d6fb;
+}
+
+.hdr-top i {
+  width: 40%;
+  height: 4px;
+  border-radius: 2px;
+  background: #7d93e0;
+}
+
+.hdr-pic-banner .hdr-top {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 7px 6px 5px;
+  background: #7d93e0;
+}
+
+.hdr-pic-banner .hdr-top i {
+  width: 55%;
+  height: 6px;
+  background: #fff;
+}
+
+.hdr-pic-banner .hdr-top b {
+  width: 35%;
+  height: 3px;
+  border-radius: 2px;
+  background: #dbe4fd;
+}
+
+.hdr-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
+.hdr-body i {
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d9e0;
+}
+
+.hdr-body i:last-child {
+  width: 70%;
+}
+
+.hdr-pic-side {
+  flex-direction: row;
+}
+
+.hdr-pic-side .hdr-top {
+  flex-direction: column;
+  width: 30%;
+  padding: 6px 4px;
+}
+
+.hdr-pic-side .hdr-top i {
+  width: 100%;
+}
+
+.checkbox.switch {
+  font-size: 14px;
+}
+
+/* Website Style's groups (Colors / Header / Blocks / Text), as tabs. */
+.style-tabs {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
+  margin: 0 -16px 16px;
+  padding: 0 16px;
+  background: var(--bg);
+}
+
+.style-tabs button {
+  padding: 10px 0;
+}
+
+/* Website Style > Start from a look. */
+.scheme-choices {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.scheme-choices .choice {
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px;
+}
+
+.scheme-choices .choice-title {
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.scheme-swatch {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  height: 44px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.scheme-accent {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 16px;
+}
+
+/* The look's secondary color: a strip under the accent. */
+.scheme-secondary {
+  position: absolute;
+  inset: 16px 0 auto 0;
+  height: 6px;
+}
+
+/* New page > Start from. */
+.template-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 560px) {
+  .template-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Next to Publish: the address and Unpublish. */
+.publish-menu {
+  position: relative;
+}
+
+.publish-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  width: 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16);
+}
+
+.publish-menu-list p {
+  margin: 4px 8px;
+}
+
+.publish-menu-list button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.publish-menu-list button:hover {
+  background: var(--bg);
+}
+
+.publish-menu-list button.danger {
+  color: var(--danger);
+}
+
+/* Someone else saved this page (or the style) since this editor loaded it. */
+.banner-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #f3c98b;
+  background: #fff8ee;
+  color: #6b4a1a;
+  font-size: 13px;
+}
+
+.banner-conflict span {
+  flex: 1 1 320px;
+}
+
+/* Page settings > Address: typed, then changed with a button. */
+.address-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.address-row .input-prefix {
+  flex: 1;
+}
+
+.address-problem {
+  padding: 10px 12px;
+  border: 1px solid #f2c0c0;
+  border-radius: var(--radius);
+  background: #fdf1f1;
+  color: #8f2323;
+  font-size: 13px;
+}
+
+.address-problem p {
+  margin: 0;
+}
+
+.address-problem ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* Settings' header: what's being edited. A page is grey, a block blue
+   (EditingHeader.jsx). */
+.edit-back {
+  align-self: flex-start;
+  margin: -4px 0 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.edit-back:hover {
+  text-decoration: underline;
+}
+
+.edit-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 10px;
+}
+
+.edit-context-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+
+.edit-context-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.edit-context-text strong {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edit-context-kind {
+  align-self: flex-start;
+  margin-bottom: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.edit-context-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.edit-context-page {
+  border: 1px solid var(--border);
+  background: #f4f5f7;
+}
+
+.edit-context-page .edit-context-icon {
+  background: #fff;
+  color: #4a5160;
+  box-shadow: var(--shadow-sm);
+}
+
+.edit-context-page .edit-context-kind {
+  background: #e2e5ea;
+  color: #3b4250;
+}
+
+.edit-context-block {
+  border: 1px solid #c9d6fb;
+  background: var(--accent-soft);
+}
+
+.edit-context-block .edit-context-icon {
+  background: var(--accent);
+  color: #fff;
+}
+
+.edit-context-block .edit-context-kind {
+  background: var(--accent);
+  color: #fff;
+}
+
+.block-description {
+  margin: -6px 0 0;
+}
+
+/* Block settings' sections (Content, Button, Layout): one open at a time. */
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.settings-section + .settings-section {
+  border-top: 1px solid var(--border);
+}
+
+.settings-section h3 {
+  margin: 0;
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  color: inherit;
+}
+
+.settings-section h3 button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-section h3 button:hover {
+  background: var(--bg);
+}
+
+.settings-section.open h3 button {
+  background: #f7f8fa;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-caret {
+  width: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.summary-note {
+  margin-left: auto;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.settings-section > div {
+  padding: 12px;
+}
+
+/* A field label with an ⓘ that shows a note on hover or focus (InfoTip). */
+.label-with-tip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.label-with-tip label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.info-tip {
+  display: inline-flex;
+}
+
+.info-tip-button {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font: italic 600 11px/1 Georgia, serif;
+  cursor: help;
+}
+
+.info-tip-button:hover,
+.info-tip-button:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.info-tip-text {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--text);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.2);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+
+.info-tip:hover .info-tip-text,
+.info-tip-button:focus-visible + .info-tip-text {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Delete icons: red only on hover, so the list stays calm. */
+.icon-btn-danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+/* A heading with a hint beside it (Website Style sections). */
+.label-with-tip h2 {
+  margin: 0;
+}
+
+/* An ordered pick list (Roster teams): the picked items with ↑ ↓ ×. */
+.ordered-field {
+  display: grid;
+  gap: 8px;
+}
+
+.ordered-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.ordered-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+}
+
+.ordered-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.ordered-list li.missing .ordered-label {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.ordered-actions {
+  display: inline-flex;
+}
+
+.ordered-add {
+  display: flex;
+  gap: 8px;
+}
+
+.ordered-add select {
+  flex: 1;
+}
+
+/* Players grid: each player's photo as a small round thumbnail (click to
+   add or change it). */
+.photo-cell {
+  width: 52px;
+}
+
+.player-thumb {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.player-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.player-thumb.empty {
+  border-style: dashed;
+}
+
+.player-thumb:hover:not(:disabled),
+.player-thumb:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.player-thumb:disabled {
+  cursor: default;
+}
+
+/* Crop dialog (CropDialog.jsx): the photo behind a bright crop window. */
+.crop-frame {
+  position: relative;
+  margin: 14px auto 0;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #e6e9ef;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.crop-frame:active {
+  cursor: grabbing;
+}
+
+.crop-frame:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.crop-frame img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.crop-window {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(16, 24, 40, 0.55);
+  outline: 1px solid #fff;
+}
+
+.crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.crop-zoom input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.crop-zoom-value {
+  width: 40px;
+  text-align: right;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

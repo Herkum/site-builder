@@ -68,15 +68,18 @@ Each action opens its own screen at
 `ACTIONS` names them). The editor's header shows only the current task:
 a Home button, "Club · Action" with the role underneath, and that task's
 own tools (Web Builder's save state, preview size, View live, Publish).
-Web Builder has two modes, toggled in its header: **Pages & Blocks**
-(pages on the left with the current page's blocks nested under it, the
-preview, and on the right the form for the page or block being edited,
-under a "Page › Block" trail) and **Website Style** (`WebsiteStyle` in Editor.jsx: a whole page,
-no preview, of section cards: page-link layout, colors, fonts, **Block
-layout** defaults, **Text styles**, and publishing;
-`WebsiteStyleSections.jsx`). Both are drafts until Publish; clicking a block in the
-preview switches back to Pages & Blocks. The club's name, description,
-and icon are in Club Info, not here.
+Web Builder has two modes, toggled in its header: **Pages** (one side
+panel with **Outline** - pages, with the current page's blocks nested
+under it, draggable - and **Settings** - the form for the selected page
+or block, under a "Page › Block" trail - beside the preview, with a page
+picker and the Desktop/Phone switch above it) and **Style**
+(`WebsiteStyle` in Editor.jsx: the same preview with the Website Style in
+the side panel, in four tabs: Colors - ready-made looks
+(`COLOR_SCHEMES`), colors, fonts, and a contrast warning; Header - header
+style, tagline, logo size, footer extras; Blocks - layout defaults; Text -
+text styles; `WebsiteStyleSections.jsx`). Both are drafts until Publish.
+The club's name, description, and icon are in Club Info, not here; the
+site address and Unpublish are in the menu beside Publish.
 Switching task goes through Home. Workspaces are presentation (a Coach's
 Edit Players shows only their teams); the Lambdas decide what each role
 may actually do.
@@ -191,7 +194,10 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
 
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo` (club
   icon URL: header and favicon), `theme`
-  (`primary`/`background`/`text` hex colors, `heading_font` and
+  (`primary`/`background`/`text` hex colors; optional `secondary` (card
+  details and social icons) and `surface` (card color) hex colors, written
+  as `--sb-secondary`/`--sb-surface` only when set, with site.css falling
+  back to the accent and a light tint; `heading_font` and
   `body_font` (keys of `FONTS`, Google Fonts picked one by one; unset, the
   `fonts` pair from `FONT_PAIRS` applies, as before), `nav` key from `NAV_LAYOUTS`: `top` header or `side`
   bar, rendered as a `sb-nav-<key>` class on `<body>`), `info` (Club Info,
@@ -341,7 +347,7 @@ static files, not the API.
 | `PUT /sites/{site_id}` | `sites` | admin, site builder |
 | `DELETE /sites/{site_id}` | `sites` | admin |
 | `POST /sites/{site_id}/pages`, `PUT/DELETE .../pages/{page_id}` | `pages` | admin, site builder |
-| `POST/DELETE /sites/{site_id}/publish` | `publish` | admin, site builder |
+| `GET/POST/DELETE /sites/{site_id}/publish` | `publish` | admin, site builder (GET: what's changed since the last Publish) |
 | `POST /sites/{site_id}/staff`, `PUT/DELETE .../staff/{email}` | `staff` | admin |
 | `PUT /sites/{site_id}/access/{email}` | `staff` | admin (`{"disabled": true|false}`; see "Disabling access") |
 | `POST /sites/{site_id}/seasons`, `PUT/DELETE .../seasons/{season_id}` | `seasons` | admin |
@@ -388,6 +394,26 @@ script/style/iframe/svg/form and the like dropped with their contents.
 Unknown tags keep their text; unclosed tags are closed. The parity test
 runs a pile of hostile samples through both.
 
+**Schedule calendar view** shows one month at a time (every month from
+the first item's to the last's; it opens on today's month or the nearest
+end), changed with ‹ › or the arrow keys (SITE_SCRIPT, `data-cal-hidden`);
+without JavaScript every month shows. Schedule and News blocks no longer
+offer "How many" or "Days ahead" in the editor (those move to the club's
+admin settings); blocks that already have `limit`/`days` still use them.
+News & Events blocks always page their stories (6 a page, or a block's
+old `limit`) and show only current ones: a story shows from its "Goes
+up" `date` to its "Comes down" `end_date`; there's no "Older news" view
+any more. Events drop off once their last day has passed.
+
+**Header & footer** live in `theme` too: `header_style` (`bar`, the
+original header, or `banner`: the accent color behind a large logo, the
+name, and `header_tagline`, with `header_logo_size`; top header only),
+and `footer_contact` / `footer_socials` (`"on"`: the club's email and
+phone, and social links, from Club Info). The Privacy policy and Terms
+links (Club Info `privacy`/`terms`: a web address or a path on the
+club's site) show in every footer when set. The defaults render the
+original header and footer byte for byte.
+
 **Text styles and block layout** live in `theme` (drafts until Publish):
 per-element size, weight, font, case, and color for H1-H3, body size,
 link color/underline, button color/shape/case, heading letter spacing,
@@ -402,9 +428,10 @@ choices. The Hero keeps its own alignment and the Image its own width.
 Every value is from a fixed list or a hex color, never typed CSS. A
 Columns block (blocks side by side, stacking on phones) is planned next.
 
-The **Contact** block shows email, phone, and address from the block or,
-where left empty, from Club Info, plus a "Get directions" map link and
-the club's social links; `show` (a list) picks which, and `layout` is
+The **Contact** block shows the club's email, phone, street address (a
+Google Maps link), mailing address, and social links (as icons), always
+from Club Info (an older block's own email, phone, and address are
+ignored); `show` (a list) picks which, and `layout` is
 list, cards, or one line (blocks from before `show` render as they did).
 Staff have their own **Staff** block (`staff`: who, layout cards / list /
 table, and which fields); a Contact block's old `staff` setting still
@@ -423,7 +450,7 @@ centered one on a light panel).
 
 **Block backgrounds** (Layout): `layout_bg_on` turns on a panel around
 the block's content (`_panel`/`panel()`): a color (`layout_bg_color`
-light / accent / custom with `layout_bg_hex`) or a darkened photo
+light / accent / secondary / custom with `layout_bg_hex`) or a darkened photo
 (`layout_bg_kind` photo, `layout_bg_photo`), with an optional border
 (`layout_border`) and rounded corners (`layout_rounded`). The older
 full-width `layout_background` still renders where it's set.
@@ -451,6 +478,10 @@ when it changes. Without JavaScript all of these just show everything.
 today + N days. The publish fingerprint records which of those windows
 each upcoming game is in (`days_window`), so the nightly refresh
 republishes when a game enters one.
+
+The **Features** block's cards are collapsible unless `collapse` is
+`false` (unset counts as on): a card with both a title and text renders
+as `<details>`, title in the `<summary>`, so it opens without any script.
 
 The **Photos** block (`photos`) covers every photo grid: `source` is
 `upload` (photos uploaded into the block), `album` (one album), or
@@ -519,8 +550,12 @@ News & Events block (`ctx.news` stories plus `ctx.schedule` events,
 editor passes its club state to the preview; the publish Lambda queries
 the tables. The Schedule block (`ctx.schedule`, `ctx.teams`, `ctx.today`;
 layouts table/cards/compact, one team or all with a team filter) works the
-same way, as does the Roster block (`ctx.players`, public fields only;
-table or cards, height/weight only when the block's `size` is `show`),
+same way, as does the Roster block (`ctx.players` and `ctx.teams`, public
+fields only; `teams` is the list of teams to show, in order, each under its
+name when there are two or more; older blocks' single `team` still works;
+table or cards (square photos), height/weight only when the block's `size`
+is `show`; in the table each name opens a popup with the player's photo,
+details, and bio, as News & Events popups do),
 and the Photo albums / Photo album blocks (`ctx.albums`). Cards and
 compact rows in News & Events link through a title link that CSS
 stretches over the card, so the Photos link can sit inside (links can't
@@ -554,4 +589,45 @@ site in state; edits update the preview immediately and `useAutosave`
 writes dirty pages/site back 800ms after the last change, one save at a
 time. Publish flushes first and refuses to publish if a save failed.
 Clicking a block or nav link in the preview selects it in the editor via
-`postMessage` (the preview-only script in `Preview.jsx`).
+`postMessage` (the preview-only script in `Preview.jsx`), which also adds
+"+ Add block here" points between blocks (preview only, never published).
+
+Web Builder's parts are in `components/builder/`: `useAutosave.js`
+(saving, and conflicts), `useEditHistory.js` (undo/redo),
+`PageOutline.jsx`, `PageSettings.jsx` (with the address check),
+`BlockSettings.jsx`, `WebsiteStyle.jsx`, `NewPageModal.jsx`,
+`PublishMenu.jsx`, `publishStatus.js`, `inlineEdit.js`, and `pageLinks.js`;
+`Editor.jsx` keeps the state, the edit actions, and the layout.
+
+More of the Editor:
+- **Two people editing at once**: pages carry `updated_at`/`updated_by`
+  and the site `theme_updated_at`/`theme_updated_by`. Saves send the
+  version they were based on (`base_updated_at`, `base_theme_updated_at`);
+  if someone saved since, the pages/sites Lambda answers 409
+  `{conflict: true, updated_by}` and the editor shows a banner: reload
+  to get their version, or keep mine (the same save without the base).
+- **A page's address** can't change while any block (any page, any text)
+  links to `/<slug>/<path>`: the pages Lambda answers 409 with the
+  blocks (`_links_to`), and Page settings checks first (`pageLinks.js`).
+- **Typing in the preview**: two clicks on a block's heading, a Content
+  block's paragraph, or its button make it editable (Preview.jsx's
+  script). The editor checks at the start that the element shows exactly
+  that setting (`inlineEdit.js`; not text from Club Info tags), saves as
+  you type, and the frame holds back redraws until the typing ends.
+  Enter ends a one-line edit, Escape cancels.
+- **Undo/redo** (`remember`/`stepHistory` in Editor.jsx): each step holds
+  the page fields or site fields to put back; quick edits to one setting
+  (`changedKeys`) join one step. Creating and deleting pages aren't
+  undoable (the server does them at once). ⌘Z / ⇧⌘Z outside text boxes.
+- **Publish status and review**: `GET /sites/{site_id}/publish` lists
+  what's changed since the last Publish (draft pages and theme against
+  `published_table` and `published_site`); the top bar shows the count
+  and Publish opens `PublishReview.jsx`. Without that route (not yet
+  deployed) the status falls back to comparing `updated_at` with
+  `published_at`.
+- **Block settings** use `FieldList` with `visual`: picture cards for
+  layouts, a stepper for how many, buttons/option cards for short choices,
+  chips for checklists (`visualKind` in Fields.jsx). Same saved values.
+- **Add a block** (`BlockMenu.jsx`) groups the types with icons and a
+  search; **New page** offers templates (`pageTemplates.js`), whose blocks
+  go in the create request.

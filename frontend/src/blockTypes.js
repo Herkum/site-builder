@@ -1,8 +1,13 @@
+import { teamLabel } from "./teams.js";
+
 // What the editor offers for each block type: its form fields and the props
 // a freshly added block starts with. How a block *looks* lives in
 // render/render.js (and its Python port); a new type needs an entry here,
 // a renderer in both, and a case in backend/tests/test_renderer_parity.py.
 
+// A field's `group` puts it in a section of the block's settings (see
+// SETTINGS_GROUPS in components/builder/BlockSettings.jsx); without one it's
+// in Content.
 export const BLOCK_TYPES = {
   // One Content block: heading, text, button, and background photo, all
   // optional; alignment, spacing, and tint are in its Layout. The older
@@ -25,15 +30,16 @@ export const BLOCK_TYPES = {
       { name: "text", label: "Text", type: "textarea", rows: 6, hint: "Leave a blank line between paragraphs" },
       {
         name: "show_button",
-        label: "Button",
+        label: "",
         type: "checkbox",
         text: "Show a button",
+        group: "button",
         // Blocks from before this toggle show a button when it has text.
         fallback: (p) => !!p.buttonText,
       },
-      { name: "buttonText", label: "Button text", type: "text", half: true, showIf: (p) => p.show_button === true },
-      { name: "buttonUrl", label: "Button link", type: "url", half: true, showIf: (p) => p.show_button === true },
-      { name: "image", label: "Background photo", type: "image", hint: "Optional. Text shows in white over it." },
+      { name: "buttonText", label: "Button text", type: "text", half: true, group: "button", showIf: (p) => p.show_button === true },
+      { name: "buttonUrl", label: "Button link", type: "url", half: true, group: "button", showIf: (p) => p.show_button === true },
+      { group: "background", name: "image", label: "Background photo", type: "image", hint: "Optional. Text shows in white over it." },
     ],
     defaults: {
       heading: "About",
@@ -95,7 +101,7 @@ export const BLOCK_TYPES = {
       { name: "src", label: "Image", type: "image" },
       { name: "alt", label: "Description", type: "text", hint: "Read aloud by screen readers" },
       { name: "caption", label: "Caption", type: "text" },
-      { name: "width", label: "Width", type: "select", options: [["narrow", "Narrow"], ["wide", "Wide"], ["full", "Full width"]] },
+      { group: "display", name: "width", label: "Width", type: "select", options: [["narrow", "Narrow"], ["wide", "Wide"], ["full", "Full width"]] },
     ],
     defaults: { src: "", alt: "", caption: "", width: "wide" },
   },
@@ -106,6 +112,7 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "items",
+        group: "cards",
         label: "Cards",
         type: "list",
         itemLabel: "Card",
@@ -115,9 +122,20 @@ export const BLOCK_TYPES = {
         ],
         newItem: { title: "New card", text: "" },
       },
+      {
+        name: "collapse",
+        group: "display",
+        label: "Cards",
+        type: "checkbox",
+        text: "Collapsible: show titles, open to read the text",
+        hint: "Cards without both a title and text always show in full.",
+        // Unset (blocks from before this setting) means collapsible.
+        fallback: () => true,
+      },
     ],
     defaults: {
       heading: "What we offer",
+      collapse: true,
       items: [
         { title: "First thing", text: "A short description." },
         { title: "Second thing", text: "A short description." },
@@ -135,6 +153,7 @@ export const BLOCK_TYPES = {
     fields: [
       {
         name: "source",
+        group: "photos",
         label: "Photos from",
         type: "select",
         options: [
@@ -147,6 +166,7 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text", showIf: (p) => p.source !== "album" },
       {
         name: "images",
+        group: "photos",
         label: "Photos",
         type: "list",
         itemLabel: "Photo",
@@ -159,6 +179,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "album",
+        group: "photos",
         label: "Album",
         type: "select",
         options: (club) => [["", "Choose an album…"], ...(club.albums || []).map((a) => [a.album_id, a.title])],
@@ -167,6 +188,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "limit",
+        group: "photos",
         label: "How many",
         type: "select",
         options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "12"].map((n) => [n, n])],
@@ -215,18 +237,19 @@ export const BLOCK_TYPES = {
   },
   contact: {
     label: "Contact",
-    description: "Email, phone, address, and social links (from Club Info)",
+    description: "Email, phone, addresses, and social links, all from Club Info",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "show",
+        group: "show",
         label: "Show",
         type: "checklist",
         options: [
           ["email", "Email"],
           ["phone", "Phone"],
-          ["address", "Address"],
-          ["map", "“Get directions” map link (with the address)"],
+          ["street", "Street address (links to Google Maps)"],
+          ["address", "Mailing address"],
           ["socials", "Social links (from Club Info)"],
         ],
         // Blocks from before this setting show these.
@@ -234,6 +257,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
+        group: "display",
         label: "Layout",
         type: "select",
         options: [
@@ -242,11 +266,9 @@ export const BLOCK_TYPES = {
           ["inline", "One line"],
         ],
       },
-      { name: "email", label: "Email", type: "text", placeholder: "From Club Info", hint: "Leave empty to use Club Info", half: true },
-      { name: "phone", label: "Phone", type: "text", placeholder: "From Club Info", hint: "Leave empty to use Club Info", half: true },
-      { name: "address", label: "Address", type: "textarea", placeholder: "From Club Info", hint: "Leave empty to use Club Info" },
       {
         name: "staff",
+        group: "show",
         label: "Staff list (old: use a Staff block instead)",
         type: "select",
         options: [
@@ -259,7 +281,7 @@ export const BLOCK_TYPES = {
         onlyIfSet: true,
       },
     ],
-    defaults: { heading: "Contact", show: ["email", "phone", "address", "socials"], layout: "list", email: "", phone: "", address: "" },
+    defaults: { heading: "Contact", show: ["email", "phone", "street", "socials"], layout: "list" },
   },
   sponsors: {
     label: "Sponsors",
@@ -268,6 +290,7 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "layout",
+        group: "display",
         label: "Show",
         type: "select",
         options: [
@@ -275,8 +298,8 @@ export const BLOCK_TYPES = {
           ["spotlight", "Spotlight: one sponsor at random on each visit"],
         ],
       },
-      { name: "moreText", label: "Link text", type: "text", hint: "e.g. All sponsors. Leave empty for no link.", showIf: (p) => p.layout === "spotlight" },
-      { name: "moreUrl", label: "Link to", type: "url", showIf: (p) => p.layout === "spotlight" },
+      { name: "moreText", label: "Button text", type: "text", hint: "e.g. All sponsors. Leave empty for no button.", group: "button", showIf: (p) => p.layout === "spotlight" },
+      { name: "moreUrl", label: "Button link", type: "url", group: "button", showIf: (p) => p.layout === "spotlight" },
     ],
     defaults: { heading: "Our sponsors", layout: "tiers", moreText: "", moreUrl: "" },
   },
@@ -287,6 +310,7 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "which",
+        group: "people",
         label: "Who",
         type: "select",
         options: [
@@ -298,6 +322,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
+        group: "display",
         label: "Layout",
         type: "select",
         options: [
@@ -309,6 +334,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "fields",
+        group: "people",
         label: "Show",
         type: "checklist",
         options: [
@@ -325,18 +351,27 @@ export const BLOCK_TYPES = {
   },
   roster: {
     label: "Roster",
-    description: "A team's players (from Players)",
+    description: "One or more teams' players, in the order you pick (from Teams and Players)",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {
-        name: "team",
-        label: "Team",
-        type: "select",
-        // Resolved against the club's teams by the Editor.
-        options: (club) => [["", "Choose a team"], ...club.teams.map((t) => [t.team_id, t.name])],
+        name: "teams",
+        group: "players",
+        label: "Teams",
+        type: "ordered",
+        // The club's teams, in their Teams order (resolved by the Editor).
+        options: (club) =>
+          [...club.teams].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)).map((t) => [t.team_id, teamLabel(t)]),
+        addLabel: "Add a team…",
+        emptyText: "No teams yet: add the ones to show.",
+        missingLabel: "A deleted team",
+        hint: "Each team's roster shows under its name, in this order.",
+        // Blocks from before this setting show their one team.
+        fallback: (p) => (p.team ? [p.team] : []),
       },
       {
         name: "layout",
+        group: "display",
         label: "Display",
         type: "select",
         options: [
@@ -346,6 +381,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "size",
+        group: "players",
         label: "Height and weight",
         type: "select",
         options: [
@@ -355,7 +391,7 @@ export const BLOCK_TYPES = {
         hint: "Players are often minors; only show these if families are comfortable with it.",
       },
     ],
-    defaults: { heading: "Roster", team: "", layout: "table", size: "" },
+    defaults: { heading: "Roster", teams: [], layout: "table", size: "" },
   },
   schedule: {
     label: "Schedule",
@@ -364,13 +400,15 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "team",
+        group: "show",
         label: "Team",
         type: "select",
         // Resolved against the club's teams by the Editor.
-        options: (club) => [["", "All teams (visitors can filter)"], ...club.teams.map((t) => [t.team_id, t.name])],
+        options: (club) => [["", "All teams (visitors can filter)"], ...club.teams.map((t) => [t.team_id, teamLabel(t)])],
       },
       {
         name: "show",
+        group: "show",
         label: "Show",
         type: "select",
         options: [
@@ -381,6 +419,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
+        group: "display",
         label: "Display",
         type: "select",
         options: [
@@ -389,19 +428,23 @@ export const BLOCK_TYPES = {
           ["compact", "Compact: one line each"],
         ],
       },
-      { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "5", "6", "8", "10"].map((n) => [n, n])] },
+      // How many and how far ahead a schedule shows (limit, days) are set
+      // in the club's admin settings, not here; blocks that have them
+      // still use them (see the renderers).
       {
         name: "paging",
+        group: "display",
         label: "Pages",
         type: "select",
         options: [
-          ["", "Off: show up to “How many”"],
-          ["on", "On: “How many” per page, with Earlier / Later buttons"],
+          ["", "Off: show them all"],
+          ["on", "On: 10 at a time, with Earlier / Later buttons"],
         ],
-        hint: "Shows everything, one page at a time (10 per page if How many is All). The calendar view isn't paged.",
+        hint: "For long schedules. The calendar view isn't paged: it shows a month at a time.",
       },
       {
         name: "calendar",
+        group: "display",
         label: "Calendar view",
         type: "select",
         options: [
@@ -411,25 +454,10 @@ export const BLOCK_TYPES = {
         ],
         hint: "Visitors switch between the list above and a month calendar of the same items.",
       },
-      {
-        name: "days",
-        label: "Days ahead",
-        type: "select",
-        options: [
-          ["", "No limit"],
-          ["7", "Next 7 days"],
-          ["14", "Next 14 days"],
-          ["30", "Next 30 days"],
-          ["60", "Next 60 days"],
-          ["90", "Next 90 days"],
-        ],
-        hint: "Only shows games, practices, and events up to this many days from today. The live site updates as days pass.",
-        showIf: (p) => p.show !== "results",
-      },
-      { name: "moreText", label: "Link text", type: "text", hint: "e.g. Full schedule. Leave empty for no link." },
-      { name: "moreUrl", label: "Link to", type: "url" },
+      { name: "moreText", label: "Button text", type: "text", hint: "e.g. Full schedule. Leave empty for no button.", group: "button" },
+      { name: "moreUrl", label: "Button link", type: "url", group: "button" },
     ],
-    defaults: { heading: "Upcoming games", team: "", show: "upcoming", layout: "cards", limit: "3", moreText: "", moreUrl: "" },
+    defaults: { heading: "Upcoming games", team: "", show: "upcoming", layout: "cards", moreText: "", moreUrl: "" },
   },
   news: {
     label: "News & Events",
@@ -438,6 +466,7 @@ export const BLOCK_TYPES = {
       { name: "heading", label: "Heading", type: "text" },
       {
         name: "show",
+        group: "show",
         label: "Show",
         type: "select",
         options: [
@@ -448,6 +477,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
+        group: "display",
         label: "Display",
         type: "select",
         options: [
@@ -456,28 +486,23 @@ export const BLOCK_TYPES = {
           ["featured", "Featured: one large story, the rest as cards"],
           ["compact", "Compact: dates and headlines only"],
         ],
+        // As the renderers draw a block with no layout.
+        fallback: "cards",
       },
-      { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "10"].map((n) => [n, n])] },
-      {
-        name: "paging",
-        label: "Older news",
-        type: "select",
-        options: [
-          ["", "Off: only current stories"],
-          ["on", "Page through all past stories"],
-        ],
-        hint: "Shows every past story, newest first, with Newer / Older buttons. “How many” is the page size (6 if All).",
-        showIf: (p) => p.show !== "events",
-      },
-      { name: "moreText", label: "Link text", type: "text", hint: "e.g. All news & events. Leave empty for no link." },
+      // How many stories show is set in the club's admin settings, not
+      // here; blocks that have a limit still use it, as the page size (see
+      // the renderers). Stories always page, 6 at a time, and only current
+      // ones show (between their "Goes up" and "Comes down" dates).
+      { name: "moreText", label: "Button text", type: "text", hint: "e.g. All news & events. Leave empty for no button.", group: "button" },
       {
         name: "moreUrl",
-        label: "Link to",
+        label: "Button link",
         type: "url",
+        group: "button",
         hint: "Usually your News & Events page. Cards and headlines then link to their full story there.",
       },
     ],
-    defaults: { heading: "Latest news", show: "both", layout: "cards", limit: "3", moreText: "", moreUrl: "" },
+    defaults: { heading: "Latest news", show: "both", layout: "cards", moreText: "", moreUrl: "" },
   },
   albums: {
     label: "Photos",

@@ -17,7 +17,14 @@ async function apiFetch(path, { method = "GET", body } = {}) {
   if (response.status === 204) return null;
 
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    // The status and body ride along, for callers that tell errors apart
+    // (e.g. a save conflict: 409 with { conflict: true }).
+    const error = new Error(data.error || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
   return data;
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FONTS, STYLE_VARS, fontStacks } from "../render/render.js";
+import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
 // Website Style sections for text styles and block layout. Every choice is
 // one of the renderers' listed values (STYLE_VARS / LAYOUT_DEFAULTS in
@@ -119,17 +120,18 @@ const VAR_FOR = Object.fromEntries(STYLE_VARS.map(([key, cssVar, choices]) => [k
 // The CSS a setting writes (as the renderers do), for the samples here.
 function cssValue(key, value, theme) {
   const { choices } = VAR_FOR[key];
-  if (choices === "color") return value === "text" ? theme.text : value === "accent" ? theme.primary : value;
+  if (choices === "color") return colorOf(value, theme);
   return choices[value];
 }
 
 function ColorChoice({ value, theme, onChange }) {
-  const custom = value !== "text" && value !== "accent";
+  const custom = !["text", "accent", "secondary"].includes(value);
   return (
     <span className="color-choice">
       <select value={custom ? "custom" : value} onChange={(e) => onChange(e.target.value === "custom" ? theme.text : e.target.value)}>
         <option value="text">Text color</option>
         <option value="accent">Accent color</option>
+        <option value="secondary">Secondary color</option>
         <option value="custom">Custom…</option>
       </select>
       {custom && <input type="color" value={value} aria-label="Custom color" onChange={(e) => onChange(e.target.value)} />}
@@ -389,50 +391,83 @@ export function FontPickers({ theme, setTheme }) {
   );
 }
 
-// Contrast between two #rrggbb colors, as WCAG measures it (1 to 21).
-function luminance(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
-    v /= 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+// The color a choice draws with; "secondary" is the accent until it's set.
+const colorOf = (value, theme) =>
+  value === "text" ? theme.text : value === "accent" ? theme.primary : value === "secondary" ? theme.secondary || theme.primary : value;
+
+// What the card color is until it's set: site.css's light tint (4% text on
+// the background), as a hex color for the color picker.
+export function defaultSurface(theme) {
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [t, b] = [rgb(theme.text), rgb(theme.background)];
+  return "#" + b.map((v, i) => Math.round(v + (t[i] - v) * 0.04).toString(16).padStart(2, "0")).join("");
 }
 
-export function contrastRatio(a, b) {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (light + 0.05) / (dark + 0.05);
-}
+// Ready-made looks: colors and a font pair that go together. Every accent
+// keeps white button and banner text readable (4.5 : 1 or more).
+export const COLOR_SCHEMES = [
+  { name: "Classic blue", primary: "#2f5bea", background: "#ffffff", text: "#1d2330", heading_font: "inter", body_font: "inter" },
+  { name: "Forest", primary: "#0f5132", background: "#ffffff", text: "#1c2a24", heading_font: "montserrat", body_font: "open-sans" },
+  { name: "Navy", primary: "#12284a", background: "#fffdf5", text: "#1d2330", heading_font: "oswald", body_font: "inter" },
+  { name: "Crimson", primary: "#b3261e", background: "#ffffff", text: "#2b2b2b", heading_font: "barlow", body_font: "barlow" },
+  { name: "Royal purple", primary: "#5b2a86", background: "#ffffff", text: "#221a2b", heading_font: "poppins", body_font: "poppins" },
+  { name: "Sunset orange", primary: "#c2410c", background: "#fafaf9", text: "#1c1917", heading_font: "rubik", body_font: "rubik" },
+  { name: "Sky", primary: "#0369a1", background: "#f8fafc", text: "#0f172a", heading_font: "dm-sans", body_font: "dm-sans" },
+  { name: "Black & white", primary: "#111827", background: "#ffffff", text: "#111827", heading_font: "archivo", body_font: "archivo" },
+];
+const SCHEME_KEYS = ["primary", "background", "text", "heading_font", "body_font"];
 
-// The pairs of the site's colors that carry text, as the renderers draw
-// them: body text on the background, the buttons' white text on the button
-// color (site.css), and links on the background.
-const CONTRAST_MIN = 4.5;
-const colorOf = (value, theme) => (value === "text" ? theme.text : value === "accent" ? theme.primary : value);
-
-// A note under the colors when one of those pairs is hard to read; nothing
-// when they're all fine.
-export function ContrastNotes({ theme }) {
-  const low = [
-    ["Text on the background", theme.text, theme.background],
-    ["White button text on the button color", "#ffffff", colorOf(theme.button_color, theme)],
-    ["Links on the background", colorOf(theme.link_color, theme), theme.background],
-  ]
-    .map(([label, a, b]) => [label, contrastRatio(a, b)])
-    .filter(([, ratio]) => ratio < CONTRAST_MIN);
-  if (!low.length) return null;
+// A look's secondary color: its accent, this much lighter (mixed with
+// white); its card color, a pale tint of the accent.
+const SCHEME_SECONDARY_LIGHTEN = 0.25;
+const SCHEME_SURFACE_LIGHTEN = 0.92;
+export function lighten(hex, amount) {
   return (
-    <div className="contrast-note" role="note">
-      <strong>Some text may be hard to read</strong>
-      <ul>
-        {low.map(([label, ratio]) => (
-          <li key={label}>
-            {label}: {ratio.toFixed(1)} : 1
-          </li>
+    "#" +
+    [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16))
+      .map((v) => Math.round(v + (255 - v) * amount).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+const schemeTheme = (scheme) => ({
+  ...Object.fromEntries(SCHEME_KEYS.map((k) => [k, scheme[k]])),
+  secondary: lighten(scheme.primary, SCHEME_SECONDARY_LIGHTEN),
+  surface: lighten(scheme.primary, SCHEME_SURFACE_LIGHTEN),
+});
+
+// Start from a look: one click sets the colors and fonts (one undo step).
+export function ColorSchemes({ theme, setTheme }) {
+  useFontPreviewCss();
+  const current = COLOR_SCHEMES.find((scheme) => ["primary", "background", "text"].every((k) => scheme[k].toLowerCase() === theme[k].toLowerCase()));
+  return (
+    <section className="style-section stack">
+      <div className="label-with-tip">
+        <h2>Start from a look</h2>
+        <InfoTip>Sets the colors and fonts below; change any of them after.</InfoTip>
+      </div>
+      <div className="choices scheme-choices" role="radiogroup" aria-label="Ready-made looks">
+        {COLOR_SCHEMES.map((scheme) => (
+          <button
+            key={scheme.name}
+            type="button"
+            role="radio"
+            aria-checked={scheme === current}
+            className={scheme === current ? "choice on" : "choice"}
+            // A look sets its colors: the secondary a lighter shade of its
+            // accent, and the card color a pale tint of it.
+            onClick={() => setTheme(schemeTheme(scheme))}
+          >
+            <span className="scheme-swatch" aria-hidden="true" style={{ background: scheme.background, color: scheme.text }}>
+              <span className="scheme-accent" style={{ background: scheme.primary }} />
+              <span className="scheme-secondary" style={{ background: lighten(scheme.primary, SCHEME_SECONDARY_LIGHTEN) }} />
+              <span style={{ fontFamily: FONTS[scheme.heading_font].stack }}>Aa</span>
+            </span>
+            <span className="choice-title">{scheme.name}</span>
+          </button>
         ))}
-      </ul>
-      <span>Aim for at least {CONTRAST_MIN} : 1. Try a darker color, or a lighter background.</span>
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -457,9 +492,8 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
         The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).
       </p>
       <label className="field">
-        <span>Content alignment</span>
+        <TipLabel hint="How everything in each block's section lines up: its heading, text, and buttons. The Hero block keeps its own alignment.">Section alignment</TipLabel>
         {select("block_align", ALIGN_LABELS, ["left", "center"])}
-        <small>The Hero block keeps its own alignment.</small>
       </label>
       <label className="field">
         <span>Content width</span>
@@ -479,7 +513,8 @@ export function blockLayoutFields(type, theme) {
   return [
     type !== "hero" && {
       name: "layout_align",
-      label: "Content alignment",
+      label: "Section alignment",
+      hint: "How everything in this block's section lines up: its heading, text, and buttons.",
       type: "select",
       options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
       half: true,
@@ -518,6 +553,7 @@ export function blockLayoutFields(type, theme) {
       options: [
         ["light", "Light"],
         ["accent", "Accent color"],
+        ["secondary", "Secondary color"],
         ["custom", "Custom…"],
       ],
       half: true,
@@ -559,4 +595,86 @@ export function blockLayoutFields(type, theme) {
       onlyIfSet: true,
     },
   ].filter(Boolean);
+}
+
+// Header & footer: how the top of every page looks (a simple bar, a banner
+// with the logo and a tagline, or a side menu), and what the footer adds
+// from Club Info. "Side menu" is the theme's nav "side"; the other two are
+// header_style with the top header.
+const HEADER_CHOICES = [
+  ["bar", "Simple bar", "Club name and page links in one row"],
+  ["banner", "Banner", "Large logo, name, and tagline above the links"],
+  ["side", "Side menu", "Page links down the left on wider screens"],
+];
+const LOGO_SIZE_LABELS = [
+  ["s", "Small"],
+  ["m", "Medium"],
+  ["l", "Large"],
+];
+
+function HeaderPicture({ kind }) {
+  return (
+    <span className={`hdr-pic hdr-pic-${kind}`} aria-hidden="true">
+      <span className="hdr-top">
+        <i />
+        {kind === "banner" && <b />}
+      </span>
+      <span className="hdr-body">
+        <i />
+        <i />
+      </span>
+    </span>
+  );
+}
+
+export function HeaderFooter({ site, theme, setTheme }) {
+  const current = theme.nav === "side" ? "side" : theme.header_style;
+  const pick = (kind) => setTheme(kind === "side" ? { nav: "side" } : { nav: "top", header_style: kind });
+  const switchField = (key, label) => (
+    <label className="checkbox switch">
+      <input type="checkbox" checked={theme[key] === "on"} onChange={(e) => setTheme({ [key]: e.target.checked ? "on" : "" })} />
+      {label}
+    </label>
+  );
+  return (
+    <section className="style-section stack">
+      <h2>Header &amp; footer</h2>
+      <div className="field">
+        <TipLabel hint="Phones always get the club name and a Menu button.">Header</TipLabel>
+        <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Header">
+          {HEADER_CHOICES.map(([kind, title, detail]) => (
+            <button key={kind} type="button" role="radio" aria-checked={current === kind} className={current === kind ? "choice on" : "choice"} onClick={() => pick(kind)}>
+              <HeaderPicture kind={kind} />
+              <span className="choice-title">{title}</span>
+              <span className="choice-detail">{detail}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {current === "banner" && (
+        <>
+          <label className="field">
+            <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
+            <input value={theme.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setTheme({ header_tagline: e.target.value })} />
+          </label>
+          <div className="field">
+            <span>Logo size</span>
+            <div className="choices choices-segmented" role="radiogroup" aria-label="Logo size">
+              {LOGO_SIZE_LABELS.map(([size, label]) => (
+                <button key={size} type="button" role="radio" aria-checked={theme.header_logo_size === size} className={theme.header_logo_size === size ? "choice on" : "choice"} onClick={() => setTheme({ header_logo_size: size })}>
+                  <span className="choice-title">{label}</span>
+                </button>
+              ))}
+            </div>
+            {!site.logo && <small>This club has no logo yet: add one in Club Info.</small>}
+          </div>
+        </>
+      )}
+      <div className="field">
+        <TipLabel hint="From Club Info. The footer always shows the © line, and the Privacy policy and Terms links when they're set in Club Info.">Footer</TipLabel>
+        {switchField("footer_contact", "Contact email and phone")}
+        {switchField("footer_socials", "Social links")}
+      </div>
+    </section>
+  );
 }
