@@ -1,0 +1,115 @@
+import { useState } from "react";
+import { api } from "../../api.js";
+import { PAGE_TEMPLATES } from "../../pageTemplates.js";
+import { Modal } from "../Modal.jsx";
+import { TipLabel } from "../InfoTip.jsx";
+
+function slugify(text) {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/, "");
+}
+
+// New page: a title, an address, and a template to start from (see
+// pageTemplates.js). Picking a template fills in its title and address
+// unless they've been typed.
+export default function NewPageModal({ siteId, onClose, onCreated }) {
+  const [title, setTitle] = useState("");
+  const [path, setPath] = useState("");
+  const [pathEdited, setPathEdited] = useState(false);
+  const [titleEdited, setTitleEdited] = useState(false);
+  const [template, setTemplate] = useState("blank");
+
+  function pickTemplate(t) {
+    setTemplate(t.key);
+    if (!titleEdited) setTitle(t.title);
+    if (!pathEdited && !titleEdited) setPath(t.path);
+  }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const blocks = PAGE_TEMPLATES.find((t) => t.key === template).blocks();
+      onCreated(await api.createPage(siteId, { title, path, blocks }));
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="New page" onClose={onClose} wide>
+      <form onSubmit={submit} className="stack">
+        <label className="field">
+          <span>Page title</span>
+          <input
+            autoFocus
+            value={title}
+            maxLength={100}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setTitleEdited(true);
+              if (!pathEdited) setPath(slugify(e.target.value));
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>Address</span>
+          <div className="input-prefix">
+            <span>/</span>
+            <input
+              value={path}
+              maxLength={60}
+              onChange={(e) => {
+                setPathEdited(true);
+                setPath(e.target.value.toLowerCase());
+              }}
+            />
+          </div>
+        </label>
+        <div className="field">
+          <TipLabel hint="Templates use your club's own schedule, news, and staff. Change anything after.">Start from</TipLabel>
+          <div className="choices template-choices" role="radiogroup" aria-label="Start from">
+            {PAGE_TEMPLATES.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="radio"
+                aria-checked={template === t.key}
+                className={template === t.key ? "choice on" : "choice"}
+                onClick={() => pickTemplate(t)}
+              >
+                <span className="choice-title">{t.label}</span>
+                <span className="choice-detail">{t.detail}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {error && <p className="error-text">{error}</p>}
+        <div className="modal-footer flush">
+          <button
+            type="button"
+            className="btn"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={busy || !title.trim() || !path}
+          >
+            {busy ? "Adding…" : "Add page"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

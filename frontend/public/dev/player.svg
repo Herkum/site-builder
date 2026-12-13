@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <!-- A generic player silhouette, for development only (see Preview.jsx). -->
+  <rect width="400" height="400" fill="#dfe4ec"/>
+  <circle cx="200" cy="150" r="72" fill="#9aa5b8"/>
+  <path d="M64 400c0-86 61-150 136-150s136 64 136 150z" fill="#9aa5b8"/>
+</svg>
