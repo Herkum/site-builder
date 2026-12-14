@@ -549,20 +549,22 @@ export const BLOCK_TYPES = {
     description: "News stories and upcoming events (from Schedule & News)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
+      // Both in the Content section: what shows, as one bar of buttons, and
+      // how it's laid out.
       {
         name: "show",
-        group: "show",
         label: "Show",
         type: "select",
+        segmented: true,
+        hint: "Events & news: one list, whatever is closest to today first (upcoming events and recent stories together).",
         options: [
-          ["both", "Upcoming events, then news"],
+          ["both", "Events & news"],
           ["news", "News only"],
           ["events", "Events only"],
         ],
       },
       {
         name: "layout",
-        group: "display",
         label: "Display",
         type: "select",
         options: [

@@ -278,7 +278,8 @@ function ListField({ field, value, onChange }) {
 // A drop-down of colors, each with a swatch of the color it is on this site
 // (options are [value, label, css color]; no color draws a rainbow, for
 // Custom). Unset is the first option.
-function ColorSelect({ field, value, onChange }) {
+// The standard color picker: Website Style's text colors use it too.
+export function ColorSelect({ field, value, onChange }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const current = field.options.find(([v]) => v === value) || field.options[0];
@@ -407,7 +408,7 @@ const ICONS = {
   "align-right": [[4, 3, 14], [8, 7, 10], [6, 11, 12]],
 };
 
-function ChoiceIcon({ kind }) {
+export function ChoiceIcon({ kind }) {
   const box = { width: 20, height: 16, viewBox: "0 0 20 16", "aria-hidden": true, className: "choice-icon" };
   if (ICONS[kind]) {
     return (
@@ -418,13 +419,39 @@ function ChoiceIcon({ kind }) {
       </svg>
     );
   }
-  // Heading sizes: a letter H, bigger for each.
-  const letters = { "h-small": 9, "h-medium": 12, "h-large": 16 };
+  // A letter: heading sizes (H), text sizes (A, bigger for each), and
+  // weights (B, heavier for each). [letter, size, weight, outline]
+  const letters = {
+    "h-small": ["H", 9, 700],
+    "h-medium": ["H", 12, 700],
+    "h-large": ["H", 16, 700],
+    "size-s": ["A", 8, 600],
+    "size-m": ["A", 11, 600],
+    "size-l": ["A", 14, 600],
+    "size-xl": ["A", 17, 600],
+    // Weights are far apart (and bold is outlined too), so the three
+    // read differently at this size.
+    "weight-regular": ["B", 16, 300],
+    "weight-semibold": ["B", 16, 600],
+    "weight-bold": ["B", 16, 900, 0.5],
+  };
   if (letters[kind]) {
+    const [letter, size, weight, stroke = 0] = letters[kind];
     return (
       <svg {...box}>
-        <text x="10" y="14" textAnchor="middle" fontSize={letters[kind]} fontWeight="700" fontFamily="system-ui, sans-serif" fill="currentColor">
-          H
+        <text
+          x="10"
+          y="14"
+          textAnchor="middle"
+          fontSize={size}
+          fontWeight={weight}
+          fontFamily="system-ui, sans-serif"
+          fill="currentColor"
+          stroke={stroke ? "currentColor" : undefined}
+          strokeWidth={stroke || undefined}
+          strokeLinejoin="round"
+        >
+          {letter}
         </text>
       </svg>
     );
@@ -435,6 +462,16 @@ function ChoiceIcon({ kind }) {
     return (
       <svg {...box}>
         <path d={`M4 15 V${3 + radii[kind]} Q4 3 ${4 + radii[kind]} 3 H17`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  // Icon sizes: a filled square, bigger for each.
+  const boxes = { "box-s": 6, "box-m": 10, "box-l": 14 };
+  if (boxes[kind]) {
+    const b = boxes[kind];
+    return (
+      <svg {...box}>
+        <rect x={10 - b / 2} y={8 - b / 2} width={b} height={b} rx="2" fill="currentColor" />
       </svg>
     );
   }
@@ -621,6 +658,7 @@ function visualKind(field) {
   if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
   if (field.type !== "select" || field.dropdown || !options || options.length < 2) return null;
   if (field.icons) return "icons";
+  if (field.segmented) return "segmented";
   if (field.name === "layout" && options.every(([v]) => PICTURES[v])) return "pictures";
   if (field.name === "limit" || field.name === "days") return "stepper";
   const short = options.every(([, label]) => splitLabel(label)[0].length <= 12);

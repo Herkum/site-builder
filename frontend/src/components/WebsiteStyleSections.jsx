@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FONTS, STYLE_VARS, fontStacks } from "../render/render.js";
+import { ChoiceIcon, ColorSelect } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
 // Website Style sections for text styles and block layout. Every choice is
@@ -17,6 +18,24 @@ const WEIGHTS = [
   ["semibold", "Semi-bold"],
   ["bold", "Bold"],
 ];
+// Sizes and weights show as icon buttons (Fields.jsx ChoiceIcon), the name as each one's tooltip.
+const ICON_SETS = new Map([
+  [SIZES, (v) => `size-${v}`],
+  [WEIGHTS, (v) => `weight-${v}`],
+]);
+
+function IconChoices({ label, options, value, icon, onChange }) {
+  return (
+    <div className="choices choices-icons" role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} aria-label={text} data-tip={text} className={v === value ? "choice on" : "choice"} onClick={() => onChange(v)}>
+          <ChoiceIcon kind={icon(v)} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const FONT_ROLES = [
   ["heading", "Heading font"],
   ["body", "Body font"],
@@ -125,19 +144,30 @@ function cssValue(key, value, theme) {
   return choices[value];
 }
 
+// The standard color picker (Fields.jsx ColorSelect): each site color with
+// a swatch of what it is here, and Custom with a color picker beside it.
 // White is offered for the buttons' text only (its default).
-function ColorChoice({ value, theme, onChange, white = false }) {
-  const custom = !["text", "accent", "secondary", ...(white ? ["white"] : [])].includes(value);
+function ColorChoice({ value, theme, onChange, white = false, label = "Color", named = null }) {
+  // [value, label, swatch]: the site colors, or a caller's own list (the header's).
+  const choices = named || [
+    ...(white ? [["white", "White", "#ffffff"]] : []),
+    ["text", "Text color", theme.text],
+    ["accent", "Accent color", theme.primary],
+    ["secondary", "Secondary color", theme.secondary || theme.primary],
+  ];
+  const current = choices.find(([v]) => v === value);
+  const custom = !current;
+  const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+  // Custom starts from the color that was showing.
+  const start = isHex(current?.[2]) ? current[2] : theme.text;
   return (
     <span className="color-choice">
-      <select value={custom ? "custom" : value} onChange={(e) => onChange(e.target.value === "custom" ? theme.text : e.target.value)}>
-        {white && <option value="white">White</option>}
-        <option value="text">Text color</option>
-        <option value="accent">Accent color</option>
-        <option value="secondary">Secondary color</option>
-        <option value="custom">Custom…</option>
-      </select>
-      {custom && <input type="color" value={value} aria-label="Custom color" onChange={(e) => onChange(e.target.value)} />}
+      <ColorSelect
+        field={{ label, options: [...choices, ["custom", "Custom", custom ? value : null]] }}
+        value={custom ? "custom" : value}
+        onChange={(v) => onChange(v === "custom" ? (custom ? value : start) : v)}
+      />
+      {custom && <input type="color" value={value} aria-label={`${label}: custom`} onChange={(e) => onChange(e.target.value)} />}
     </span>
   );
 }
@@ -203,12 +233,21 @@ export function TextStyles({ theme, setTheme }) {
             <Sample row={row} theme={theme} />
           </div>
           <div className="text-style-settings">
-            {row.settings.map(([key, label, options]) => (
-              <label key={key} className="field">
-                <span>{label}</span>
-                {options === "color" ? (
-                  <ColorChoice value={theme[key]} theme={theme} white={key === "button_text_color"} onChange={(v) => setTheme({ [key]: v })} />
-                ) : (
+            {row.settings.map(([key, label, options]) =>
+              ICON_SETS.has(options) ? (
+                <div key={key} className="field">
+                  <span>{label}</span>
+                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={theme[key]} icon={ICON_SETS.get(options)} onChange={(v) => setTheme({ [key]: v })} />
+                </div>
+              ) : options === "color" ? (
+                // Not a <label>: it would pass clicks to the drop-down's first button.
+                <div key={key} className="field">
+                  <span>{label}</span>
+                  <ColorChoice value={theme[key]} theme={theme} label={`${row.title} ${label.toLowerCase()}`} white={key === "button_text_color"} onChange={(v) => setTheme({ [key]: v })} />
+                </div>
+              ) : (
+                <label key={key} className="field">
+                  <span>{label}</span>
                   <select value={theme[key]} onChange={(e) => setTheme({ [key]: e.target.value })}>
                     {options.map(([v, text]) => (
                       <option key={v} value={v}>
@@ -216,9 +255,9 @@ export function TextStyles({ theme, setTheme }) {
                       </option>
                     ))}
                   </select>
-                )}
-              </label>
-            ))}
+                </label>
+              ),
+            )}
           </div>
           {row.title === "Buttons" && <ContrastWarning theme={theme} />}
         </div>
@@ -514,15 +553,14 @@ export const ALIGN_LABELS = { left: "Left", center: "Centered", right: "Right" }
 export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide" };
 export const SPACING_LABELS = { compact: "Compact", normal: "Normal", roomy: "Roomy" };
 
+// The same icon rows as a block's own Layout (blockLayoutFields): label on
+// the left, icons on the right, each one's name as its tooltip.
 export function BlockLayoutDefaults({ theme, setTheme }) {
-  const select = (key, labels, values) => (
-    <select value={theme[key]} onChange={(e) => setTheme({ [key]: e.target.value })}>
-      {values.map((v) => (
-        <option key={v} value={v}>
-          {labels[v]}
-        </option>
-      ))}
-    </select>
+  const row = (key, label, labels, values, icon, hint) => (
+    <div className="field">
+      <TipLabel hint={hint}>{label}</TipLabel>
+      <IconChoices label={label} options={values.map((v) => [v, labels[v]])} value={theme[key]} icon={icon} onChange={(v) => setTheme({ [key]: v })} />
+    </div>
   );
   return (
     <section className="style-section stack">
@@ -530,18 +568,12 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
       <p className="muted small">
         The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).
       </p>
-      <label className="field">
-        <TipLabel hint="How everything in each block's section lines up: its heading, text, and buttons. The Hero block keeps its own alignment.">Section alignment</TipLabel>
-        {select("block_align", ALIGN_LABELS, ["left", "center"])}
-      </label>
-      <label className="field">
-        <span>Content width</span>
-        {select("block_width", WIDTH_LABELS, ["narrow", "normal", "wide"])}
-      </label>
-      <label className="field">
-        <span>Space between blocks</span>
-        {select("block_spacing", SPACING_LABELS, ["compact", "normal", "roomy"])}
-      </label>
+      <div className="field-grid visual">
+        {row("block_align", "Section", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
+          "How everything in each block's section lines up: its heading, text, and buttons. The Hero block keeps its own alignment.")}
+        {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`)}
+        {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`, "Space between blocks.")}
+      </div>
     </section>
   );
 }
@@ -663,33 +695,69 @@ export function blockLayoutFields(type, theme) {
   ].filter(Boolean);
 }
 
-// Header & footer: how the top of every page looks (a simple bar, a banner
-// with the logo and a tagline, or a side menu), and what the footer adds
-// from Club Info. "Side menu" is the theme's nav "side"; the other two are
-// header_style with the top header.
-const HEADER_CHOICES = [
-  ["bar", "Simple bar", "Club name and page links in one row"],
-  ["banner", "Banner", "Large logo, name, and tagline above the links"],
+// Header & footer: where the page links go (the theme's nav: a top header,
+// a side menu, or both), the header's look one setting at a time, the
+// Sign-in link, and what the footer adds from Club Info.
+const MENU_LAYOUTS = [
+  ["top", "Top header", "Club name and page links across the top"],
   ["side", "Side menu", "Page links down the left on wider screens"],
   ["split", "Header + side menu", "Header across the top, page links down the left"],
 ];
-// The header's own look with "Header + side menu".
-const SPLIT_STYLES = [
-  ["bar", "Simple bar"],
-  ["banner", "Banner"],
+// The header's colors (HEADER_BGS / HEADER_TEXTS in the renderers), each
+// with a swatch of what it is on this site.
+const lightTint = (theme) => theme.surface || `color-mix(in srgb, ${theme.text} 5%, ${theme.background})`;
+const headerBgs = (theme) => [
+  ["page", "Page color (no fill)", theme.background],
+  ["light", "Light", lightTint(theme)],
+  ["accent", "Accent color", theme.primary],
+  ["secondary", "Secondary color", theme.secondary || theme.primary],
 ];
-const LOGO_SIZE_LABELS = [
+// "Automatic": the text color on the page or light fill, white on others.
+const headerTexts = (theme, bg) => [
+  ["auto", "Automatic", bg === "page" || bg === "light" ? theme.text : "#ffffff"],
+  ["text", "Text color", theme.text],
+  ["white", "White", "#ffffff"],
+  ["accent", "Accent color", theme.primary],
+  ["secondary", "Secondary color", theme.secondary || theme.primary],
+];
+const SIZE3 = [
   ["s", "Small"],
   ["m", "Medium"],
   ["l", "Large"],
 ];
+const TITLE_ICONS = { s: "h-small", m: "h-medium", l: "h-large" };
+const TITLE_ALIGNS = [
+  ["left", "Left"],
+  ["center", "Centered"],
+];
+const ICON_PLACES = [
+  ["title", "With the title"],
+  ["corner", "Left corner"],
+];
+const LINK_PLACES = [
+  ["beside", "Beside the title"],
+  ["below", "Below the title"],
+];
+const SIGNIN_LABEL_CHOICES = [
+  ["in", "Sign in"],
+  ["up", "Sign up"],
+  ["both", "Sign in / Sign up"],
+];
+
+// The header settings a club has before it changes any: its old bar or
+// banner, so the first change keeps everything else looking as it did.
+function headerSeed(theme) {
+  const banner = theme.header_style === "banner" && theme.nav !== "side";
+  return banner
+    ? { header_bg: "accent", header_text: "auto", header_title_size: "l", header_title_align: "left", header_icon: "on", header_icon_size: theme.header_logo_size, header_links: "below", header_icon_place: "title" }
+    : { header_bg: "page", header_text: "auto", header_title_size: "s", header_title_align: "left", header_icon: "on", header_icon_size: "s", header_links: "beside", header_icon_place: "title" };
+}
 
 function HeaderPicture({ kind }) {
   return (
     <span className={`hdr-pic hdr-pic-${kind}`} aria-hidden="true">
       <span className="hdr-top">
         <i />
-        {kind === "banner" && <b />}
       </span>
       {kind === "split" && <span className="hdr-side" />}
       <span className="hdr-body">
@@ -700,27 +768,60 @@ function HeaderPicture({ kind }) {
   );
 }
 
+// A row of word buttons for a short choice.
+function Segmented({ label, options, value, onChange }) {
+  return (
+    <div className="choices choices-segmented" role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} className={v === value ? "choice on" : "choice"} onClick={() => onChange(v)}>
+          <span className="choice-title">{text}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function HeaderFooter({ site, theme, setTheme }) {
-  // Side menu and Header + side menu are the theme's nav; the other two its
-  // header_style with the top header. Header + side menu keeps header_style
-  // for its own header (bar or banner).
-  const current = theme.nav === "side" || theme.nav === "split" ? theme.nav : theme.header_style;
-  const pick = (kind) => setTheme(kind === "side" || kind === "split" ? { nav: kind } : { nav: "top", header_style: kind });
-  const banner = theme.header_style === "banner" && theme.nav !== "side";
+  // Until a club changes its header here, its settings show (and start
+  // from) its old bar or banner; the first change saves them all.
+  const custom = theme.header_custom === "on";
+  const h = custom ? theme : { ...theme, ...headerSeed(theme) };
+  const setHeader = (patch) => setTheme(custom ? patch : { ...headerSeed(theme), header_custom: "on", ...patch });
+  const layout = theme.nav;
+  const signInPlaces =
+    layout === "split"
+      ? [
+          ["", "Sidebar"],
+          ["header", "Header"],
+          ["both", "Both"],
+          ["hidden", "Hidden"],
+        ]
+      : [
+          ["", "Show"],
+          ["hidden", "Hidden"],
+        ];
+  // "header"/"both" only mean something with Header + side menu.
+  const signInPlace = layout !== "split" && theme.header_signin !== "hidden" ? "" : theme.header_signin;
   const switchField = (key, label) => (
     <label className="checkbox switch">
       <input type="checkbox" checked={theme[key] === "on"} onChange={(e) => setTheme({ [key]: e.target.checked ? "on" : "" })} />
       {label}
     </label>
   );
+  const row = (label, control, hint) => (
+    <div className="field">
+      <TipLabel hint={hint}>{label}</TipLabel>
+      {control}
+    </div>
+  );
   return (
     <section className="style-section stack">
       <h2>Header &amp; footer</h2>
       <div className="field">
-        <TipLabel hint="Phones always get the club name and a Menu button.">Header</TipLabel>
-        <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Header">
-          {HEADER_CHOICES.map(([kind, title, detail]) => (
-            <button key={kind} type="button" role="radio" aria-checked={current === kind} className={current === kind ? "choice on" : "choice"} onClick={() => pick(kind)}>
+        <TipLabel hint="Phones always get the club name and a Menu button.">Menu layout</TipLabel>
+        <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Menu layout">
+          {MENU_LAYOUTS.map(([kind, title, detail]) => (
+            <button key={kind} type="button" role="radio" aria-checked={layout === kind} className={layout === kind ? "choice on" : "choice"} onClick={() => setTheme({ nav: kind })}>
               <HeaderPicture kind={kind} />
               <span className="choice-title">{title}</span>
               <span className="choice-detail">{detail}</span>
@@ -728,39 +829,57 @@ export function HeaderFooter({ site, theme, setTheme }) {
           ))}
         </div>
       </div>
-      {current === "split" && (
+
+      <h3 className="style-subheading">Header</h3>
+      {/* The side menu shows the header across the top on phones, so its colors still apply there. */}
+      {row(
+        "Background",
+        <ColorChoice label="Header background" value={h.header_bg} theme={theme} named={headerBgs(theme)} onChange={(v) => setHeader({ header_bg: v })} />,
+        layout === "side" ? "On phones, where the side menu becomes a header across the top. Wider screens keep the sidebar's own colors." : undefined,
+      )}
+      {row(
+        "Text color",
+        <ColorChoice label="Header text color" value={h.header_text} theme={theme} named={headerTexts(theme, h.header_bg)} onChange={(v) => setHeader({ header_text: v })} />,
+        layout === "side" ? "On phones, where the side menu becomes a header across the top." : undefined,
+      )}
+      <div className="field-grid visual">
+        {row("Title size", <IconChoices label="Title size" options={SIZE3} value={h.header_title_size} icon={(v) => TITLE_ICONS[v]} onChange={(v) => setHeader({ header_title_size: v })} />)}
+        {row("Title alignment", <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />)}
         <div className="field">
-          <span>Header style</span>
-          <div className="choices choices-segmented" role="radiogroup" aria-label="Header style">
-            {SPLIT_STYLES.map(([style, label]) => (
-              <button key={style} type="button" role="radio" aria-checked={theme.header_style === style} className={theme.header_style === style ? "choice on" : "choice"} onClick={() => setTheme({ header_style: style })}>
-                <span className="choice-title">{label}</span>
-              </button>
-            ))}
-          </div>
+          <span className="field-inline">
+            <label className="checkbox switch">
+              <input type="checkbox" checked={h.header_icon === "on"} onChange={(e) => setHeader({ header_icon: e.target.checked ? "on" : "off" })} />
+              Club icon
+            </label>
+            {h.header_icon === "on" && (
+              <span className="field-inline-extra">
+                <IconChoices label="Icon size" options={SIZE3} value={h.header_icon_size} icon={(v) => `box-${v}`} onChange={(v) => setHeader({ header_icon_size: v })} />
+              </span>
+            )}
+          </span>
+          {h.header_icon === "on" && !site.logo && <small className="muted">This club has no icon yet: add one in Club Info.</small>}
         </div>
+        {/* Only differs with a centered title (not in the side menu). */}
+        {h.header_icon === "on" && h.header_title_align === "center" && layout !== "side" &&
+          row("Icon position", <Segmented label="Icon position" options={ICON_PLACES} value={h.header_icon_place} onChange={(v) => setHeader({ header_icon_place: v })} />)}
+      </div>
+      <label className="field">
+        <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
+        <input value={h.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setHeader({ header_tagline: e.target.value })} />
+      </label>
+      {layout === "top" && row("Page links", <Segmented label="Page links" options={LINK_PLACES} value={h.header_links} onChange={(v) => setHeader({ header_links: v })} />)}
+
+      <h3 className="style-subheading">Sign-in link</h3>
+      {row(
+        "Where",
+        <Segmented label="Sign-in link" options={signInPlaces} value={signInPlace} onChange={(v) => setTheme({ header_signin: v })} />,
+        "For families and staff: it opens this club's sign-in page, which also offers creating an account.",
       )}
-      {banner && (
-        <>
-          <label className="field">
-            <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
-            <input value={theme.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setTheme({ header_tagline: e.target.value })} />
-          </label>
-          <div className="field">
-            <span>Logo size</span>
-            <div className="choices choices-segmented" role="radiogroup" aria-label="Logo size">
-              {LOGO_SIZE_LABELS.map(([size, label]) => (
-                <button key={size} type="button" role="radio" aria-checked={theme.header_logo_size === size} className={theme.header_logo_size === size ? "choice on" : "choice"} onClick={() => setTheme({ header_logo_size: size })}>
-                  <span className="choice-title">{label}</span>
-                </button>
-              ))}
-            </div>
-            {!site.logo && <small>This club has no logo yet: add one in Club Info.</small>}
-          </div>
-        </>
-      )}
+      {signInPlace !== "hidden" && row("Words", <Segmented label="Sign-in link words" options={SIGNIN_LABEL_CHOICES} value={theme.header_signin_label} onChange={(v) => setTheme({ header_signin_label: v })} />)}
+
+      <h3 className="style-subheading">Footer</h3>
       <div className="field">
-        <TipLabel hint="From Club Info. The footer always shows the © line, and the Privacy policy and Terms links when they're set in Club Info.">Footer</TipLabel>
+        <TipLabel hint="From Club Info. The footer always shows the © line, and the Privacy policy and Terms links when they're set in Club Info.">Shows</TipLabel>
         {switchField("footer_contact", "Contact email and phone")}
         {switchField("footer_socials", "Social links")}
       </div>

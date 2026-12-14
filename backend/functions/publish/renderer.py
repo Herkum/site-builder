@@ -105,6 +105,34 @@ NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar", "split": "Header and
 HEADER_STYLES = ("bar", "banner")
 LOGO_SIZES = ("m", "s", "l")
 FOOTER_OPTIONS = ("footer_contact", "footer_socials")
+# Header settings, one by one (Website Style > Header). They take over once
+# a club edits its header there (header_custom "on"); until then the bar or
+# banner above renders exactly as it always has. Each list's first value is
+# its default. The Sign-in link's place ("" = in the page links; "header" /
+# "both" put it in the top band of "Header + side menu") and words apply
+# either way.
+HEADER_SETTINGS = {
+    "header_title_size": ("s", "m", "l"),
+    "header_title_align": ("left", "center"),
+    "header_icon": ("on", "off"),
+    "header_icon_size": ("s", "m", "l"),
+    # With a centered title, the icon beside it or at the left edge.
+    "header_icon_place": ("title", "corner"),
+    "header_links": ("beside", "below"),
+    "header_signin": ("", "header", "both", "hidden"),
+    "header_signin_label": ("in", "up", "both"),
+}
+SIGNIN_LABELS = {"in": "Sign in", "up": "Sign up", "both": "Sign in / Sign up"}
+# The header's background and text color: a site color or a hex color.
+# "page" is no fill (the original look); "auto" text is the site's text
+# color on the page or light fill, white on any other.
+HEADER_BGS = {
+    "page": "",
+    "light": "var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))",
+    "accent": "var(--sb-primary)",
+    "secondary": "var(--sb-secondary, var(--sb-primary))",
+}
+HEADER_TEXTS = {"auto": "", "text": "var(--sb-text)", "white": "#fff", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))"}
 
 # Website Style's text styles: (theme key, CSS variable, choices, default).
 # Choices map to CSS values (or "color": text/accent/a hex color). The
@@ -982,11 +1010,11 @@ def _news(block, p, ctx):
     def dialog(post):
         return "" if layout == "list" else f"sb-dlg-{block['id']}-{_str(post.get('post_id'))}"
 
-    groups = []
-    if show != "news":
-        groups.append(("Upcoming events", events))
-    if show != "events":
-        groups.append(("News", news))
+    # Events & news: one list, closest to today first, paged like news.
+    if show == "both":
+        groups = [("News", by_today(events, news, _str(ctx.get("today"))))]
+    else:
+        groups = [("Upcoming events", events) if show == "events" else ("News", news)]
     filled = [(label, posts if page_size and label == "News" else posts[:limit] if limit else posts) for label, posts in groups]
     filled = [(label, posts) for label, posts in filled if posts]
 
@@ -1052,6 +1080,28 @@ def _parse_date(iso):
     except ValueError:
         return None
     return {"y": y, "mo": mo, "d": d, "weekday": weekday}
+
+
+def by_today(events, news, today):
+    """"Events & news" as one list: closest to today first, on either side
+    (an event already under way counts as today). A tie puts the event
+    first; otherwise each list keeps its own order. Mirrors render.js."""
+
+    def day(iso):
+        d = _parse_date(iso)
+        return Date(d["y"], d["mo"], d["d"]).toordinal() if d else None
+
+    now = day(today)
+
+    def away(post):
+        d = day(post.get("date"))
+        if now is None or d is None:
+            return 10**9
+        return max(0, d - now if post.get("kind") == "event" else now - d)
+
+    rows = list(events) + list(news)
+    keyed = [(away(post), 0 if post.get("kind") == "event" else 1, i) for i, post in enumerate(rows)]
+    return [rows[k[2]] for k in sorted(keyed)]
 
 
 def _is_game(g):
@@ -2307,6 +2357,16 @@ def resolve_theme(theme):
     resolved["header_style"] = theme["header_style"] if _str(theme.get("header_style")) in HEADER_STYLES else HEADER_STYLES[0]
     resolved["header_logo_size"] = theme["header_logo_size"] if _str(theme.get("header_logo_size")) in LOGO_SIZES else LOGO_SIZES[0]
     resolved["header_tagline"] = _str(theme.get("header_tagline"))
+    resolved["header_custom"] = "on" if theme.get("header_custom") == "on" else ""
+    def header_color(key, named, fallback):
+        value = _str(theme.get(key))
+        return value if value in named or HEX_COLOR.fullmatch(value) else fallback
+
+    resolved["header_bg"] = header_color("header_bg", HEADER_BGS, "page")
+    resolved["header_text"] = header_color("header_text", HEADER_TEXTS, "auto")
+    for key, choices in HEADER_SETTINGS.items():
+        value = _str(theme.get(key))
+        resolved[key] = value if value in choices else choices[0]
     for key in FOOTER_OPTIONS:
         resolved[key] = "on" if theme.get(key) == "on" else ""
     for key in ("heading_font", "body_font"):
@@ -2327,12 +2387,34 @@ def style_vars(theme):
     return "".join(out)
 
 
-def _header(theme, site_name, logo, base_path, nav):
+def _header(theme, site_name, logo, base_path, nav, top_sign_in=""):
     img = f'<img class="sb-logo" src="{esc(logo)}" alt="">' if logo else ""
-    menu = (
+    menu = top_sign_in + (
         '<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>'
         f'<nav class="sb-nav" id="sb-nav">{nav}</nav></div></header>'
     )
+    # The club's own header settings (HEADER_SETTINGS), as classes site.css reads.
+    if theme["header_custom"] == "on":
+        tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
+        filled = theme["header_bg"] != "page"
+        bg = HEADER_BGS.get(theme["header_bg"], theme["header_bg"])
+        auto = "#fff" if filled and theme["header_bg"] != "light" else ""
+        text = auto if theme["header_text"] == "auto" else HEADER_TEXTS.get(theme["header_text"], theme["header_text"])
+        css_vars = ";".join(v for v in (bg and f"--sb-hdr-bg:{bg}", text and f"--sb-hdr-text:{text}") if v)
+        style = f' style="{esc(css_vars)}"' if css_vars else ""
+        classes = " ".join([
+            "sb-header sb-hdr",
+            *(["sb-hdr-filled"] if filled else []),
+            f'sb-hdr-title-{theme["header_title_size"]}',
+            f'sb-hdr-{theme["header_title_align"]}',
+            f'sb-hdr-icon-{theme["header_icon_size"]}',
+            f'sb-hdr-links-{theme["header_links"]}',
+            *(["sb-hdr-corner"] if theme["header_icon_place"] == "corner" else []),
+        ])
+        return (
+            f'<header class="{classes}"{style}><div class="sb-inner"><a class="sb-brand" href="{esc(base_path)}">{img if theme["header_icon"] == "on" else ""}'
+            f'<span class="sb-brand-text"><span class="sb-brand-name">{esc(site_name)}</span>{tagline}</span></a>' + menu
+        )
     if theme["header_style"] == "banner" and theme["nav"] != "side":
         tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
         return (
@@ -2400,9 +2482,18 @@ def render_page(site, pages, page, ctx):
             f'{esc(_str(p.get("title")) or "Untitled")}</a>'
         )
     # Families and staff sign in on the editor's origin (see "Two origins").
+    # Where it shows and its words: Website Style's Sign-in link settings.
     sign_in = safe_url(ctx.get("sign_in_url"))
-    if sign_in and sign_in != "#":
-        nav_links.append(f'<a class="sb-signin" href="{esc(sign_in)}">Sign in</a>')
+    has_sign_in = bool(sign_in) and sign_in != "#"
+    place = theme["header_signin"]
+
+    def sign_in_link(cls):
+        return f'<a class="{cls}" href="{esc(sign_in)}">{esc(SIGNIN_LABELS[theme["header_signin_label"]])}</a>'
+
+    split = theme["nav"] == "split"
+    if has_sign_in and place != "hidden" and not (split and place == "header"):
+        nav_links.append(sign_in_link("sb-signin"))
+    top_sign_in = sign_in_link("sb-signin sb-signin-top") if has_sign_in and split and place in ("header", "both") else ""
     nav = "".join(nav_links)
 
     ctx = dict(ctx, tags=club_tags(site, ctx.get("info")), theme=theme)
@@ -2429,7 +2520,7 @@ def render_page(site, pages, page, ctx):
         f"<script>{SITE_SCRIPT}</script>",
         "</head>",
         f'<body class="sb-nav-{theme["nav"]}">',
-        _header(theme, site_name, logo, base_path, nav),
+        _header(theme, site_name, logo, base_path, nav, top_sign_in),
         "<main>",
         main,
         "</main>",

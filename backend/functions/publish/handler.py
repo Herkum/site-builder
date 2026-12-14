@@ -215,6 +215,9 @@ def _fingerprint(data, today):
         "payments": data["info"].get("payments") if isinstance(data["info"], dict) else None,
         "events": events,
         "news": news,
+        # "Events & news" blocks order them by closeness to today, which
+        # changes day by day.
+        "by_today": [[p.get("kind"), str(p.get("post_id"))] for p in renderer.by_today(events, news, today)],
         "older_news": older,
         # Sponsors showing today (their dates), so one starting or ending
         # republishes on the nightly check.

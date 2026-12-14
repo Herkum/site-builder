@@ -616,7 +616,8 @@ class RendererParityTest(unittest.TestCase):
         # News always pages: the 9 current stories (between "Goes up" and
         # "Comes down"), "How many" a page where a block still has one, else 6.
         self.assertIn('<div class="sb-pager" data-pages="3" data-page="1" data-size="4">', html)
-        self.assertIn('<div class="sb-pager" data-pages="2" data-page="1" data-size="6">', html)
+        # "Events & news": one list (5 events + 9 stories), 6 a page.
+        self.assertIn('<div class="sb-pager" data-pages="3" data-page="1" data-size="6">', html)
         self.assertNotIn("Story 0<", html)  # came down Feb 1: never shown, paging or not
         self.assertNotIn("Story 3<", html)
         self.assertNotIn("Story 11<", html)  # not up until Dec 3
@@ -734,6 +735,13 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("sb-footer-legal", blank)
         side = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "side"}}, PAGES[:1], PAGES[0], ctx)
         self.assertNotIn("sb-header-banner", side)
+        custom = renderer.render_page({"name": "Club", "theme": {"header_custom": "on", "header_icon": "off", "header_bg": "accent", "nav": "split",
+                                                                  "header_signin": "header", "header_signin_label": "up"}},
+                                      PAGES[:1], PAGES[0], dict(ctx, sign_in_url="https://app.example/#/club/x"))
+        self.assertIn('<header class="sb-header sb-hdr sb-hdr-filled sb-hdr-title-s sb-hdr-left sb-hdr-icon-s sb-hdr-links-beside"'
+                      ' style="--sb-hdr-bg:var(--sb-primary);--sb-hdr-text:#fff">', custom)
+        self.assertIn('<a class="sb-signin sb-signin-top" href="https://app.example/#/club/x">Sign up</a>', custom)
+        self.assertNotIn('<a class="sb-signin" href', custom)  # "header": not in the sidebar too
         split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
         self.assertIn('<body class="sb-nav-split">', split)
         self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', split)
@@ -798,6 +806,32 @@ class RendererParityTest(unittest.TestCase):
     def test_sign_in_link(self):
         for url in ("https://app.example/#/club/abc", "javascript:alert(1)", "", 5):
             self.assert_same(SITE, PAGES[:1], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "signInUrl": url})
+
+    def test_header_settings(self):
+        """A club's own header settings (header_custom) and the Sign-in link's place and words, in every menu layout."""
+        themes = [
+            {"header_custom": "on"},
+            {"header_custom": "on", "header_bg": "accent", "header_title_size": "l", "header_title_align": "center", "header_icon_size": "m",
+             "header_links": "below", "header_tagline": NASTY},
+            {"header_custom": "on", "header_icon": "off", "header_title_size": "m", "header_signin": "hidden"},
+            {"header_custom": "yes", "header_bg": "accent", "header_signin_label": "up"},
+            {"header_custom": "on", "header_bg": "toString", "header_title_size": ["l"], "header_icon": 5, "header_links": "__proto__",
+             "header_signin": "sidebar", "header_signin_label": "constructor"},
+            {"header_signin": "header", "header_signin_label": "both"}, {"header_signin": "both"},
+            {"header_custom": "on", "header_bg": "light"}, {"header_custom": "on", "header_bg": "#123abc", "header_text": "#ffd400"},
+            {"header_custom": "on", "header_bg": "secondary", "header_text": "text", "secondary": "#e11d48"},
+            {"header_custom": "on", "header_bg": "page", "header_text": "accent"},
+            {"header_custom": "on", "header_bg": "red;}*{x:y", "header_text": "#fff\"><script>"},
+            {"header_custom": "on", "header_bg": "__proto__", "header_text": "constructor"},
+            {"header_custom": "on", "header_title_align": "center", "header_icon_place": "corner", "header_icon_size": "l"},
+            {"header_custom": "on", "header_icon_place": "corner"}, {"header_custom": "on", "header_icon_place": "elsewhere"},
+        ]
+        for theme in themes:
+            for nav in ("top", "side", "split"):
+                for url in ("https://app.example/#/club/abc", ""):
+                    ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "signInUrl": url}
+                    self.assert_same(dict(SITE, theme=dict(theme, nav=nav)), PAGES[:1], ctx)
+                    self.assert_same(dict(SITE, theme=dict(theme, nav=nav), logo=""), PAGES[:1], ctx)
 
     def test_preview(self):
         self.assert_same(SITE, PAGES, {"basePath": "/", "inlineCss": "body{color:red}", "preview": True, "year": 2026})
@@ -943,12 +977,14 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertEqual(len(titles), 6)
         for hidden in ("Expired", "Future", "Past", "Bad date", "A game is not an event"):
             self.assertNotIn(hidden, html)
-        # Events soonest first, then news newest first.
-        titles = ("Ongoing", "Today", "Tournament", "No kind = news", "Tom &amp; Jerry", "Same day")
+        # One list, closest to TODAY (Dec 10) first either side: under way and
+        # today (the event before the story), then Dec 1 news, then Dec 20.
+        titles = ("Ongoing", "Today", "No kind = news", "Tom &amp; Jerry", "Same day", "Tournament")
         # Each compact row's title opens its popup (the popups come after the rows).
         order = [re.search(f'data-dialog="[^"]*">{re.escape(t)}', html).start() for t in titles]
         self.assertIn('<p class="sb-post-meta">Dec 2, 2026</p><span class="sb-post-title"><a class="sb-post-link"', html)
         self.assertEqual(order, sorted(order))
+        self.assertNotIn('class="sb-post-group"', html)  # no "Upcoming events" / "News" headings
         self.assertIn("Dec 20, 2026 – Dec 22, 2026 · 9:00 AM · Main Gym", html)
 
     def test_contact_staff_privacy(self):

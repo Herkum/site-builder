@@ -78,6 +78,16 @@ select {
   transition: border-color 0.12s, box-shadow 0.12s;
 }
 
+/* Color pickers are a small fixed swatch, never stretched or squeezed
+   (beside a drop-down in a narrow column they'd collapse to a line). */
+input[type="color"] {
+  flex: none;
+  width: 40px;
+  height: 34px;
+  padding: 2px;
+  cursor: pointer;
+}
+
 input:hover,
 textarea:hover,
 select:hover {
@@ -681,6 +691,15 @@ textarea {
 .style-section h2 {
   margin: 0;
   font-size: 1.05rem;
+}
+
+/* A group inside a Website Style section (Header: Header, Sign-in link,
+   Footer). */
+.style-subheading {
+  margin: 8px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
 }
 
 .builder-mode button {
@@ -2097,13 +2116,24 @@ th[aria-sort="descending"] .th-sort-arrow {
   gap: 8px 12px;
 }
 
+/* Size and weight icons (Website Style > Text): left-aligned, a little
+   narrower so four fit the column. */
+.text-style-settings .choices-icons {
+  align-self: flex-start;
+}
+
+.text-style-settings .choices-icons .choice {
+  min-width: 28px;
+}
+
 .color-choice {
   display: flex;
   gap: 6px;
   align-items: center;
 }
 
-.color-choice select {
+.color-choice select,
+.color-choice .color-select {
   flex: 1;
   min-width: 0;
 }
@@ -2909,7 +2939,7 @@ button.publish-status:disabled {
 
 /* Website Style > Header & footer: a drawing of each header. */
 .header-choices {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .hdr-pic {
@@ -3679,6 +3709,10 @@ button.publish-status:disabled {
 
 .color-select-label {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .color-select-caret {

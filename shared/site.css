@@ -377,6 +377,206 @@ pre.sb-md code {
   }
 }
 
+/* A club's own header settings (theme header_custom; HEADER_SETTINGS in
+   the renderers): background, title size and alignment, icon size, and the
+   page links beside or below the title. Clubs that haven't changed their
+   header keep the bar or banner above. */
+.sb-hdr .sb-brand {
+  gap: 12px;
+}
+
+.sb-hdr-title-s .sb-brand-name {
+  font-size: 1.25rem;
+}
+
+.sb-hdr-title-m .sb-brand-name {
+  font-size: 1.5rem;
+}
+
+.sb-hdr-icon-s .sb-logo {
+  height: 40px;
+}
+
+.sb-hdr-icon-m .sb-logo {
+  height: 64px;
+  max-width: 200px;
+}
+
+.sb-hdr-icon-l .sb-logo {
+  height: 96px;
+  max-width: 260px;
+}
+
+/* Colors: --sb-hdr-bg and --sb-hdr-text, set on the header from the
+   club's choices (unset: no fill and the site's text color). */
+.sb-hdr,
+.sb-hdr .sb-brand,
+.sb-hdr .sb-nav a {
+  color: var(--sb-hdr-text, var(--sb-text));
+}
+
+.sb-hdr .sb-nav a:hover,
+.sb-hdr .sb-nav a.sb-active,
+.sb-hdr .sb-nav a.sb-signin {
+  color: var(--sb-primary);
+}
+
+.sb-hdr-filled {
+  border-bottom: 0;
+  background: var(--sb-hdr-bg);
+}
+
+/* On a fill, links stay in the header's text color; the current page and
+   hover are underlined instead. */
+.sb-hdr-filled .sb-nav a.sb-signin,
+.sb-hdr-filled .sb-signin-top {
+  color: var(--sb-hdr-text, var(--sb-text));
+}
+
+.sb-hdr-filled .sb-nav a:hover,
+.sb-hdr-filled .sb-nav a.sb-active {
+  opacity: 1;
+  color: var(--sb-hdr-text, var(--sb-text));
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+.sb-hdr-links-below .sb-inner {
+  padding-top: 22px;
+  padding-bottom: 0;
+}
+
+.sb-hdr-links-below .sb-brand {
+  padding-bottom: 18px;
+}
+
+.sb-hdr-links-below .sb-nav {
+  flex-basis: 100%;
+  gap: 0 24px;
+  padding: 12px 0 14px;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+}
+
+.sb-hdr-filled.sb-hdr-links-below .sb-nav {
+  border-top-color: color-mix(in srgb, var(--sb-hdr-text, var(--sb-text)) 22%, transparent);
+}
+
+.sb-hdr-center .sb-inner {
+  justify-content: center;
+}
+
+.sb-hdr-center .sb-brand {
+  text-align: center;
+}
+
+.sb-hdr-center .sb-brand-text {
+  align-items: center;
+}
+
+.sb-hdr-center.sb-hdr-links-below .sb-brand {
+  flex-basis: 100%;
+  justify-content: center;
+}
+
+.sb-hdr-center.sb-hdr-links-below .sb-nav {
+  justify-content: center;
+}
+
+/* Icon in the left corner (header_icon_place "corner") with a centered
+   title: the title row takes the full width, the icon sits at its left
+   edge, and the row is at least as tall as the icon. Phones keep the icon
+   beside the name. */
+@media (min-width: 720px) {
+  .sb-hdr-center.sb-hdr-corner .sb-brand {
+    position: relative;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+
+  .sb-hdr-center.sb-hdr-corner .sb-logo {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    transform: translateY(-50%);
+  }
+
+  .sb-hdr-center.sb-hdr-corner.sb-hdr-icon-s .sb-brand {
+    min-height: 40px;
+  }
+
+  .sb-hdr-center.sb-hdr-corner.sb-hdr-icon-m .sb-brand {
+    min-height: 64px;
+  }
+
+  .sb-hdr-center.sb-hdr-corner.sb-hdr-icon-l .sb-brand {
+    min-height: 96px;
+  }
+
+  /* With the links below, the title row has bottom padding: center the
+     icon on the row above it. */
+  .sb-hdr-center.sb-hdr-corner.sb-hdr-links-below .sb-logo {
+    top: calc(50% - 9px);
+  }
+
+  .sb-nav-split .sb-hdr-center.sb-hdr-corner .sb-logo {
+    left: 24px;
+    top: 50%;
+  }
+}
+
+/* The Sign-in link in the top band of "Header + side menu" (header_signin
+   "header" or "both"). */
+.sb-signin-top {
+  margin-left: auto;
+  color: var(--sb-primary);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* On the older banner's accent band it's white, like the banner's links. */
+.sb-header-banner .sb-signin-top {
+  color: #fff;
+}
+
+@media (max-width: 719.98px) {
+  .sb-hdr-title-m .sb-brand-name,
+  .sb-hdr-title-l .sb-brand-name {
+    font-size: 1.35rem;
+  }
+
+  .sb-hdr-icon-m .sb-logo,
+  .sb-hdr-icon-l .sb-logo {
+    height: 56px;
+  }
+
+  .sb-hdr-center .sb-inner {
+    justify-content: space-between;
+  }
+
+  .sb-hdr-center.sb-hdr-links-below .sb-brand {
+    flex-basis: auto;
+  }
+
+  .sb-js .sb-hdr .sb-menu-button {
+    border-color: color-mix(in srgb, var(--sb-hdr-text, var(--sb-text)) 50%, transparent);
+    color: var(--sb-hdr-text, var(--sb-text));
+  }
+
+  .sb-js .sb-hdr-links-below .sb-menu-button {
+    margin-bottom: 18px;
+  }
+
+  .sb-js.sb-menu-open .sb-hdr-links-below .sb-nav {
+    padding: 0;
+    border-top: 0;
+  }
+
+  .sb-js.sb-menu-open .sb-hdr-filled .sb-nav a {
+    border-top-color: color-mix(in srgb, var(--sb-hdr-text, var(--sb-text)) 22%, transparent);
+  }
+}
+
 /* Footer with Club Info contact details and social links
    (footer_contact / footer_socials). */
 .sb-footer-full {
@@ -512,6 +712,57 @@ pre.sb-md code {
   .sb-nav-side .sb-nav a.sb-active {
     background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
   }
+
+  /* A club's own header settings in the sidebar: its title and icon
+     apply; the sidebar keeps its own color and link list. */
+  .sb-nav-side .sb-hdr .sb-brand,
+  .sb-nav-side .sb-hdr .sb-nav a {
+    color: var(--sb-text);
+  }
+
+  .sb-nav-side .sb-hdr .sb-nav a:hover,
+  .sb-nav-side .sb-hdr .sb-nav a.sb-active,
+  .sb-nav-side .sb-hdr .sb-nav a.sb-signin {
+    color: var(--sb-primary);
+    text-decoration: none;
+  }
+
+  .sb-nav-side .sb-hdr .sb-brand {
+    padding-bottom: 0;
+  }
+
+  .sb-nav-side .sb-hdr .sb-nav {
+    flex-basis: auto;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .sb-nav-side .sb-hdr .sb-logo {
+    max-width: 100%;
+  }
+
+  /* Title alignment moves only the title: the sidebar's column and its
+     links stay at the top and left. */
+  .sb-nav-side .sb-hdr .sb-inner,
+  .sb-nav-side .sb-hdr .sb-nav {
+    justify-content: flex-start;
+  }
+
+  .sb-nav-side .sb-hdr-center .sb-brand {
+    flex-basis: auto;
+    justify-content: center;
+  }
+
+  /* No left corner in the sidebar: the icon stays with the name. */
+  .sb-nav-side .sb-hdr-corner .sb-brand {
+    position: static;
+    min-height: 0;
+  }
+
+  .sb-nav-side .sb-hdr-corner .sb-logo {
+    position: static;
+    transform: none;
+  }
 }
 
 /* Header and left sidebar (theme nav "split"): the header across the top
@@ -579,6 +830,45 @@ pre.sb-md code {
 
   .sb-nav-split .sb-nav a.sb-active {
     background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
+  }
+
+  /* A club's own header settings across the top; the sidebar keeps its
+     own color and link list. */
+  .sb-nav-split .sb-hdr-filled .sb-brand {
+    padding: 22px 24px;
+    border-bottom: 0;
+    background: var(--sb-hdr-bg);
+  }
+
+  .sb-nav-split .sb-hdr-center .sb-brand {
+    justify-content: center;
+  }
+
+  .sb-nav-split .sb-hdr .sb-nav {
+    flex-basis: auto;
+    justify-content: flex-start;
+    gap: 2px;
+    padding: 24px 16px;
+    border-top: 0;
+  }
+
+  .sb-nav-split .sb-hdr .sb-nav a {
+    color: var(--sb-text);
+  }
+
+  .sb-nav-split .sb-hdr .sb-nav a:hover,
+  .sb-nav-split .sb-hdr .sb-nav a.sb-active,
+  .sb-nav-split .sb-hdr .sb-nav a.sb-signin {
+    color: var(--sb-primary);
+    text-decoration: none;
+  }
+
+  .sb-nav-split .sb-signin-top {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    margin: 0 24px;
   }
 
   .sb-nav-split main {

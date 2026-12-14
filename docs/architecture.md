@@ -461,7 +461,22 @@ and `footer_contact` / `footer_socials` (`"on"`: the club's email and
 phone, and social links, from Club Info). The Privacy policy and Terms
 links (to the pages made from Club Info's `privacy`/`terms` text) show
 in every footer when set. The defaults render the
-original header and footer byte for byte.
+original header and footer byte for byte. **Header settings** (Website Style > Header) split the header into
+its own choices once a club edits it (`header_custom: "on"`; until then
+`header_style`'s bar or banner renders byte for byte): `header_bg` (page = no fill,
+light, accent, secondary, or a hex color) and `header_text` (auto = the
+text color on page/light and white on others, text, white, accent,
+secondary, or hex), written as `--sb-hdr-bg`/`--sb-hdr-text` on the header, `header_title_size` s/m/l, `header_title_align` left/center,
+`header_icon` on/off with `header_icon_size` s/m/l and `header_icon_place`
+(title, or `corner`: with a centered title, the icon at the left edge;
+not in the side menu or on phones), `header_links` beside /
+below the title (top header only), and the tagline (`HEADER_SETTINGS` in
+both renderers, `sb-hdr-*` classes). The editor seeds them from the old
+bar or banner on the first change (`headerSeed`). The Sign-in link's place
+(`header_signin`: "" in the page links, `header`/`both` also in the top
+band of Header + side menu, `hidden`) and words (`header_signin_label`:
+Sign in / Sign up / Sign in / Sign up; all open the same sign-in page)
+apply with or without `header_custom`.
 
 **Text styles and block layout** live in `theme` (drafts until Publish):
 per-element size, weight, font, case, and color for H1-H3, body size,
@@ -511,6 +526,12 @@ light / accent / secondary / custom with `layout_bg_hex`) or a darkened photo
 (`layout_border`) and rounded corners (`layout_rounded`; `layout_radius`
 `small` 8px / unset 16px / `large` 28px). The older
 full-width `layout_background` still renders where it's set.
+
+**News & Events order**: with Show "Events & news" the block is one
+list (no "Upcoming events" / "News" headings), closest to `ctx.today`
+first on either side, an event under way counting as today, and the
+event first on a tie (`byToday`/`by_today`); it pages like news. The
+fingerprint records that order (`by_today`), since it shifts day by day.
 
 **News & Events popups**: in the cards, featured, and compact layouts a
 story or event opens a `<dialog>` (rendered into the page, opened by

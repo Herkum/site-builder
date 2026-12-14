@@ -55,6 +55,34 @@ export const NAV_LAYOUTS = { top: "Top header", side: "Left sidebar", split: "He
 export const HEADER_STYLES = ["bar", "banner"];
 export const LOGO_SIZES = ["m", "s", "l"];
 const FOOTER_OPTIONS = ["footer_contact", "footer_socials"];
+// Header settings, one by one (Website Style > Header). They take over once
+// a club edits its header there (header_custom "on"); until then the bar or
+// banner above renders exactly as it always has. Each list's first value is
+// its default. The Sign-in link's place ("" = in the page links; "header" /
+// "both" put it in the top band of "Header + side menu") and words apply
+// either way. Mirrors renderer.py (parity).
+export const HEADER_SETTINGS = {
+  header_title_size: ["s", "m", "l"],
+  header_title_align: ["left", "center"],
+  header_icon: ["on", "off"],
+  header_icon_size: ["s", "m", "l"],
+  // With a centered title, the icon beside it or at the left edge.
+  header_icon_place: ["title", "corner"],
+  header_links: ["beside", "below"],
+  header_signin: ["", "header", "both", "hidden"],
+  header_signin_label: ["in", "up", "both"],
+};
+export const SIGNIN_LABELS = { in: "Sign in", up: "Sign up", both: "Sign in / Sign up" };
+// The header's background and text color: a site color or a hex color.
+// "page" is no fill (the original look); "auto" text is the site's text
+// color on the page or light fill, white on any other.
+export const HEADER_BGS = {
+  page: "",
+  light: "var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))",
+  accent: "var(--sb-primary)",
+  secondary: "var(--sb-secondary, var(--sb-primary))",
+};
+export const HEADER_TEXTS = { auto: "", text: "var(--sb-text)", white: "#fff", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))" };
 
 // Website Style's text styles: [theme key, CSS variable, choices, default].
 // Choices map to CSS values (or "color": text/accent/a hex color). The
@@ -1102,6 +1130,26 @@ function currentPosts(posts, schedule, today, locations) {
   return { events, news };
 }
 
+// "Events & news" as one list: closest to today first, on either side (an
+// event already under way counts as today). A tie puts the event first;
+// otherwise each list keeps its own order. Mirrors renderer.py.
+export function byToday(events, news, today) {
+  const day = (iso) => {
+    const d = parseDate(iso);
+    return d ? Date.UTC(d.y, d.mo - 1, d.d) / 86400000 : null;
+  };
+  const now = day(today);
+  const away = (post) => {
+    const d = day(post.date);
+    if (now === null || d === null) return 1e9;
+    return Math.max(0, post.kind === "event" ? d - now : now - d);
+  };
+  return [...events, ...news]
+    .map((post, i) => ({ post, i, away: away(post), later: post.kind === "event" ? 0 : 1 }))
+    .sort((a, b) => a.away - b.away || a.later - b.later || a.i - b.i)
+    .map((row) => row.post);
+}
+
 const NEWS_PAGE_SIZE = 6;
 
 // Back / forward buttons for a paged list of `size` per page (SITE_SCRIPT
@@ -1743,9 +1791,10 @@ const RENDERERS = {
     const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
     // Every layout but List (which shows the whole item) opens a popup.
     const dialog = (post) => (layout === "list" ? "" : `sb-dlg-${block.id}-${str(post.post_id)}`);
+    // Events & news: one list, closest to today first, paged like news.
     const groups = [];
-    if (show !== "news") groups.push(["Upcoming events", events]);
-    if (show !== "events") groups.push(["News", news]);
+    if (show === "both") groups.push(["News", byToday(events, news, str(ctx.today))]);
+    else groups.push(show === "events" ? ["Upcoming events", events] : ["News", news]);
     const filled = groups
       .map(([label, posts]) => [label, pageSize && label === "News" ? posts : limit ? posts.slice(0, limit) : posts])
       .filter(([, posts]) => posts.length);
@@ -2165,6 +2214,17 @@ export function resolveTheme(theme) {
   resolved.header_style = HEADER_STYLES.includes(str(theme.header_style)) ? theme.header_style : HEADER_STYLES[0];
   resolved.header_logo_size = LOGO_SIZES.includes(str(theme.header_logo_size)) ? theme.header_logo_size : LOGO_SIZES[0];
   resolved.header_tagline = str(theme.header_tagline);
+  resolved.header_custom = theme.header_custom === "on" ? "on" : "";
+  const headerColor = (key, named, fallback) => {
+    const value = str(theme[key]);
+    return own(named, value) || HEX_COLOR.test(value) ? value : fallback;
+  };
+  resolved.header_bg = headerColor("header_bg", HEADER_BGS, "page");
+  resolved.header_text = headerColor("header_text", HEADER_TEXTS, "auto");
+  for (const [key, choices] of Object.entries(HEADER_SETTINGS)) {
+    const value = str(theme[key]);
+    resolved[key] = choices.includes(value) ? value : choices[0];
+  }
   for (const key of FOOTER_OPTIONS) {
     resolved[key] = theme[key] === "on" ? "on" : "";
   }
@@ -2186,11 +2246,35 @@ export function styleVars(theme) {
 }
 
 // ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations, albums }
-function header(theme, siteName, logo, basePath, nav) {
+function header(theme, siteName, logo, basePath, nav, topSignIn) {
   const img = logo ? `<img class="sb-logo" src="${esc(logo)}" alt="">` : "";
   const menu =
+    topSignIn +
     `<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>` +
     `<nav class="sb-nav" id="sb-nav">${nav}</nav></div></header>`;
+  // The club's own header settings (HEADER_SETTINGS), as classes site.css reads.
+  if (theme.header_custom === "on") {
+    const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
+    const filled = theme.header_bg !== "page";
+    const bg = own(HEADER_BGS, theme.header_bg) ? HEADER_BGS[theme.header_bg] : theme.header_bg;
+    const auto = filled && theme.header_bg !== "light" ? "#fff" : "";
+    const text = theme.header_text === "auto" ? auto : own(HEADER_TEXTS, theme.header_text) ? HEADER_TEXTS[theme.header_text] : theme.header_text;
+    const vars = [bg && `--sb-hdr-bg:${bg}`, text && `--sb-hdr-text:${text}`].filter(Boolean).join(";");
+    const classes = [
+      "sb-header sb-hdr",
+      ...(filled ? ["sb-hdr-filled"] : []),
+      `sb-hdr-title-${theme.header_title_size}`,
+      `sb-hdr-${theme.header_title_align}`,
+      `sb-hdr-icon-${theme.header_icon_size}`,
+      `sb-hdr-links-${theme.header_links}`,
+      ...(theme.header_icon_place === "corner" ? ["sb-hdr-corner"] : []),
+    ].join(" ");
+    return (
+      `<header class="${classes}"${vars ? ` style="${esc(vars)}"` : ""}><div class="sb-inner"><a class="sb-brand" href="${esc(basePath)}">${theme.header_icon === "on" ? img : ""}` +
+      `<span class="sb-brand-text"><span class="sb-brand-name">${esc(siteName)}</span>${tagline}</span></a>` +
+      menu
+    );
+  }
   if (theme.header_style === "banner" && theme.nav !== "side") {
     const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
     return (
@@ -2255,8 +2339,14 @@ export function renderPage(site, pages, page, ctx) {
       return `<a href="${href}" data-page-id="${esc(p.page_id)}"${active}>${esc(str(p.title) || "Untitled")}</a>`;
     });
   // Families and staff sign in on the editor's origin (see "Two origins").
+  // Where it shows and its words: Website Style's Sign-in link settings.
   const signIn = safeUrl(ctx.signInUrl);
-  if (signIn && signIn !== "#") navLinks.push(`<a class="sb-signin" href="${esc(signIn)}">Sign in</a>`);
+  const hasSignIn = signIn && signIn !== "#";
+  const place = theme.header_signin;
+  const signInLink = (cls) => `<a class="${cls}" href="${esc(signIn)}">${esc(SIGNIN_LABELS[theme.header_signin_label])}</a>`;
+  const split = theme.nav === "split";
+  if (hasSignIn && place !== "hidden" && !(split && place === "header")) navLinks.push(signInLink("sb-signin"));
+  const topSignIn = hasSignIn && split && (place === "header" || place === "both") ? signInLink("sb-signin sb-signin-top") : "";
   const nav = navLinks.join("");
 
   ctx = { ...ctx, tags: clubTags(site, ctx.info), theme };
@@ -2286,7 +2376,7 @@ export function renderPage(site, pages, page, ctx) {
     `<script>${SITE_SCRIPT}</script>`,
     "</head>",
     `<body class="sb-nav-${theme.nav}">`,
-    header(theme, siteName, logo, ctx.basePath, nav),
+    header(theme, siteName, logo, ctx.basePath, nav, topSignIn),
     "<main>",
     main,
     "</main>",
