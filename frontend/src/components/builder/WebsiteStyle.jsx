@@ -1,7 +1,26 @@
 import { useState } from "react";
 import { ColorInput } from "../Fields.jsx";
-import { DEFAULT_THEME } from "../../render/render.js";
-import { BlockLayoutDefaults, ColorSchemes, ContrastWarning, FontPickers, HeaderFooter, TextStyles, contrastProblems, defaultSurface } from "../WebsiteStyleSections.jsx";
+import { InfoTip, TipLabel } from "../InfoTip.jsx";
+import { DEFAULT_THEME, HEADER_SETTINGS, LAYOUT_DEFAULTS, STYLE_VARS, resolveTheme } from "../../render/render.js";
+import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
+
+// A Website Style box that folds to its title (with its tooltip).
+function FoldBox({ title, tip, open, onToggle, children }) {
+  return (
+    <section className={open ? "style-section stack" : "style-section stack folded"}>
+      <div className="label-with-tip">
+        <button type="button" className="style-section-toggle" aria-expanded={open} onClick={onToggle}>
+          <span className="settings-caret" aria-hidden="true">
+            {open ? "▾" : "▸"}
+          </span>
+          <h2>{title}</h2>
+        </button>
+        <InfoTip>{tip}</InfoTip>
+      </div>
+      {open && children}
+    </section>
+  );
+}
 
 // The site's five colors, each a numbered row saying where it's used, beside
 // a small sample page with the same numbers on what each one colors.
@@ -10,12 +29,12 @@ const SITE_COLORS = [
   ["primary", "Primary", "Buttons, links, the selected menu item, and filled headers."],
   ["background", "Background", "The page behind everything."],
   ["text", "Text", "Headings and paragraphs."],
-  ["secondary", "Secondary", "Details on cards: titles, date tiles, tags, and social icons.", "the primary color"],
-  ["surface", "Card color", "Cards, and blocks with a Light background.", "a light tint"],
-  ["on_primary", "Text on primary", "Words on primary and secondary colors: buttons, tags, date tiles, the selected team filter, and filled headers.", "white"],
+  ["secondary", "Secondary", "Details on cards: titles, date tiles, tags, and social icons.", "the primary color", "Use primary"],
+  ["surface", "Card color", "Cards, and blocks with a Light background.", "a light tint", "Light tint"],
+  ["on_primary", "Text on primary", "Words on primary and secondary colors: buttons, tags, date tiles, the selected team filter, and filled headers.", "white", "Use white"],
 ];
 
-function SiteColors({ theme, setTheme }) {
+function SiteColors({ theme, setTheme, open, onToggle }) {
   const [focus, setFocus] = useState(null);
   const num = Object.fromEntries(SITE_COLORS.map(([key], i) => [key, i + 1]));
   const n = (key) => (
@@ -28,14 +47,15 @@ function SiteColors({ theme, setTheme }) {
   const surface = theme.surface || defaultSurface(theme);
   const onPrimary = theme.on_primary || "#ffffff";
   return (
-    <section className="style-section stack">
-      <h2>Colors</h2>
-      <p className="muted small">
-        Six colors make up the site. Headings, links, buttons, the header, and tags can each use another one in Text and Header.
-      </p>
+    <FoldBox
+      title="Colors"
+      tip="Six colors make up the site. Headings, links, buttons, the header, and tags can each use another one in Text and Header."
+      open={open}
+      onToggle={onToggle}
+    >
       <div className="site-colors">
         <div className="site-color-rows">
-          {SITE_COLORS.map(([key, label, use, fallbackLabel]) => {
+          {SITE_COLORS.map(([key, label, use, fallbackLabel, resetText]) => {
             const optional = !!fallbackLabel;
             const value = theme[key];
             const fallback = key === "secondary" ? theme.primary : key === "on_primary" ? "#ffffff" : defaultSurface(theme);
@@ -52,15 +72,14 @@ function SiteColors({ theme, setTheme }) {
                   {num[key]}
                 </span>
                 <span className="site-color-text">
-                  <strong>{label}</strong>
-                  <small>
-                    {use}
-                    {optional && !value ? ` Not set: uses ${fallbackLabel}.` : ""}
-                  </small>
+                  {/* What it's for, as a tooltip, so the rows stay short. */}
+                  <TipLabel hint={`${use}${optional && !value ? ` Not set: uses ${fallbackLabel}.` : ""}`}>
+                    <strong>{label}</strong>
+                  </TipLabel>
                   {/* Under the description, so the row keeps its shape. */}
                   {optional && value && (
                     <button type="button" className="link-button" onClick={() => setTheme({ [key]: "" })}>
-                      Use {fallbackLabel} instead
+                      {resetText}
                     </button>
                   )}
                 </span>
@@ -115,8 +134,7 @@ function SiteColors({ theme, setTheme }) {
           </div>
         </div>
       </div>
-      <ContrastWarning theme={theme} tab="colors" />
-    </section>
+    </FoldBox>
   );
 }
 
@@ -124,6 +142,24 @@ function SiteColors({ theme, setTheme }) {
 // other site-wide settings, in a side panel beside the live preview, so each
 // change shows on the real pages. Drafts like page edits: they go live on
 // Publish.
+// The settings each tab shows, for its "Reset this tab" (the site title's
+// size, though stored with the header's, is set in Text).
+const TAB_KEYS = {
+  colors: ["primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font"],
+  header: [
+    "nav", "header_style", "header_logo_size", "header_tagline", "header_custom", "header_bg", "header_text",
+    "footer_contact", "footer_socials", ...Object.keys(HEADER_SETTINGS).filter((k) => k !== "header_title_size"),
+  ],
+  blocks: Object.keys(LAYOUT_DEFAULTS),
+  text: [...STYLE_VARS.map(([key]) => key), "header_title_size"],
+};
+const TAB_RESET_TEXT = {
+  colors: "the six colors and the fonts",
+  header: "the header, menu, and footer",
+  blocks: "the block layout defaults",
+  text: "the site title, headings, text, links, buttons, tags, and team filter",
+};
+
 // Website Style's groups, as tabs: [key, tab label, full name].
 const STYLE_GROUPS = [
   ["colors", "Colors", "Colors & fonts"],
@@ -135,8 +171,17 @@ const STYLE_GROUPS = [
 export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [group, setGroup] = useState("colors");
-  // Tabs with a hard-to-read pair turn red.
-  const problems = new Set(contrastProblems(theme).map((p) => p.tab));
+  // The Colors tab's boxes: Colors starts open, Fonts folded.
+  const [openBoxes, setOpenBoxes] = useState(() => new Set(["colors"]));
+  const toggleBox = (id) =>
+    setOpenBoxes((was) => {
+      const next = new Set(was);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  // "Start from a look" shows only for a site whose colors were never
+  // changed, and again after "Reset all style settings"; using a look hides it.
+  const [showLooks, setShowLooks] = useState(() => theme.primary === DEFAULT_THEME.primary && !theme.secondary);
   return (
     <div className="website-style-inner">
       <div className="dashboard-heading">
@@ -157,9 +202,12 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
             id={`style-tab-${key}`}
             aria-controls="style-group"
             aria-selected={group === key}
-            title={problems.has(key) ? `${full}: some text is hard to read` : full}
-            className={[group === key ? "active" : "", problems.has(key) ? "has-problem" : ""].join(" ").trim()}
-            onClick={() => setGroup(key)}
+            title={full}
+            className={group === key ? "active" : ""}
+            onClick={() => {
+              setGroup(key);
+              setConfirmReset(false);
+            }}
           >
             {label}
           </button>
@@ -169,15 +217,16 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
       <div className="style-sections" role="tabpanel" id="style-group" aria-labelledby={`style-tab-${group}`}>
         {group === "colors" && (
           <>
-            <ColorSchemes theme={theme} setTheme={setTheme} />
-            <SiteColors theme={theme} setTheme={setTheme} />
-            <section className="style-section stack">
-              <h2>Fonts</h2>
-              <p className="muted small">
-                The site's two fonts. The site title and each heading use the heading font unless you pick another for them in Text.
-              </p>
+            {showLooks && <ColorSchemes theme={theme} setTheme={setTheme} open onUsed={() => setShowLooks(false)} />}
+            <SiteColors theme={theme} setTheme={setTheme} open={openBoxes.has("colors")} onToggle={() => toggleBox("colors")} />
+            <FoldBox
+              title="Fonts"
+              tip="The site's two fonts. The site title and each heading use the heading font unless you pick another for them in Text."
+              open={openBoxes.has("fonts")}
+              onToggle={() => toggleBox("fonts")}
+            >
               <FontPickers theme={theme} setTheme={setTheme} />
-            </section>
+            </FoldBox>
           </>
         )}
         {group === "header" && <HeaderFooter site={site} theme={theme} setTheme={setTheme} />}
@@ -185,17 +234,27 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
         {group === "text" && <TextStyles theme={theme} setTheme={setTheme} />}
       </div>
 
+      {/* "Reset this tab" on every tab; resetting everything only on Colors.
+          confirmReset: "tab" or "all" while it asks. */}
       <div className="style-reset">
         {confirmReset ? (
           <>
             <span className="small">
-              Reset the colors, fonts, header and footer, block layout, and text styles to the defaults? (Not published until you
-              Publish.)
+              {confirmReset === "all"
+                ? "Reset the colors, fonts, header and footer, block layout, and text styles to the defaults?"
+                : `Reset ${TAB_RESET_TEXT[group]} to the defaults?`}{" "}
+              (Not published until you Publish.)
             </span>
             <button
               className="btn btn-sm btn-danger-outline"
               onClick={() => {
-                updateSite({ theme: { ...DEFAULT_THEME } }, null);
+                if (confirmReset === "all") {
+                  updateSite({ theme: { ...DEFAULT_THEME } }, null);
+                } else {
+                  const defaults = resolveTheme({});
+                  updateSite({ theme: { ...theme, ...Object.fromEntries(TAB_KEYS[group].map((k) => [k, defaults[k]])) } }, null);
+                }
+                if (confirmReset === "all" || group === "colors") setShowLooks(true);
                 setConfirmReset(false);
               }}
             >
@@ -206,9 +265,16 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
             </button>
           </>
         ) : (
-          <button className="btn btn-sm" onClick={() => setConfirmReset(true)}>
-            Reset all style settings
-          </button>
+          <>
+            <button className="btn btn-sm" onClick={() => setConfirmReset("tab")}>
+              Reset this tab
+            </button>
+            {group === "colors" && (
+              <button className="btn btn-sm btn-ghost" onClick={() => setConfirmReset("all")}>
+                Reset all style settings
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -828,7 +828,11 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<a class="sb-signin sb-signin-top" href="https://app.example/#/club/x">Sign up</a>', custom)
         self.assertNotIn('<a class="sb-signin" href', custom)  # "header": not in the sidebar too
         split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
-        self.assertIn('<body class="sb-nav-split">', split)
+        self.assertIn('<body class="sb-nav-split sb-header-fixed">', split)  # Header + side menu keeps its header in place
+        top = renderer.render_page({"name": "Club", "theme": {"header_fixed": "on"}}, PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<body class="sb-nav-top sb-header-fixed">', top)
+        loose = renderer.render_page({"name": "Club", "theme": {"nav": "split", "header_fixed": "off"}}, PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<body class="sb-nav-split">', loose)
         self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', split)
 
     def test_external_link_pages(self):
@@ -914,6 +918,7 @@ class RendererParityTest(unittest.TestCase):
             {"header_custom": "on", "header_title_align": "center", "header_icon_place": "corner", "header_icon_size": "l"},
             {"header_custom": "on", "header_icon_place": "corner"}, {"header_custom": "on", "header_icon_place": "elsewhere"},
             {"header_custom": "on", "header_title_size": "xl", "header_title_align": "center"},
+            {"header_fixed": "on"}, {"header_fixed": "off"}, {"header_fixed": "sticky"},
             {"h1_spacing": "wide", "h2_spacing": "tight", "title_spacing": "wide", "heading_spacing": "wide"}, {"h3_spacing": "loose"},
             {"h1_scale": "l", "h2_scale": "l", "h3_scale": "xl", "h1_size": "l"}, {"h1_scale": "xl", "h2_scale": "huge", "h3_scale": "s"},
             {"tag_result_color": "#828889", "tag_practice_color": "accent", "tag_text_color": "#111111"}, {"tag_result_color": "auto"},

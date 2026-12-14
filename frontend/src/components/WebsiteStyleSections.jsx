@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { FONTS, STYLE_VARS, fontStacks } from "../render/render.js";
+import { FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
 import { ChoiceIcon, ColorInput, ColorSelect } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
@@ -358,7 +358,6 @@ function Sample({ row, theme }) {
 export function TextStyles({ theme, setTheme }) {
   const [open, setOpen] = useState(() => new Set());
   useFontPreviewCss();
-  const problemKeys = new Set(contrastProblems(theme, "text").map((p) => p.key));
   const toggle = (title) =>
     setOpen((was) => {
       const next = new Set(was);
@@ -386,12 +385,12 @@ export function TextStyles({ theme, setTheme }) {
   };
   return (
     <section className="style-section style-section-wide stack">
-      <h2>Text styles</h2>
-      <p className="muted small">How the site title, headings, text, links, and buttons look on every page. Sizes shrink on phones.</p>
-      <ContrastWarning theme={theme} tab="text" />
+      <div className="label-with-tip">
+        <h2>Text styles</h2>
+        <InfoTip>How the site title, headings, text, links, and buttons look on every page. Sizes shrink on phones.</InfoTip>
+      </div>
       {TEXT_ROWS.map((row) => {
         const isOpen = open.has(row.title);
-        const problem = row.settings.some(([key]) => problemKeys.has(key));
         return (
         <div key={row.title} className={isOpen ? "text-style-row open" : "text-style-row"}>
           <button type="button" className="text-style-head" aria-expanded={isOpen} onClick={() => toggle(row.title)}>
@@ -400,7 +399,6 @@ export function TextStyles({ theme, setTheme }) {
                 {isOpen ? "▾" : "▸"}
               </span>
               <strong>{row.title}</strong>
-              {problem && <span className="text-style-problem" title="Some text here is hard to read" aria-label="Hard to read" />}
             </span>
             <Sample row={row} theme={theme} />
           </button>
@@ -506,7 +504,7 @@ function useFontPreviewCss() {
 // A font drop-down that shows each font in itself. `extra`: choices before
 // the fonts, as [key, label, css font stack] (a text style's "Heading font"
 // and "Body font", which follow the site's).
-function FontSelect({ label, value, onChange, extra = [] }) {
+function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
   const info = Object.fromEntries([
     ...extra.map(([key, text, stack]) => [key, { label: text, stack }]),
     ...Object.entries(FONTS),
@@ -566,7 +564,10 @@ function FontSelect({ label, value, onChange, extra = [] }) {
 
   return (
     <div className="field font-select" ref={box}>
-      <span id={`${id}-label`}>{label}</span>
+      <span id={`${id}-label`} className="label-with-tip">
+        <span>{label}</span>
+        {hint && <InfoTip>{hint}</InfoTip>}
+      </span>
       <button
         type="button"
         className="font-select-button"
@@ -620,28 +621,79 @@ function FontSelect({ label, value, onChange, extra = [] }) {
   );
 }
 
+// The site's two fonts as numbered rows, beside a sample page tagged with
+// the same numbers on what each font draws (like the Colors box). A part
+// whose text style picked another font shows in it, untagged. Hovering or
+// focusing a row lights up its parts.
 export function FontPickers({ theme, setTheme }) {
   const stacks = fontStacks(theme);
   const heading = theme.heading_font || fontKey(stacks.families[0]);
   const body = theme.body_font || fontKey(stacks.families[stacks.families.length - 1]);
+  const [focus, setFocus] = useState(null);
   useFontPreviewCss();
+  // Which of the two a text style's font is (or "other": one of its own).
+  const role = (key) => (theme[key] === "body" ? "body" : Object.prototype.hasOwnProperty.call(FONTS, theme[key] || "") ? "other" : "heading");
+  const n = (r) =>
+    r === "other" ? null : (
+      <i className="cm-num" aria-hidden="true">
+        {r === "heading" ? 1 : 2}
+      </i>
+    );
+  const part = (key, cls, text) => {
+    const r = role(key);
+    return (
+      <span className={cls} data-f={r} style={{ fontFamily: fontOf(theme[key], stacks) }}>
+        {text} {n(r)}
+      </span>
+    );
+  };
+  const bodyFont = { fontFamily: stacks.body };
   // Choosing one pins both, so the other doesn't drift with the old pair.
+  const rows = [
+    ["heading", "Heading font", heading, (v) => setTheme({ heading_font: v, body_font: body }), "The site title and headings, unless a text style picks another."],
+    ["body", "Body font", body, (v) => setTheme({ heading_font: heading, body_font: v }), "Paragraphs, the menu, buttons, and other text."],
+  ];
   return (
-    <>
-      <FontSelect label="Heading font" value={heading} onChange={(v) => setTheme({ heading_font: v, body_font: body })} />
-      <FontSelect label="Body font" value={body} onChange={(v) => setTheme({ heading_font: heading, body_font: v })} />
-      <div className="font-preview" style={{ background: theme.background, color: theme.text }} aria-label="Font preview">
-        <div className="font-preview-heading" style={{ fontFamily: FONTS[heading].stack }}>
-          Upcoming games &amp; results
+    <div className="site-fonts">
+      {rows.map(([key, label, value, change, hint], i) => (
+        <div
+          key={key}
+          className={focus === key ? "site-font-row on" : "site-font-row"}
+          onMouseEnter={() => setFocus(key)}
+          onMouseLeave={() => setFocus(null)}
+          onFocus={() => setFocus(key)}
+          onBlur={() => setFocus(null)}
+        >
+          <span className="cm-num" aria-hidden="true">
+            {i + 1}
+          </span>
+          <FontSelect label={label} value={value} onChange={change} hint={hint} />
         </div>
-        <p style={{ fontFamily: FONTS[body].stack }}>
-          Practices run Tuesdays and Thursdays at the main gym. Bring water, a ball, and your <strong>best effort</strong>.
-        </p>
-        <small className="muted">
-          {FONTS[heading].label} / {FONTS[body].label}
-        </small>
+      ))}
+      {/* The sample page: each part in its real font, tagged 1 or 2. */}
+      <div className="font-map" data-focus={focus || undefined} style={{ background: theme.background, color: theme.text }} aria-hidden="true">
+        <div className="fm-top">
+          {part("title_font", "fm-title", "Club name")}
+          <span className="fm-nav" data-f="body" style={bodyFont}>
+            Home · Schedule · News {n("body")}
+          </span>
+        </div>
+        {part("h1_font", "fm-h1", "Upcoming games")}
+        {part("h2_font", "fm-h2", "This week")}
+        <span className="fm-p" data-f="body" style={bodyFont}>
+          Practices run Tuesdays at the main gym. {n("body")}
+        </span>
+        <span className="fm-button" data-f="body" style={{ ...bodyFont, background: theme.primary, color: theme.on_primary || "#ffffff" }}>
+          Register
+        </span>
+        <span className="fm-card" style={{ background: theme.surface || defaultSurface(theme) }}>
+          {part("h3_font", "fm-h3", "vs Eagles")}
+          <small data-f="body" style={bodyFont}>
+            6:00 PM · Main Gym
+          </small>
+        </span>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -660,16 +712,9 @@ function contrastRatio(a, b) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-// Text that's hard to read: every color pair a visitor reads that Website
-// Style sets - body text, headings, and links on the page; button text on
-// buttons; the team filter's selected button; each Schedule & News pill;
-// and the header's text on its fill. Clubs type in their team colors, and
-// a yellow button with white text can't be read. Body text needs 4.5 : 1;
-// headings, links, and short bold labels (buttons, tags, the header) 3 : 1,
-// WCAG's level for large text. Pairs that aren't plain colors can't be
-// measured and are skipped. Each pair belongs to the Website Style tab
-// that sets it (`tab`), which shows it and turns red.
-const CONTRAST_BODY = 4.5;
+// The contrast "Your club colors" aims for when it builds a look (WCAG's
+// level for large text and short bold labels). There's no warning for
+// colors a club picks itself.
 const CONTRAST_LABEL = 3;
 const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
 
@@ -696,43 +741,6 @@ function headerColors(theme) {
   const bg = bgs[theme.header_bg] ?? theme.header_bg;
   const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : onPrimaryOf(theme);
   return [bg, theme.header_text === "auto" ? auto : colorOf(theme.header_text, theme)];
-}
-
-export function contrastProblems(theme, tab = null) {
-  const page = theme.background;
-  const pillText = textOn("tag_text_color", theme);
-  const [headerBg, headerText] = headerColors(theme);
-  const titleColor = !theme.title_color || theme.title_color === "auto" ? headerText : colorOf(theme.title_color, theme);
-  // [tab, the setting to change, label, text color, background, minimum]
-  const pairs = [
-    ["colors", "text", "Text on the background", theme.text, page, CONTRAST_BODY],
-    ["colors", "on_primary", "Text on primary, on the primary color", onPrimaryOf(theme), theme.primary, CONTRAST_LABEL],
-    ["colors", "on_primary", "Text on primary, on the secondary color", onPrimaryOf(theme), theme.secondary || theme.primary, CONTRAST_LABEL],
-    ...[1, 2, 3].map((n) => ["text", `h${n}_color`, `H${n} headings on the background`, colorOf(theme[`h${n}_color`] || "text", theme), page, CONTRAST_LABEL]),
-    ["text", "link_color", "Links on the background", colorOf(theme.link_color || "accent", theme), page, CONTRAST_LABEL],
-    ["text", "button_text_color", "Button text on the button color", textOn("button_text_color", theme), colorOf(theme.button_color || "accent", theme), CONTRAST_LABEL],
-    ["text", "filter_text_color", "Team filter: selected text on its color", filterColor("filter_text_color", theme), filterColor("filter_color", theme), CONTRAST_LABEL],
-    ...TAG_LABELS.map(([key, label]) => ["text", key, `${label} tag text on its color`, softTag(key, theme) ? theme.text : pillText, tagColor(key, theme), CONTRAST_LABEL]),
-    ["text", "title_color", "Site title on the header", titleColor, headerBg, CONTRAST_LABEL],
-    ["header", "header_text", "Header text on the header", headerText, headerBg, CONTRAST_LABEL],
-  ];
-  return pairs
-    .filter(([where, , , a, b]) => (!tab || where === tab) && isHex(a) && isHex(b))
-    .map(([where, key, label, a, b, min]) => ({ tab: where, key, label, ratio: contrastRatio(a, b), min }))
-    .filter(({ ratio, min }) => ratio < min);
-}
-
-// The "Hard to read" note for one Website Style tab's pairs.
-export function ContrastWarning({ theme, tab }) {
-  const low = contrastProblems(theme, tab);
-  if (!low.length) return null;
-  return (
-    <div className="contrast-warning" role="note">
-      <strong>Hard to read:</strong>{" "}
-      {low.map(({ label, ratio, min }) => `${label} (${ratio.toFixed(1)} : 1, needs ${min} : 1)`).join("; ")}. Try a darker color or a
-      lighter background.
-    </div>
-  );
 }
 
 // The color a choice draws with; "secondary" is the accent until it's set.
@@ -874,7 +882,7 @@ export function clubPalette(colors, page = "light") {
 // The colors, page, and (from a picked look) its page and text colors and
 // fonts live in ColorSchemes, which a look click fills in; nothing changes
 // on the site until "Use these colors".
-function ClubColors({ draft, setDraft, setTheme }) {
+function ClubColors({ draft, setDraft, setTheme, onUsed }) {
   const { colors, third, page, scheme } = draft;
   const setThird = (v) => setDraft((d) => ({ ...d, third: v }));
   const setPage = (v) => setDraft((d) => ({ ...d, page: v }));
@@ -884,7 +892,7 @@ function ClubColors({ draft, setDraft, setTheme }) {
   return (
     <div className="club-colors">
       <div className="label-with-tip">
-        <strong>{scheme ? `${scheme.name}: adjust or use` : "Or start from your club colors"}</strong>
+        <strong>{scheme ? "Adjust these colors, or use them" : "Or start from your club colors"}</strong>
         <InfoTip>
           Enter your club's colors and we'll build a readable look from them: a near-white becomes the page, a near-black the text,
           and the colorful ones the primary and secondary. Some may be darkened a little so words on them stay readable.
@@ -899,7 +907,7 @@ function ClubColors({ draft, setDraft, setTheme }) {
         </button>
       </div>
       <div className="field club-colors-page">
-        <span>Page</span>
+        <TipLabel hint="Light: a white page with dark text. Dark: a dark page with light text.">Page</TipLabel>
         <Segmented
           label="Page"
           options={[
@@ -928,7 +936,10 @@ function ClubColors({ draft, setDraft, setTheme }) {
       <button
         type="button"
         className="btn btn-sm btn-primary"
-        onClick={() => setTheme(scheme ? { ...look, heading_font: scheme.heading_font, body_font: scheme.body_font } : look)}
+        onClick={() => {
+          setTheme(scheme ? { ...look, heading_font: scheme.heading_font, body_font: scheme.body_font } : look);
+          onUsed?.();
+        }}
       >
         Use these colors{scheme ? " and fonts" : ""}
       </button>
@@ -937,7 +948,9 @@ function ClubColors({ draft, setDraft, setTheme }) {
 }
 
 // Start from a look: one click sets the colors and fonts (one undo step).
-export function ColorSchemes({ theme, setTheme }) {
+// Folds to its title (open: the looks and club colors); "Use these colors"
+// folds it again (onUsed). Where it sits is WebsiteStyle's choice.
+export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed }) {
   useFontPreviewCss();
   // The club colors being worked on (see ClubColors); a look fills them in.
   const [draft, setDraft] = useState(() => ({
@@ -955,11 +968,22 @@ export function ColorSchemes({ theme, setTheme }) {
     });
   const current = draft.scheme;
   return (
-    <section className="style-section stack">
+    <section className={open ? "style-section stack" : "style-section stack folded"}>
       <div className="label-with-tip">
-        <h2>Start from a look</h2>
+        {onToggle ? (
+          <button type="button" className="style-section-toggle" aria-expanded={open} onClick={onToggle}>
+            <span className="settings-caret" aria-hidden="true">
+              {open ? "▾" : "▸"}
+            </span>
+            <h2>Start from a look</h2>
+          </button>
+        ) : (
+          <h2>Start from a look</h2>
+        )}
         <InfoTip>Click a look to fill in the colors below, adjust them if you like, then click Use these colors.</InfoTip>
       </div>
+      {open && (
+      <>
       <div className="choices scheme-choices" role="radiogroup" aria-label="Ready-made looks">
         {COLOR_SCHEMES.map((scheme) => (
           <button
@@ -968,6 +992,9 @@ export function ColorSchemes({ theme, setTheme }) {
             role="radio"
             aria-checked={scheme === current}
             className={scheme === current ? "choice on" : "choice"}
+            // Named only as its tooltip (the cards are just the colors).
+            title={scheme.name}
+            aria-label={scheme.name}
             // A look fills in the club colors below; "Use these colors"
             // applies them (with its fonts).
             onClick={() => pick(scheme)}
@@ -981,11 +1008,12 @@ export function ColorSchemes({ theme, setTheme }) {
                 Aa
               </span>
             </span>
-            <span className="choice-title">{scheme.name}</span>
           </button>
         ))}
       </div>
-      <ClubColors draft={draft} setDraft={setDraft} setTheme={setTheme} />
+      <ClubColors draft={draft} setDraft={setDraft} setTheme={setTheme} onUsed={onUsed} />
+      </>
+      )}
     </section>
   );
 }
@@ -1005,15 +1033,17 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
   );
   return (
     <section className="style-section stack">
-      <h2>Block layout</h2>
-      <p className="muted small">
-        The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).
-      </p>
+      <div className="label-with-tip">
+        <h2>Block layout</h2>
+        <InfoTip>The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).</InfoTip>
+      </div>
       <div className="field-grid visual">
         {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
           "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
-        {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`)}
-        {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`, "Space between blocks.")}
+        {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`,
+          "How wide each block's content runs on the page: Narrow, Normal, or Wide. A block can set its own in its Layout.")}
+        {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`,
+          "The space above and below each block. A block can set its own in its Layout.")}
       </div>
     </section>
   );
@@ -1164,16 +1194,24 @@ const MENU_LAYOUTS = [
 // The header's colors (HEADER_BGS / HEADER_TEXTS in the renderers), each
 // with a swatch of what it is on this site.
 const lightTint = (theme) => theme.surface || `color-mix(in srgb, ${theme.text} 5%, ${theme.background})`;
+// Named as on the Colors tab: the page's Background (no fill), the Card
+// color, Primary, and Secondary.
 const headerBgs = (theme) => [
-  ["page", "Page color (no fill)", theme.background],
-  ["light", "Light", lightTint(theme)],
-  ["accent", "Primary color", theme.primary],
-  ["secondary", "Secondary color", theme.secondary || theme.primary],
+  ["page", "Background", theme.background],
+  ["light", "Card color", lightTint(theme)],
+  ["accent", "Primary", theme.primary],
+  ["secondary", "Secondary", theme.secondary || theme.primary],
 ];
 // The default: the text color on the page or light fill, the site's Text on
 // primary on others. The same list as every other color (colorOptions).
-const headerTexts = (theme, bg) =>
-  colorOptions(theme, "readable on the fill", bg === "page" || bg === "light" ? theme.text : onPrimaryOf(theme));
+// Named as on the Colors tab too.
+const headerTexts = (theme, bg) => [
+  ["auto", "Default", bg === "page" || bg === "light" ? theme.text : onPrimaryOf(theme)],
+  ["text", "Text", theme.text],
+  ["white", "White", "#ffffff"],
+  ["accent", "Primary", theme.primary],
+  ["secondary", "Secondary", theme.secondary || theme.primary],
+];
 const SIZE3 = [
   ["s", "Small"],
   ["m", "Medium"],
@@ -1237,6 +1275,13 @@ function Segmented({ label, options, value, onChange }) {
 export function HeaderFooter({ site, theme, setTheme }) {
   // Until a club changes its header here, its settings show (and start
   // from) its old bar or banner; the first change saves them all.
+  const [openBoxes, setOpenBoxes] = useState(() => new Set(["header"]));
+  const toggleBox = (id) =>
+    setOpenBoxes((was) => {
+      const next = new Set(was);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
   const custom = theme.header_custom === "on";
   const h = custom ? theme : { ...theme, ...headerSeed(theme) };
   const setHeader = (patch) => setTheme(custom ? patch : { ...headerSeed(theme), header_custom: "on", ...patch });
@@ -1267,43 +1312,55 @@ export function HeaderFooter({ site, theme, setTheme }) {
       {control}
     </div>
   );
+  // Three boxes that fold to their titles: the header itself, the menu (its
+  // layout, where the page links sit, and the Sign-in link), and the footer.
+  // The header's starts open.
+  const box = (id, title, children) => {
+    const isOpen = openBoxes.has(id);
+    return (
+      <section className={isOpen ? "style-section stack" : "style-section stack folded"}>
+        <button type="button" className="style-section-toggle" aria-expanded={isOpen} onClick={() => toggleBox(id)}>
+          <span className="settings-caret" aria-hidden="true">
+            {isOpen ? "▾" : "▸"}
+          </span>
+          <h2>{title}</h2>
+        </button>
+        {isOpen && children}
+      </section>
+    );
+  };
   return (
-    <section className="style-section stack">
-      <h2>Header &amp; footer</h2>
-      <div className="field">
-        <TipLabel hint="Phones always get the club name and a Menu button.">Menu layout</TipLabel>
-        <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Menu layout">
-          {MENU_LAYOUTS.map(([kind, title, detail]) => (
-            <button key={kind} type="button" role="radio" aria-checked={layout === kind} className={layout === kind ? "choice on" : "choice"} onClick={() => setTheme({ nav: kind })}>
-              <HeaderPicture kind={kind} />
-              <span className="choice-title">{title}</span>
-              <span className="choice-detail">{detail}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <h3 className="style-subheading">Header</h3>
-      <ContrastWarning theme={{ ...theme, ...h }} tab="header" />
+    <>
+    {box(
+      "header",
+      "Header",
+      <>
       {/* The side menu shows the header across the top on phones, so its colors still apply there. */}
       {row(
         "Background",
         <ColorChoice label="Header background" value={h.header_bg} theme={theme} named={headerBgs(theme)} onChange={(v) => setHeader({ header_bg: v })} />,
-        layout === "side" ? "On phones, where the side menu becomes a header across the top. Wider screens keep the sidebar's own colors." : undefined,
+        "The header's fill: the page's Background (no fill), the Card color, Primary, Secondary, or your own." +
+          (layout === "side" ? " With the side menu it shows on phones, where the menu becomes a header across the top." : ""),
       )}
       {row(
         "Text color",
         <ColorChoice label="Header text color" value={h.header_text} theme={theme} named={headerTexts(theme, h.header_bg)} onChange={(v) => setHeader({ header_text: v })} />,
-        layout === "side" ? "On phones, where the side menu becomes a header across the top." : undefined,
+        "The club name, tagline, and menu links in the header. Default picks one that reads on the fill." +
+          (layout === "side" ? " With the side menu it shows on phones." : ""),
       )}
       <div className="field-grid visual">
         {/* The title's size, font, and color are in Text > Site title. */}
-        {row("Title alignment", <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />)}
+        {row(
+          "Title alignment",
+          <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />,
+          "Where the club name sits in the header: on the left, or centered.",
+        )}
         <div className="field">
           <span className="field-inline">
             <label className="checkbox switch">
               <input type="checkbox" checked={h.header_icon === "on"} onChange={(e) => setHeader({ header_icon: e.target.checked ? "on" : "off" })} />
               Club icon
+              <InfoTip>The club's icon (from Club Info) beside its name, and how big.</InfoTip>
             </label>
             {h.header_icon === "on" && (
               <span className="field-inline-extra">
@@ -1321,22 +1378,62 @@ export function HeaderFooter({ site, theme, setTheme }) {
         <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
         <input value={h.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setHeader({ header_tagline: e.target.value })} />
       </label>
-      {layout === "top" && row("Page links", <Segmented label="Page links" options={LINK_PLACES} value={h.header_links} onChange={(v) => setHeader({ header_links: v })} />)}
-
+      </>,
+    )}
+    {box(
+      "menu",
+      "Menu",
+      <>
+      <div className="field">
+        <TipLabel hint="Phones always get the club name and a Menu button.">Menu layout</TipLabel>
+        <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Menu layout">
+          {MENU_LAYOUTS.map(([kind, title]) => (
+            <button key={kind} type="button" role="radio" aria-checked={layout === kind} className={layout === kind ? "choice on" : "choice"} onClick={() => setTheme({ nav: kind })}>
+              <HeaderPicture kind={kind} />
+              <span className="choice-title">{title}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* The header stays put while the page scrolls (the sidebar, when
+          there is one, always scrolls on its own). */}
+      {layout !== "side" && (
+        <label className="checkbox switch">
+          <input type="checkbox" checked={headerFixed(theme)} onChange={(e) => setTheme({ header_fixed: e.target.checked ? "on" : "off" })} />
+          Keep the header in place when scrolling
+        </label>
+      )}
+      {layout === "top" &&
+        row(
+          "Page links",
+          <Segmented label="Page links" options={LINK_PLACES} value={h.header_links} onChange={(v) => setHeader({ header_links: v })} />,
+          "Where the menu's page links sit: beside the club name, or on their own row below it.",
+        )}
       <h3 className="style-subheading">Sign-in link</h3>
       {row(
         "Where",
         <Segmented label="Sign-in link" options={signInPlaces} value={signInPlace} onChange={(v) => setTheme({ header_signin: v })} />,
         "For families and staff: it opens this club's sign-in page, which also offers creating an account.",
       )}
-      {signInPlace !== "hidden" && row("Words", <Segmented label="Sign-in link words" options={SIGNIN_LABEL_CHOICES} value={theme.header_signin_label} onChange={(v) => setTheme({ header_signin_label: v })} />)}
-
-      <h3 className="style-subheading">Footer</h3>
+      {signInPlace !== "hidden" &&
+        row(
+          "Words",
+          <Segmented label="Sign-in link words" options={SIGNIN_LABEL_CHOICES} value={theme.header_signin_label} onChange={(v) => setTheme({ header_signin_label: v })} />,
+          "What the link says. Each one opens the same sign-in page, which also offers creating an account.",
+        )}
+      </>,
+    )}
+    {box(
+      "footer",
+      "Footer",
+      <>
       <div className="field">
         <TipLabel hint="From Club Info. The footer always shows the © line, and the Privacy policy and Terms links when they're set in Club Info.">Shows</TipLabel>
         {switchField("footer_contact", "Contact email and phone")}
         {switchField("footer_socials", "Social links")}
       </div>
-    </section>
+      </>,
+    )}
+    </>
   );
 }

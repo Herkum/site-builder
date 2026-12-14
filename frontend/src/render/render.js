@@ -71,6 +71,9 @@ export const HEADER_SETTINGS = {
   header_links: ["beside", "below"],
   header_signin: ["", "header", "both", "hidden"],
   header_signin_label: ["in", "up", "both"],
+  // Keep the header in place while the page scrolls: "" is the layout's own
+  // way (Header + side menu yes, the top header no).
+  header_fixed: ["", "on", "off"],
 };
 export const SIGNIN_LABELS = { in: "Sign in", up: "Sign up", both: "Sign in / Sign up" };
 // The header's background and text color: a site color or a hex color.
@@ -2461,6 +2464,13 @@ function navItems(pages, page, basePath) {
   return out;
 }
 
+// Whether the header stays put while the page scrolls (site.css
+// .sb-header-fixed). The side menu's sidebar always does.
+export function headerFixed(theme) {
+  if (theme.nav === "side") return false;
+  return theme.header_fixed === "on" || (theme.header_fixed === "" && theme.nav === "split");
+}
+
 export function externalLink(page) {
   const link = str(obj(page).link).replace(/^[ \t]+|[ \t]+$/g, "");
   return /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? link : "";
@@ -2658,7 +2668,7 @@ export function renderPage(site, pages, page, ctx) {
       `--sb-heading-font:${pair.heading};--sb-body-font:${pair.body}${styleVars(theme)}}</style>`,
     `<script>${SITE_SCRIPT}</script>`,
     "</head>",
-    `<body class="sb-nav-${theme.nav}">`,
+    `<body class="sb-nav-${theme.nav}${headerFixed(theme) ? " sb-header-fixed" : ""}">`,
     header(theme, siteName, logo, ctx.basePath, nav, topSignIn),
     // Header + side menu: the page and footer in one box that scrolls on its
     // own, so the header and sidebar stay put (site.css .sb-page).

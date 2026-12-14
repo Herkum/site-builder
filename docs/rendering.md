@@ -205,11 +205,13 @@ from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
 other site. In the editor preview (a sandboxed iframe) the player may
 not play; published pages are unaffected.
 
-**Header + side menu scrolling**: that layout's pages wrap `<main>` and the
-footer in `<div class="sb-page">` (only for `nav: "split"`); on wider
-screens the body fills the window and only `.sb-page` (and a long
-sidebar) scrolls, so the header and sidebar stay put. Phones scroll
-normally.
+**Header kept in place** (`header_fixed`: "" = the layout's default, on
+for Header + side menu and off for the top header; `headerFixed`/
+`header_fixed` add `sb-header-fixed` to `<body>`): the top header is
+sticky; Header + side menu pages wrap `<main>` and the footer in
+`<div class="sb-page">`, and on wider screens the body fills the window
+and only `.sb-page` and a long sidebar scroll. The side menu's sidebar
+always stays put. Phones scroll normally.
 
 **The menu** (`navItems`/`nav_items`): each shown page's link in order; a
 divider page is a line or a label, and a child page goes in a sub-menu

@@ -142,6 +142,9 @@ HEADER_SETTINGS = {
     "header_links": ("beside", "below"),
     "header_signin": ("", "header", "both", "hidden"),
     "header_signin_label": ("in", "up", "both"),
+    # Keep the header in place while the page scrolls: "" is the layout's
+    # own way (Header + side menu yes, the top header no).
+    "header_fixed": ("", "on", "off"),
 }
 SIGNIN_LABELS = {"in": "Sign in", "up": "Sign up", "both": "Sign in / Sign up"}
 # The header's background and text color: a site color or a hex color.
@@ -2607,6 +2610,14 @@ def sort_pages(pages):
 EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 
 
+def header_fixed(theme):
+    """Whether the header stays put while the page scrolls (site.css
+    .sb-header-fixed). The side menu's sidebar always does."""
+    if theme["nav"] == "side":
+        return False
+    return theme["header_fixed"] == "on" or (theme["header_fixed"] == "" and theme["nav"] == "split")
+
+
 def external_link(page):
     link = _str(_obj(page).get("link")).strip(" \t")
     return link if EXTERNAL_LINK.fullmatch(link) else ""
@@ -2839,7 +2850,7 @@ def render_page(site, pages, page, ctx):
         f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{style_vars(theme)}}}</style>",
         f"<script>{SITE_SCRIPT}</script>",
         "</head>",
-        f'<body class="sb-nav-{theme["nav"]}">',
+        f'<body class="sb-nav-{theme["nav"]}{" sb-header-fixed" if header_fixed(theme) else ""}">',
         _header(theme, site_name, logo, base_path, nav, top_sign_in),
         # Header + side menu: the page and footer in one box that scrolls on
         # its own, so the header and sidebar stay put (site.css .sb-page).

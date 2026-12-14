@@ -954,11 +954,17 @@ pre.sb-md code {
    720px it's the usual top header. */
 
 @media (min-width: 720px) {
-  /* The page fills the window: the header and sidebar stay put, and only
-     the page (with its footer, .sb-page) and a long sidebar scroll. */
   body.sb-nav-split {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    min-height: 100vh;
+  }
+
+  /* Header kept in place (.sb-header-fixed, the default here): the page
+     fills the window, and only the page (with its footer, .sb-page) and a
+     long sidebar scroll. */
+  body.sb-nav-split.sb-header-fixed {
     grid-template-rows: auto minmax(0, 1fr);
     height: 100vh;
     height: 100dvh;
@@ -987,7 +993,6 @@ pre.sb-md code {
   .sb-nav-split .sb-header-banner .sb-nav {
     grid-column: 1;
     grid-row: 2;
-    overflow-y: auto;
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 2px;
@@ -1064,6 +1069,11 @@ pre.sb-md code {
     grid-column: 2;
     grid-row: 2;
     min-width: 0;
+  }
+
+  /* With the header in place, the page and a long sidebar scroll on their own. */
+  .sb-header-fixed .sb-page,
+  .sb-nav-split.sb-header-fixed .sb-nav {
     overflow-y: auto;
   }
 
@@ -2954,4 +2964,16 @@ p.sb-game-details {
 
 .sb-post-title .sb-post-extra {
   margin: 0 0 0 8px;
+}
+
+/* Top header kept in place while the page scrolls (header_fixed). A header
+   with no fill gets the page's background so content slides under it. */
+body.sb-nav-top.sb-header-fixed .sb-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+
+body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-banner) {
+  background: var(--sb-bg);
 }

@@ -259,10 +259,9 @@ Finished work that wasn't planned above, so the list reflects what exists.
       deleted once converted.
 - [x] **Impersonation for local dev**: Switch account to see the app as
       any user (dev server only, real Cognito tokens).
-- [x] Readability check covers every color pair Website Style sets
-      (2026-12-14): body text, headings, and links on the page; button
-      text; the team filter's selected button; each Schedule & News pill;
-      and the header's text on its fill (`contrastProblems`).
+- [x] Readability warnings were tried and removed (2026-12-14): too
+      sensitive, flagging defaults that look fine. "Your club colors" still
+      builds readable looks (`clubPalette`).
 - [ ] Site-wide alignment default offers only Left and Centered (blocks
       can also use Right).
 
