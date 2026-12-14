@@ -16,7 +16,7 @@ const FIELD_LABELS = {
 
 // Website Style settings, grouped as the publish Lambda groups them.
 const STYLE_LABELS = {
-  primary: "Accent color",
+  primary: "Primary color",
   background: "Background color",
   text: "Text color",
   nav: "Page links layout",

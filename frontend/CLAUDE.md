@@ -132,6 +132,20 @@ More of the Editor:
   after a box of the block's own fields; the background's color is a drop-down with a swatch of each site color
   (`colorselect`, Custom adds a picker beside it). List fields with `collapsible` (Features cards) fold each item
   to its title. Same saved values.
+- **Website Style > Colors** (`SiteColors` in builder/WebsiteStyle.jsx):
+  the six site colors (the "accent" is labelled Primary) as numbered rows beside a sample page tagged with
+  the same numbers; hovering a row lights up its parts (`data-focus` /
+  `data-c` in styles.css). Fonts are their own box. Text styles' Font is
+  `FontSelect` with "Heading font" / "Body font" ahead of every font.
+- **Your club colors** (`ClubColors`/`clubPalette` in
+  WebsiteStyleSections.jsx): two or three colors in, a whole readable look
+  out (near-white = page, near-black = text, colorful = primary,
+  secondary, Event tag; colors nudged until words on them read, links and
+  tags too).
+- **Typing a color** (a CSS name or hex code, `parseColor`) is only on the
+  Colors tab (`ColorInput`: the site colors and club colors). Elsewhere a
+  color is a drop-down (`ColorSelect`, whose Custom opens the system
+  picker) or a bare picker (`ColorInput typed={false}`).
 - **Add a block** (`BlockMenu.jsx`) groups the types with icons and a
   search; **New page** offers templates (`pageTemplates.js`), whose blocks
   go in the create request.

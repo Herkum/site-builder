@@ -65,6 +65,27 @@ FONTS = {
 }
 
 
+# A text style's font: the site's heading font (unset), its body font, or
+# any one of FONTS. Mirrors render.js.
+FONT_CHOICES = {"heading": "", "body": "var(--sb-body-font)", **{key: font["stack"] for key, font in FONTS.items()}}
+# The one heading size scale (headings and the site title; site.css's
+# .sb-hdr-title-* use the same sizes).
+HEADING_SCALE = {"s": "1rem", "m": "1.2rem", "l": "clamp(1.6rem, 3.5vw, 2.25rem)", "xl": "clamp(2.25rem, 6vw, 3.75rem)"}
+# The text styles that can pick a font (their fonts load with the page's).
+FONT_KEYS = ("h1_font", "h2_font", "h3_font", "title_font")
+
+
+def page_families(theme, pair):
+    """Every family the page loads: its heading and body fonts, then any
+    other font a text style picked."""
+    families = list(pair["families"])
+    for key in FONT_KEYS:
+        font = FONTS.get(_str(theme.get(key)))
+        if font and font["family"] not in families:
+            families.append(font["family"])
+    return families
+
+
 def font_stacks(theme):
     """The page's fonts: {"families", "heading", "body"} from the chosen
     fonts, or the FONT_PAIRS pair where none is chosen."""
@@ -112,7 +133,7 @@ FOOTER_OPTIONS = ("footer_contact", "footer_socials")
 # "both" put it in the top band of "Header + side menu") and words apply
 # either way.
 HEADER_SETTINGS = {
-    "header_title_size": ("s", "m", "l"),
+    "header_title_size": ("s", "m", "l", "xl"),
     "header_title_align": ("left", "center"),
     "header_icon": ("on", "off"),
     "header_icon_size": ("s", "m", "l"),
@@ -147,13 +168,26 @@ STYLE_VARS = [
     ("h1_weight", "--sb-h1-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
     ("h2_weight", "--sb-h2-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
     ("h3_weight", "--sb-h3-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
-    ("h1_font", "--sb-h1-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
-    ("h2_font", "--sb-h2-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
-    ("h3_font", "--sb-h3-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("h1_font", "--sb-h1-font", FONT_CHOICES, "heading"),
+    ("h2_font", "--sb-h2-font", FONT_CHOICES, "heading"),
+    ("h3_font", "--sb-h3-font", FONT_CHOICES, "heading"),
     ("h1_case", "--sb-h1-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("h2_case", "--sb-h2-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("h3_case", "--sb-h3-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("heading_spacing", "--sb-heading-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
+    # Each heading's own letter spacing (unset: heading_spacing above, the
+    # older one setting for all of them), and the site title's.
+    # One size scale for every heading (and the site title): the same choice
+    # is the same size on each. Defaults are each heading's original size on
+    # it (H1 xl, H2 l, H3 m). The older h*_size above still applies where it
+    # was set, until one of these is.
+    ("h1_scale", "--sb-h1-scale", HEADING_SCALE, "xl"),
+    ("h2_scale", "--sb-h2-scale", HEADING_SCALE, "l"),
+    ("h3_scale", "--sb-h3-scale", HEADING_SCALE, "m"),
+    ("h1_spacing", "--sb-h1-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
+    ("h2_spacing", "--sb-h2-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
+    ("h3_spacing", "--sb-h3-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
+    ("title_spacing", "--sb-title-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
     ("h1_color", "--sb-h1-color", "color", "text"),
     ("h2_color", "--sb-h2-color", "color", "text"),
     ("h3_color", "--sb-h3-color", "color", "text"),
@@ -162,7 +196,8 @@ STYLE_VARS = [
     ("button_color", "--sb-button-color", "color", "accent"),
     ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
-    ("button_text_color", "--sb-button-text", "color", "white"),
+    # "auto": the site's Text on primary color (white until it's set).
+    ("button_text_color", "--sb-button-text", "color", "auto"),
     # Schedule & News pills, one color per kind ("auto": site.css's own), and
     # the team filter's selected button.
     ("tag_game_color", "--sb-tag-game", "color", "auto"),
@@ -170,11 +205,11 @@ STYLE_VARS = [
     ("tag_practice_color", "--sb-tag-practice", "color", "auto"),
     ("tag_event_color", "--sb-tag-event", "color", "auto"),
     ("tag_news_color", "--sb-tag-news", "color", "auto"),
-    ("tag_text_color", "--sb-tag-text", "color", "white"),
+    ("tag_text_color", "--sb-tag-text", "color", "auto"),
     # The site title (the club name in the header); "auto" color: the
     # header's own text color.
     ("title_weight", "--sb-title-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
-    ("title_font", "--sb-title-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("title_font", "--sb-title-font", FONT_CHOICES, "heading"),
     ("title_case", "--sb-title-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("title_color", "--sb-title-color", "color", "auto"),
     # "auto": the same as the site's buttons.
@@ -188,7 +223,9 @@ STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "second
 # Two optional site colors beside the accent, background, and text:
 # secondary (card details) and surface, the card color. Unset (""), site.css
 # falls back to the accent and a light tint. Mirrors render.js.
-EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"))
+# on_primary: the text on primary- and secondary-colored things (buttons,
+# tags, date tiles, the selected filter); unset, white.
+EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("on_primary", "--sb-on-primary"))
 
 # Block layout: site defaults (Website Style) and each block's own Layout
 # override (props layout_*; "" = the site default). A section gets a class
@@ -2672,6 +2709,11 @@ def style_vars(theme):
             continue
         css = (STYLE_COLORS.get(value) or value) if choices == "color" else choices[value]
         out.append(f";{var}:{css}")
+    # Result and Practice tags are soft (a tint, words in the text color)
+    # until they're given a color; then their words are the tags' own.
+    for key, var in (("tag_result_color", "--sb-tag-result-text"), ("tag_practice_color", "--sb-tag-practice-text")):
+        if theme[key] != "auto":
+            out.append(f";{var}:var(--sb-tag-text, var(--sb-on-primary, #fff))")
     return "".join(out)
 
 
@@ -2686,7 +2728,7 @@ def _header(theme, site_name, logo, base_path, nav, top_sign_in=""):
         tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
         filled = theme["header_bg"] != "page"
         bg = HEADER_BGS.get(theme["header_bg"], theme["header_bg"])
-        auto = "#fff" if filled and theme["header_bg"] != "light" else ""
+        auto = "var(--sb-on-primary, #fff)" if filled and theme["header_bg"] != "light" else ""
         text = auto if theme["header_text"] == "auto" else HEADER_TEXTS.get(theme["header_text"], theme["header_text"])
         css_vars = ";".join(v for v in (bg and f"--sb-hdr-bg:{bg}", text and f"--sb-hdr-text:{text}") if v)
         style = f' style="{esc(css_vars)}"' if css_vars else ""
@@ -2754,7 +2796,7 @@ def render_page(site, pages, page, ctx):
     logo = "" if safe_url(site.get("logo")) == "#" else safe_url(site.get("logo"))
     fonts_url = (
         "https://fonts.googleapis.com/css2?"
-        + "&".join(f"family={f.replace(' ', '+')}:wght@400;600;700" for f in pair["families"])
+        + "&".join(f"family={f.replace(' ', '+')}:wght@400;600;700" for f in page_families(theme, pair))
         + "&display=swap"
     )
 
@@ -2799,10 +2841,14 @@ def render_page(site, pages, page, ctx):
         "</head>",
         f'<body class="sb-nav-{theme["nav"]}">',
         _header(theme, site_name, logo, base_path, nav, top_sign_in),
+        # Header + side menu: the page and footer in one box that scrolls on
+        # its own, so the header and sidebar stay put (site.css .sb-page).
+        '<div class="sb-page">' if split else None,
         "<main>",
         main,
         "</main>",
         _footer(theme, site_name, ctx["year"], ctx.get("info"), base_path),
+        "</div>" if split else None,
         "</body>",
         "</html>",
     ]

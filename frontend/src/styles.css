@@ -2155,6 +2155,7 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .color-choice {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
@@ -3122,31 +3123,30 @@ button.publish-status:disabled {
   line-height: 1.25;
 }
 
+/* A look's card: its three colors as stripes, and "Aa" in its heading font. */
 .scheme-swatch {
   position: relative;
   display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
   height: 44px;
-  padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
-  font-size: 16px;
+}
+
+.scheme-stripe {
+  flex: 1;
+}
+
+.scheme-aa {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #111;
+  font-size: 14px;
   font-weight: 700;
-}
-
-.scheme-accent {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 16px;
-}
-
-/* The look's secondary color: a strip under the accent. */
-.scheme-secondary {
-  position: absolute;
-  inset: 16px 0 auto 0;
-  height: 6px;
 }
 
 /* New page > Start from. */
@@ -3904,4 +3904,301 @@ button.publish-status:disabled {
 .divider-label:focus {
   border-style: solid;
   color: var(--text);
+}
+
+/* Website Style > Colors: numbered rows beside a sample page tagged with
+   the same numbers (WebsiteStyle.jsx SiteColors). */
+.site-colors {
+  display: grid;
+  gap: 14px;
+}
+
+.site-color-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.site-color-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.site-color-row.on {
+  background: var(--accent-soft);
+}
+
+.site-color-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.site-color-text small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.site-color-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-num {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #111827;
+  color: #fff;
+  font: 700 11px/1 system-ui, sans-serif;
+  font-style: normal;
+  vertical-align: 2px;
+}
+
+.color-map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  transition: box-shadow 0.12s;
+}
+
+.color-map p {
+  margin: 0;
+}
+
+.cm-bg-num {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.cm-nav {
+  display: flex;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  font-size: 12px;
+}
+
+.cm-heading {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.cm-button {
+  position: relative;
+  align-self: flex-start;
+  padding: 5px 12px;
+  font-weight: 600;
+}
+
+/* A fill drawn under its words (button, date tile). */
+.cm-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+}
+
+.cm-button > :not(.cm-fill),
+.cm-date > :not(.cm-fill) {
+  position: relative;
+}
+
+.cm-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+
+.cm-card > :not(.cm-card-bg) {
+  position: relative;
+}
+
+.cm-card-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.cm-card > span:last-child {
+  display: flex;
+  flex-direction: column;
+}
+
+.cm-date {
+  position: relative;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cm-date .cm-fill {
+  border-radius: 6px;
+}
+
+/* A focused color: its parts stay, everything else fades. */
+/* (Equal weight on purpose: the later rules win.) */
+.color-map[data-focus] [data-c] {
+  opacity: 0.3;
+  transition: opacity 0.12s;
+}
+
+.color-map[data-focus="background"] [data-c] {
+  opacity: 1;
+}
+
+.color-map[data-focus="primary"] [data-c="primary"],
+.color-map[data-focus="text"] [data-c="text"],
+.color-map[data-focus="secondary"] [data-c="secondary"],
+.color-map[data-focus="surface"] [data-c="surface"],
+.color-map[data-focus="on_primary"] [data-c="on_primary"] {
+  opacity: 1;
+}
+
+.color-map[data-focus="primary"] [data-c="primary"],
+.color-map[data-focus="text"] [data-c="text"],
+.color-map[data-focus="secondary"] [data-c="secondary"],
+.color-map[data-focus="surface"] [data-c="surface"],
+.color-map[data-focus="on_primary"] [data-c="on_primary"] {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.color-map[data-focus="background"] {
+  box-shadow: inset 0 0 0 3px #f59e0b;
+}
+
+/* The font drop-down's "Heading font" / "Body font" choices, set apart. */
+/* The chosen font on one line (long names end in "…"). */
+.font-select-button > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.font-select-list li.font-select-split {
+  border-bottom: 1px solid var(--border);
+}
+
+/* Website Style > Start from a look: your club colors (ClubColors). */
+.club-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.club-colors-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.club-colors-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.club-colors-heading {
+  font-weight: 700;
+}
+
+.club-colors-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.club-colors-button {
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.club-colors-tile,
+.club-colors-card {
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.club-colors .btn-primary {
+  align-self: flex-start;
+}
+
+/* A button that looks like a small link (Colors: "Use … instead"). */
+.link-button {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* A color: its picker and a box to type a name or hex code (ColorInput). */
+.color-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.color-input-text {
+  width: 92px;
+  padding: 6px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.color-input-text.bad {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+.club-colors-inputs {
+  flex-wrap: wrap;
+}
+
+/* The color picker a drop-down's Custom opens: unseen, anchored under it. */
+.color-select .color-select-picker {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }

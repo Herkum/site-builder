@@ -4,6 +4,76 @@ import { imagePreview, videoStill } from "../media.js";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
 
+// A typed color as #rrggbb: a hex code (#fc0, #ffcc00, with or without
+// the #) or any CSS color name ("navy", "gold"), read by the browser's own
+// parser (a canvas normalizes what it understands); "" if it isn't one.
+export function parseColor(text) {
+  let t = String(text || "").trim();
+  if (!t) return "";
+  if (/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(t)) t = `#${t}`;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return "";
+  // Set two different colors first: one that doesn't parse leaves the
+  // previous one, so it can't be told apart only if both runs agree.
+  const read = (start) => {
+    ctx.fillStyle = start;
+    ctx.fillStyle = t;
+    return ctx.fillStyle;
+  };
+  const a = read("#000000");
+  const b = read("#ffffff");
+  return a === b && /^#[0-9a-f]{6}$/i.test(a) ? a.toLowerCase() : "";
+}
+
+// A color: the picker, and a box to type a name or hex code (applied on
+// Enter or leaving the box; something that isn't a color is shown in red
+// and left alone).
+// `typed: false` leaves out the typing box (beside a drop-down that already
+// shows the color: just the picker).
+export function ColorInput({ value, onChange, label, fallback = "#000000", typed = true }) {
+  const hex = /^#[0-9a-f]{6}$/i.test(value || "") ? value.toLowerCase() : "";
+  const [draft, setDraft] = useState(null); // what's being typed
+  const shown = draft ?? hex;
+  const bad = draft !== null && draft.trim() !== "" && !parseColor(draft);
+  const commit = () => {
+    if (draft === null) return;
+    const color = parseColor(draft);
+    if (color) {
+      if (color !== hex) onChange(color);
+      setDraft(null);
+    } else if (!draft.trim()) {
+      setDraft(null);
+    }
+  };
+  return (
+    <span className="color-input">
+      <input type="color" value={hex || fallback} aria-label={label} onChange={(e) => onChange(e.target.value)} />
+      {typed && (
+      <input
+        type="text"
+        className={bad ? "color-input-text bad" : "color-input-text"}
+        value={shown}
+        placeholder="name or #hex"
+        aria-label={label ? `${label}: name or hex code` : "Color name or hex code"}
+        aria-invalid={bad}
+        title={bad ? "Not a color: try a name like navy or a code like #1b5e20" : "Type a color name (navy, gold) or a hex code"}
+        spellCheck={false}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") {
+            setDraft(null);
+          }
+        }}
+      />
+      )}
+    </span>
+  );
+}
+
 // An image: upload one, or paste a URL. With `crop` (the shape the site
 // shows it in, width / height), a picked file is cropped first.
 function ImageField({ field = {}, value, onChange }) {
@@ -279,9 +349,12 @@ function ListField({ field, value, onChange }) {
 // (options are [value, label, css color]; no color draws a rainbow, for
 // Custom). Unset is the first option.
 // The standard color picker: Website Style's text colors use it too.
-export function ColorSelect({ field, value, onChange }) {
+// With `onCustom`, choosing "custom" opens the system color picker (from
+// `customColor`) and reports the color picked; nothing else is shown.
+export function ColorSelect({ field, value, onChange, onCustom, customColor = "#000000" }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const picker = useRef(null);
   const current = field.options.find(([v]) => v === value) || field.options[0];
   useEffect(() => {
     if (!open) return undefined;
@@ -292,6 +365,12 @@ export function ColorSelect({ field, value, onChange }) {
   const swatch = (color) => <span className={color ? "swatch" : "swatch swatch-any"} style={color ? { background: color } : undefined} aria-hidden="true" />;
   const pick = (v) => {
     setOpen(false);
+    if (v === "custom" && onCustom && picker.current) {
+      picker.current.value = /^#[0-9a-f]{6}$/i.test(customColor) ? customColor : "#000000";
+      if (picker.current.showPicker) picker.current.showPicker();
+      else picker.current.click();
+      return;
+    }
     onChange(v);
   };
   return (
@@ -314,6 +393,16 @@ export function ColorSelect({ field, value, onChange }) {
             </li>
           ))}
         </ul>
+      )}
+      {onCustom && (
+        <input
+          ref={picker}
+          type="color"
+          className="color-select-picker"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => onCustom(e.target.value)}
+        />
       )}
     </div>
   );
@@ -712,7 +801,8 @@ function Field({ field, value, onChange, visual }) {
     case "date":
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "color":
-      return <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(value || "") ? value : "#eef1f6"} onChange={(e) => onChange(e.target.value)} />;
+      // Just the picker: typing a color name is only on Website Style's Colors tab.
+      return <ColorInput value={value} fallback="#eef1f6" label={field.label} typed={false} onChange={onChange} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "multiselect":

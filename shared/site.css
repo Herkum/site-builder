@@ -34,26 +34,29 @@ h3 {
 
 h1 {
   font-family: var(--sb-h1-font, var(--sb-heading-font));
-  font-size: var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem));
+  font-size: var(--sb-h1-scale, var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem)));
   font-weight: var(--sb-h1-weight, 700);
   color: var(--sb-h1-color, inherit);
   text-transform: var(--sb-h1-case, none);
+  letter-spacing: var(--sb-h1-spacing, var(--sb-heading-spacing, normal));
 }
 
 h2 {
   font-family: var(--sb-h2-font, var(--sb-heading-font));
-  font-size: var(--sb-h2-size, clamp(1.6rem, 3.5vw, 2.25rem));
+  font-size: var(--sb-h2-scale, var(--sb-h2-size, clamp(1.6rem, 3.5vw, 2.25rem)));
   font-weight: var(--sb-h2-weight, 700);
   color: var(--sb-h2-color, inherit);
   text-transform: var(--sb-h2-case, none);
+  letter-spacing: var(--sb-h2-spacing, var(--sb-heading-spacing, normal));
 }
 
 h3 {
   font-family: var(--sb-h3-font, var(--sb-heading-font));
-  font-size: var(--sb-h3-size, 1.2rem);
+  font-size: var(--sb-h3-scale, var(--sb-h3-size, 1.2rem));
   font-weight: var(--sb-h3-weight, 700);
   color: var(--sb-h3-color, inherit);
   text-transform: var(--sb-h3-case, none);
+  letter-spacing: var(--sb-h3-spacing, var(--sb-heading-spacing, normal));
 }
 
 p {
@@ -240,6 +243,7 @@ pre.sb-md code {
   font-size: 1.25rem;
   color: var(--sb-title-color, var(--sb-text));
   text-transform: var(--sb-title-case, none);
+  letter-spacing: var(--sb-title-spacing, normal);
   text-decoration: none;
 }
 
@@ -266,7 +270,7 @@ pre.sb-md code {
 .sb-nav a:hover,
 .sb-nav a.sb-active {
   opacity: 1;
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
 }
 
 /* Sub-menus (a child page under the page before it) and dividers. In the
@@ -323,7 +327,7 @@ pre.sb-md code {
 
 .sb-header .sb-nav .sb-nav-sub a:hover,
 .sb-header .sb-nav .sb-nav-sub a.sb-active {
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
 }
 
 .sb-nav-divider {
@@ -346,7 +350,7 @@ pre.sb-md code {
 .sb-nav a.sb-signin {
   opacity: 1;
   font-weight: 600;
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
 }
 
 .sb-footer {
@@ -362,7 +366,7 @@ pre.sb-md code {
 .sb-header-banner {
   border-bottom: 0;
   background: var(--sb-primary);
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-header-banner .sb-inner {
@@ -373,7 +377,7 @@ pre.sb-md code {
 .sb-header-banner .sb-brand {
   gap: 16px;
   padding-bottom: 18px;
-  color: var(--sb-title-color, #fff);
+  color: var(--sb-title-color, var(--sb-on-primary, #fff));
 }
 
 .sb-brand-text {
@@ -418,13 +422,13 @@ pre.sb-md code {
 
 .sb-header-banner .sb-nav a,
 .sb-header-banner .sb-nav a.sb-signin {
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-header-banner .sb-nav a:hover,
 .sb-header-banner .sb-nav a.sb-active {
   opacity: 1;
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
   text-decoration: underline;
   text-underline-offset: 6px;
 }
@@ -442,7 +446,7 @@ pre.sb-md code {
   .sb-js .sb-header-banner .sb-menu-button {
     margin-bottom: 18px;
     border-color: rgba(255, 255, 255, 0.5);
-    color: #fff;
+    color: var(--sb-on-primary, #fff);
   }
 
   .sb-js.sb-menu-open .sb-header-banner .sb-nav {
@@ -463,12 +467,21 @@ pre.sb-md code {
   gap: 12px;
 }
 
+/* The site title on the headings' one size scale (HEADING_SCALE). */
 .sb-hdr-title-s .sb-brand-name {
-  font-size: 1.25rem;
+  font-size: 1rem;
 }
 
 .sb-hdr-title-m .sb-brand-name {
-  font-size: 1.5rem;
+  font-size: 1.2rem;
+}
+
+.sb-hdr-title-l .sb-brand-name {
+  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+}
+
+.sb-hdr-title-xl .sb-brand-name {
+  font-size: clamp(2.25rem, 6vw, 3.75rem);
 }
 
 .sb-hdr-icon-s .sb-logo {
@@ -499,7 +512,7 @@ pre.sb-md code {
 .sb-hdr .sb-nav a:hover,
 .sb-hdr .sb-nav a.sb-active,
 .sb-hdr .sb-nav a.sb-signin {
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
 }
 
 .sb-hdr-filled {
@@ -609,7 +622,7 @@ pre.sb-md code {
    "header" or "both"). */
 .sb-signin-top {
   margin-left: auto;
-  color: var(--sb-primary);
+  color: var(--sb-link-color, var(--sb-primary));
   font-size: 0.95rem;
   font-weight: 600;
   text-decoration: none;
@@ -617,12 +630,12 @@ pre.sb-md code {
 
 /* On the older banner's accent band it's white, like the banner's links. */
 .sb-header-banner .sb-signin-top {
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 @media (max-width: 719.98px) {
-  .sb-hdr-title-m .sb-brand-name,
-  .sb-hdr-title-l .sb-brand-name {
+  .sb-hdr-title-l .sb-brand-name,
+  .sb-hdr-title-xl .sb-brand-name {
     font-size: 1.35rem;
   }
 
@@ -892,7 +905,7 @@ pre.sb-md code {
   .sb-nav-side .sb-hdr .sb-nav a:hover,
   .sb-nav-side .sb-hdr .sb-nav a.sb-active,
   .sb-nav-side .sb-hdr .sb-nav a.sb-signin {
-    color: var(--sb-primary);
+    color: var(--sb-link-color, var(--sb-primary));
     text-decoration: none;
   }
 
@@ -941,11 +954,15 @@ pre.sb-md code {
    720px it's the usual top header. */
 
 @media (min-width: 720px) {
+  /* The page fills the window: the header and sidebar stay put, and only
+     the page (with its footer, .sb-page) and a long sidebar scroll. */
   body.sb-nav-split {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
-    grid-template-rows: auto 1fr auto;
-    min-height: 100vh;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
   }
 
   .sb-nav-split .sb-header,
@@ -969,7 +986,8 @@ pre.sb-md code {
   .sb-nav-split .sb-nav,
   .sb-nav-split .sb-header-banner .sb-nav {
     grid-column: 1;
-    grid-row: 2 / 4;
+    grid-row: 2;
+    overflow-y: auto;
     flex-direction: column;
     flex-wrap: nowrap;
     gap: 2px;
@@ -987,13 +1005,13 @@ pre.sb-md code {
   }
 
   .sb-nav-split .sb-nav a.sb-signin {
-    color: var(--sb-primary);
+    color: var(--sb-link-color, var(--sb-primary));
   }
 
   .sb-nav-split .sb-nav a.sb-active,
   .sb-nav-split .sb-header-banner .sb-nav a:hover,
   .sb-nav-split .sb-header-banner .sb-nav a.sb-active {
-    color: var(--sb-primary);
+    color: var(--sb-link-color, var(--sb-primary));
     text-decoration: none;
   }
 
@@ -1028,7 +1046,7 @@ pre.sb-md code {
   .sb-nav-split .sb-hdr .sb-nav a:hover,
   .sb-nav-split .sb-hdr .sb-nav a.sb-active,
   .sb-nav-split .sb-hdr .sb-nav a.sb-signin {
-    color: var(--sb-primary);
+    color: var(--sb-link-color, var(--sb-primary));
     text-decoration: none;
   }
 
@@ -1040,15 +1058,17 @@ pre.sb-md code {
     margin: 0 24px;
   }
 
-  .sb-nav-split main {
+  .sb-nav-split .sb-page {
+    display: flex;
+    flex-direction: column;
     grid-column: 2;
     grid-row: 2;
     min-width: 0;
+    overflow-y: auto;
   }
 
-  .sb-nav-split .sb-footer {
-    grid-column: 2;
-    grid-row: 3;
+  .sb-nav-split .sb-page main {
+    flex: 1;
   }
 }
 
@@ -1064,7 +1084,7 @@ pre.sb-md code {
   padding: 12px 26px;
   border-radius: var(--sb-button-radius, 999px);
   background: var(--sb-button-color, var(--sb-primary));
-  color: var(--sb-button-text, #fff);
+  color: var(--sb-button-text, var(--sb-on-primary, #fff));
   font-weight: 600;
   text-decoration: none;
   text-transform: var(--sb-button-case, none);
@@ -1629,7 +1649,7 @@ ul.sb-contact-inline li {
 .sb-team-filter button[aria-pressed="true"] {
   border-color: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
   background: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
-  color: var(--sb-filter-text, var(--sb-button-text, #fff));
+  color: var(--sb-filter-text, var(--sb-button-text, var(--sb-on-primary, #fff)));
 }
 
 .sb-month {
@@ -1720,7 +1740,7 @@ ul.sb-contact-inline li {
   padding: 8px 0;
   border-radius: 10px;
   background: var(--sb-secondary, var(--sb-primary));
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1996,7 +2016,7 @@ p.sb-game-details {
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-tag-text, #fff);
+  color: var(--sb-tag-text, var(--sb-on-primary, #fff));
   font-size: 0.75rem;
   font-weight: 600;
   vertical-align: 1px;
@@ -2006,12 +2026,17 @@ p.sb-game-details {
   background: var(--sb-tag-game, var(--sb-primary));
 }
 
+/* Result and Practice: soft by default (a tint of the text color, words in
+   the text color), readable on any page; given a color, their words are the
+   tags' own (--sb-tag-*-text, written by the renderers only then). */
 .sb-tag-result {
-  background: var(--sb-tag-result, color-mix(in srgb, var(--sb-text) 80%, var(--sb-bg)));
+  background: var(--sb-tag-result, color-mix(in srgb, var(--sb-text) 22%, var(--sb-bg)));
+  color: var(--sb-tag-result-text, var(--sb-text));
 }
 
 .sb-tag-practice {
-  background: var(--sb-tag-practice, color-mix(in srgb, var(--sb-text) 65%, var(--sb-bg)));
+  background: var(--sb-tag-practice, color-mix(in srgb, var(--sb-text) 10%, var(--sb-bg)));
+  color: var(--sb-tag-practice-text, var(--sb-text));
 }
 
 .sb-tag-event {
@@ -2291,18 +2316,18 @@ p.sb-game-details {
 
 .sb-lay-bg-accent {
   background: var(--sb-primary);
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-lay-bg-accent h1,
 .sb-lay-bg-accent h2,
 .sb-lay-bg-accent h3,
 .sb-lay-bg-accent a:not(.sb-button) {
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-lay-bg-accent .sb-button {
-  background: #fff;
+  background: var(--sb-on-primary, #fff);
   color: var(--sb-primary);
 }
 
@@ -2397,12 +2422,12 @@ p.sb-game-details {
 
 .sb-lay-panel-accent > .sb-inner {
   background: var(--sb-primary);
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-lay-panel-secondary > .sb-inner {
   background: var(--sb-secondary, var(--sb-primary));
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-lay-panel-custom > .sb-inner {
@@ -2416,18 +2441,21 @@ p.sb-game-details {
 }
 
 .sb-lay-panel-accent > .sb-inner :is(h1, h2, h3, a:not(.sb-button)),
-.sb-lay-panel-secondary > .sb-inner :is(h1, h2, h3, a:not(.sb-button)),
+.sb-lay-panel-secondary > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
+  color: var(--sb-on-primary, #fff);
+}
+
 .sb-lay-panel-photo > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
   color: #fff;
 }
 
 .sb-lay-panel-accent .sb-button {
-  background: #fff;
+  background: var(--sb-on-primary, #fff);
   color: var(--sb-primary);
 }
 
 .sb-lay-panel-secondary .sb-button {
-  background: #fff;
+  background: var(--sb-on-primary, #fff);
   color: var(--sb-secondary, var(--sb-primary));
 }
 
@@ -2488,7 +2516,7 @@ p.sb-game-details {
 .sb-view-toggle button[aria-pressed="true"] {
   background: var(--sb-primary);
   border-color: var(--sb-primary);
-  color: #fff;
+  color: var(--sb-on-primary, #fff);
 }
 
 .sb-js [data-view-hidden] {

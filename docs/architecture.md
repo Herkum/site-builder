@@ -177,7 +177,9 @@ download is logged in FileLog.
   icon URL: header and favicon), `theme`
   (`primary`/`background`/`text` hex colors; optional `secondary` (card
   details and social icons) and `surface` (card color) hex colors, written
-  as `--sb-secondary`/`--sb-surface` only when set, with site.css falling
+  as `--sb-secondary`/`--sb-surface` only when set; optional `on_primary`
+  (the words on primary/secondary-colored things: buttons, tags, date
+  tiles, filled headers; `--sb-on-primary`, white when unset), with site.css falling
   back to the accent and a light tint; `heading_font` and
   `body_font` (keys of `FONTS`, Google Fonts picked one by one; unset, the
   `fonts` pair from `FONT_PAIRS` applies, as before), `nav` key from `NAV_LAYOUTS`: `top` header, `side`

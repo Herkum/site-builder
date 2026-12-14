@@ -62,10 +62,15 @@ Sign in / Sign up / Sign in / Sign up; all open the same sign-in page)
 apply with or without `header_custom`.
 
 **Text styles and block layout** live in `theme` (drafts until Publish):
-the site title (the club name in the header: `title_weight`, `title_font`,
+one size scale for headings and the site title (`h1_scale`/`h2_scale`/
+`h3_scale`, `HEADING_SCALE`; defaults H1 xl, H2 l, H3 m, their original
+sizes, so the same choice is the same size on each; the older `h*_size`
+applies until a scale is set), the site title (the club name in the header: `title_weight`, `title_font`,
 `title_case`, `title_color` ("auto" = the header's text color), with its
 size the header's `header_title_size`), per-element size, weight, font,
-case, and color for H1-H3, body size,
+case, and color for H1-H3 (a font is `heading`, the default, `body`, or any
+key of `FONTS`: `FONT_CHOICES`; the page loads those fonts too,
+`pageFamilies`/`page_families`), body size,
 link color/underline, button color/text color/shape/case, heading letter spacing,
 and the default block alignment, width, and spacing. The renderers
 (`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
@@ -134,7 +139,10 @@ as `extra`), `table` (by month), and `calendar` (stories as rows of kind
 Calendar switch. Every layout but the calendar pages (6, or 10 for the
 table; an old block's `limit` sets the size). The fingerprint records the
 order (`feed_order`).
-Each kind's pill has its own class (`sb-tag-game/result/practice/event/
+Result and Practice pills are soft by default (a tint of the text color,
+words in the text color); given a color, the renderers also write
+`--sb-tag-result-text`/`--sb-tag-practice-text` so their words follow
+the tags' text color. Each kind's pill has its own class (`sb-tag-game/result/practice/event/
 news`) and color: Website Style's `tag_*_color` ("auto" = site.css's
 default per kind) and `tag_text_color`; the team filter's selected button
 uses `filter_color`/`filter_text_color` ("auto": the site's button
@@ -196,6 +204,12 @@ from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
 `youtube-nocookie.com/embed/...` URL itself, so a link can't embed any
 other site. In the editor preview (a sandboxed iframe) the player may
 not play; published pages are unaffected.
+
+**Header + side menu scrolling**: that layout's pages wrap `<main>` and the
+footer in `<div class="sb-page">` (only for `nav: "split"`); on wider
+screens the body fills the window and only `.sb-page` (and a long
+sidebar) scrolls, so the header and sidebar stay put. Phones scroll
+normally.
 
 **The menu** (`navItems`/`nav_items`): each shown page's link in order; a
 divider page is a line or a label, and a child page goes in a sub-menu

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FONTS, STYLE_VARS, fontStacks } from "../render/render.js";
-import { ChoiceIcon, ColorSelect } from "./Fields.jsx";
+import { ChoiceIcon, ColorInput, ColorSelect } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
 // Website Style sections for text styles and block layout. Every choice is
@@ -18,18 +18,11 @@ const WEIGHTS = [
   ["semibold", "Semi-bold"],
   ["bold", "Bold"],
 ];
-// The site title's sizes (the header's header_title_size).
-const TITLE_SIZES = [
-  ["s", "Small"],
-  ["m", "Medium"],
-  ["l", "Large"],
-];
 
 // Sizes and weights show as icon buttons (Fields.jsx ChoiceIcon), the name as each one's tooltip.
 const ICON_SETS = new Map([
   [SIZES, (v) => `size-${v}`],
   [WEIGHTS, (v) => `weight-${v}`],
-  [TITLE_SIZES, (v) => ({ s: "h-small", m: "h-medium", l: "h-large" })[v]],
 ]);
 
 function IconChoices({ label, options, value, icon, onChange }) {
@@ -43,6 +36,16 @@ function IconChoices({ label, options, value, icon, onChange }) {
     </div>
   );
 }
+
+// Letter spacing for the site title and each heading.
+const LETTER_SPACINGS = [
+  ["tight", "Tight"],
+  ["normal", "Normal"],
+  ["wide", "Wide"],
+];
+// The headings' own letter spacings; the older heading_spacing (one value
+// for all of them) is what each shows until it's set.
+const HEADING_SPACING_KEYS = ["h1_spacing", "h2_spacing", "h3_spacing"];
 
 const FONT_ROLES = [
   ["heading", "Heading font"],
@@ -66,7 +69,9 @@ const TEXT_ROWS = [
       ["title_weight", "Weight", WEIGHTS],
       ["title_font", "Font", FONT_ROLES],
       ["title_case", "Case", CASES],
-      ["title_color", "Color", "color"],
+      ["title_spacing", "Letter spacing", LETTER_SPACINGS],
+      // Its default is the header's text color ("Default (header text)").
+      ["title_color", "Color", "titlecolor"],
     ],
   },
   {
@@ -74,10 +79,11 @@ const TEXT_ROWS = [
     sample: "Header One",
     tag: "h1",
     settings: [
-      ["h1_size", "Size", SIZES],
+      ["h1_scale", "Size", SIZES],
       ["h1_weight", "Weight", WEIGHTS],
       ["h1_font", "Font", FONT_ROLES],
       ["h1_case", "Case", CASES],
+      ["h1_spacing", "Letter spacing", LETTER_SPACINGS],
       ["h1_color", "Color", "color"],
     ],
   },
@@ -86,10 +92,11 @@ const TEXT_ROWS = [
     sample: "Header Two",
     tag: "h2",
     settings: [
-      ["h2_size", "Size", SIZES],
+      ["h2_scale", "Size", SIZES],
       ["h2_weight", "Weight", WEIGHTS],
       ["h2_font", "Font", FONT_ROLES],
       ["h2_case", "Case", CASES],
+      ["h2_spacing", "Letter spacing", LETTER_SPACINGS],
       ["h2_color", "Color", "color"],
     ],
   },
@@ -98,25 +105,12 @@ const TEXT_ROWS = [
     sample: "Header Three",
     tag: "h3",
     settings: [
-      ["h3_size", "Size", SIZES],
+      ["h3_scale", "Size", SIZES],
       ["h3_weight", "Weight", WEIGHTS],
       ["h3_font", "Font", FONT_ROLES],
       ["h3_case", "Case", CASES],
+      ["h3_spacing", "Letter spacing", LETTER_SPACINGS],
       ["h3_color", "Color", "color"],
-    ],
-  },
-  {
-    title: "All headings",
-    settings: [
-      [
-        "heading_spacing",
-        "Letter spacing",
-        [
-          ["tight", "Tight"],
-          ["normal", "Normal"],
-          ["wide", "Wide"],
-        ],
-      ],
     ],
   },
   { title: "Body text", sample: "Practices run Tuesdays and Thursdays.", tag: "p", settings: [["body_size", "Size", SIZES]] },
@@ -142,7 +136,7 @@ const TEXT_ROWS = [
     tag: "button",
     settings: [
       ["button_color", "Color", "color"],
-      ["button_text_color", "Text color", "color"],
+      ["button_text_color", "Text color", "ontext"],
       [
         "button_shape",
         "Shape",
@@ -167,7 +161,7 @@ const TEXT_ROWS = [
       ["tag_practice_color", "Practice", "tagcolor"],
       ["tag_event_color", "Event", "tagcolor"],
       ["tag_news_color", "News", "tagcolor"],
-      ["tag_text_color", "Text color", "color"],
+      ["tag_text_color", "Text color", "ontext"],
     ],
   },
   {
@@ -175,8 +169,8 @@ const TEXT_ROWS = [
     sample: "filter",
     tag: "filter",
     settings: [
-      ["filter_color", "Selected", "filtercolor"],
-      ["filter_text_color", "Selected text", "filtercolor"],
+      ["filter_color", "Color", "filtercolor"],
+      ["filter_text_color", "Text color", "filtercolor"],
     ],
   },
 ];
@@ -186,8 +180,9 @@ function tagDefaults(theme) {
   const mix = (n) => mixHex(theme.text, theme.background, n) || `color-mix(in srgb, ${theme.text} ${n}%, ${theme.background})`;
   return {
     tag_game_color: theme.primary,
-    tag_result_color: mix(80),
-    tag_practice_color: mix(65),
+    // Result and Practice: soft tints whose words are the text color.
+    tag_result_color: mix(22),
+    tag_practice_color: mix(10),
     tag_event_color: theme.secondary || "#7c3aed",
     tag_news_color: "#b45309",
   };
@@ -199,13 +194,19 @@ const TAG_LABELS = [
   ["tag_event_color", "Event"],
   ["tag_news_color", "News"],
 ];
+// The site's Text on primary color (white until it's set), and a text
+// color setting that follows it unless it's set ("auto").
+const onPrimaryOf = (theme) => theme.on_primary || "#ffffff";
+const textOn = (key, theme) => (!theme[key] || theme[key] === "auto" ? onPrimaryOf(theme) : colorOf(theme[key], theme));
+
 // The team filter's selected button until it's set: the buttons' colors.
 const filterDefault = (key, theme) =>
-  key === "filter_color" ? colorOf(theme.button_color || "accent", theme) : colorOf(theme.button_text_color || "white", theme);
+  key === "filter_color" ? colorOf(theme.button_color || "accent", theme) : textOn("button_text_color", theme);
 const filterColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? filterDefault(key, theme) : colorOf(theme[key], theme));
+// Result and Practice left at their default: a soft tint with words in the
+// text color (site.css), not the tags' own text color.
+const softTag = (key, theme) => (key === "tag_result_color" || key === "tag_practice_color") && (!theme[key] || theme[key] === "auto");
 const tagColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? tagDefaults(theme)[key] : colorOf(theme[key], theme));
-// White is offered for these text colors (their default).
-const WHITE_KEYS = ["button_text_color", "tag_text_color", "filter_text_color"];
 
 const VAR_FOR = Object.fromEntries(STYLE_VARS.map(([key, cssVar, choices]) => [key, { cssVar, choices }]));
 
@@ -216,17 +217,28 @@ function cssValue(key, value, theme) {
   return choices[value];
 }
 
-// The standard color picker (Fields.jsx ColorSelect): each site color with
-// a swatch of what it is here, and Custom with a color picker beside it.
-// White is offered for the buttons' text only (its default).
-function ColorChoice({ value, theme, onChange, white = false, label = "Color", named = null }) {
-  // [value, label, swatch]: the site colors, or a caller's own list (the header's).
-  const choices = named || [
-    ...(white ? [["white", "White", "#ffffff"]] : []),
-    ["text", "Text color", theme.text],
-    ["accent", "Accent color", theme.primary],
+// Every color drop-down's choices, in one order: the setting's own default
+// when it has one ("Default (same as buttons)"), then the site's colors and
+// white; ColorChoice adds Custom. [value, label, swatch].
+// `defaultText` replaces the default's whole label ("Header color");
+// `pageText` renames the site's text color where "Text color" is already
+// the default's name (a button's or tag's words).
+export function colorOptions(theme, defaultLabel = "", defaultSwatch = "", defaultText = "", pageText = "Text color") {
+  const text = defaultText || (defaultLabel ? `Default (${defaultLabel})` : "Default");
+  return [
+    ...(defaultLabel || defaultSwatch ? [["auto", text, defaultSwatch]] : []),
+    ["text", pageText, theme.text],
+    ["accent", "Primary color", theme.primary],
     ["secondary", "Secondary color", theme.secondary || theme.primary],
+    ["white", "White", "#ffffff"],
   ];
+}
+
+// The standard color picker (Fields.jsx ColorSelect): each choice with a
+// swatch of what it is here, and Custom with a color picker beside it.
+function ColorChoice({ value, theme, onChange, label = "Color", named = null }) {
+  // [value, label, swatch]: the shared list, or a caller's own (the header's).
+  const choices = named || colorOptions(theme);
   const current = choices.find(([v]) => v === value);
   const custom = !current;
   const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
@@ -234,15 +246,25 @@ function ColorChoice({ value, theme, onChange, white = false, label = "Color", n
   const start = isHex(current?.[2]) ? current[2] : theme.text;
   return (
     <span className="color-choice">
+      {/* Custom opens the color picker; the drop-down then shows its color. */}
       <ColorSelect
         field={{ label, options: [...choices, ["custom", "Custom", custom ? value : null]] }}
         value={custom ? "custom" : value}
-        onChange={(v) => onChange(v === "custom" ? (custom ? value : start) : v)}
+        onChange={onChange}
+        onCustom={onChange}
+        customColor={custom ? value : start}
       />
-      {custom && <input type="color" value={value} aria-label={`${label}: custom`} onChange={(e) => onChange(e.target.value)} />}
     </span>
   );
 }
+
+// A text style's font as CSS: the site's heading font, its body font, or
+// one of FONTS (as the renderers' FONT_CHOICES).
+const fontOf = (key, pair) => (key === "body" ? pair.body : Object.prototype.hasOwnProperty.call(FONTS, key || "") ? FONTS[key].stack : pair.heading);
+
+// The headings' one size scale, scaled to fit this panel (the renderers'
+// HEADING_SCALE): the same size choice is the same size on each.
+const HEADING_SAMPLE = { s: "0.95rem", m: "1.1rem", l: "1.5rem", xl: "1.95rem" };
 
 // Sample sizes for each choice, scaled to fit this panel (the site's real
 // sizes are larger and shrink on phones).
@@ -262,8 +284,8 @@ function Sample({ row, theme }) {
   if (row.tag.startsWith("h")) {
     const n = row.tag[1];
     style = {
-      fontFamily: theme[`h${n}_font`] === "body" ? pair.body : pair.heading,
-      fontSize: SAMPLE_SIZES[row.tag][theme[`h${n}_size`]],
+      fontFamily: fontOf(theme[`h${n}_font`], pair),
+      fontSize: HEADING_SAMPLE[theme[`h${n}_scale`]] || HEADING_SAMPLE.m,
       fontWeight: css(`h${n}_weight`, "700"),
       textTransform: css(`h${n}_case`, "none"),
       letterSpacing: css("heading_spacing", "normal"),
@@ -274,13 +296,13 @@ function Sample({ row, theme }) {
     style = { fontFamily: pair.body, fontSize: SAMPLE_SIZES.p[theme.body_size], color: theme.text };
   } else if (row.tag === "title") {
     const [bg, headerText] = headerColors(theme);
-    const sizes = { s: "1.1rem", m: "1.3rem", l: "1.55rem" };
+    const sizes = HEADING_SAMPLE;
     const size = (theme.header_custom === "on" ? theme : { ...theme, ...headerSeed(theme) }).header_title_size;
     return (
       <div className="style-sample" style={{ background: bg }}>
         <span
           style={{
-            fontFamily: theme.title_font === "body" ? pair.body : pair.heading,
+            fontFamily: fontOf(theme.title_font, pair),
             fontSize: sizes[size] || sizes.s,
             fontWeight: css("title_weight", "700"),
             textTransform: css("title_case", "none"),
@@ -292,11 +314,11 @@ function Sample({ row, theme }) {
       </div>
     );
   } else if (row.tag === "tags") {
-    const pill = { display: "inline-block", marginRight: 6, padding: "1px 8px", borderRadius: 999, fontSize: 12, fontWeight: 600, color: css("tag_text_color", "#fff") };
+    const pill = { display: "inline-block", marginRight: 6, padding: "1px 8px", borderRadius: 999, fontSize: 12, fontWeight: 600, color: textOn("tag_text_color", theme) };
     return (
       <div className="style-sample" style={{ background: theme.background }}>
         {TAG_LABELS.map(([key, label]) => (
-          <span key={key} style={{ ...pill, background: tagColor(key, theme) }}>
+          <span key={key} style={{ ...pill, background: tagColor(key, theme), ...(softTag(key, theme) ? { color: theme.text } : {}) }}>
             {label}
           </span>
         ))}
@@ -319,7 +341,7 @@ function Sample({ row, theme }) {
       padding: "8px 20px",
       borderRadius: css("button_shape", "999px"),
       background: css("button_color", theme.primary),
-      color: css("button_text_color", "#fff"),
+      color: textOn("button_text_color", theme),
       fontWeight: 600,
       textTransform: css("button_case", "none"),
     };
@@ -335,6 +357,7 @@ function Sample({ row, theme }) {
 // row with a hard-to-read setting shows a red dot (even when it's closed).
 export function TextStyles({ theme, setTheme }) {
   const [open, setOpen] = useState(() => new Set());
+  useFontPreviewCss();
   const problemKeys = new Set(contrastProblems(theme, "text").map((p) => p.key));
   const toggle = (title) =>
     setOpen((was) => {
@@ -344,9 +367,23 @@ export function TextStyles({ theme, setTheme }) {
     });
   // The site title's size lives with the header's settings (headerSeed:
   // the first change there keeps the old bar or banner's look).
-  const valueOf = (key) => (key === "header_title_size" && theme.header_custom !== "on" ? headerSeed(theme)[key] : theme[key]);
-  const setValue = (key, v) =>
-    setTheme(key === "header_title_size" && theme.header_custom !== "on" ? { ...headerSeed(theme), header_custom: "on", [key]: v } : { [key]: v });
+  const legacySpacing = theme.heading_spacing || "normal";
+  const valueOf = (key) => {
+    if (key === "header_title_size" && theme.header_custom !== "on") return headerSeed(theme)[key];
+    if (HEADING_SPACING_KEYS.includes(key) && (!theme[key] || theme[key] === "normal")) return legacySpacing;
+    return theme[key];
+  };
+  const setValue = (key, v) => {
+    if (key === "header_title_size" && theme.header_custom !== "on") return setTheme({ ...headerSeed(theme), header_custom: "on", [key]: v });
+    // A heading's size on the shared scale replaces its older own size.
+    if (/^h[123]_scale$/.test(key)) return setTheme({ [key]: v, [key.replace("_scale", "_size")]: "m" });
+    // The first heading set on its own: the older all-headings spacing moves
+    // onto each heading (so the others look the same) and is cleared.
+    if (HEADING_SPACING_KEYS.includes(key) && legacySpacing !== "normal") {
+      return setTheme({ ...Object.fromEntries(HEADING_SPACING_KEYS.map((k) => [k, valueOf(k)])), heading_spacing: "normal", [key]: v });
+    }
+    return setTheme({ [key]: v });
+  };
   return (
     <section className="style-section style-section-wide stack">
       <h2>Text styles</h2>
@@ -370,45 +407,43 @@ export function TextStyles({ theme, setTheme }) {
           {isOpen && (
           <div className="text-style-settings">
             {row.settings.map(([key, label, options]) =>
-              ICON_SETS.has(options) ? (
+              options === FONT_ROLES ? (
+                // The site's heading or body font (they follow Colors & fonts), or any font.
+                <FontSelect
+                  key={key}
+                  label={label}
+                  value={theme[key] || "heading"}
+                  extra={[
+                    ["heading", "Heading default", fontStacks(theme).heading],
+                    ["body", "Body default", fontStacks(theme).body],
+                  ]}
+                  onChange={(v) => setTheme({ [key]: v })}
+                />
+              ) : ICON_SETS.has(options) ? (
                 <div key={key} className="field">
                   <span>{label}</span>
                   <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueOf(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
                 </div>
-              ) : options === "color" || options === "tagcolor" || options === "filtercolor" || options === "titlecolor" ? (
+              ) : options === "color" || options === "tagcolor" || options === "filtercolor" || options === "titlecolor" || options === "ontext" ? (
                 // Not a <label>: it would pass clicks to the drop-down's first button.
                 <div key={key} className="field">
                   <span>{label}</span>
                   <ColorChoice
-                    value={(options === "tagcolor" || options === "filtercolor" || options === "titlecolor") && !theme[key] ? "auto" : theme[key]}
+                    value={(options === "tagcolor" || options === "filtercolor" || options === "titlecolor" || options === "ontext") && !theme[key] ? "auto" : theme[key]}
                     theme={theme}
                     label={`${row.title} ${label.toLowerCase()}`}
-                    white={WHITE_KEYS.includes(key)}
                     named={
                       options === "tagcolor"
-                        ? [
-                            ["auto", "Automatic", tagDefaults(theme)[key]],
-                            ["text", "Text color", theme.text],
-                            ["accent", "Accent color", theme.primary],
-                            ["secondary", "Secondary color", theme.secondary || theme.primary],
-                          ]
+                        ? colorOptions(theme, "", tagDefaults(theme)[key])
                         : options === "filtercolor"
-                          ? [
-                              ["auto", "Same as buttons", filterDefault(key, theme)],
-                              ...(key === "filter_text_color" ? [["white", "White", "#ffffff"]] : []),
-                              ["text", "Text color", theme.text],
-                              ["accent", "Accent color", theme.primary],
-                              ["secondary", "Secondary color", theme.secondary || theme.primary],
-                            ]
-                          : options === "titlecolor"
-                            ? [
-                                ["auto", "Same as header text", headerColors(theme)[1]],
-                                ["text", "Text color", theme.text],
-                                ["white", "White", "#ffffff"],
-                                ["accent", "Accent color", theme.primary],
-                                ["secondary", "Secondary color", theme.secondary || theme.primary],
-                              ]
-                            : null
+                          ? key === "filter_text_color"
+                            ? colorOptions(theme, "", filterDefault(key, theme), "Text color", "Page text")
+                            : colorOptions(theme, "", filterDefault(key, theme), "Button color")
+                          : options === "ontext"
+                            ? colorOptions(theme, "", onPrimaryOf(theme), "Text color", "Page text")
+                            : options === "titlecolor"
+                              ? colorOptions(theme, "", headerColors(theme)[1], "Header color")
+                              : colorOptions(theme)
                     }
                     onChange={(v) => setTheme({ [key]: v })}
                   />
@@ -416,7 +451,7 @@ export function TextStyles({ theme, setTheme }) {
               ) : (
                 <label key={key} className="field">
                   <span>{label}</span>
-                  <select value={theme[key]} onChange={(e) => setTheme({ [key]: e.target.value })}>
+                  <select value={valueOf(key)} onChange={(e) => setValue(key, e.target.value)}>
                     {options.map(([v, text]) => (
                       <option key={v} value={v}>
                         {text}
@@ -468,8 +503,15 @@ function useFontPreviewCss() {
 // A font drop-down whose button and options are drawn in their own fonts
 // (a native <select> can't style options on Macs and phones). A listbox:
 // arrows, Home/End, Enter/Space, Esc, and type-to-jump.
-function FontSelect({ label, value, onChange }) {
-  const keys = Object.keys(FONTS);
+// A font drop-down that shows each font in itself. `extra`: choices before
+// the fonts, as [key, label, css font stack] (a text style's "Heading font"
+// and "Body font", which follow the site's).
+function FontSelect({ label, value, onChange, extra = [] }) {
+  const info = Object.fromEntries([
+    ...extra.map(([key, text, stack]) => [key, { label: text, stack }]),
+    ...Object.entries(FONTS),
+  ]);
+  const keys = Object.keys(info);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(value);
   const box = useRef(null);
@@ -517,7 +559,7 @@ function FontSelect({ label, value, onChange }) {
     } else if (/^[a-z0-9]$/i.test(e.key)) {
       // Type to jump: the next font starting with that letter.
       const from = keys.slice(i + 1).concat(keys.slice(0, i + 1));
-      const hit = from.find((k) => FONTS[k].label.toLowerCase().startsWith(e.key.toLowerCase()));
+      const hit = from.find((k) => info[k].label.toLowerCase().startsWith(e.key.toLowerCase()));
       if (hit) setActive(hit);
     }
   }
@@ -539,8 +581,8 @@ function FontSelect({ label, value, onChange }) {
           }
         }}
       >
-        <span id={`${id}-value`} style={{ fontFamily: FONTS[value].stack }}>
-          {FONTS[value].label}
+        <span id={`${id}-value`} style={{ fontFamily: info[value]?.stack }}>
+          {info[value]?.label}
         </span>
         <span aria-hidden="true">▾</span>
       </button>
@@ -562,13 +604,13 @@ function FontSelect({ label, value, onChange }) {
               data-key={key}
               role="option"
               aria-selected={key === value}
-              className={[key === active ? "active" : "", key === value ? "selected" : ""].join(" ")}
-              style={{ fontFamily: FONTS[key].stack }}
+              className={[key === active ? "active" : "", key === value ? "selected" : "", extra.length && key === extra[extra.length - 1][0] ? "font-select-split" : ""].join(" ")}
+              style={{ fontFamily: info[key].stack }}
               onMouseEnter={() => setActive(key)}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(key)}
             >
-              {FONTS[key].label}
+              {info[key].label}
               {key === value && <span aria-hidden="true"> ✓</span>}
             </li>
           ))}
@@ -648,27 +690,29 @@ function mixHex(a, b, pct) {
 // banner's accent with white).
 function headerColors(theme) {
   if (theme.header_custom !== "on") {
-    return theme.header_style === "banner" && theme.nav !== "side" ? [theme.primary, "#ffffff"] : [theme.background, theme.text];
+    return theme.header_style === "banner" && theme.nav !== "side" ? [theme.primary, onPrimaryOf(theme)] : [theme.background, theme.text];
   }
   const bgs = { page: theme.background, light: theme.surface || mixHex(theme.text, theme.background, 5), accent: theme.primary, secondary: theme.secondary || theme.primary };
   const bg = bgs[theme.header_bg] ?? theme.header_bg;
-  const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : "#ffffff";
+  const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : onPrimaryOf(theme);
   return [bg, theme.header_text === "auto" ? auto : colorOf(theme.header_text, theme)];
 }
 
 export function contrastProblems(theme, tab = null) {
   const page = theme.background;
-  const pillText = colorOf(theme.tag_text_color || "white", theme);
+  const pillText = textOn("tag_text_color", theme);
   const [headerBg, headerText] = headerColors(theme);
   const titleColor = !theme.title_color || theme.title_color === "auto" ? headerText : colorOf(theme.title_color, theme);
   // [tab, the setting to change, label, text color, background, minimum]
   const pairs = [
     ["colors", "text", "Text on the background", theme.text, page, CONTRAST_BODY],
+    ["colors", "on_primary", "Text on primary, on the primary color", onPrimaryOf(theme), theme.primary, CONTRAST_LABEL],
+    ["colors", "on_primary", "Text on primary, on the secondary color", onPrimaryOf(theme), theme.secondary || theme.primary, CONTRAST_LABEL],
     ...[1, 2, 3].map((n) => ["text", `h${n}_color`, `H${n} headings on the background`, colorOf(theme[`h${n}_color`] || "text", theme), page, CONTRAST_LABEL]),
     ["text", "link_color", "Links on the background", colorOf(theme.link_color || "accent", theme), page, CONTRAST_LABEL],
-    ["text", "button_text_color", "Button text on the button color", colorOf(theme.button_text_color || "white", theme), colorOf(theme.button_color || "accent", theme), CONTRAST_LABEL],
+    ["text", "button_text_color", "Button text on the button color", textOn("button_text_color", theme), colorOf(theme.button_color || "accent", theme), CONTRAST_LABEL],
     ["text", "filter_text_color", "Team filter: selected text on its color", filterColor("filter_text_color", theme), filterColor("filter_color", theme), CONTRAST_LABEL],
-    ...TAG_LABELS.map(([key, label]) => ["text", key, `${label} tag text on its color`, pillText, tagColor(key, theme), CONTRAST_LABEL]),
+    ...TAG_LABELS.map(([key, label]) => ["text", key, `${label} tag text on its color`, softTag(key, theme) ? theme.text : pillText, tagColor(key, theme), CONTRAST_LABEL]),
     ["text", "title_color", "Site title on the header", titleColor, headerBg, CONTRAST_LABEL],
     ["header", "header_text", "Header text on the header", headerText, headerBg, CONTRAST_LABEL],
   ];
@@ -703,24 +747,20 @@ export function defaultSurface(theme) {
   return "#" + b.map((v, i) => Math.round(v + (t[i] - v) * 0.04).toString(16).padStart(2, "0")).join("");
 }
 
-// Ready-made looks: colors and a font pair that go together. Every accent
-// keeps white button and banner text readable (4.5 : 1 or more).
+// Ready-made looks: common youth-sports club colors, three each, and a
+// font pair. A look only fills in "Your club colors"; the builder
+// (clubPalette) makes the readable look from them.
 export const COLOR_SCHEMES = [
-  { name: "Classic blue", primary: "#2f5bea", background: "#ffffff", text: "#1d2330", heading_font: "inter", body_font: "inter" },
-  { name: "Forest", primary: "#0f5132", background: "#ffffff", text: "#1c2a24", heading_font: "montserrat", body_font: "open-sans" },
-  { name: "Navy", primary: "#12284a", background: "#fffdf5", text: "#1d2330", heading_font: "oswald", body_font: "inter" },
-  { name: "Crimson", primary: "#b3261e", background: "#ffffff", text: "#2b2b2b", heading_font: "barlow", body_font: "barlow" },
-  { name: "Royal purple", primary: "#5b2a86", background: "#ffffff", text: "#221a2b", heading_font: "poppins", body_font: "poppins" },
-  { name: "Sunset orange", primary: "#c2410c", background: "#fafaf9", text: "#1c1917", heading_font: "rubik", body_font: "rubik" },
-  { name: "Sky", primary: "#0369a1", background: "#f8fafc", text: "#0f172a", heading_font: "dm-sans", body_font: "dm-sans" },
-  { name: "Black & white", primary: "#111827", background: "#ffffff", text: "#111827", heading_font: "archivo", body_font: "archivo" },
+  { name: "Navy & Gold", colors: ["#0b1f4b", "#f2b705", "#ffffff"], heading_font: "oswald", body_font: "inter" },
+  { name: "Red & Black", colors: ["#c8102e", "#111111", "#ffffff"], heading_font: "barlow", body_font: "barlow" },
+  { name: "Green & White", colors: ["#15803d", "#ffffff", "#cbd5e1"], heading_font: "montserrat", body_font: "open-sans" },
+  { name: "Orange & White", colors: ["#ea580c", "#ffffff", "#9ca3af"], heading_font: "oswald", body_font: "roboto" },
+  { name: "Royal & Silver", colors: ["#1d4ed8", "#9ca3af", "#ffffff"], heading_font: "inter", body_font: "inter" },
+  { name: "Teal & Black", colors: ["#0f766e", "#111111", "#ffffff"], heading_font: "rubik", body_font: "rubik" },
+  { name: "Charcoal & Lime", colors: ["#374151", "#84cc16", "#ffffff"], heading_font: "space-grotesk", body_font: "dm-sans" },
+  { name: "Black & White", colors: ["#111111", "#ffffff", "#6b7280"], heading_font: "archivo", body_font: "archivo" },
 ];
-const SCHEME_KEYS = ["primary", "background", "text", "heading_font", "body_font"];
 
-// A look's secondary color: its accent, this much lighter (mixed with
-// white); its card color, a pale tint of the accent.
-const SCHEME_SECONDARY_LIGHTEN = 0.25;
-const SCHEME_SURFACE_LIGHTEN = 0.92;
 export function lighten(hex, amount) {
   return (
     "#" +
@@ -730,21 +770,195 @@ export function lighten(hex, amount) {
       .join("")
   );
 }
-const schemeTheme = (scheme) => ({
-  ...Object.fromEntries(SCHEME_KEYS.map((k) => [k, scheme[k]])),
-  secondary: lighten(scheme.primary, SCHEME_SECONDARY_LIGHTEN),
-  surface: lighten(scheme.primary, SCHEME_SURFACE_LIGHTEN),
-});
+
+// "Your club colors": most people know their club's two or three colors but
+// not how to build a readable site from them, so this does it. Near-white
+// and near-black colors become the background and text; the colorful ones
+// the primary, secondary, and (a third) the Event tag. Colors may be
+// tweaked (darkened) so words on them stay readable.
+// Darker or lighter in the same hue (HSL lightness), so a tweaked color
+// keeps its character instead of turning muddy (yellow mixed with black is
+// olive).
+function shade(hex, delta) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let sat = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h /= 6;
+  }
+  const L = Math.max(0, Math.min(1, l + delta));
+  const q = L < 0.5 ? L * (1 + sat) : L + sat - L * sat;
+  const p = 2 * L - q;
+  const hue = (t) => {
+    t = (t + 1) % 1;
+    return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+  };
+  return "#" + [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+}
+const darken = (hex, pct) => shade(hex, -pct / 100);
+function chroma(hex) {
+  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return (Math.max(...v) - Math.min(...v)) / 255;
+}
+
+// page: "light" (a white or near-white page, dark text) or "dark" (a dark
+// page, light text). A near-white color entered becomes the light page or
+// the dark page's text; a dark grey or near-black the dark page or the
+// light page's text.
+export function clubPalette(colors, page = "light") {
+  const all = colors.filter(isHex).map((hex) => hex.toLowerCase());
+  const neutral = (hex) => chroma(hex) < 0.15;
+  const light = all.find((hex) => neutral(hex) && luminance(hex) > 0.75);
+  const dark = all.find((hex) => neutral(hex) && luminance(hex) < 0.2);
+  // Greys in between (silver, grey) aren't a primary; they can be the secondary.
+  const greys = all.filter((hex) => neutral(hex) && hex !== light && hex !== dark);
+  const colorful = all.filter((hex) => !neutral(hex));
+  const background = page === "dark" ? (dark || "#1f2329") : light && luminance(light) > 0.85 ? light : "#ffffff";
+  const textChoice = page === "dark" ? light || "#f3f4f6" : dark || "#1d2330";
+  const text = contrastRatio(textChoice, background) >= 7 ? textChoice : page === "dark" ? "#f3f4f6" : "#1d2330";
+  const readable = (fg, bg) => contrastRatio(fg, bg) >= CONTRAST_LABEL;
+  // Nudge a color, keeping its hue, until `against` reads on it (or it
+  // reads on `against`): darker by a light one, lighter by a dark one.
+  const fit = (color, against) => {
+    const lighter = luminance(against) < 0.4;
+    for (let step = 1; !readable(against, color) && step <= 8; step++) color = shade(color, lighter ? 0.06 : -0.06);
+    return color;
+  };
+
+  // Words on the primary: white if they read on it, else the page's dark
+  // or light text, whichever reads; a mid tone is nudged until one does.
+  let primary = colorful[0] || (page === "dark" ? light : dark) || greys[0] || "#2f5bea";
+  const darkWords = page === "dark" ? background : text;
+  const onPrimary = readable("#ffffff", primary) ? "#ffffff" : readable(darkWords, primary) ? darkWords : "#ffffff";
+  primary = fit(primary, onPrimary);
+  // The secondary: the second colorful color, else the primary in a softer
+  // shade the same words read on (paler under dark words, deeper under white).
+  // A club's black (or near-black) makes a good secondary when the words
+  // read on it (Red & Black), unless it's already the primary.
+  const clubDark = dark && dark !== primary && readable(onPrimary, dark) ? dark : "";
+  const secondary = fit(colorful[1] || clubDark || greys[0] || shade(primary, onPrimary === "#ffffff" ? -0.12 : 0.18), onPrimary);
+  const look = {
+    primary,
+    secondary,
+    background,
+    text,
+    surface: mixHex(page === "dark" ? "#ffffff" : primary, background, page === "dark" ? 7 : 8),
+    on_primary: onPrimary === "#ffffff" ? "" : onPrimary,
+    // Each look sets its own link color; "" goes back to the primary.
+    link_color: readable(primary, background) ? "" : fit(primary, background),
+  };
+  // Tags carry the same words as buttons: each kind's color, nudged where
+  // the words wouldn't read on it (as site.css draws them otherwise).
+  // (Result and Practice are soft tints in the text color: readable as they
+  // are, so they go back to their default.)
+  const tags = {
+    tag_game_color: primary,
+    tag_event_color: colorful[2] || secondary,
+    tag_news_color: "#b45309",
+  };
+  for (const [key, color] of Object.entries(tags)) {
+    const fitted = fit(color, onPrimary);
+    look[key] = fitted !== color || (key === "tag_event_color" && colorful[2]) ? fitted : "";
+  }
+  look.tag_result_color = "";
+  look.tag_practice_color = "";
+  return look;
+}
+
+// The colors, page, and (from a picked look) its page and text colors and
+// fonts live in ColorSchemes, which a look click fills in; nothing changes
+// on the site until "Use these colors".
+function ClubColors({ draft, setDraft, setTheme }) {
+  const { colors, third, page, scheme } = draft;
+  const setThird = (v) => setDraft((d) => ({ ...d, third: v }));
+  const setPage = (v) => setDraft((d) => ({ ...d, page: v }));
+  const look = clubPalette(third ? colors : colors.slice(0, 2), page);
+  const set = (i, v) => setDraft((d) => ({ ...d, colors: d.colors.map((c, j) => (j === i ? v : c)) }));
+  const onPrimary = look.on_primary || "#ffffff";
+  return (
+    <div className="club-colors">
+      <div className="label-with-tip">
+        <strong>{scheme ? `${scheme.name}: adjust or use` : "Or start from your club colors"}</strong>
+        <InfoTip>
+          Enter your club's colors and we'll build a readable look from them: a near-white becomes the page, a near-black the text,
+          and the colorful ones the primary and secondary. Some may be darkened a little so words on them stay readable.
+        </InfoTip>
+      </div>
+      <div className="club-colors-inputs">
+        {(third ? [0, 1, 2] : [0, 1]).map((i) => (
+          <ColorInput key={i} value={colors[i]} label={`Club color ${i + 1}`} onChange={(v) => set(i, v)} />
+        ))}
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setThird(!third)}>
+          {third ? "− Third color" : "+ Third color"}
+        </button>
+      </div>
+      <div className="field club-colors-page">
+        <span>Page</span>
+        <Segmented
+          label="Page"
+          options={[
+            ["light", "Light"],
+            ["dark", "Dark"],
+          ]}
+          value={page}
+          onChange={setPage}
+        />
+      </div>
+      {/* The look these make, before it's used. */}
+      <div className="club-colors-preview" style={{ background: look.background, color: look.text }} aria-label="Preview of the look">
+        <span className="club-colors-heading">Upcoming games</span>
+        <span className="club-colors-row">
+          <span className="club-colors-button" style={{ background: look.primary, color: onPrimary }}>
+            Register
+          </span>
+          <span className="club-colors-tile" style={{ background: look.secondary, color: onPrimary }}>
+            DEC 16
+          </span>
+          <span className="club-colors-card" style={{ background: look.surface }}>
+            Card
+          </span>
+        </span>
+      </div>
+      <button
+        type="button"
+        className="btn btn-sm btn-primary"
+        onClick={() => setTheme(scheme ? { ...look, heading_font: scheme.heading_font, body_font: scheme.body_font } : look)}
+      >
+        Use these colors{scheme ? " and fonts" : ""}
+      </button>
+    </div>
+  );
+}
 
 // Start from a look: one click sets the colors and fonts (one undo step).
 export function ColorSchemes({ theme, setTheme }) {
   useFontPreviewCss();
-  const current = COLOR_SCHEMES.find((scheme) => ["primary", "background", "text"].every((k) => scheme[k].toLowerCase() === theme[k].toLowerCase()));
+  // The club colors being worked on (see ClubColors); a look fills them in.
+  const [draft, setDraft] = useState(() => ({
+    colors: [theme.primary, theme.secondary || "#ffffff", theme.background],
+    third: true,
+    page: luminance(theme.background) < 0.2 ? "dark" : "light",
+    scheme: null,
+  }));
+  const pick = (scheme) =>
+    setDraft({
+      colors: [...scheme.colors],
+      third: true,
+      page: "light",
+      scheme,
+    });
+  const current = draft.scheme;
   return (
     <section className="style-section stack">
       <div className="label-with-tip">
         <h2>Start from a look</h2>
-        <InfoTip>Sets the colors and fonts below; change any of them after.</InfoTip>
+        <InfoTip>Click a look to fill in the colors below, adjust them if you like, then click Use these colors.</InfoTip>
       </div>
       <div className="choices scheme-choices" role="radiogroup" aria-label="Ready-made looks">
         {COLOR_SCHEMES.map((scheme) => (
@@ -754,19 +968,24 @@ export function ColorSchemes({ theme, setTheme }) {
             role="radio"
             aria-checked={scheme === current}
             className={scheme === current ? "choice on" : "choice"}
-            // A look sets its colors: the secondary a lighter shade of its
-            // accent, and the card color a pale tint of it.
-            onClick={() => setTheme(schemeTheme(scheme))}
+            // A look fills in the club colors below; "Use these colors"
+            // applies them (with its fonts).
+            onClick={() => pick(scheme)}
           >
-            <span className="scheme-swatch" aria-hidden="true" style={{ background: scheme.background, color: scheme.text }}>
-              <span className="scheme-accent" style={{ background: scheme.primary }} />
-              <span className="scheme-secondary" style={{ background: lighten(scheme.primary, SCHEME_SECONDARY_LIGHTEN) }} />
-              <span style={{ fontFamily: FONTS[scheme.heading_font].stack }}>Aa</span>
+            {/* Its three colors, and its heading font. */}
+            <span className="scheme-swatch" aria-hidden="true">
+              {scheme.colors.map((color) => (
+                <span key={color} className="scheme-stripe" style={{ background: color }} />
+              ))}
+              <span className="scheme-aa" style={{ fontFamily: FONTS[scheme.heading_font].stack }}>
+                Aa
+              </span>
             </span>
             <span className="choice-title">{scheme.name}</span>
           </button>
         ))}
       </div>
+      <ClubColors draft={draft} setDraft={setDraft} setTheme={setTheme} />
     </section>
   );
 }
@@ -870,7 +1089,7 @@ export function blockLayoutFields(type, theme) {
       type: "colorselect",
       options: [
         ["light", "Light", theme.surface || `color-mix(in srgb, ${theme.text} 5%, ${theme.background})`],
-        ["accent", "Accent color", theme.primary],
+        ["accent", "Primary color", theme.primary],
         ["secondary", "Secondary color", theme.secondary || theme.primary],
         ["custom", "Custom", null],
       ],
@@ -927,7 +1146,7 @@ export function blockLayoutFields(type, theme) {
       options: [
         ["", "None"],
         ["light", "Light"],
-        ["accent", "Accent color"],
+        ["accent", "Primary color"],
       ],
       onlyIfSet: true,
     },
@@ -948,17 +1167,13 @@ const lightTint = (theme) => theme.surface || `color-mix(in srgb, ${theme.text} 
 const headerBgs = (theme) => [
   ["page", "Page color (no fill)", theme.background],
   ["light", "Light", lightTint(theme)],
-  ["accent", "Accent color", theme.primary],
+  ["accent", "Primary color", theme.primary],
   ["secondary", "Secondary color", theme.secondary || theme.primary],
 ];
-// "Automatic": the text color on the page or light fill, white on others.
-const headerTexts = (theme, bg) => [
-  ["auto", "Automatic", bg === "page" || bg === "light" ? theme.text : "#ffffff"],
-  ["text", "Text color", theme.text],
-  ["white", "White", "#ffffff"],
-  ["accent", "Accent color", theme.primary],
-  ["secondary", "Secondary color", theme.secondary || theme.primary],
-];
+// The default: the text color on the page or light fill, the site's Text on
+// primary on others. The same list as every other color (colorOptions).
+const headerTexts = (theme, bg) =>
+  colorOptions(theme, "readable on the fill", bg === "page" || bg === "light" ? theme.text : onPrimaryOf(theme));
 const SIZE3 = [
   ["s", "Small"],
   ["m", "Medium"],
@@ -988,7 +1203,7 @@ function headerSeed(theme) {
   const banner = theme.header_style === "banner" && theme.nav !== "side";
   return banner
     ? { header_bg: "accent", header_text: "auto", header_title_size: "l", header_title_align: "left", header_icon: "on", header_icon_size: theme.header_logo_size, header_links: "below", header_icon_place: "title" }
-    : { header_bg: "page", header_text: "auto", header_title_size: "s", header_title_align: "left", header_icon: "on", header_icon_size: "s", header_links: "beside", header_icon_place: "title" };
+    : { header_bg: "page", header_text: "auto", header_title_size: "m", header_title_align: "left", header_icon: "on", header_icon_size: "s", header_links: "beside", header_icon_place: "title" };
 }
 
 function HeaderPicture({ kind }) {

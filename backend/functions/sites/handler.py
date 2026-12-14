@@ -46,12 +46,13 @@ RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static
 # listed choices or a hex color for each (STYLE_VARS, LAYOUT_DEFAULTS), so
 # nothing stored here reaches a page as raw CSS.
 THEME_KEYS = (
-    "primary", "background", "text", "secondary", "surface", "fonts", "nav", "heading_font", "body_font",
+    "primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "nav", "heading_font", "body_font",
     "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
     "h1_case", "h2_case", "h3_case", "heading_spacing", "h1_color", "h2_color", "h3_color", "link_color", "link_underline",
     "button_color", "button_text_color", "button_shape", "button_case",
     "tag_game_color", "tag_result_color", "tag_practice_color", "tag_event_color", "tag_news_color", "tag_text_color",
     "filter_color", "filter_text_color", "title_weight", "title_font", "title_case", "title_color",
+    "h1_spacing", "h2_spacing", "h3_spacing", "title_spacing", "h1_scale", "h2_scale", "h3_scale",
     "block_align", "block_width", "block_spacing",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",

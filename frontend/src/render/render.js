@@ -62,7 +62,7 @@ const FOOTER_OPTIONS = ["footer_contact", "footer_socials"];
 // "both" put it in the top band of "Header + side menu") and words apply
 // either way. Mirrors renderer.py (parity).
 export const HEADER_SETTINGS = {
-  header_title_size: ["s", "m", "l"],
+  header_title_size: ["s", "m", "l", "xl"],
   header_title_align: ["left", "center"],
   header_icon: ["on", "off"],
   header_icon_size: ["s", "m", "l"],
@@ -89,6 +89,15 @@ export const HEADER_TEXTS = { auto: "", text: "var(--sb-text)", white: "#fff", a
 // default writes nothing, and site.css falls back to the original look, so
 // sites that never set these render exactly as before. Only these values
 // can reach the page, never what was typed. Mirrors renderer.py (parity).
+// A text style's font: the site's heading font (unset), its body font, or
+// any one of FONTS (filled in below, once FONTS exists). Mirrors renderer.py.
+const FONT_CHOICES = { heading: "", body: "var(--sb-body-font)" };
+// The one heading size scale (headings and the site title; site.css's
+// .sb-hdr-title-* use the same sizes).
+const HEADING_SCALE = { s: "1rem", m: "1.2rem", l: "clamp(1.6rem, 3.5vw, 2.25rem)", xl: "clamp(2.25rem, 6vw, 3.75rem)" };
+// The text styles that can pick a font (their fonts load with the page's).
+const FONT_KEYS = ["h1_font", "h2_font", "h3_font", "title_font"];
+
 export const STYLE_VARS = [
   ["body_size", "--sb-body-size", { s: "1rem", m: "", l: "1.125rem", xl: "1.25rem" }, "m"],
   ["h1_size", "--sb-h1-size", { s: "clamp(1.9rem, 5vw, 3rem)", m: "", l: "clamp(2.6rem, 7vw, 4.5rem)", xl: "clamp(3rem, 8.5vw, 5.5rem)" }, "m"],
@@ -97,13 +106,26 @@ export const STYLE_VARS = [
   ["h1_weight", "--sb-h1-weight", { regular: "400", semibold: "600", bold: "" }, "bold"],
   ["h2_weight", "--sb-h2-weight", { regular: "400", semibold: "600", bold: "" }, "bold"],
   ["h3_weight", "--sb-h3-weight", { regular: "400", semibold: "600", bold: "" }, "bold"],
-  ["h1_font", "--sb-h1-font", { heading: "", body: "var(--sb-body-font)" }, "heading"],
-  ["h2_font", "--sb-h2-font", { heading: "", body: "var(--sb-body-font)" }, "heading"],
-  ["h3_font", "--sb-h3-font", { heading: "", body: "var(--sb-body-font)" }, "heading"],
+  ["h1_font", "--sb-h1-font", FONT_CHOICES, "heading"],
+  ["h2_font", "--sb-h2-font", FONT_CHOICES, "heading"],
+  ["h3_font", "--sb-h3-font", FONT_CHOICES, "heading"],
   ["h1_case", "--sb-h1-case", { normal: "", upper: "uppercase" }, "normal"],
   ["h2_case", "--sb-h2-case", { normal: "", upper: "uppercase" }, "normal"],
   ["h3_case", "--sb-h3-case", { normal: "", upper: "uppercase" }, "normal"],
   ["heading_spacing", "--sb-heading-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
+  // Each heading's own letter spacing (unset: heading_spacing above, the
+  // older one setting for all of them), and the site title's.
+  // One size scale for every heading (and the site title): the same choice
+  // is the same size on each. Defaults are each heading's original size on
+  // it (H1 xl, H2 l, H3 m). The older h*_size above still applies where it
+  // was set, until one of these is.
+  ["h1_scale", "--sb-h1-scale", HEADING_SCALE, "xl"],
+  ["h2_scale", "--sb-h2-scale", HEADING_SCALE, "l"],
+  ["h3_scale", "--sb-h3-scale", HEADING_SCALE, "m"],
+  ["h1_spacing", "--sb-h1-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
+  ["h2_spacing", "--sb-h2-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
+  ["h3_spacing", "--sb-h3-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
+  ["title_spacing", "--sb-title-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
   ["h1_color", "--sb-h1-color", "color", "text"],
   ["h2_color", "--sb-h2-color", "color", "text"],
   ["h3_color", "--sb-h3-color", "color", "text"],
@@ -112,7 +134,8 @@ export const STYLE_VARS = [
   ["button_color", "--sb-button-color", "color", "accent"],
   ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
-  ["button_text_color", "--sb-button-text", "color", "white"],
+  // "auto": the site's Text on primary color (white until it's set).
+  ["button_text_color", "--sb-button-text", "color", "auto"],
   // Schedule & News pills, one color per kind ("auto": site.css's own), and
   // the team filter's selected button.
   ["tag_game_color", "--sb-tag-game", "color", "auto"],
@@ -120,11 +143,11 @@ export const STYLE_VARS = [
   ["tag_practice_color", "--sb-tag-practice", "color", "auto"],
   ["tag_event_color", "--sb-tag-event", "color", "auto"],
   ["tag_news_color", "--sb-tag-news", "color", "auto"],
-  ["tag_text_color", "--sb-tag-text", "color", "white"],
+  ["tag_text_color", "--sb-tag-text", "color", "auto"],
   // The site title (the club name in the header); "auto" color: the
   // header's own text color.
   ["title_weight", "--sb-title-weight", { regular: "400", semibold: "600", bold: "" }, "bold"],
-  ["title_font", "--sb-title-font", { heading: "", body: "var(--sb-body-font)" }, "heading"],
+  ["title_font", "--sb-title-font", FONT_CHOICES, "heading"],
   ["title_case", "--sb-title-case", { normal: "", upper: "uppercase" }, "normal"],
   ["title_color", "--sb-title-color", "color", "auto"],
   // "auto": the same as the site's buttons.
@@ -140,9 +163,12 @@ const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)", seco
 // marks, social icons) and surface, the card color (cards and light
 // panels). Unset (""), site.css falls back to the accent and a light tint,
 // so sites without them look as they always have.
+// on_primary: the text on primary- and secondary-colored things (buttons,
+// tags, date tiles, the selected filter); unset, white.
 export const EXTRA_COLORS = [
   ["secondary", "--sb-secondary"],
   ["surface", "--sb-surface"],
+  ["on_primary", "--sb-on-primary"],
 ];
 
 // Block layout: site defaults (Website Style) and each block's own Layout
@@ -184,6 +210,19 @@ export const FONTS = {
 
 // The page's fonts: { families, heading, body } from the chosen fonts, or
 // the FONT_PAIRS pair where none is chosen.
+for (const [key, font] of Object.entries(FONTS)) FONT_CHOICES[key] = font.stack;
+
+// Every family the page loads: its heading and body fonts, then any other
+// font a text style picked.
+function pageFamilies(theme, pair) {
+  const families = [...pair.families];
+  for (const key of FONT_KEYS) {
+    const family = own(FONTS, str(theme[key])) ? FONTS[theme[key]].family : "";
+    if (family && !families.includes(family)) families.push(family);
+  }
+  return families;
+}
+
 export function fontStacks(theme) {
   const pair = FONT_PAIRS[theme.fonts];
   const heading = own(FONTS, theme.heading_font) ? FONTS[theme.heading_font] : null;
@@ -2478,10 +2517,23 @@ export function styleVars(theme) {
   const extra = EXTRA_COLORS.filter(([key]) => theme[key])
     .map(([key, cssVar]) => `;${cssVar}:${theme[key]}`)
     .join("");
-  return extra + STYLE_VARS.filter(([key, , , fallback]) => theme[key] !== fallback)
-    .map(([key, cssVar, choices]) => `;${cssVar}:${choices === "color" ? STYLE_COLORS[theme[key]] || theme[key] : choices[theme[key]]}`)
-    .join("");
+  return (
+    extra +
+    STYLE_VARS.filter(([key, , , fallback]) => theme[key] !== fallback)
+      .map(([key, cssVar, choices]) => `;${cssVar}:${choices === "color" ? STYLE_COLORS[theme[key]] || theme[key] : choices[theme[key]]}`)
+      .join("") +
+    // Result and Practice tags are soft (a tint, words in the text color)
+    // until they're given a color; then their words are the tags' own.
+    SOFT_TAGS.filter(([key]) => theme[key] !== "auto")
+      .map(([, cssVar]) => `;${cssVar}:var(--sb-tag-text, var(--sb-on-primary, #fff))`)
+      .join("")
+  );
 }
+
+const SOFT_TAGS = [
+  ["tag_result_color", "--sb-tag-result-text"],
+  ["tag_practice_color", "--sb-tag-practice-text"],
+];
 
 // ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations, albums }
 function header(theme, siteName, logo, basePath, nav, topSignIn) {
@@ -2495,7 +2547,7 @@ function header(theme, siteName, logo, basePath, nav, topSignIn) {
     const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
     const filled = theme.header_bg !== "page";
     const bg = own(HEADER_BGS, theme.header_bg) ? HEADER_BGS[theme.header_bg] : theme.header_bg;
-    const auto = filled && theme.header_bg !== "light" ? "#fff" : "";
+    const auto = filled && theme.header_bg !== "light" ? "var(--sb-on-primary, #fff)" : "";
     const text = theme.header_text === "auto" ? auto : own(HEADER_TEXTS, theme.header_text) ? HEADER_TEXTS[theme.header_text] : theme.header_text;
     const vars = [bg && `--sb-hdr-bg:${bg}`, text && `--sb-hdr-text:${text}`].filter(Boolean).join(";");
     const classes = [
@@ -2565,7 +2617,7 @@ export function renderPage(site, pages, page, ctx) {
   const logo = safeUrl(site.logo) === "#" ? "" : safeUrl(site.logo);
   const fontsUrl =
     "https://fonts.googleapis.com/css2?" +
-    pair.families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
+    pageFamilies(theme, pair).map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
     "&display=swap";
 
   const navLinks = navItems(pages, page, ctx.basePath);
@@ -2608,10 +2660,14 @@ export function renderPage(site, pages, page, ctx) {
     "</head>",
     `<body class="sb-nav-${theme.nav}">`,
     header(theme, siteName, logo, ctx.basePath, nav, topSignIn),
+    // Header + side menu: the page and footer in one box that scrolls on its
+    // own, so the header and sidebar stay put (site.css .sb-page).
+    split ? '<div class="sb-page">' : null,
     "<main>",
     main,
     "</main>",
     footer(theme, siteName, ctx.year, ctx.info, ctx.basePath),
+    split ? "</div>" : null,
     "</body>",
     "</html>",
   ];

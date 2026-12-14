@@ -588,8 +588,8 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "pages" && (
             <div className="segmented builder-mode" role="tablist" aria-label="Web Builder">
               {[
-                ["build", "Pages"],
                 ["style", "Style"],
+                ["build", "Pages"],
               ].map(([key, label]) => (
                 <button key={key} role="tab" aria-selected={mode === key} className={mode === key ? "active" : ""} onClick={() => setMode(key)}>
                   {label}

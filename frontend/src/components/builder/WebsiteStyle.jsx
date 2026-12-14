@@ -1,44 +1,122 @@
 import { useState } from "react";
+import { ColorInput } from "../Fields.jsx";
 import { DEFAULT_THEME } from "../../render/render.js";
-import { TipLabel } from "../InfoTip.jsx";
 import { BlockLayoutDefaults, ColorSchemes, ContrastWarning, FontPickers, HeaderFooter, TextStyles, contrastProblems, defaultSurface } from "../WebsiteStyleSections.jsx";
 
-function ColorField({ label, value, onChange }) {
-  return (
-    <label className="field color-field">
-      <span>{label}</span>
-      <div>
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <code>{value}</code>
-      </div>
-    </label>
-  );
-}
+// The site's five colors, each a numbered row saying where it's used, beside
+// a small sample page with the same numbers on what each one colors.
+// Hovering or focusing a row lights up its parts of the sample.
+const SITE_COLORS = [
+  ["primary", "Primary", "Buttons, links, the selected menu item, and filled headers."],
+  ["background", "Background", "The page behind everything."],
+  ["text", "Text", "Headings and paragraphs."],
+  ["secondary", "Secondary", "Details on cards: titles, date tiles, tags, and social icons.", "the primary color"],
+  ["surface", "Card color", "Cards, and blocks with a Light background.", "a light tint"],
+  ["on_primary", "Text on primary", "Words on primary and secondary colors: buttons, tags, date tiles, the selected team filter, and filled headers.", "white"],
+];
 
-// One of the optional colors: unset ("") it shows what it falls back to,
-// and once set it can go back to that.
-function OptionalColorField({ label, hint, value, fallback, fallbackLabel, onChange }) {
+function SiteColors({ theme, setTheme }) {
+  const [focus, setFocus] = useState(null);
+  const num = Object.fromEntries(SITE_COLORS.map(([key], i) => [key, i + 1]));
+  const n = (key) => (
+    <i className="cm-num" aria-hidden="true">
+      {num[key]}
+    </i>
+  );
+  const accent = theme.primary;
+  const secondary = theme.secondary || theme.primary;
+  const surface = theme.surface || defaultSurface(theme);
+  const onPrimary = theme.on_primary || "#ffffff";
   return (
-    <div className="field color-field">
-      <TipLabel hint={hint}>{label}</TipLabel>
-      <div>
-        <input type="color" value={value || fallback} aria-label={label} onChange={(e) => onChange(e.target.value)} />
-        {value ? (
-          <>
-            <code>{value}</code>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange("")}>
-              Use {fallbackLabel}
-            </button>
-          </>
-        ) : (
-          <span className="muted small">Not set: uses {fallbackLabel}</span>
-        )}
+    <section className="style-section stack">
+      <h2>Colors</h2>
+      <p className="muted small">
+        Six colors make up the site. Headings, links, buttons, the header, and tags can each use another one in Text and Header.
+      </p>
+      <div className="site-colors">
+        <div className="site-color-rows">
+          {SITE_COLORS.map(([key, label, use, fallbackLabel]) => {
+            const optional = !!fallbackLabel;
+            const value = theme[key];
+            const fallback = key === "secondary" ? theme.primary : key === "on_primary" ? "#ffffff" : defaultSurface(theme);
+            return (
+              <div
+                key={key}
+                className={focus === key ? "site-color-row on" : "site-color-row"}
+                onMouseEnter={() => setFocus(key)}
+                onMouseLeave={() => setFocus(null)}
+                onFocus={() => setFocus(key)}
+                onBlur={() => setFocus(null)}
+              >
+                <span className="cm-num" aria-hidden="true">
+                  {num[key]}
+                </span>
+                <span className="site-color-text">
+                  <strong>{label}</strong>
+                  <small>
+                    {use}
+                    {optional && !value ? ` Not set: uses ${fallbackLabel}.` : ""}
+                  </small>
+                  {/* Under the description, so the row keeps its shape. */}
+                  {optional && value && (
+                    <button type="button" className="link-button" onClick={() => setTheme({ [key]: "" })}>
+                      Use {fallbackLabel} instead
+                    </button>
+                  )}
+                </span>
+                <ColorInput value={value || fallback} label={label} onChange={(v) => setTheme({ [key]: v })} />
+              </div>
+            );
+          })}
+        </div>
+        {/* The sample page: each part tagged with the color that draws it. */}
+        <div className="color-map" data-focus={focus || undefined} style={{ background: theme.background, color: theme.text }} aria-hidden="true">
+          <span className="cm-bg-num">{n("background")}</span>
+          <div className="cm-nav">
+            <span data-c="text">Home</span>
+            <span data-c="primary" style={{ color: accent }}>
+              Schedule {n("primary")}
+            </span>
+            <span data-c="text">News</span>
+          </div>
+          <div className="cm-heading" data-c="text">
+            Upcoming games {n("text")}
+          </div>
+          <p>
+            <span data-c="text">Practices run Tuesdays at the main gym.</span>{" "}
+            <span data-c="primary" style={{ color: accent, textDecoration: "underline" }}>
+              Read more
+            </span>
+          </p>
+          {/* Fill and words on layers of their own, so each lights up alone. */}
+          <span className="cm-button">
+            <span className="cm-fill" data-c="primary" style={{ background: accent }} />
+            <span data-c="on_primary" style={{ color: onPrimary }}>
+              Register
+            </span>{" "}
+            {n("primary")} {n("on_primary")}
+          </span>
+          <div className="cm-card">
+            {/* Its own layer, so it fades and lights up apart from what's on it. */}
+            <span className="cm-card-bg" data-c="surface" style={{ background: surface }} />
+            {n("surface")}
+            <span className="cm-date">
+              <span className="cm-fill" data-c="secondary" style={{ background: secondary }} />
+              <span data-c="on_primary" style={{ color: onPrimary }}>
+                DEC 16
+              </span>
+            </span>
+            <span>
+              <strong data-c="secondary" style={{ color: secondary }}>
+                vs Eagles {n("secondary")}
+              </strong>
+              <small data-c="text">6:00 PM · Main Gym</small>
+            </span>
+          </div>
+        </div>
       </div>
-    </div>
+      <ContrastWarning theme={theme} tab="colors" />
+    </section>
   );
 }
 
@@ -92,40 +170,12 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
         {group === "colors" && (
           <>
             <ColorSchemes theme={theme} setTheme={setTheme} />
+            <SiteColors theme={theme} setTheme={setTheme} />
             <section className="style-section stack">
-              <h2>Your colors &amp; fonts</h2>
-              <ColorField
-                label="Accent color"
-                value={theme.primary}
-                onChange={(v) => setTheme({ primary: v })}
-              />
-              <ColorField
-                label="Background"
-                value={theme.background}
-                onChange={(v) => setTheme({ background: v })}
-              />
-              <ColorField
-                label="Text"
-                value={theme.text}
-                onChange={(v) => setTheme({ text: v })}
-              />
-              <ContrastWarning theme={theme} tab="colors" />
-              <OptionalColorField
-                label="Secondary color"
-                hint="For the details on cards: titles, numbers, tags, game date tiles, calendar marks, and the social media icons. Headings, links, and buttons can use it too (Text styles)."
-                value={theme.secondary}
-                fallback={theme.primary}
-                fallbackLabel="the accent color"
-                onChange={(v) => setTheme({ secondary: v })}
-              />
-              <OptionalColorField
-                label="Card color"
-                hint="The background of cards (news, games, staff, players, features, contact) and of blocks with a Light background."
-                value={theme.surface}
-                fallback={defaultSurface(theme)}
-                fallbackLabel="a light tint"
-                onChange={(v) => setTheme({ surface: v })}
-              />
+              <h2>Fonts</h2>
+              <p className="muted small">
+                The site's two fonts. The site title and each heading use the heading font unless you pick another for them in Text.
+              </p>
               <FontPickers theme={theme} setTheme={setTheme} />
             </section>
           </>

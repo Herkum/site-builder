@@ -774,6 +774,9 @@ class RendererParityTest(unittest.TestCase):
             {"button_text_color": "#1d2330"}, {"button_text_color": "text", "button_color": "#ffd400"}, {"button_text_color": "white"},
             {"button_text_color": "red;}a{color:red"}, {"h1_color": "white"},
             {"title_weight": "regular", "title_font": "body", "title_case": "upper", "title_color": "#ff0000"}, {"title_color": "auto", "title_weight": "x"},
+            {"h1_font": "oswald", "h2_font": "lora", "h3_font": "body", "title_font": "playfair-display", "heading_font": "inter"},
+            {"h1_font": "oswald", "h2_font": "oswald", "title_font": "__proto__", "h3_font": "comic-sans"},
+            {"on_primary": "#1d2330", "primary": "#f5e663"}, {"on_primary": "black;}x{y:z"},
             {"title_color": "accent", "header_custom": "on", "header_bg": "accent"},
             {"secondary": "red;}*{x:1", "surface": ["#ffffff"], "link_color": "secondary"},
             {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
@@ -821,7 +824,7 @@ class RendererParityTest(unittest.TestCase):
                                                                   "header_signin": "header", "header_signin_label": "up"}},
                                       PAGES[:1], PAGES[0], dict(ctx, sign_in_url="https://app.example/#/club/x"))
         self.assertIn('<header class="sb-header sb-hdr sb-hdr-filled sb-hdr-title-s sb-hdr-left sb-hdr-icon-s sb-hdr-links-beside"'
-                      ' style="--sb-hdr-bg:var(--sb-primary);--sb-hdr-text:#fff">', custom)
+                      ' style="--sb-hdr-bg:var(--sb-primary);--sb-hdr-text:var(--sb-on-primary, #fff)">', custom)
         self.assertIn('<a class="sb-signin sb-signin-top" href="https://app.example/#/club/x">Sign up</a>', custom)
         self.assertNotIn('<a class="sb-signin" href', custom)  # "header": not in the sidebar too
         split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
@@ -910,6 +913,10 @@ class RendererParityTest(unittest.TestCase):
             {"header_custom": "on", "header_bg": "__proto__", "header_text": "constructor"},
             {"header_custom": "on", "header_title_align": "center", "header_icon_place": "corner", "header_icon_size": "l"},
             {"header_custom": "on", "header_icon_place": "corner"}, {"header_custom": "on", "header_icon_place": "elsewhere"},
+            {"header_custom": "on", "header_title_size": "xl", "header_title_align": "center"},
+            {"h1_spacing": "wide", "h2_spacing": "tight", "title_spacing": "wide", "heading_spacing": "wide"}, {"h3_spacing": "loose"},
+            {"h1_scale": "l", "h2_scale": "l", "h3_scale": "xl", "h1_size": "l"}, {"h1_scale": "xl", "h2_scale": "huge", "h3_scale": "s"},
+            {"tag_result_color": "#828889", "tag_practice_color": "accent", "tag_text_color": "#111111"}, {"tag_result_color": "auto"},
         ]
         for theme in themes:
             for nav in ("top", "side", "split"):
