@@ -132,7 +132,7 @@ export default function PageOutline({
                     <input
                       className="divider-label"
                       value={p.title || ""}
-                      placeholder="Divider (add a label)"
+                      placeholder="Divider (Optional: label)"
                       aria-label="Divider label"
                       maxLength={100}
                       draggable={false}

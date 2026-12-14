@@ -760,8 +760,55 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("Silver Ended", html)  # ended
         self.assertIn("Silver Open", html)  # dates that don't parse are ignored
         self.assertIn('class="sb-block sb-content sb-split-left sb-split-25"', html)
+        # The heading spans the block; the text shares the row with the sponsor,
+        # which is marked as sponsored.
+        self.assertIn('<div class="sb-content-body sb-content-head"><h2>H</h2></div><div class="sb-content-split">'
+                      '<div class="sb-content-body"><div class="sb-content-text">', html)
         self.assertIn('<aside class="sb-content-sponsor"><div class="sb-spotlight" data-spotlight>', html)
+        self.assertIn('Visit website →</a></div><p class="sb-sponsored-label">Sponsored</p></div>', html)
+        # Only the Content block's cards are marked; the Sponsors block's aren't.
+        self.assertLess(html.count("sb-sponsored-label"), html.count('class="sb-sponsor-spotlight"'))
         self.assertEqual(html.count("<script"), 1)
+
+    def test_team_names_filter_dropdown_and_toc(self):
+        teams = [{"team_id": f"t{i}", "name": f"Team {i}", "division": f" {10 + i}U " if i % 2 else "", "order": i} for i in range(8)]
+        games = [{"game_id": f"g{i}", "kind": "game", "team_id": f"t{i}", "date": "2026-07-01", "opponent": "Eagles"} for i in range(8)]
+        roster = [{"player_id": "p1", "team_id": "t1", "first_name": "Ann", "last_name": "Lee"}, {"player_id": "p2", "team_id": "t2", "first_name": "Bo", "last_name": "Kim"}]
+        blocks = [
+            {"id": "a", "type": "content", "props": {"heading": "Welcome {{club.name}}", "text": "Hi"}},
+            {"id": "b", "type": "feed", "props": {"heading": "Schedule", "types": ["games"], "layout": "table"}},
+            {"id": "c", "type": "schedule", "props": {"heading": "  ", "layout": "cards"}},
+            {"id": "d", "type": "roster", "props": {"heading": "<Roster>", "teams": ["t1", "t2"]}},
+        ]
+        few = {"id": "e", "type": "feed", "props": {"types": ["games"], "layout": "cards"}}
+        for nav in ("top", "side", "split"):
+            for toc in ("", "off", "nope"):
+                site = dict(SITE, theme=dict(SITE["theme"], nav=nav, toc=toc))
+                for page_blocks in (blocks, blocks[:1], blocks[:2], [few]):
+                    page = {"page_id": "p", "title": "P", "path": "", "blocks": page_blocks}
+                    for n in (2, 3, 4, 8):
+                        self.assert_same(site, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": "2026-06-01",
+                                                        "teams": teams[:n], "schedule": games[:n], "players": roster})
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01", "teams": teams, "schedule": games, "players": roster}
+        html = renderer.render_page(dict(SITE, name="Bulldogs"), [page], page, ctx)
+        self.assertIn('<option value="t1">Team 1 (11U)</option>', html)  # 8 teams: a drop-down
+        self.assertNotIn('data-filter="t1"', html)
+        self.assertIn('<h3 class="sb-roster-team-name">Team 1 (11U)</h3>', html)
+        self.assertIn('<nav class="sb-toc" aria-label="On this page"><p class="sb-toc-title">On this page</p><ul>'
+                      '<li><a href="#sb-a">Welcome Bulldogs</a></li><li><a href="#sb-b">Schedule</a></li><li><a href="#sb-d">&lt;Roster&gt;</a></li></ul></nav>', html)
+        self.assertIn('<section id="sb-a" class="sb-block sb-content', html)
+        self.assertNotIn('id="sb-c"', html)  # a blank heading isn't listed
+        ctx3 = dict(ctx, teams=teams[:3], schedule=games[:3])  # 3 teams: buttons
+        html = renderer.render_page(SITE, [page], page, ctx3)
+        self.assertIn('<button type="button" data-filter="t1" aria-pressed="false">Team 1 (11U)</button>', html)
+        self.assertNotIn('class="sb-team-select"', html)
+        off = dict(SITE, theme=dict(SITE["theme"], toc="off"))
+        self.assertNotIn('class="sb-toc', renderer.render_page(off, [page], page, ctx))
+        one = {"page_id": "p", "title": "P", "path": "", "blocks": blocks[:3]}  # only 2 with headings
+        html = renderer.render_page(SITE, [one], one, ctx)
+        self.assertNotIn('class="sb-toc', html)
+        self.assertNotIn('<section id=', html)
 
     def test_text_styles(self):
         themes = [

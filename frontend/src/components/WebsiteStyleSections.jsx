@@ -1403,6 +1403,14 @@ export function HeaderFooter({ site, theme, setTheme }) {
           Keep the header in place when scrolling
         </label>
       )}
+      <label className="checkbox switch">
+        <input type="checkbox" checked={theme.toc !== "off"} onChange={(e) => setTheme({ toc: e.target.checked ? "" : "off" })} />
+        Table of contents
+        <InfoTip>
+          On pages with three or more blocks that have a heading, links to each. With the top header it sits in a column on the left of wide
+          screens; with a side menu, and on phones, it's a bar along the top of the page.
+        </InfoTip>
+      </label>
       {layout === "top" &&
         row(
           "Page links",

@@ -74,6 +74,7 @@ export const HEADER_SETTINGS = {
   // Keep the header in place while the page scrolls: "" is the layout's own
   // way (Header + side menu yes, the top header no).
   header_fixed: ["", "on", "off"],
+  toc: ["", "off"],
 };
 export const SIGNIN_LABELS = { in: "Sign in", up: "Sign up", both: "Sign in / Sign up" };
 // The header's background and text color: a site color or a hex color.
@@ -308,10 +309,16 @@ const SITE_SCRIPT = `(function () {
     var picked = e.target.closest(".sb-team-filter button");
     if (!picked) return;
     var block = picked.closest(".sb-block");
-    var team = picked.getAttribute("data-filter");
     block.querySelectorAll(".sb-team-filter button").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b === picked));
     });
+    showTeam(block, picked.getAttribute("data-filter"));
+  });
+  document.addEventListener("change", function (e) {
+    var select = e.target.closest(".sb-team-select");
+    if (select) showTeam(select.closest(".sb-block"), select.value);
+  });
+  function showTeam(block, team) {
     block.querySelectorAll("[data-team]").forEach(function (row) {
       var rowTeam = row.getAttribute("data-team");
       row.hidden = team !== "" && rowTeam !== team && rowTeam !== "*";
@@ -322,7 +329,7 @@ const SITE_SCRIPT = `(function () {
     block.querySelectorAll(".sb-pager").forEach(function (pager) {
       paginate(pager, 1);
     });
-  });
+  }
   document.addEventListener("click", function (e) {
     var opener = e.target.closest("[data-dialog]");
     if (opener) {
@@ -855,7 +862,38 @@ function contentSponsor(p, ctx) {
   const level = str(p.sponsor_level);
   const sponsors = liveSponsors(ctx, level ? [level] : null);
   if (!sponsors.length) return placeholder(ctx, level ? `No current sponsors at the ${level} level.` : "No current sponsors.");
-  return spotlight(sponsors) + "</div>";
+  // Each card is marked as sponsored, so visitors can tell it from the
+  // club's own content.
+  return spotlight(sponsors, true) + "</div>";
+}
+
+// "Black (14U)": a team's name and its division, wherever the website names
+// a team (as the editor's teamLabel does).
+const TRIM_RE = /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g;
+function teamName(t) {
+  const division = str(obj(t).division).replace(TRIM_RE, "");
+  return division ? `${str(obj(t).name)} (${division})` : str(obj(t).name);
+}
+
+// The team filter: a button per team, or a drop-down once there are more
+// than TEAM_BUTTONS_MAX teams. SITE_SCRIPT runs both; without it they stay
+// hidden and every row shows.
+const TEAM_BUTTONS_MAX = 3;
+function teamFilter(teams) {
+  if (teams.length > TEAM_BUTTONS_MAX) {
+    return (
+      '<div class="sb-team-filter sb-team-filter-select"><label><span>Team</span>' +
+      '<select class="sb-team-select" aria-label="Show one team"><option value="">All teams</option>' +
+      teams.map((t) => `<option value="${esc(t.team_id)}">${esc(teamName(t) || "Team")}</option>`).join("") +
+      "</select></label></div>"
+    );
+  }
+  return (
+    '<div class="sb-team-filter" role="group" aria-label="Show one team">' +
+    '<button type="button" data-filter="" aria-pressed="true">All teams</button>' +
+    teams.map((t) => `<button type="button" data-filter="${esc(t.team_id)}" aria-pressed="false">${esc(teamName(t) || "Team")}</button>`).join("") +
+    "</div>"
+  );
 }
 
 // Schedule paging: rows per page when "How many" is All.
@@ -1626,12 +1664,13 @@ function liveSponsors(ctx, levels = null) {
 
 // Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows one
 // at random on each visit.
-function spotlight(sponsors) {
-  const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0)).join("");
+function spotlight(sponsors, marked = false) {
+  const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0, marked)).join("");
   return `<div class="sb-spotlight" data-spotlight>${cards}`;
 }
 
-function sponsorCard(s, cls, tier = "", hidden = false) {
+// `marked` adds a "Sponsored" line at the bottom of the card.
+function sponsorCard(s, cls, tier = "", hidden = false, marked = false) {
   const logo = safeUrl(s.logo);
   const image = logo && logo !== "#" ? `<img class="sb-sponsor-logo" src="${esc(logo)}" alt="" loading="lazy">` : "";
   const site = safeUrl(s.website);
@@ -1642,7 +1681,9 @@ function sponsorCard(s, cls, tier = "", hidden = false) {
     `<h3>${esc(s.name)}</h3>` +
     (str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "") +
     link +
-    "</div></div>"
+    "</div>" +
+    (marked ? '<p class="sb-sponsored-label">Sponsored</p>' : "") +
+    "</div>"
   );
 }
 
@@ -1750,11 +1791,12 @@ const RENDERERS = {
     const size = CONTENT_HEADING_SIZES.includes(p.heading_size) ? p.heading_size : "";
     const large = size === "large" || size === "xlarge";
     const text = markdown(p.text);
-    const inner =
-      heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading) +
+    const head = heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading);
+    const rest =
       (text ? `<div class="sb-content-text">${text}</div>` : "") +
       // The "Show a button" toggle; blocks from before it show one when it has text.
       (p.show_button !== false ? button(p.buttonText, p.buttonUrl) : "");
+    const inner = head + rest;
     const sponsor = contentSponsor(p, ctx);
     if (!inner && !image && !sponsor) {
       const empty = placeholder(ctx, "Add a heading or some text.");
@@ -1767,7 +1809,11 @@ const RENDERERS = {
       const side = SPONSOR_SIDES.includes(p.sponsor_side) ? p.sponsor_side : "right";
       const width = SPONSOR_WIDTHS.includes(p.sponsor_width) ? p.sponsor_width : "33";
       classes.push(`sb-split-${side}`, `sb-split-${width}`);
-      body = `<div class="sb-content-split">${body}<aside class="sb-content-sponsor">${sponsor}</aside></div>`;
+      // The heading runs the block's full width; the text and button share
+      // the row under it with the sponsor.
+      body =
+        (head ? `<div class="sb-content-body sb-content-head">${head}</div>` : "") +
+        `<div class="sb-content-split"><div class="sb-content-body">${rest}</div><aside class="sb-content-sponsor">${sponsor}</aside></div>`;
     }
     return section(block, classes, body, style);
   },
@@ -1929,7 +1975,7 @@ const RENDERERS = {
     const today = str(ctx.today);
     const team = str(p.team);
     const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
-    const teamLabel = (g) => (str(g.team_id) ? str(teams.get(str(g.team_id))?.name) : g.kind === "event" ? "All teams" : "");
+    const teamLabel = (g) => (str(g.team_id) ? teamName(teams.get(str(g.team_id))) : g.kind === "event" ? "All teams" : "");
 
     // A one-team block also shows the club-wide events.
     let rows = list(ctx.schedule)
@@ -1955,13 +2001,7 @@ const RENDERERS = {
     const filterTeams = [...teams.values()]
       .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
       .sort((a, b) => num(a.order) - num(b.order));
-    const filter =
-      showTeam && filterTeams.length > 1
-        ? '<div class="sb-team-filter" role="group" aria-label="Show one team">' +
-          '<button type="button" data-filter="" aria-pressed="true">All teams</button>' +
-          filterTeams.map((t) => `<button type="button" data-filter="${esc(t.team_id)}" aria-pressed="false">${esc(str(t.name) || "Team")}</button>`).join("") +
-          "</div>"
-        : "";
+    const filter = showTeam && filterTeams.length > 1 ? teamFilter(filterTeams) : "";
 
     const empty = { upcoming: "Nothing scheduled right now.", results: "No results yet.", all: "Nothing on the schedule yet." }[show];
     let body = rows.length
@@ -2001,11 +2041,6 @@ const RENDERERS = {
     const today = str(ctx.today);
     const team = str(p.team);
     const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
-    // "Black (14U)": the name and its division, as the editor names teams.
-    const teamName = (t) => {
-      const division = str(t?.division).replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
-      return division ? `${str(t?.name)} (${division})` : str(t?.name);
-    };
     const teamLabel = (g) => (str(g.team_id) ? teamName(teams.get(str(g.team_id))) : g.kind === "event" ? "All teams" : "");
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
     const days = SCHEDULE_DAYS.map(String).includes(str(p.days)) ? Number(p.days) : 0;
@@ -2031,13 +2066,7 @@ const RENDERERS = {
     const filterTeams = [...teams.values()]
       .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
       .sort((a, b) => num(a.order) - num(b.order));
-    const filter =
-      filterOn && filterTeams.length > 1
-        ? '<div class="sb-team-filter" role="group" aria-label="Show one team">' +
-          '<button type="button" data-filter="" aria-pressed="true">All teams</button>' +
-          filterTeams.map((t) => `<button type="button" data-filter="${esc(t.team_id)}" aria-pressed="false">${esc(str(t.name) || "Team")}</button>`).join("") +
-          "</div>"
-        : "";
+    const filter = filterOn && filterTeams.length > 1 ? teamFilter(filterTeams) : "";
 
     const albums = albumsById(ctx.albums);
     const places = placesById(ctx.locations);
@@ -2207,7 +2236,7 @@ const RENDERERS = {
       const empty = placeholder(ctx, "Choose the teams for this roster.");
       return empty ? section(block, [], blockHeading(p) + empty) : "";
     }
-    const names = new Map(list(ctx.teams).map((t) => [str(t.team_id), str(t.name)]));
+    const names = new Map(list(ctx.teams).map((t) => [str(t.team_id), teamName(t)]));
     const rosterOf = (team, i) =>
       rosterBody(
         sortRoster(list(ctx.players).filter((x) => str(x.team_id) === team && playerName(x))),
@@ -2466,6 +2495,26 @@ function navItems(pages, page, basePath) {
 
 // Whether the header stays put while the page scrolls (site.css
 // .sb-header-fixed). The side menu's sidebar always does.
+// Table of contents (Website Style's `toc`, on unless "off"): links to each
+// block with a heading, once a page has TOC_MIN of them. With the top header
+// it's a column on the left of wide screens; otherwise (and on phones) a bar
+// along the top of the content. Mirrors toc_* in renderer.py.
+const TOC_MIN = 3;
+function tocText(block, tags) {
+  const props = tags ? fillTags(obj(block.props), tags) : obj(block.props);
+  return str(props.heading).replace(TRIM_RE, "");
+}
+function tocId(block) {
+  return `sb-${str(block.id)}`;
+}
+function tocNav(blocks, tags) {
+  return (
+    '<nav class="sb-toc" aria-label="On this page"><p class="sb-toc-title">On this page</p><ul>' +
+    blocks.map((block) => `<li><a href="#${esc(tocId(block))}">${esc(tocText(block, tags))}</a></li>`).join("") +
+    "</ul></nav>"
+  );
+}
+
 export function headerFixed(theme) {
   if (theme.nav === "side") return false;
   return theme.header_fixed === "on" || (theme.header_fixed === "" && theme.nav === "split");
@@ -2643,9 +2692,15 @@ export function renderPage(site, pages, page, ctx) {
   const nav = navLinks.join("");
 
   ctx = { ...ctx, tags: clubTags(site, ctx.info), theme };
-  let main = list(page.blocks)
-    .map((block) => renderBlock(block, ctx))
-    .filter((html) => html)
+  // The table of contents: every block with a heading, once there are
+  // TOC_MIN of them; each gets an id to link to.
+  const rendered = list(page.blocks)
+    .map((block) => [obj(block), renderBlock(block, ctx)])
+    .filter(([, html]) => html);
+  const entries = theme.toc === "off" ? [] : rendered.filter(([block, html]) => html.startsWith("<section ") && tocText(block, ctx.tags));
+  const toc = entries.length >= TOC_MIN;
+  let main = rendered
+    .map(([block, html]) => (toc && entries.some(([b]) => b === block) ? html.replace("<section ", `<section id="${esc(tocId(block))}" `) : html))
     .join("\n");
   if (!main && ctx.preview) main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>';
 
@@ -2673,9 +2728,12 @@ export function renderPage(site, pages, page, ctx) {
     // Header + side menu: the page and footer in one box that scrolls on its
     // own, so the header and sidebar stay put (site.css .sb-page).
     split ? '<div class="sb-page">' : null,
+    toc ? '<div class="sb-toc-wrap">' : null,
+    toc ? tocNav(entries.map(([block]) => block), ctx.tags) : null,
     "<main>",
     main,
     "</main>",
+    toc ? "</div>" : null,
     footer(theme, siteName, ctx.year, ctx.info, ctx.basePath),
     split ? "</div>" : null,
     "</body>",

@@ -23,6 +23,8 @@ export const BLOCK_TYPES = {
   // blocks, and editing one turns it into a Content block (see becomes).
   content: {
     label: "Content",
+    // Settings sections in this order (BlockSettings): Layout before the extras.
+    sectionOrder: ["content", "layout", "sponsor", "button"],
     description: "A heading, text, and an optional button",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -601,6 +603,7 @@ export const BLOCK_TYPES = {
   // Events blocks; theirs convert on first edit (feedFromOld).
   feed: {
     label: "Schedule & News",
+    sectionOrder: ["content", "layout", "button"],
     description: "Games, results, practices, events, and news stories (from Edit Content)",
     fields: [
       { name: "heading", label: "Header", type: "text" },

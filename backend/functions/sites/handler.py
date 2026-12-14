@@ -56,7 +56,7 @@ THEME_KEYS = (
     "block_align", "block_width", "block_spacing",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",
-    "header_links", "header_signin", "header_signin_label", "header_fixed",
+    "header_links", "header_signin", "header_signin_label", "header_fixed", "toc",
 )
 # Theme values are short choices (32 characters is plenty), except these
 # texts, which the renderers escape.

@@ -128,6 +128,15 @@ export function Section({ id, title, note, open, onToggle, children }) {
 // undoKey).
 export default function BlockSettings({ block, theme, clubData, onChange }) {
   const { type, values } = blockForm(block);
+  // [id, section] pairs in the block's own order (its `sectionOrder` in
+  // blockTypes.js: ids first, in that order), else as listed (Layout last).
+  const sectionOrder = BLOCK_TYPES[type].sectionOrder || [];
+  const rank = (id) => (sectionOrder.includes(id) ? sectionOrder.indexOf(id) : sectionOrder.length);
+  const orderSections = (pairs) =>
+    pairs
+      .map((pair, i) => [...pair, i])
+      .sort((a, b) => rank(a[0]) - rank(b[0]) || a[2] - b[2])
+      .map(([, section]) => section);
   const all = BLOCK_TYPES[type].fields;
   const props = block.props || {};
   const layoutAll = blockLayoutFields(block.type, theme).filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]));
@@ -163,7 +172,9 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
     <div className="stack">
       <p className="muted small block-description">{BLOCK_TYPES[type].description}</p>
       <div className="settings-sections">
-        {sections.map((group) => (
+        {orderSections([
+          ...sections.map((group) => [
+            group.id,
           <Section
             key={group.id}
             id={`block-${group.id}`}
@@ -187,17 +198,22 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
                 ))}
               </>
             )}
-          </Section>
-        ))}
-        <Section
-          id="block-layout"
-          title="Layout"
-          note={customLayout ? "Custom" : "Site default"}
-          open={openSection === "layout"}
-          onToggle={toggle("layout")}
-        >
-          <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
-        </Section>
+          </Section>,
+          ]),
+          [
+            "layout",
+            <Section
+              key="layout"
+              id="block-layout"
+              title="Layout"
+              note={customLayout ? "Custom" : "Site default"}
+              open={openSection === "layout"}
+              onToggle={toggle("layout")}
+            >
+              <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
+            </Section>,
+          ],
+        ])}
       </div>
     </div>
   );

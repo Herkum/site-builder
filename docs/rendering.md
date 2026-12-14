@@ -109,7 +109,10 @@ other block's heading takes the same three sizes, `blockHeading`/
 blockTypes.js), `text` (Markdown), a button (`show_button` toggle; blocks from before it show
 one when it has text), and a full-width background photo (`image`, no longer
 offered: the editor shows it only where it's set; new blocks use the
-standard Background). Alignment, spacing, and
+standard Background). With a sponsor (`sponsor_on`), the heading
+spans the block (`sb-content-head`) and the text and button share the row
+under it with the sponsor card, each card marked "Sponsored" at its
+bottom (`sb-sponsored-label`; the Sponsors block's cards aren't). Alignment, spacing, and
 background come from its Layout. It replaces the older `hero`, `text`, and
 `cta` blocks, which still render for pages that have them and convert on
 first edit (`becomes(props)` in blockTypes.js maps their fields: a Hero
@@ -146,8 +149,12 @@ the tags' text color. Each kind's pill has its own class (`sb-tag-game/result/pr
 news`) and color: Website Style's `tag_*_color` ("auto" = site.css's
 default per kind) and `tag_text_color`; the team filter's selected button
 uses `filter_color`/`filter_text_color` ("auto": the site's button
-colors). Items name their team with its division, "Black (14U)", as
-the editor's `teamLabel` does.
+colors). Every team the website names (rows, cards, the team filter,
+Roster headings, the older Schedule block) shows its division too, "Black
+(14U)" (`teamName`/`_team_name`), as the editor's `teamLabel` does. The
+team filter is a button per team, or a "Team" drop-down once there are
+more than 3 (`teamFilter`/`_team_filter`, `TEAM_BUTTONS_MAX`; SITE_SCRIPT's
+`showTeam` runs both).
 
 **News & Events order** (the older block): with Show "Events & news" the block is one
 list (no "Upcoming events" / "News" headings), closest to `ctx.today`
@@ -212,6 +219,15 @@ sticky; Header + side menu pages wrap `<main>` and the footer in
 `<div class="sb-page">`, and on wider screens the body fills the window
 and only `.sb-page` and a long sidebar scroll. The side menu's sidebar
 always stays put. Phones scroll normally.
+
+**Table of contents** (`toc`: on unless "off", Website Style > Header >
+Menu): on a page with three or more blocks that have a heading (`TOC_MIN`),
+an "On this page" list links to each (`tocNav`/`_toc_nav`; those blocks'
+`<section>`s get `id="sb-<block id>"`), and the page's `<main>` is wrapped
+in `<div class="sb-toc-wrap">`. With the top header it's a sticky column
+on the left at 1200px and wider; with a side menu, Header + side menu,
+and on narrower screens, a bar along the top of the content (sticky
+beside a sidebar).
 
 **The menu** (`navItems`/`nav_items`): each shown page's link in order; a
 divider page is a line or a label, and a child page goes in a sub-menu

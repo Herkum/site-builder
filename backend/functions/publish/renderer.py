@@ -145,6 +145,7 @@ HEADER_SETTINGS = {
     # Keep the header in place while the page scrolls: "" is the layout's
     # own way (Header + side menu yes, the top header no).
     "header_fixed": ("", "on", "off"),
+    "toc": ("", "off"),
 }
 SIGNIN_LABELS = {"in": "Sign in", "up": "Sign up", "both": "Sign in / Sign up"}
 # The header's background and text color: a site color or a hex color.
@@ -305,10 +306,16 @@ SITE_SCRIPT = """(function () {
     var picked = e.target.closest(".sb-team-filter button");
     if (!picked) return;
     var block = picked.closest(".sb-block");
-    var team = picked.getAttribute("data-filter");
     block.querySelectorAll(".sb-team-filter button").forEach(function (b) {
       b.setAttribute("aria-pressed", String(b === picked));
     });
+    showTeam(block, picked.getAttribute("data-filter"));
+  });
+  document.addEventListener("change", function (e) {
+    var select = e.target.closest(".sb-team-select");
+    if (select) showTeam(select.closest(".sb-block"), select.value);
+  });
+  function showTeam(block, team) {
     block.querySelectorAll("[data-team]").forEach(function (row) {
       var rowTeam = row.getAttribute("data-team");
       row.hidden = team !== "" && rowTeam !== team && rowTeam !== "*";
@@ -319,7 +326,7 @@ SITE_SCRIPT = """(function () {
     block.querySelectorAll(".sb-pager").forEach(function (pager) {
       paginate(pager, 1);
     });
-  });
+  }
   document.addEventListener("click", function (e) {
     var opener = e.target.closest("[data-dialog]");
     if (opener) {
@@ -1561,7 +1568,7 @@ def _schedule(block, p, ctx):
 
     def team_label(g):
         if _str(g.get("team_id")):
-            return _str((teams.get(_str(g.get("team_id"))) or {}).get("name"))
+            return _team_name(teams.get(_str(g.get("team_id"))))
         return "All teams" if g.get("kind") == "event" else ""
 
     # A one-team block also shows the club-wide events.
@@ -1597,17 +1604,7 @@ def _schedule(block, p, ctx):
         (t for t in teams.values() if _str(t.get("team_id")) and _str(t.get("team_id")) in present),
         key=lambda t: _num(t.get("order")),
     )
-    filter_html = ""
-    if show_team and len(filter_teams) > 1:
-        filter_html = (
-            '<div class="sb-team-filter" role="group" aria-label="Show one team">'
-            '<button type="button" data-filter="" aria-pressed="true">All teams</button>'
-            + "".join(
-                f'<button type="button" data-filter="{esc(t.get("team_id"))}" aria-pressed="false">{esc(_str(t.get("name")) or "Team")}</button>'
-                for t in filter_teams
-            )
-            + "</div>"
-        )
+    filter_html = _team_filter(filter_teams) if show_team and len(filter_teams) > 1 else ""
 
     empty = {"upcoming": "Nothing scheduled right now.", "results": "No results yet.", "all": "Nothing on the schedule yet."}[show]
     body = (
@@ -1767,7 +1764,7 @@ def _roster(block, p, ctx):
     if not teams:
         empty = _placeholder(ctx, "Choose the teams for this roster.")
         return _section(block, [], _block_heading(p) + empty) if empty else ""
-    names = {_str(t.get("team_id")): _str(t.get("name")) for t in _list(ctx.get("teams"))}
+    names = {_str(t.get("team_id")): _team_name(t) for t in _list(ctx.get("teams"))}
 
     def roster_of(team, i):
         players = _sort_roster([x for x in _list(ctx.get("players")) if _str(x.get("team_id")) == team and _player_name(x)])
@@ -2026,7 +2023,9 @@ def _content_sponsor(p, ctx):
     sponsors = _live_sponsors(ctx, [level] if level else None)
     if not sponsors:
         return _placeholder(ctx, f"No current sponsors at the {level} level." if level else "No current sponsors.")
-    return _spotlight(sponsors) + "</div>"
+    # Each card is marked as sponsored, so visitors can tell it from the
+    # club's own content.
+    return _spotlight(sponsors, True) + "</div>"
 
 
 def _content(block, p, ctx):
@@ -2034,12 +2033,13 @@ def _content(block, p, ctx):
     size = p.get("heading_size") if p.get("heading_size") in CONTENT_HEADING_SIZES else ""
     large = size in ("large", "xlarge")
     text = _markdown(p.get("text"))
-    inner = (
-        _heading("h1" if large else "h3" if size == "small" else "h2", p.get("heading"))
-        + (f'<div class="sb-content-text">{text}</div>' if text else "")
+    head = _heading("h1" if large else "h3" if size == "small" else "h2", p.get("heading"))
+    rest = (
+        (f'<div class="sb-content-text">{text}</div>' if text else "")
         # The "Show a button" toggle; blocks from before it show one when it has text.
         + (_button(p.get("buttonText"), p.get("buttonUrl")) if p.get("show_button") is not False else "")
     )
+    inner = head + rest
     sponsor = _content_sponsor(p, ctx)
     if not inner and not image and not sponsor:
         empty = _placeholder(ctx, "Add a heading or some text.")
@@ -2051,7 +2051,12 @@ def _content(block, p, ctx):
         side = p.get("sponsor_side") if p.get("sponsor_side") in SPONSOR_SIDES else "right"
         width = p.get("sponsor_width") if p.get("sponsor_width") in SPONSOR_WIDTHS else "33"
         classes += [f"sb-split-{side}", f"sb-split-{width}"]
-        body = f'<div class="sb-content-split">{body}<aside class="sb-content-sponsor">{sponsor}</aside></div>'
+        # The heading runs the block's full width; the text and button share
+        # the row under it with the sponsor.
+        body = (f'<div class="sb-content-body sb-content-head">{head}</div>' if head else "") + (
+            f'<div class="sb-content-split"><div class="sb-content-body">{rest}</div>'
+            f'<aside class="sb-content-sponsor">{sponsor}</aside></div>'
+        )
     return _section(block, classes, body, style)
 
 
@@ -2111,14 +2116,15 @@ def _live_sponsors(ctx, levels=None):
     )
 
 
-def _spotlight(sponsors):
+def _spotlight(sponsors, marked=False):
     """Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows
     one at random on each visit."""
-    cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0) for i, s in enumerate(sponsors))
+    cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0, marked) for i, s in enumerate(sponsors))
     return f'<div class="sb-spotlight" data-spotlight>{cards}'
 
 
-def _sponsor_card(s, cls, tier="", hidden=False):
+def _sponsor_card(s, cls, tier="", hidden=False, marked=False):
+    """`marked` adds a "Sponsored" line at the bottom of the card."""
     logo = safe_url(s.get("logo"))
     image = f'<img class="sb-sponsor-logo" src="{esc(logo)}" alt="" loading="lazy">' if logo and logo != "#" else ""
     site = safe_url(s.get("website"))
@@ -2129,7 +2135,9 @@ def _sponsor_card(s, cls, tier="", hidden=False):
         + f"<h3>{esc(s.get('name'))}</h3>"
         + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if _str(s.get("kind")) else "")
         + link
-        + "</div></div>"
+        + "</div>"
+        + ('<p class="sb-sponsored-label">Sponsored</p>' if marked else "")
+        + "</div>"
     )
 
 
@@ -2254,6 +2262,39 @@ def _sponsors(block, p, ctx):
 FEED_TYPES = ("games", "results", "practices", "events", "news")
 # Leading and trailing ASCII whitespace (JS's trim() would take more).
 TRIM = re.compile(r"^[ \t\n\r\f]+|[ \t\n\r\f]+\Z")
+
+
+def _team_name(t):
+    """"Black (14U)": a team's name and its division, wherever the website
+    names a team (as the editor's teamLabel does)."""
+    t = _obj(t)
+    division = TRIM.sub("", _str(t.get("division")))
+    return f'{_str(t.get("name"))} ({division})' if division else _str(t.get("name"))
+
+
+# The team filter: a button per team, or a drop-down once there are more
+# than TEAM_BUTTONS_MAX teams. SITE_SCRIPT runs both; without it they stay
+# hidden and every row shows.
+TEAM_BUTTONS_MAX = 3
+
+
+def _team_filter(teams):
+    if len(teams) > TEAM_BUTTONS_MAX:
+        return (
+            '<div class="sb-team-filter sb-team-filter-select"><label><span>Team</span>'
+            '<select class="sb-team-select" aria-label="Show one team"><option value="">All teams</option>'
+            + "".join(f'<option value="{esc(t.get("team_id"))}">{esc(_team_name(t) or "Team")}</option>' for t in teams)
+            + "</select></label></div>"
+        )
+    return (
+        '<div class="sb-team-filter" role="group" aria-label="Show one team">'
+        '<button type="button" data-filter="" aria-pressed="true">All teams</button>'
+        + "".join(
+            f'<button type="button" data-filter="{esc(t.get("team_id"))}" aria-pressed="false">{esc(_team_name(t) or "Team")}</button>'
+            for t in teams
+        )
+        + "</div>"
+    )
 FEED_DEFAULT_TYPES = ["games", "events", "news"]
 FEED_LAYOUTS = ("list", "cards", "featured", "compact", "table", "calendar")
 
@@ -2293,15 +2334,9 @@ def _feed(block, p, ctx):
     for t in _list(ctx.get("teams")):
         teams[_str(t.get("team_id"))] = t
 
-    def team_name(t):
-        """"Black (14U)": the name and its division, as the editor names teams."""
-        t = t or {}
-        division = TRIM.sub("", _str(t.get("division")))
-        return f'{_str(t.get("name"))} ({division})' if division else _str(t.get("name"))
-
     def team_label(g):
         if _str(g.get("team_id")):
-            return team_name(teams.get(_str(g.get("team_id"))))
+            return _team_name(teams.get(_str(g.get("team_id"))))
         return "All teams" if g.get("kind") == "event" else ""
 
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
@@ -2335,17 +2370,7 @@ def _feed(block, p, ctx):
         (t for t in teams.values() if _str(t.get("team_id")) and _str(t.get("team_id")) in present),
         key=lambda t: _num(t.get("order")),
     )
-    filter_html = ""
-    if filter_on and len(filter_teams) > 1:
-        filter_html = (
-            '<div class="sb-team-filter" role="group" aria-label="Show one team">'
-            '<button type="button" data-filter="" aria-pressed="true">All teams</button>'
-            + "".join(
-                f'<button type="button" data-filter="{esc(t.get("team_id"))}" aria-pressed="false">{esc(_str(t.get("name")) or "Team")}</button>'
-                for t in filter_teams
-            )
-            + "</div>"
-        )
+    filter_html = _team_filter(filter_teams) if filter_on and len(filter_teams) > 1 else ""
 
     albums = _albums_by_id(ctx.get("albums"))
     places = _places_by_id(ctx.get("locations"))
@@ -2610,6 +2635,30 @@ def sort_pages(pages):
 EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 
 
+# Table of contents (Website Style's `toc`, on unless "off"): links to each
+# block with a heading, once a page has TOC_MIN of them. With the top header
+# it's a column on the left of wide screens; otherwise (and on phones) a bar
+# along the top of the content. Mirrors toc* in render.js.
+TOC_MIN = 3
+
+
+def _toc_text(block, tags):
+    props = _fill_tags(_obj(block.get("props")), tags) if tags else _obj(block.get("props"))
+    return TRIM.sub("", _str(props.get("heading")))
+
+
+def _toc_id(block):
+    return f"sb-{_str(block.get('id'))}"
+
+
+def _toc_nav(blocks, tags):
+    return (
+        '<nav class="sb-toc" aria-label="On this page"><p class="sb-toc-title">On this page</p><ul>'
+        + "".join(f'<li><a href="#{esc(_toc_id(b))}">{esc(_toc_text(b, tags))}</a></li>' for b in blocks)
+        + "</ul></nav>"
+    )
+
+
 def header_fixed(theme):
     """Whether the header stays put while the page scrolls (site.css
     .sb-header-fixed). The side menu's sidebar always does."""
@@ -2828,7 +2877,15 @@ def render_page(site, pages, page, ctx):
     nav = "".join(nav_links)
 
     ctx = dict(ctx, tags=club_tags(site, ctx.get("info")), theme=theme)
-    main = "\n".join(html for html in (render_block(b, ctx) for b in _list(page.get("blocks"))) if html)
+    # The table of contents: every block with a heading, once there are
+    # TOC_MIN of them; each gets an id to link to.
+    rendered = [(_obj(b), html) for b, html in ((b, render_block(b, ctx)) for b in _list(page.get("blocks"))) if html]
+    entries = [] if theme["toc"] == "off" else [b for b, html in rendered if html.startswith("<section ") and _toc_text(b, ctx["tags"])]
+    toc = len(entries) >= TOC_MIN
+    main = "\n".join(
+        html.replace("<section ", f'<section id="{esc(_toc_id(b))}" ', 1) if toc and any(e is b for e in entries) else html
+        for b, html in rendered
+    )
     if not main and ctx.get("preview"):
         main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>'
 
@@ -2855,9 +2912,12 @@ def render_page(site, pages, page, ctx):
         # Header + side menu: the page and footer in one box that scrolls on
         # its own, so the header and sidebar stay put (site.css .sb-page).
         '<div class="sb-page">' if split else None,
+        '<div class="sb-toc-wrap">' if toc else None,
+        _toc_nav(entries, ctx["tags"]) if toc else None,
         "<main>",
         main,
         "</main>",
+        "</div>" if toc else None,
         _footer(theme, site_name, ctx["year"], ctx.get("info"), base_path),
         "</div>" if split else None,
         "</body>",
