@@ -6,7 +6,7 @@ import boto3
 ssm = boto3.client("ssm", region_name=os.environ["AWS_REGION"])
 SECRET_PARAM = os.environ["IMPERSONATION_SECRET_PARAM"]
 
-# Local-dev impersonation (docs/aws-and-deploy.md): Cognito's custom auth
+# Local-dev impersonation (frontend/CLAUDE.md, "Impersonation"): Cognito's custom auth
 # flow, used only by the Vite dev server's /__dev/ helper. It signs in as an
 # existing account without its password, so the one challenge is a secret
 # that only holders of the AWS account can read (an SSM SecureString; the

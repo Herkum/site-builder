@@ -28,14 +28,18 @@ published site.
       in" link opens this app's portal for that club, so families and
       staff share the same screens (and tokens stay off the public site's
       origin).
-- [x] **Roles** (decided 2026-12-11). Staff: Admin, Site Builder (pages,
-      design, publishing), Content Editor (schedule, events, news), Coach
+- [x] **Roles** (decided 2026-12-11). Staff: Admin, Web Builder
+      (`site_builder`: pages, design, publishing), Content Editor
+      (schedule, events, news), Coach
       (their teams) - built, several per person. Families: Parent, Team
-      Parent, Player - next (§2). Minors' accounts are still the main
-      privacy question (see the compliance notes below).
-- [x] **Role-based portal**: after sign-in, a home screen with one tile per
-      role per club; each opens only that role's screens (built for staff
-      roles).
+      Parent, Player - built (see below). Minors' accounts are still the
+      main privacy question (see the compliance notes below).
+- [x] **Role-based portal**: after sign-in, a home screen listing the
+      person's clubs, each with one set of action tiles from all of their
+      roles there (Web Builder, Edit Content, Sponsors, Edit Players, Edit
+      Teams, Edit Seasons, Edit Access, Club Info, My Family, My Team, My
+      Profile); no role picker. See "Workspaces and actions" in
+      architecture.md.
 - [x] **Family roles in the portal** (built 2026-12-11), granted by
       verified email on club data: Parent (guardian email: children's
       profile, schedule, files, contact edits), Player (own email; 13+ or
@@ -83,8 +87,9 @@ published site.
 Some of these are just pages built from existing blocks. Others need new
 block types backed by data the admin manages.
 
-- [ ] **About Us**: works today with Text, Image, and Features blocks. Ship
-      it as a starter page template.
+- [x] **About Us**: in every new club's template, and a starter template
+      in New page (`pageTemplates.js`: About Us, Schedule, News & Events,
+      Contact, Register).
 - [x] **Events / News**: News table + News tab, and a News & Events block
       with list / cards / featured / compact layouts (basketball-website's
       model: news shows in a date window, events until their last day).
@@ -95,8 +100,14 @@ block types backed by data the admin manages.
 - [ ] Club time zone: "today" is UTC, so date windows roll over at
       4-5pm Pacific. Store a zone per club and run the nightly check per
       zone.
-- [ ] A full-story page per news post (basketball-website opens stories
-      in a modal). Photo albums are in §1b.
+- [x] Full stories: News & Events cards, featured, and compact layouts
+      open each story or event in a popup (`<dialog>`, as basketball-website
+      does) with its photo, date and place, full text, and album; the List
+      layout shows items in full. Photo albums are in §1b.
+- [x] **Events & news as one list** (2026-12-14): with Show "Events &
+      news", one list ordered by closeness to today (either side), no
+      "Upcoming events" / "News" headings, paged 6 at a time; the
+      fingerprint tracks the order so the nightly refresh keeps it current.
 - [x] **Staff on the site**: public profile per staff member (show on site,
       title, photo, profile, phone, opt-in email), listed by Contact blocks.
 - [ ] Let staff edit their own profile (today only admins can).
@@ -105,13 +116,17 @@ block types backed by data the admin manages.
       cards / compact, upcoming / results / all, one team or all with a
       team filter on the page.
 - [x] Locations list so venues aren't retyped (Edit Content > Locations).
-- [ ] Schedule calendar view (basketball-website has List and Calendar)
-      and a CSV import for a season's games.
-- [ ] **Sponsors**: new data type (name, logo, link, tier, order) and a logo
-      grid block.
-- [ ] **Team Store**: decide between an embed/link to an outside store
-      (fast; the basketball site does this) and our own store on Stripe
-      Checkout (much bigger). Start with an "Embed / Link out" block.
+- [x] Schedule calendar view: a List / Calendar switch, one month at a
+      time with ‹ › (every month without JavaScript).
+- [ ] CSV import for a season's games.
+- [x] **Sponsors**: Sponsors table and action (club-named levels,
+      drag to reorder, optional start/end dates that the nightly refresh
+      follows) and a Sponsors block (one grid, by level, or a random
+      Spotlight). A Content block can show a random sponsor beside its text.
+- [x] **Team Store, linked out**: a page can be a link to another website
+      (`link`: an outside store, opened in a new tab from the menu); the
+      template's Team Store page can point there.
+- [ ] Our own store on Stripe Checkout (much bigger), if clubs need it.
 - [x] **Payment methods** (2026-12-13): Club Info lists how to pay the
       club (Venmo, PayPal, Zelle, Cash App, check, or a payment link) and
       what each is for (support payments, donations); the Payments block
@@ -134,9 +149,13 @@ block types backed by data the admin manages.
         Register button sends visitors to sign in and register in the
         portal. Until the portal action ships, the button can link out to
         wherever the club registers today.
-- [ ] **Parent / Player Login**: sign-in link in the site header (an
-      account icon at the top right, as builduphoops.com has) and a member
-      area on the published site (needs the §0 sign-in decision).
+- [x] **Parent / Player Login**: every published site has a Sign-in link
+      to the club's portal (§0 Family roles). Website Style sets where it
+      shows (in the menu, the top band of Header + side menu, both, or
+      hidden) and its words (Sign in / Sign up / Sign in / Sign up)
+      (2026-12-14).
+- [ ] An account icon for the Sign-in link (builduphoops.com has one at
+      the top right).
 
 ## 1b. Site design and navigation
 
@@ -145,32 +164,40 @@ From comparing the builder with builduphoops.com (a Jersey Watch site),
 (albums add one table and Lambda). Suggested batches: 1-3 and 6 together,
 then 4-5, then 7-8, then 9.
 
-- [ ] **1. Branded header banner**: a large logo with the club name and a
-      tagline across the top of every page (a site setting, like the
-      icon), instead of only the small icon + name.
+- [x] **1. Branded header banner**: built as the Banner header, then
+      split into separate Header settings (2026-12-14): background and text
+      color, title size and alignment, club icon on/off, size, and
+      position (with the title or the left corner), tagline, and page
+      links beside or below the title. Three menu layouts: Top header,
+      Side menu, and Header + side menu.
 - [ ] **2. Page background image**: an uploaded image (e.g. an oversized
       logo) behind every page, with position/opacity options; today only
       a background color.
 - [ ] **3. Boxed section style**: a theme option rendering blocks as cards
       with dark title bars (builduphoops.com's look), alongside today's
-      full-width sections.
+      full-width sections. Partly there: every block's Background can
+      draw a color or photo box with a border and small / medium / large
+      rounded corners; the dark title bar and a site-wide switch are still
+      open.
 - [ ] **4. Two-column layout**: a main column plus a sidebar on a page
       (e.g. schedule cards, albums beside the main content), collapsing to
       one column on phones. Needs a per-block "sidebar" placement or a
-      layout block in the page model and both renderers.
+      layout block in the page model and both renderers. (A Columns block
+      is planned; the Content block's sponsor already sits beside its
+      text.)
 - [ ] **5. Image carousel**: a sliding photo block with arrows and dots
       (SITE_SCRIPT drives it; without JavaScript it shows the first photo
       or a scrollable row).
-- [ ] **6. Fuller footer**: social links (Instagram, Facebook, X, YouTube,
-      TikTok) stored per club, contact email, and legal links on every
-      page. Today's footer is just the copyright line.
+- [x] **6. Fuller footer**: Club Info's email and phone and social links
+      (Website Style switches), and Privacy policy and Terms links on every
+      page when Club Info has them.
 - [ ] **7. Dropdown menus**: nav folders with sub-pages (e.g. About Us >
       Coaching Staff, Mission). Needs a parent page/folder in the page
       model, a hover/tap menu (SITE_SCRIPT on phones), and the editor's
       page list to nest.
-- [ ] **8. External links in the nav**: nav items that point to another
-      site (LeagueApps registration, Shopify store), optionally opening in
-      a new tab. A "link" page type with a URL and no blocks.
+- [x] **8. External links in the nav**: a page with a `link` (https) is
+      only a menu item that opens that site in a new tab; it has no blocks
+      and publishes nothing.
 - [x] **9. Photo albums**: albums as club data (title, date, photos,
       optional link to a game or news post, like basketball-website), an
       albums block, and a page per album. Photos via the existing uploads.
@@ -189,6 +216,54 @@ then 4-5, then 7-8, then 9.
       album, album deleted mid-conversion). Videos are converted to H.264
       MP4 by MediaConvert, and the original is deleted once converted
       (done).
+
+## Built along the way (not in the original list)
+
+Finished work that wasn't planned above, so the list reflects what exists.
+
+- [x] **Club Info** (Admin action): name, description, icon, contacts,
+      street and mailing addresses, website and social links (checked
+      against each network), live like club data; `{{club.*}}` tags fill
+      them into any block text or link.
+- [x] **Edit Access**: one table of everyone who can sign in (staff and
+      family), with search, filters, sorting, and paging; Parent info edits
+      a guardian across all their children; **Disable / Enable access**
+      per club without deleting anything.
+- [x] **Web Builder editor**: Pages mode (Outline with nested,
+      draggable blocks; Settings beside the live preview, which is tinted
+      so it stands out) and Style mode; undo/redo; autosave with conflict
+      detection when two people edit (pages, Website Style, Club Info;
+      a false "changed elsewhere" from quick back-to-back saves fixed
+      2026-12-13); a publish review listing what changed; typing straight
+      into the preview; a grouped, searchable Add block menu; New page
+      templates; a check before a linked page's address changes.
+- [x] **Website Style**: color schemes, colors and a contrast warning,
+      fonts, text styles (H1-H3, body, links, buttons; size and weight as
+      icons; button text color), block layout defaults (Section / Width /
+      Spacing icons), and the header and footer (§1b). Every color setting
+      uses one standard drop-down with a swatch of each site color and a
+      Custom picker (2026-12-13/14).
+- [x] **Block settings** (2026-12-13): every block's Header with Small /
+      Medium / Large size icons; Content section boxes for the block's
+      fields, Background (on/off; color or photo), and Border (on/off;
+      rounded, three sizes); Layout as Section / Width / Spacing icons with
+      tooltips (Content width Full removed); collapsible Features cards;
+      News & Events Show and Display in the Content section.
+- [x] **Blocks**: Content (replaces Hero, Text, and Call to action, which
+      convert on first edit), Photos (replaces the gallery and album
+      blocks), Video (YouTube only), Custom HTML (sanitized), Staff,
+      Roster (with player popups), Payments, Schedule, News & Events,
+      Sponsors; Markdown in text blocks; the preview and published pages
+      match byte for byte (parity tests).
+- [x] **Videos in albums**: converted to MP4 by MediaConvert; originals
+      deleted once converted.
+- [x] **Impersonation for local dev**: Switch account to see the app as
+      any user (dev server only, real Cognito tokens).
+- [ ] Contrast warning for the header: its text color on its background
+      isn't checked (the Website Style warning covers body text and
+      buttons only).
+- [ ] Site-wide alignment default offers only Left and Centered (blocks
+      can also use Right).
 
 ## 2. Member profile (after login)
 
@@ -313,7 +388,10 @@ then 4-5, then 7-8, then 9.
       children. Collect from parents, limit who can see it, and get a
       privacy policy. COPPA applies to anyone under 13 signing up
       themselves.
-- [ ] Terms of service and privacy policy per club site.
+- [x] Terms of service and privacy policy per club site: Club Info's
+      Privacy policy and Terms (Markdown), published as `legal/privacy/`
+      and `legal/terms/` and linked from every footer. (The platform's own
+      terms are still open.)
 - [ ] **Analytics**: per-club Google Analytics measurement ID and Meta
       Pixel ID (club settings), injected into published pages only. The
       privacy policy and a cookie notice need to mention them.

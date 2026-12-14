@@ -106,7 +106,7 @@ export default function App() {
       <div className="centered-page">
         <div className="login-card">
           <h1>Missing config.js</h1>
-          <p>Create frontend/public/config.js for local development - see docs/aws-and-deploy.md.</p>
+          <p>Create frontend/public/config.js for local development - see "Local dev" in frontend/CLAUDE.md.</p>
         </div>
       </div>
     );

@@ -19,7 +19,7 @@ files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
-# Presigned URLs need SigV4 and the bucket's region (see gotchas.md).
+# Presigned URLs need SigV4 and the bucket's region (see backend/CLAUDE.md, Gotchas).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
 
 # Private player files: contracts, forms. Only admins add, replace, and

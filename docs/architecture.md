@@ -1,5 +1,9 @@
 # Architecture
 
+Shared by the frontend and the backend. Frontend-only notes are in
+`frontend/CLAUDE.md`, backend-only notes in `backend/CLAUDE.md`; each
+loads when working in that folder.
+
 ```
 Editor (React SPA)  --> CloudFront "app"   --> S3 app bucket
 Editor              --> Cognito Hosted UI (email/password, optional Google) --> id_token
@@ -51,39 +55,12 @@ no email is sent yet: they see the club the next time they sign in with
 that address. Keying by email rather than Cognito `sub` is what makes
 adding someone before they have an account work.
 
-### Workspaces and actions
+### Workspaces (summary)
 
-After sign-in the home screen lists the person's clubs. Each shows one
-set of **action** tiles from all of their roles there, without
-duplicates: Web Builder (pages, design, publishing), Edit Content
-(schedule, events, news), Sponsors, Edit Players, Edit Teams, Edit Seasons, Edit
-Access (staff and roles), and the family portal's My Family, My Team,
-and My Profile. An action several roles share opens through the first
-role in `clubRoles` order (staff before family, Admin first), the one
-with the most access. There's no role picker. Planned actions are listed
-with `soon: true` and show as "Coming soon" tiles that don't open:
-Billing (Admin) and Volunteer Sign-up (Admin, Parent, Team Parent).
-Each action opens its own screen at
-`#/sites/<site_id>/<admin|site-builder|content|coach>/<action>`
-(`frontend/src/workspaces.js`: `WORKSPACES` lists each role's actions,
-`ACTIONS` names them). The editor's header shows only the current task:
-a Home button, "Club · Action" with the role underneath, and that task's
-own tools (Web Builder's save state, preview size, View live, Publish).
-Web Builder has two modes, toggled in its header: **Pages** (one side
-panel with **Outline** - pages, with the current page's blocks nested
-under it, draggable - and **Settings** - the form for the selected page
-or block, under a "Page › Block" trail - beside the preview, with a page
-picker and the Desktop/Phone switch above it) and **Style**
-(`WebsiteStyle` in Editor.jsx: the same preview with the Website Style in
-the side panel, in four tabs: Colors - ready-made looks
-(`COLOR_SCHEMES`), colors, fonts, and a contrast warning; Header - header
-style, tagline, logo size, footer extras; Blocks - layout defaults; Text -
-text styles; `WebsiteStyleSections.jsx`). Both are drafts until Publish.
-The club's name, description, and icon are in Club Info, not here; the
-site address and Unpublish are in the menu beside Publish.
-Switching task goes through Home. Workspaces are presentation (a Coach's
-Edit Players shows only their teams); the Lambdas decide what each role
-may actually do.
+After sign-in, Home lists the person's clubs, each with one set of
+action tiles from all their roles there (`frontend/src/workspaces.js`).
+Workspaces are presentation; **the Lambdas decide what each role may
+actually do**. The UI details are in `frontend/CLAUDE.md`.
 
 ### Families: Parent, Player, Team Parent
 
@@ -168,21 +145,9 @@ They're live like the rest of Club Info (in the fingerprint). New clubs'
 Donate page has one. Taking payments on the site (Stripe Connect) is the
 planned next step; see TODO.md.
 
-### Edit Access and disabling access
+### Disabling access
 
-Edit Access lists **everyone who can sign in to the club** in one table,
-with a name/email search, Role and Team filters, sortable headers
-(RecordSection's `sort`/`onSort`), and paging (10/25/50 rows): staff (edited here),
-plus parents and guardians, players with their own email, and team
-parents, derived from club data. The editor builds it from the club GET.
-**Parent info** (any row with the Parent role) edits the person's
-guardian entry on every child's player record at once (name, email,
-phone; relationship per child) through the players Lambda; a changed
-email also moves their team-parent assignments and any disabled-access
-block. Players with their own email get a read-only **View** (they're
-edited in Edit Players).
-
-There's no Delete: **Disable access** turns off everything an email can
+Edit Access has no Delete: **Disable access** turns off everything an email can
 do in **that club only** (their account and other clubs are untouched) and keeps their roles, profile, team assignments, and
 guardian links, so **Enable access** restores it. The staff Lambda's
 `PUT .../access/{email}` sets two things:
@@ -201,25 +166,10 @@ disabled person as staff keeps them disabled. The club GET returns
 
 ### Player files
 
-Contracts, medical forms, and the like, attached to a player by admins
-(the file icon on the Players grid). They live in their **own private
-bucket** (`infra/s3_files.tf`: no CloudFront, public access blocked,
-SSE, TLS-only, **versioned**) at `files/<site_id>/<player_id>/<file_id>`,
-and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
-
-- Admins add, replace, rename, and delete. Upload is a presigned POST,
-  then `PUT ... {"confirm": true}`, which reads the version S3 stored
-  (`head_object`) and records it. Replacing writes a new version of the
-  same key; deleting adds a delete marker. Every version stays, and only
-  admins can download old versions or deleted files.
-- Admins, the coaches of the player's team, and the player's guardians
-  download the current version through a presigned GET that expires in 5
-  minutes (`Content-Disposition: attachment`). Players and Team Parents
-  can't.
-- **FileLog** records every add, replace, delete, and download (who, when,
-  which version). The files Lambda may only `PutItem` it; admins see it
-  in the Files dialog. Only deleting the club removes it.
-- A player with files can't be deleted.
+Contracts and forms attached to players, in their own private, versioned
+bucket that only the files Lambda reads (see `backend/CLAUDE.md`). Admins,
+the team's coaches, and the player's guardians download; every change and
+download is logged in FileLog.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -366,7 +316,8 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   `file_id`, `action` (`created`/`replaced`/`deleted`/`downloaded`),
   `email`, `at`, `name`, `filename`, `version_id`. GSI `by_player`.
 - **PublishedPages** - same shape as Pages: the pages as of the last
-  manual Publish (see "Publishing and automatic updates").
+  manual Publish (see "Publishing and automatic updates" in
+  backend/CLAUDE.md).
 - **Pages** - `site_id` + `page_id`. `title`, `path` (`""` for the home
   page - exactly one per club, not deletable or renamable), `order`,
   `showInNav`, `description`, `link` (optional: an https address that makes
@@ -416,319 +367,3 @@ returns everything the editor needs in one call.
 
 The **media** function has no routes: the `media_converted` EventBridge
 rule invokes it when a MediaConvert job ends.
-
-Adding a function: a directory under `backend/functions/`, an entry in
-`local.functions` (`infra/lambda.tf`: env vars + IAM statements; every
-function also gets read access to Staff), and its routes in
-`local.routes`. As in basketball-website, each function is packaged on its
-own and duplicates small helpers (`_response`, `DecimalEncoder`,
-`_caller_email`, `_club_for_admin`) rather than sharing a layer.
-
-## Rendering
-
-One block model, rendered by two ports of the same code:
-`frontend/src/render/render.js` (editor preview) and
-`backend/functions/publish/renderer.py` (publishing).
-`backend/tests/test_renderer_parity.py` runs both on the same fixtures
-and requires byte-identical output, so the preview is exactly what goes
-live. Both escape every user string, allow only `http(s)`/`mailto`/`tel`/
-relative URLs, and treat unexpected prop types as empty.
-
-The **Custom HTML** block (`html`) takes the club's own HTML and keeps
-only safe markup (`sanitize_html` / `sanitizeHtml`, the same tokenizer in
-both renderers): an allowlist of tags (headings, text, lists, tables,
-links, images), a few attributes per tag (URLs through the usual safe-URL
-check, numbers as digits), no class/style/id/on* attributes, and
-script/style/iframe/svg/form and the like dropped with their contents.
-Unknown tags keep their text; unclosed tags are closed. The parity test
-runs a pile of hostile samples through both.
-
-**Schedule calendar view** shows one month at a time (every month from
-the first item's to the last's; it opens on today's month or the nearest
-end), changed with ‹ › or the arrow keys (SITE_SCRIPT, `data-cal-hidden`);
-without JavaScript every month shows. Schedule and News blocks no longer
-offer "How many" or "Days ahead" in the editor (those move to the club's
-admin settings); blocks that already have `limit`/`days` still use them.
-News & Events blocks always page their stories (6 a page, or a block's
-old `limit`) and show only current ones: a story shows from its "Goes
-up" `date` to its "Comes down" `end_date`; there's no "Older news" view
-any more. Events drop off once their last day has passed.
-
-**Header & footer** live in `theme` too: `header_style` (`bar`, the
-original header, or `banner`: the accent color behind a large logo, the
-name, and `header_tagline`, with `header_logo_size`; top header only),
-and `footer_contact` / `footer_socials` (`"on"`: the club's email and
-phone, and social links, from Club Info). The Privacy policy and Terms
-links (to the pages made from Club Info's `privacy`/`terms` text) show
-in every footer when set. The defaults render the
-original header and footer byte for byte. **Header settings** (Website Style > Header) split the header into
-its own choices once a club edits it (`header_custom: "on"`; until then
-`header_style`'s bar or banner renders byte for byte): `header_bg` (page = no fill,
-light, accent, secondary, or a hex color) and `header_text` (auto = the
-text color on page/light and white on others, text, white, accent,
-secondary, or hex), written as `--sb-hdr-bg`/`--sb-hdr-text` on the header, `header_title_size` s/m/l, `header_title_align` left/center,
-`header_icon` on/off with `header_icon_size` s/m/l and `header_icon_place`
-(title, or `corner`: with a centered title, the icon at the left edge;
-not in the side menu or on phones), `header_links` beside /
-below the title (top header only), and the tagline (`HEADER_SETTINGS` in
-both renderers, `sb-hdr-*` classes). The editor seeds them from the old
-bar or banner on the first change (`headerSeed`). The Sign-in link's place
-(`header_signin`: "" in the page links, `header`/`both` also in the top
-band of Header + side menu, `hidden`) and words (`header_signin_label`:
-Sign in / Sign up / Sign in / Sign up; all open the same sign-in page)
-apply with or without `header_custom`.
-
-**Text styles and block layout** live in `theme` (drafts until Publish):
-per-element size, weight, font, case, and color for H1-H3, body size,
-link color/underline, button color/text color/shape/case, heading letter spacing,
-and the default block alignment, width, and spacing. The renderers
-(`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
-`--sb-*` variables, which `shared/site.css` reads with the original look
-as each fallback, so a site that never sets them renders exactly as
-before. Each block can override the layout with `layout_align`,
-`layout_width`, `layout_spacing`, and `layout_background` props (empty =
-site default); sections get `sb-lay-*` classes only for non-default
-choices. Content width is narrow, normal, or wide (a block's old
-`full` falls back to the site default). The Hero keeps its own alignment
-and the Image its own width.
-Every value is from a fixed list or a hex color, never typed CSS. A
-Columns block (blocks side by side, stacking on phones) is planned next.
-
-The **Contact** block shows the club's email, phone, street address (a
-Google Maps link), mailing address, and social links (as icons), always
-from Club Info (an older block's own email, phone, and address are
-ignored); `show` (a list) picks which, and `layout` is
-list, cards, or one line (blocks from before `show` render as they did).
-Staff have their own **Staff** block (`staff`: who, layout cards / list /
-table, and which fields); a Contact block's old `staff` setting still
-renders and stays editable where it's set. Staff privacy holds either
-way: only `show_on_site` people, and email only with `show_email`.
-
-The **Content** block (`content`) is one block, every part optional: a
-heading (`heading_size`: `small` h3, unset h2, `large` the page's
-h1; the older `xlarge`, no longer offered, still renders bigger; every
-other block's heading takes the same three sizes, `blockHeading`/
-`_block_heading`, added to each block's Heading field in blockTypes.js; icons beside the heading, `inline: true` in
-blockTypes.js), `text` (Markdown), a button (`show_button` toggle; blocks from before it show
-one when it has text), and a full-width background photo (`image`, no longer
-offered: the editor shows it only where it's set; new blocks use the
-standard Background). Alignment, spacing, and
-background come from its Layout. It replaces the older `hero`, `text`, and
-`cta` blocks, which still render for pages that have them and convert on
-first edit (`becomes(props)` in blockTypes.js maps their fields: a Hero
-becomes a large, centered, roomy Content block; a Call to action a
-centered one on a light panel).
-
-**Block backgrounds** (Layout): `layout_bg_on` turns on a panel around
-the block's content (`_panel`/`panel()`): a color (`layout_bg_color`
-light / accent / secondary / custom with `layout_bg_hex`) or a darkened photo
-(`layout_bg_kind` photo, `layout_bg_photo`), with an optional border
-(`layout_border`) and rounded corners (`layout_rounded`; `layout_radius`
-`small` 8px / unset 16px / `large` 28px). The older
-full-width `layout_background` still renders where it's set.
-
-**News & Events order**: with Show "Events & news" the block is one
-list (no "Upcoming events" / "News" headings), closest to `ctx.today`
-first on either side, an event under way counting as today, and the
-event first on a tie (`byToday`/`by_today`); it pages like news. The
-fingerprint records that order (`by_today`), since it shifts day by day.
-
-**News & Events popups**: in the cards, featured, and compact layouts a
-story or event opens a `<dialog>` (rendered into the page, opened by
-`SITE_SCRIPT` from `data-dialog`) with the whole item (photo, date and
-place, full text, an event's "More info" link) and its album (up to 12
-thumbnails and a link to the album page). Without JavaScript the title
-still links to the "Link to" page. The List layout shows items in full.
-
-**Schedule Calendar view** (`calendar`: `list` or `calendar` first) adds a
-List / Calendar switch (SITE_SCRIPT) and month grids of the same rows
-(`_calendar`/`calendar()`), each a `.sb-month-group` so the team filter
-applies; phones get a list of the busy days. **News "Older news"**
-(`paging: on`) pages through every past story (`older_news`), "How many"
-per page, with Newer / Older buttons (SITE_SCRIPT); the fingerprint
-includes those stories. **Schedule paging** (`paging: on`) does the same
-for the Schedule list (all rows, "How many" per page, 10 if All; Earlier /
-Later, or Newer / Older for results); the calendar isn't paged. The
-script counts only rows the team filter left and starts again at page 1
-when it changes. Without JavaScript all of these just show everything.
-
-**Schedule "Days ahead"** (`days`: 7/14/30/60/90) hides rows later than
-today + N days. The publish fingerprint records which of those windows
-each upcoming game is in (`days_window`), so the nightly refresh
-republishes when a game enters one.
-
-**Markdown** in block text (`markdown`/`_markdown`): the Content block's
-text, Features cards, and the older Text and Call to action blocks take
-a small, safe subset (paragraphs with single line breaks kept as `<br>`,
-`#`-`###` headings as h2-h4, `-`/`1.` lists, `>` quotes, fenced code,
-`---` rules; bold, italic, strike, code, `[text](url)` links through the
-usual URL check, backslash escapes). No raw HTML: `<` is always escaped.
-The Custom HTML block and club data (news, bios, event details) don't
-use it. The parity test runs a pile of edge cases through both ports.
-
-The **Features** block's cards are collapsible unless `collapse` is
-`false` (unset counts as on): a card with both a title and text renders
-as `<details>`, title in the `<summary>`, so it opens without any script.
-
-The **Photos** block (`photos`) covers every photo grid: `source` is
-`upload` (photos uploaded into the block), `album` (one album), or
-`albums` (all albums as cards). It renders through the older `gallery`,
-`album`, and `albums` renderers, byte for byte, so blocks of those types
-already on pages keep working; the editor no longer offers them, shows
-them as Photos (`hidden`, `becomes` in blockTypes.js), and turns one
-into a Photos block on its first edit.
-
-The **Video** block (`video`) is the only thing that puts an `<iframe>`
-on a page: it takes just the 11-character video ID (and a start time)
-from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
-`youtube-nocookie.com/embed/...` URL itself, so a link can't embed any
-other site. In the editor preview (a sandboxed iframe) the player may
-not play; published pages are unaffected.
-
-Published pages carry exactly one script, the platform's own
-`SITE_SCRIPT` (in both renderers): below 720px it hides the page links
-behind a Menu button, like basketball-website's `initNavToggle`, and it
-runs the Schedule block's team filter. Things only hide once it has run
-(`html.sb-js`), so nothing breaks without JavaScript. User content never adds script; the safety tests count
-`<script` tags.
-
-Published layout on the sites bucket: `<slug>/index.html`,
-`<slug>/<path>/index.html`, `<slug>/photos/<album_id>/index.html` (one
-per photo album), shared `_assets/site.css` (from
-`shared/site.css`, also inlined into the preview) and `_assets/404.html`,
-and `uploads/<sub>/<uuid>.<ext>`. A CloudFront Function maps `/x/` to
-`/x/index.html` and redirects `/x` to `/x/`. Publishing rewrites every page
-with `Cache-Control: no-cache` and deletes keys under `<slug>/` it didn't
-just write (deleted or renamed pages).
-
-### Publishing and automatic updates
-
-Page edits and the Website Style (`theme`, the only field in
-`SITE_SNAPSHOT_FIELDS`) are drafts until an admin clicks Publish. Club
-data (schedule, news, staff profiles, team names) and Club Info (name,
-description, icon, contacts) go live on their own: refreshes render the
-live identity over the frozen theme (`IDENTITY_FIELDS`), and it's in the
-fingerprint.
-
-- **Publish** renders the current pages and settings, then saves a copy:
-  pages to **PublishedPages** (`site_id` + `page_id`), settings to the
-  site's `published_site`, plus `published_fingerprint`.
-- **The fingerprint** (`_fingerprint` in the publish Lambda) hashes the
-  club data *as the site shows it on a given day*: current news and
-  events, each game and whether it's a result yet, public staff
-  profiles, and teams that have games. It reuses the renderer's own
-  date rules, so it changes exactly when the rendered pages would.
-- **Saves** to news, schedule, staff, and teams call `_refresh_site()`,
-  an async invoke of the publish Lambda with `{"site_id"}`. It
-  recomputes the fingerprint and re-renders from PublishedPages +
-  `published_site` + live club data only if it changed (otherwise
-  `"unchanged"`, no S3 writes). A failed invoke doesn't fail the save.
-- **Nightly** (EventBridge rule, 00:10 UTC) invokes it with
-  `{"nightly": true}`; it scans for published clubs and fans out one
-  async refresh per club, so date windows roll over with no save.
-- Direct invokes have no `requestContext`, which is how the handler tells
-  them from API calls; only IAM principals can send them. Clubs published
-  before automatic updates existed have no snapshot and need one manual
-  Publish to opt in.
-
-Data blocks read club data from `ctx` rather than block props: the
-News & Events block (`ctx.news` stories plus `ctx.schedule` events,
-`ctx.today`; layouts list/cards/featured/compact) and the Contact block's staff list (`ctx.staff`). The
-editor passes its club state to the preview; the publish Lambda queries
-the tables. The Schedule block (`ctx.schedule`, `ctx.teams`, `ctx.today`;
-layouts table/cards/compact, one team or all with a team filter) works the
-same way, as does the Roster block (`ctx.players` and `ctx.teams`, public
-fields only; `teams` is the list of teams to show, in order, each under its
-name when there are two or more; older blocks' single `team` still works;
-table or cards (square photos), height/weight only when the block's `size`
-is `show`; in the table each name opens a popup with the player's photo,
-details, and bio, as News & Events popups do),
-and the Photo albums / Photo album blocks (`ctx.albums`). Cards and
-compact rows in News & Events link through a title link that CSS
-stretches over the card, so the Photos link can sit inside (links can't
-nest).
-
-Block form fields may give `options` as a function of the club data
-(the Schedule block's team picker); the Editor resolves it.
-
-Adding a block type: fields/defaults in `frontend/src/blockTypes.js`, a
-renderer in **both** `render.js` and `renderer.py`, CSS in
-`shared/site.css`, and a fixture in `test_renderer_parity.py`.
-
-## Editor (`frontend/src`)
-
-React 19 + Vite, plain JS. Hash routes: `#/` (Dashboard, the user's
-clubs) and `#/sites/<id>` (Editor). The Editor's top bar switches between
-sections: Pages (the page editor), Schedule & News (one section with
-Schedule / Events / News buttons), Players, Teams, Seasons, and Staff
-(admins).
-Schedule (games and practices) is an inline-editable grid (`GamesGrid` in `ClubSections.jsx`:
-per-row drafts, Save / Enter / Save all, address-label-notes behind
-"More"); the other lists use `RecordSection`'s table + modal form.
-`FieldList` lays fields out two columns wide; `half: true` pairs short
-fields (date | time). Players is the same kind of grid, one team at a
-time, with photo/bio/private contacts behind "More". Coaches get Schedule
-& News (Schedule and Events for their teams), Players (every roster
-visible, theirs editable), and Teams. The club data screens are `ClubSections.jsx`, built
-on the generic list + form `RecordSection.jsx`. `auth.js` is basketball-website's PKCE flow, with
-the `?code=` callback handled on the root URL. The Editor keeps the whole
-site in state; edits update the preview immediately and `useAutosave`
-writes dirty pages/site back 800ms after the last change, one save at a
-time. Publish flushes first and refuses to publish if a save failed.
-Clicking a block or nav link in the preview selects it in the editor via
-`postMessage` (the preview-only script in `Preview.jsx`), which also adds
-"+ Add block here" points between blocks (preview only, never published).
-
-Web Builder's parts are in `components/builder/`: `useAutosave.js`
-(saving, and conflicts), `useEditHistory.js` (undo/redo),
-`PageOutline.jsx`, `PageSettings.jsx` (with the address check),
-`BlockSettings.jsx`, `WebsiteStyle.jsx`, `NewPageModal.jsx`,
-`PublishMenu.jsx`, `publishStatus.js`, `inlineEdit.js`, and `pageLinks.js`;
-`Editor.jsx` keeps the state, the edit actions, and the layout.
-
-More of the Editor:
-- **Two people editing at once**: pages carry `updated_at`/`updated_by`
-  and the site `theme_updated_at`/`theme_updated_by`. Saves send the
-  version they were based on (`base_updated_at`, `base_theme_updated_at`);
-  if someone saved since, the pages/sites Lambda answers 409
-  `{conflict: true, updated_by}` and the editor shows a banner: reload
-  to get their version, or keep mine (the same save without the base).
-  Club Info works the same way (`info_updated_at`/`info_updated_by`,
-  `base_info_updated_at`; its screen offers reload or save anyway). The
-  check is part of the DynamoDB write itself (a ConditionExpression on the
-  version the request read), so two saves landing together can't both
-  win, and a club save is an UpdateItem of only the fields it changes, so a
-  Website Style save can't undo a Club Info save or a publish. A page
-  deleted elsewhere answers 404 `{deleted: true}`: the banner offers
-  reload, or keep mine (saved as a new page).
-- **A page's address** can't change while any block (any page, any text)
-  links to `/<slug>/<path>`: the pages Lambda answers 409 with the
-  blocks (`_links_to`), and Page settings checks first (`pageLinks.js`).
-- **Typing in the preview**: two clicks on a block's heading, a Content
-  block's paragraph, or its button make it editable (Preview.jsx's
-  script). The editor checks at the start that the element shows exactly
-  that setting (`inlineEdit.js`; not text from Club Info tags), saves as
-  you type, and the frame holds back redraws until the typing ends.
-  Enter ends a one-line edit, Escape cancels.
-- **Undo/redo** (`remember`/`stepHistory` in Editor.jsx): each step holds
-  the page fields or site fields to put back; quick edits to one setting
-  (`changedKeys`) join one step. Creating and deleting pages aren't
-  undoable (the server does them at once). ⌘Z / ⇧⌘Z outside text boxes.
-- **Publish status and review**: `GET /sites/{site_id}/publish` lists
-  what's changed since the last Publish (draft pages and theme against
-  `published_table` and `published_site`); the top bar shows the count
-  and Publish opens `PublishReview.jsx`. Without that route (not yet
-  deployed) the status falls back to comparing `updated_at` with
-  `published_at`.
-- **Block settings** use `FieldList` with `visual`: picture cards for
-  layouts, a stepper for how many, buttons/option cards for short choices,
-  chips for checklists (`visualKind` in Fields.jsx), and icon buttons with
-  tooltips for Layout's alignment, width, and spacing (a field's `icons`).
-  A block's background and border (Layout's `background` fields) are set in
-  its Content section, each a box with a switch in its title (`ToggleBox`),
-  after a box of the block's own fields; the background's color is a drop-down with a swatch of each site color
-  (`colorselect`, Custom adds a picker beside it). List fields with `collapsible` (Features cards) fold each item
-  to its title. Same saved values.
-- **Add a block** (`BlockMenu.jsx`) groups the types with icons and a
-  search; **New page** offers templates (`pageTemplates.js`), whose blocks
-  go in the create request.
