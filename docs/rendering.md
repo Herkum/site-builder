@@ -68,10 +68,16 @@ and the default block alignment, width, and spacing. The renderers
 (`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
 `--sb-*` variables, which `shared/site.css` reads with the original look
 as each fallback, so a site that never sets them renders exactly as
-before. Each block can override the layout with `layout_align`,
-`layout_width`, `layout_spacing`, and `layout_background` props (empty =
-site default); sections get `sb-lay-*` classes only for non-default
-choices. Content width is narrow, normal, or wide (a block's old
+before. Each block can override the layout with `layout_width`,
+`layout_spacing`, and `layout_background` props (empty = site default);
+sections get `sb-lay-*` classes only for non-default choices. **Text
+alignment** (`content_align`, set in the block's Content section; empty =
+the site's `block_align`) lines up the heading, text, and buttons as
+`sb-lay-<align>`; a block from before it keeps its older `layout_align`.
+**Block alignment** (`layout_position` left / right; empty = centered, the
+original) moves the block's column, background box included, against the
+page's standard 1080px column (`sb-pos-*`); it shows when the block is
+narrower than the page. Content width is narrow, normal, or wide (a block's old
 `full` falls back to the site default). The Hero keeps its own alignment
 and the Image its own width.
 Every value is from a fixed list or a hex color, never typed CSS. A

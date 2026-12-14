@@ -2043,6 +2043,19 @@ p.sb-game-details {
   margin-left: auto;
 }
 
+/* Block alignment (layout_position): a block narrower than the page sits
+   at the left or right of the page's standard column (1080px), so its edge
+   lines up with the other blocks'. Centered (no class) is the original. */
+.sb-pos-left > .sb-inner {
+  margin-right: auto;
+  margin-left: max(0px, calc((100% - 1080px) / 2));
+}
+
+.sb-pos-right > .sb-inner {
+  margin-right: max(0px, calc((100% - 1080px) / 2));
+  margin-left: auto;
+}
+
 .sb-lay-w-narrow .sb-inner {
   max-width: 760px;
 }

@@ -123,7 +123,10 @@ More of the Editor:
 - **Block settings** use `FieldList` with `visual`: picture cards for
   layouts, a stepper for how many, buttons/option cards for short choices,
   chips for checklists (`visualKind` in Fields.jsx), and icon buttons with
-  tooltips for Layout's alignment, width, and spacing (a field's `icons`).
+  tooltips for Layout's block alignment, width, and spacing (a field's
+  `icons`). Text alignment (`content_align`) is a Layout field marked
+  `content`, shown in the Content box; for a block from before it the box
+  shows its old `layout_align`, which the first change clears.
   A block's background and border (Layout's `background` fields) are set in
   its Content section, each a box with a switch in its title (`ToggleBox`),
   after a box of the block's own fields; the background's color is a drop-down with a swatch of each site color

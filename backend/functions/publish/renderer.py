@@ -180,6 +180,7 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"))
 LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
                    "block_spacing": ("normal", "compact", "roomy")}
 LAYOUT_ALIGN = ("left", "center", "right")
+BLOCK_POSITIONS = ("left", "right")
 LAYOUT_WIDTH = ("narrow", "normal", "wide")
 LAYOUT_SPACING = ("compact", "normal", "roomy")
 LAYOUT_BACKGROUND = ("light", "accent")
@@ -2260,10 +2261,17 @@ def _fill_tags(value, tags):
 def _layout_classes(block_type, p, theme):
     """A block's layout classes: its own Layout choice, else the site's."""
     classes = []
+    # Text alignment (Content's content_align; blocks from before it keep
+    # their Layout layout_align), else the site's.
     if block_type != "hero":
-        align = p.get("layout_align") if p.get("layout_align") in LAYOUT_ALIGN else theme["block_align"]
+        own = p.get("content_align") if p.get("content_align") in LAYOUT_ALIGN else p.get("layout_align")
+        align = own if own in LAYOUT_ALIGN else theme["block_align"]
         if align != "left":
             classes.append(f"sb-lay-{align}")
+    # Block alignment (Layout's layout_position): the block's column moves
+    # left or right; centered, as always, without a class.
+    if p.get("layout_position") in BLOCK_POSITIONS:
+        classes.append(f"sb-pos-{p['layout_position']}")
     if block_type != "image":
         width = p.get("layout_width") if p.get("layout_width") in LAYOUT_WIDTH else theme["block_width"]
         if width != "normal":

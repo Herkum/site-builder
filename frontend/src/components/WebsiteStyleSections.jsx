@@ -569,8 +569,8 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
         The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).
       </p>
       <div className="field-grid visual">
-        {row("block_align", "Section", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
-          "How everything in each block's section lines up: its heading, text, and buttons. The Hero block keeps its own alignment.")}
+        {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
+          "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
         {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`)}
         {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`, "Space between blocks.")}
       </div>
@@ -584,13 +584,30 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
 export function blockLayoutFields(type, theme) {
   const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
   return [
+    // Text alignment shows in the block's Content section (`content`); it
+    // replaces the older Layout alignment (layout_align), which BlockSettings
+    // shows here and clears on the first change.
     type !== "hero" && {
-      name: "layout_align",
-      label: "Section",
-      hint: "",
+      content: true,
+      name: "content_align",
+      label: "Text alignment",
+      hint: "How the heading, text, and buttons line up inside the block.",
       type: "select",
       options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
       icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
+    },
+    // Where the block itself sits: it moves when it's narrower than the page.
+    {
+      name: "layout_position",
+      label: "Block alignment",
+      hint: "Where the block sits on the page when it's narrower than the page (Narrow or Normal width).",
+      type: "select",
+      options: [
+        ["left", "Left"],
+        ["", "Centered"],
+        ["right", "Right"],
+      ],
+      icons: { left: "block-left", "": "block-center", right: "block-right" },
     },
     type !== "image" && {
       name: "layout_width",

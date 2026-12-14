@@ -465,6 +465,17 @@ export function ChoiceIcon({ kind }) {
       </svg>
     );
   }
+  // Block alignment: a small block inside the page's frame, at its left,
+  // middle, or right.
+  const spots = { "block-left": 3, "block-center": 7, "block-right": 11 };
+  if (spots[kind] !== undefined) {
+    return (
+      <svg {...box}>
+        <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
+        <rect x={spots[kind]} y="4" width="6" height="8" rx="1" fill="currentColor" />
+      </svg>
+    );
+  }
   // Icon sizes: a filled square, bigger for each.
   const boxes = { "box-s": 6, "box-m": 10, "box-l": 14 };
   if (boxes[kind]) {

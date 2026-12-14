@@ -777,6 +777,9 @@ class RendererParityTest(unittest.TestCase):
         blocks = []
         for i, props in enumerate([
             {}, {"layout_align": "center"}, {"layout_align": "right", "layout_width": "wide"}, {"layout_width": "full"}, {"layout_width": "narrow", "layout_spacing": "roomy"},
+            {"content_align": "right"}, {"content_align": "center", "layout_align": "right"}, {"content_align": "bogus", "layout_align": "center"},
+            {"content_align": "", "layout_position": "left", "layout_width": "narrow"}, {"layout_position": "right"}, {"layout_position": "center"},
+            {"layout_position": ["left"], "content_align": 5},
             {"layout_spacing": "compact", "layout_background": "light"}, {"layout_background": "accent", "layout_align": "left"},
             {"layout_align": "bogus", "layout_width": 5, "layout_spacing": None, "layout_background": "none"},
         ]):

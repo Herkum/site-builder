@@ -134,6 +134,7 @@ export const EXTRA_COLORS = [
 // before. The Hero keeps its own alignment and the Image its own width.
 export const LAYOUT_DEFAULTS = { block_align: ["left", "center"], block_width: ["normal", "narrow", "wide"], block_spacing: ["normal", "compact", "roomy"] };
 const LAYOUT_ALIGN = ["left", "center", "right"];
+const BLOCK_POSITIONS = ["left", "right"];
 const LAYOUT_WIDTH = ["narrow", "normal", "wide"];
 const LAYOUT_SPACING = ["compact", "normal", "roomy"];
 const LAYOUT_BACKGROUND = ["light", "accent"];
@@ -2147,10 +2148,16 @@ function panel(p) {
 // A block's layout classes: its own Layout choice, else the site's.
 function layoutClasses(type, p, theme) {
   const classes = [];
+  // Text alignment (Content's content_align; blocks from before it keep
+  // their Layout layout_align), else the site's.
   if (type !== "hero") {
-    const align = LAYOUT_ALIGN.includes(p.layout_align) ? p.layout_align : theme.block_align;
+    const own = LAYOUT_ALIGN.includes(p.content_align) ? p.content_align : p.layout_align;
+    const align = LAYOUT_ALIGN.includes(own) ? own : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
+  // Block alignment (Layout's layout_position): the block's column moves
+  // left or right; centered, as always, without a class.
+  if (BLOCK_POSITIONS.includes(p.layout_position)) classes.push(`sb-pos-${p.layout_position}`);
   if (type !== "image") {
     const width = LAYOUT_WIDTH.includes(p.layout_width) ? p.layout_width : theme.block_width;
     if (width !== "normal") classes.push(`sb-lay-w-${width}`);

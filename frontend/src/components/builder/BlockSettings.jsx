@@ -134,7 +134,15 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   // The block's background and border (Layout props) are set in its Content
   // section, each in its own box (ToggleBox).
   const backgroundFields = layoutAll.filter((f) => f.background);
-  const layoutFields = layoutAll.filter((f) => !f.background);
+  const contentFields = layoutAll.filter((f) => f.content);
+  const layoutFields = layoutAll.filter((f) => !f.background && !f.content);
+  // Text alignment: a block from before it shows its older Layout
+  // alignment, which the first change replaces.
+  const alignView = { ...props, content_align: props.content_align || props.layout_align || "" };
+  const editAlign = (next) => {
+    const { layout_align, ...rest } = next; // eslint-disable-line no-unused-vars
+    editLayout(rest);
+  };
   const sections = SETTINGS_GROUPS.map((group) => ({
     ...group,
     fields: shown(
@@ -168,9 +176,10 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
               <FieldList visual fields={group.fields} values={values} onChange={edit} />
             ) : (
               <>
-                {group.fields.length > 0 && (
+                {(group.fields.length > 0 || contentFields.length > 0) && (
                   <fieldset className="settings-box">
-                    <FieldList visual fields={group.fields} values={values} onChange={edit} />
+                    {group.fields.length > 0 && <FieldList visual fields={group.fields} values={values} onChange={edit} />}
+                    {contentFields.length > 0 && <FieldList visual fields={contentFields} values={alignView} onChange={editAlign} />}
                   </fieldset>
                 )}
                 {["background", "border"].map((box) => (
