@@ -13,10 +13,36 @@ const DEV_PLAYER_PHOTO = import.meta.env.DEV ? `${window.location.origin}/dev/pl
 // Messages are only taken from the editor (the parent window). The "+"
 // points sit between the blocks in <main>, each naming the block it follows
 // ("" for the top); selectionCss shows or hides them.
-function previewScript(scrollY) {
+function previewScript(scrollY, selectedId) {
   return `<script>
 (function () {
   var y = ${Number(scrollY) || 0};
+  var selected = ${JSON.stringify(selectedId || "").replace(/</g, "\\u003c")};
+  // The selected block's toolbar (↑ ↓ ⧉ delete), at its top right, in
+  // Pages mode only (styles in selectionCss). Its buttons tell the editor.
+  function tools() {
+    var old = document.querySelector(".sb-block-tools");
+    if (old) old.remove();
+    if (!selected) return;
+    var blocks = Array.prototype.slice.call(document.querySelectorAll("main > [data-block-id]"));
+    var at = -1;
+    for (var i = 0; i < blocks.length; i++) if (blocks[i].getAttribute("data-block-id") === selected) at = i;
+    if (at < 0) return;
+    var bar = document.createElement("div");
+    bar.className = "sb-block-tools";
+    [["up", "\u2191", "Move block up", at === 0], ["down", "\u2193", "Move block down", at === blocks.length - 1],
+     ["duplicate", "\u29C9", "Duplicate block", false], ["delete", "\u00D7", "Delete block", false]].forEach(function (t) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("data-action", t[0]);
+      b.setAttribute("aria-label", t[2]);
+      b.title = t[2];
+      b.textContent = t[1];
+      b.disabled = t[3];
+      bar.appendChild(b);
+    });
+    blocks[at].appendChild(bar);
+  }
   function restore() { if (y) window.scrollTo(0, y); }
   function gap(after) {
     var g = document.createElement("div");
@@ -49,7 +75,7 @@ function previewScript(scrollY) {
     main.insertBefore(gap(""), main.firstChild);
     for (var i = 0; i < blocks.length; i++) blocks[i].after(gap(blocks[i].getAttribute("data-block-id")));
   }
-  addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
+  addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); tools(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
   addEventListener("load", restore);
   addEventListener("scroll", function () { parent.postMessage({ sb: "scroll", y: scrollY }, "*"); }, { passive: true });
   // Typing in the preview: a double-click on a block's heading, a Content
@@ -61,6 +87,8 @@ function previewScript(scrollY) {
   function applyUpdate(data) {
     var top = window.scrollY;
     if (typeof data.body === "string" && data.body !== shown) { document.body.innerHTML = data.body; shown = data.body; addInserts(); }
+    if (typeof data.selected === "string") selected = data.selected;
+    tools();
     window.scrollTo(0, top);
   }
   function editTarget(el) {
@@ -117,6 +145,8 @@ function previewScript(scrollY) {
   });
   addEventListener("click", function (e) {
     if (editing && editing.el.contains(e.target)) return;
+    var tool = e.target.closest(".sb-block-tools button");
+    if (tool) { parent.postMessage({ sb: "block-action", action: tool.getAttribute("data-action"), id: selected }, "*"); return; }
     if (e.target.closest("a")) e.preventDefault();
     // Two clicks on the same text within a moment: edit it (the page may
     // have been redrawn between them, so it's matched by block and place).
@@ -188,10 +218,22 @@ function selectionCss(blockId, insertable, label) {
   const inserts = insertable
     ? INSERT_CSS +
       ".sb-editable{cursor:text}" +
-      ".sb-editable:hover{outline:1px dashed #2f5bea99;outline-offset:4px;border-radius:2px}" +
-      ".sb-editing,.sb-editing:hover{outline:2px solid #2f5bea;outline-offset:4px;border-radius:2px;cursor:text}"
+      // Outlines only: no border-radius here, which would square off a
+      // rounded button while it's hovered or edited.
+      ".sb-editable:hover{outline:1px dashed #2f5bea99;outline-offset:4px}" +
+      ".sb-editing,.sb-editing:hover{outline:2px solid #2f5bea;outline-offset:4px;cursor:text}"
     : ".sb-insert{display:none}";
-  return `[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}${inserts}`;
+  // The selected block's toolbar (see tools() in the preview script).
+  const tools = insertable
+    ? ".sb-block-tools{position:absolute;z-index:7;top:6px;right:6px;display:flex;gap:2px;padding:3px;border-radius:8px;" +
+      "background:#2f5bea;box-shadow:0 2px 8px rgba(16,24,40,.25)}" +
+      ".sb-block-tools button{width:30px;height:28px;border:0;border-radius:6px;background:none;color:#fff;" +
+      "font:600 15px/1 system-ui,sans-serif;cursor:pointer}" +
+      ".sb-block-tools button:hover:not(:disabled),.sb-block-tools button:focus-visible{background:rgba(255,255,255,.2)}" +
+      ".sb-block-tools button:disabled{opacity:.4;cursor:default}" +
+      '.sb-block-tools button[data-action="delete"]:hover{background:#d23b3b}'
+    : ".sb-block-tools{display:none}";
+  return `[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}${inserts}${tools}`;
 }
 
 export default function Preview({
@@ -214,6 +256,9 @@ export default function Preview({
   // Called with the id of the block to add after ("" for the top); none
   // hides the "+ Add block here" points.
   onInsertBlock,
+  // The selected block's toolbar in the preview: onBlockAction(action, id),
+  // action "up" | "down" | "duplicate" | "delete".
+  onBlockAction,
   // Text typed in the preview: called with the preview's edit-start, edit,
   // and edit-end messages; false refuses (see inlineEdit.js).
   onEditText,
@@ -274,12 +319,12 @@ export default function Preview({
           // A newly opened page starts at the top.
           if (scrollRef.current.pageId !== page?.page_id) scrollRef.current = { pageId: page?.page_id, y: 0 };
           loaded.current = { key, ready: false, pending: null, body: parts.body };
-          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel)}</style>${previewScript(scrollRef.current.y)}\n</head>`;
+          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel)}</style>${previewScript(scrollRef.current.y, onInsertBlock ? selectedBlockId : "")}\n</head>`;
           setHtml(parts.head.replace("</head>", inject) + parts.body + parts.tail);
         } else {
           // Only new content redraws the page; a selection change alone
           // just restyles it (so a calendar keeps its month, say).
-          const message = { sb: "update", css: selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel) };
+          const message = { sb: "update", css: selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel), selected: (onInsertBlock && selectedBlockId) || "" };
           if (parts.body !== loaded.current.body) {
             message.body = parts.body;
             loaded.current.body = parts.body;
@@ -305,6 +350,7 @@ export default function Preview({
       if (e.data.sb === "block") onSelectBlock(e.data.id);
       if (e.data.sb === "page") onSelectPage(e.data.id);
       if (e.data.sb === "insert" && onInsertBlock) onInsertBlock(String(e.data.after || ""));
+      if (e.data.sb === "block-action" && onBlockAction) onBlockAction(String(e.data.action), String(e.data.id || ""));
       if (["edit-start", "edit", "edit-end"].includes(e.data.sb)) {
         const ok = onEditText ? onEditText(e.data) : false;
         if (!ok && e.data.sb === "edit-start") send({ sb: "edit-refused" });
@@ -312,7 +358,7 @@ export default function Preview({
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText]);
+  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction]);
 
   // Desktop: draw the page at a real desktop width and scale it to fit, so
   // layout widths look as they will on a laptop (the column is narrower

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DEFAULT_THEME } from "../../render/render.js";
 import { TipLabel } from "../InfoTip.jsx";
-import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
+import { BlockLayoutDefaults, ColorSchemes, ContrastWarning, FontPickers, HeaderFooter, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
 
 function ColorField({ label, value, onChange }) {
   return (
@@ -107,6 +107,7 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
                 value={theme.text}
                 onChange={(v) => setTheme({ text: v })}
               />
+              <ContrastWarning theme={theme} />
               <OptionalColorField
                 label="Secondary color"
                 hint="For the details on cards: titles, numbers, tags, game date tiles, calendar marks, and the social media icons. Headings, links, and buttons can use it too (Text styles)."

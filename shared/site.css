@@ -159,6 +159,60 @@ img {
   color: var(--sb-primary);
 }
 
+/* Markdown in block text (lists, quotes, code, rules). */
+ul.sb-md,
+ol.sb-md {
+  margin: 0 0 1em;
+  padding-left: 1.4em;
+}
+
+ul.sb-md li + li,
+ol.sb-md li + li {
+  margin-top: 0.3em;
+}
+
+.sb-lay-center ul.sb-md,
+.sb-lay-center ol.sb-md,
+.sb-lay-right ul.sb-md,
+.sb-lay-right ol.sb-md {
+  list-style-position: inside;
+  padding-left: 0;
+}
+
+blockquote.sb-md {
+  margin: 1em 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--sb-primary);
+  opacity: 0.9;
+}
+
+hr.sb-md {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+
+.sb-block code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+pre.sb-md {
+  overflow-x: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  text-align: left;
+}
+
+pre.sb-md code {
+  padding: 0;
+  background: none;
+}
+
 /* Header & footer */
 
 .sb-header {
@@ -460,6 +514,85 @@ img {
   }
 }
 
+/* Header and left sidebar (theme nav "split"): the header across the top
+   (bar or banner), the page links down the left under it. Same markup as
+   the top header: the header and its row step aside (display: contents)
+   so the brand, links, page, and footer sit in the body's grid. Below
+   720px it's the usual top header. */
+
+@media (min-width: 720px) {
+  body.sb-nav-split {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    min-height: 100vh;
+  }
+
+  .sb-nav-split .sb-header,
+  .sb-nav-split .sb-header .sb-inner {
+    display: contents;
+  }
+
+  .sb-nav-split .sb-brand {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    padding: 18px 24px;
+    border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  }
+
+  .sb-nav-split .sb-header-banner .sb-brand {
+    padding: 22px 24px;
+    border-bottom: 0;
+    background: var(--sb-primary);
+  }
+
+  .sb-nav-split .sb-nav,
+  .sb-nav-split .sb-header-banner .sb-nav {
+    grid-column: 1;
+    grid-row: 2 / 4;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 24px 16px;
+    border-top: 0;
+    border-right: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+    background: color-mix(in srgb, var(--sb-text) 3%, var(--sb-bg));
+  }
+
+  .sb-nav-split .sb-nav a,
+  .sb-nav-split .sb-header-banner .sb-nav a {
+    padding: 8px 12px;
+    border-radius: 8px;
+    color: var(--sb-text);
+  }
+
+  .sb-nav-split .sb-nav a.sb-signin {
+    color: var(--sb-primary);
+  }
+
+  .sb-nav-split .sb-nav a.sb-active,
+  .sb-nav-split .sb-header-banner .sb-nav a:hover,
+  .sb-nav-split .sb-header-banner .sb-nav a.sb-active {
+    color: var(--sb-primary);
+    text-decoration: none;
+  }
+
+  .sb-nav-split .sb-nav a.sb-active {
+    background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
+  }
+
+  .sb-nav-split main {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+  }
+
+  .sb-nav-split .sb-footer {
+    grid-column: 2;
+    grid-row: 3;
+  }
+}
+
 /* Blocks */
 
 .sb-block {
@@ -472,7 +605,7 @@ img {
   padding: 12px 26px;
   border-radius: var(--sb-button-radius, 999px);
   background: var(--sb-button-color, var(--sb-primary));
-  color: #fff;
+  color: var(--sb-button-text, #fff);
   font-weight: 600;
   text-decoration: none;
   text-transform: var(--sb-button-case, none);
@@ -531,6 +664,10 @@ img {
 
 .sb-content-large {
   padding: 112px 0;
+}
+
+.sb-content-xlarge h1 {
+  font-size: calc(var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem)) * 1.3);
 }
 
 .sb-content-large .sb-content-text {
@@ -1624,10 +1761,6 @@ p.sb-game-details {
   max-width: 1320px;
 }
 
-.sb-lay-w-full .sb-inner {
-  max-width: none;
-}
-
 /* Content width also loosens the limits inside a block (text runs, HTML,
    video, lead text), or widening the section alone changes nothing. */
 .sb-lay-w-wide .sb-narrow,
@@ -1640,15 +1773,6 @@ p.sb-game-details {
 
 .sb-lay-w-wide .sb-video {
   max-width: 1200px;
-}
-
-.sb-lay-w-full .sb-narrow,
-.sb-lay-w-full .sb-content-body,
-.sb-lay-w-full .sb-rich,
-.sb-lay-w-full .sb-lead,
-.sb-lay-w-full .sb-video,
-.sb-lay-w-full.sb-cta p {
-  max-width: none;
 }
 
 .sb-block.sb-lay-sp-compact {
@@ -1827,6 +1951,15 @@ p.sb-game-details {
 
 .sb-lay-panel-rounded > .sb-inner {
   border-radius: 16px;
+}
+
+/* How round: small or large (unset is the 16px above). */
+.sb-lay-panel-r-small > .sb-inner {
+  border-radius: 8px;
+}
+
+.sb-lay-panel-r-large > .sb-inner {
+  border-radius: 28px;
 }
 
 /* Schedule List / Calendar switch. Without SITE_SCRIPT both views show and
@@ -2069,7 +2202,141 @@ p.sb-game-details {
   opacity: 0.7;
 }
 
-/* Sponsors block: by tier, or a Spotlight card. */
+/* Payments block: ways to pay the club (Club Info's payment methods). */
+.sb-pay {
+  margin-top: 24px;
+}
+
+.sb-pay-example {
+  opacity: 0.55;
+}
+
+.sb-pay-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 20px;
+}
+
+.sb-pay-method {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.sb-pay-cards .sb-pay-method {
+  padding: 22px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+}
+
+.sb-pay-list .sb-pay-method {
+  padding: 16px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+}
+
+.sb-pay-method h3 {
+  margin: 0;
+}
+
+.sb-pay-kind {
+  margin: 0;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+}
+
+.sb-pay-account,
+.sb-pay-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sb-pay-note {
+  font-size: 0.9rem;
+  opacity: 0.75;
+}
+
+.sb-pay-account a {
+  font-weight: 600;
+}
+
+.sb-pay-qr {
+  width: 140px;
+  height: 140px;
+  margin-top: 8px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.sb-lay-center .sb-pay-method {
+  align-items: center;
+}
+
+/* Content block with a sponsor beside it (sb-split-<side> and
+   sb-split-<the sponsor's share of the width>); stacked on phones. */
+.sb-content-split {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 32px;
+  align-items: start;
+}
+
+.sb-split-25 .sb-content-split {
+  grid-template-columns: 3fr 1fr;
+}
+
+.sb-split-40 .sb-content-split {
+  grid-template-columns: 3fr 2fr;
+}
+
+.sb-split-50 .sb-content-split {
+  grid-template-columns: 1fr 1fr;
+}
+
+.sb-split-left.sb-split-25 .sb-content-split {
+  grid-template-columns: 1fr 3fr;
+}
+
+.sb-split-left.sb-split-33 .sb-content-split {
+  grid-template-columns: 1fr 2fr;
+}
+
+.sb-split-left.sb-split-40 .sb-content-split {
+  grid-template-columns: 2fr 3fr;
+}
+
+.sb-split-left .sb-content-sponsor {
+  order: -1;
+}
+
+.sb-content-split .sb-content-body {
+  max-width: none;
+}
+
+.sb-content-sponsor .sb-spotlight {
+  max-width: none;
+}
+
+/* Readable over a Content block's background photo. */
+.sb-content-sponsor .sb-sponsor-spotlight {
+  color: var(--sb-text);
+  background: var(--sb-bg);
+}
+
+@media (max-width: 720px) {
+  .sb-block.sb-content .sb-content-split {
+    grid-template-columns: 1fr;
+  }
+
+  .sb-block.sb-content .sb-content-sponsor {
+    order: 0;
+  }
+}
+
+/* Sponsors block: cards, by level, or a Spotlight card. */
 .sb-sponsor-group {
   margin: 28px 0 12px;
   font-size: 0.85rem;

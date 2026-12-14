@@ -100,6 +100,13 @@ locals {
             aws_dynamodb_table.access_blocks.arn,
           ]
         },
+        # Club edits (Club Info, Website Style) are conditional updates of
+        # the site row, so a stale editor can't overwrite a newer save.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
         # Deleting a club also removes every version of its player files.
         {
           Effect   = "Allow"

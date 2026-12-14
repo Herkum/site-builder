@@ -59,7 +59,6 @@ function choiceNote(fields, values) {
 // (in blockTypes.js) picks its section; no group means Content.
 const SETTINGS_GROUPS = [
   { id: "content", title: "Content" },
-  { id: "background", title: "Background photo", note: (v) => (v.image ? "Photo" : "None") },
   { id: "cards", title: "Cards", note: (v) => `${(v.items || []).length} cards` },
   { id: "photos", title: "Photos", note: (v, f) => choiceNote(f, v) },
   { id: "show", title: "What to show", note: (v, f) => allChoicesNote(f, v) },
@@ -70,6 +69,7 @@ const SETTINGS_GROUPS = [
   } },
   { id: "display", title: "Display", note: (v, f) => choiceNote(f, v) },
   { id: "button", title: "Button", note: (v) => buttonSummary(v) },
+  { id: "sponsor", title: "Sponsor", note: (v) => (v.sponsor_on === true ? `On the ${v.sponsor_side === "left" ? "left" : "right"}` : "Off") },
 ];
 
 // Every choice in a section, e.g. "All teams · Upcoming", with a
@@ -79,6 +79,26 @@ function allChoicesNote(fields, values) {
     .map((f) => (f.type === "select" ? shortChoice(f, values[f.name]) : f.type === "checklist" ? `${(values[f.name] || []).length} shown` : ""))
     .filter(Boolean)
     .join(" · ");
+}
+
+// A box of settings with an on/off switch in its title (Background,
+// Border): its `toggle` field is the switch, the rest show below it while
+// their showIf allows. No switch shown (Border without a background), no box.
+function ToggleBox({ fields, props, onChange }) {
+  const toggle = fields.find((f) => f.toggle);
+  if (!toggle) return null;
+  const rest = fields.filter((f) => f !== toggle);
+  return (
+    <fieldset className="settings-box">
+      <legend>
+        <label className="checkbox switch">
+          <input type="checkbox" checked={props[toggle.name] === true} onChange={(e) => onChange({ ...props, [toggle.name]: e.target.checked })} />
+          {toggle.label}
+        </label>
+      </legend>
+      {rest.length > 0 && <FieldList visual fields={rest} values={props} onChange={onChange} />}
+    </fieldset>
+  );
 }
 
 // One of the settings' sections: a header that opens and closes it, with a
@@ -109,6 +129,12 @@ export function Section({ id, title, note, open, onToggle, children }) {
 export default function BlockSettings({ block, theme, clubData, onChange }) {
   const { type, values } = blockForm(block);
   const all = BLOCK_TYPES[type].fields;
+  const props = block.props || {};
+  const layoutAll = blockLayoutFields(block.type, theme).filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]));
+  // The block's background and border (Layout props) are set in its Content
+  // section, each in its own box (ToggleBox).
+  const backgroundFields = layoutAll.filter((f) => f.background);
+  const layoutFields = layoutAll.filter((f) => !f.background);
   const sections = SETTINGS_GROUPS.map((group) => ({
     ...group,
     fields: shown(
@@ -116,15 +142,14 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
       values,
       clubData,
     ),
-  })).filter((group) => group.fields.length > 0);
+  })).filter((group) => group.fields.length > 0 || group.id === "content");
   const first = sections[0]?.id || "layout";
   const [openSection, setOpenSection] = useState(first);
   useEffect(() => setOpenSection(first), [block.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const layoutFields = blockLayoutFields(block.type, theme);
-  const props = block.props || {};
   const customLayout = layoutFields.some((f) => props[f.name]);
   // An older block becomes its new block on its first edit.
   const edit = (next) => onChange({ ...block, type, props: next }, `block:${block.id}:${changedKeys(values, next)}`);
+  const editLayout = (next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`);
   const toggle = (id) => () => setOpenSection(openSection === id ? null : id);
   return (
     <div className="stack">
@@ -139,7 +164,20 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
             open={openSection === group.id}
             onToggle={toggle(group.id)}
           >
-            <FieldList visual fields={group.fields} values={values} onChange={edit} />
+            {group.id !== "content" ? (
+              <FieldList visual fields={group.fields} values={values} onChange={edit} />
+            ) : (
+              <>
+                {group.fields.length > 0 && (
+                  <fieldset className="settings-box">
+                    <FieldList visual fields={group.fields} values={values} onChange={edit} />
+                  </fieldset>
+                )}
+                {["background", "border"].map((box) => (
+                  <ToggleBox key={box} fields={backgroundFields.filter((f) => f.background === box)} props={props} onChange={editLayout} />
+                ))}
+              </>
+            )}
           </Section>
         ))}
         <Section
@@ -149,15 +187,9 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
           open={openSection === "layout"}
           onToggle={toggle("layout")}
         >
-          <FieldList
-            visual
-            fields={layoutFields.filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]))}
-            values={props}
-            onChange={(next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`)}
-          />
+          <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
         </Section>
       </div>
-      <p className="muted small">Tip: double-click a heading, text, or button in the preview to type there.</p>
     </div>
   );
 }

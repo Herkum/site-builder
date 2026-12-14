@@ -93,7 +93,9 @@ DEFAULT_THEME = {
 
 # Where the site's page links go: a header bar across the top, or a
 # sidebar down the left (which falls back to the top bar on phones).
-NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar"}
+# "split": the header across the top (bar or banner) and the page links
+# down a left sidebar under it.
+NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar", "split": "Header and left sidebar"}
 
 # Header & footer (Website Style). The defaults - the "bar" header and no
 # footer extras - render exactly the original header and footer. The banner
@@ -132,8 +134,11 @@ STYLE_VARS = [
     ("button_color", "--sb-button-color", "color", "accent"),
     ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    ("button_text_color", "--sb-button-text", "color", "white"),
 ]
-STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))"}
+# Named colors a color setting may use besides a hex color ("white" is the
+# buttons' text color until it's changed).
+STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))", "white": "#fff"}
 
 # Two optional site colors beside the accent, background, and text:
 # secondary (card details) and surface, the card color. Unset (""), site.css
@@ -147,7 +152,7 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"))
 LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
                    "block_spacing": ("normal", "compact", "roomy")}
 LAYOUT_ALIGN = ("left", "center", "right")
-LAYOUT_WIDTH = ("narrow", "normal", "wide", "full")
+LAYOUT_WIDTH = ("narrow", "normal", "wide")
 LAYOUT_SPACING = ("compact", "normal", "roomy")
 LAYOUT_BACKGROUND = ("light", "accent")
 
@@ -358,8 +363,167 @@ def _paragraphs(value):
     return "".join("<p>" + esc(p).replace("\n", "<br>") + "</p>" for p in parts if p)
 
 
+# Markdown in block text (the Content block, Features cards, and the older
+# Text and Call to action blocks; not the Custom HTML block, and not club
+# data like news): a small, safe subset, the same in both renderers.
+# Blocks: paragraphs (a single line break stays a <br>, as before), # to
+# ### headings (h2 to h4, under the block's own heading), - * + and 1.
+# lists, > quotes, ``` code, and --- rules. Inline: **bold**, *italic* or
+# _italic_, ~~strike~~, `code`, [text](url) links (through safe_url), and
+# backslash escapes. No raw HTML: everything else is escaped. ASCII-only
+# character classes, so Python and JS agree.
+MD_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*)$")
+MD_RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+MD_BULLET = re.compile(r"^ {0,3}[-*+][ \t]+(.*)$")
+MD_NUMBER = re.compile(r"^ {0,3}([0-9]{1,9})[.)][ \t]+(.*)$")
+MD_QUOTE = re.compile(r"^ {0,3}>[ \t]?(.*)$")
+MD_FENCE = re.compile(r"^ {0,3}```")
+MD_LINK = re.compile(r"\[([^\]\n]+)\]\(([^ \t\n()]*)\)")
+MD_WORD = re.compile(r"[A-Za-z0-9]")
+MD_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+MD_DELIMS = ("**", "__", "~~", "*", "_")
+MD_TAGS = {"**": "strong", "__": "strong", "~~": "del", "*": "em", "_": "em"}
+
+
+def _md_strip(s):
+    return s.strip(" \t")
+
+
+def _md_word(ch):
+    return bool(MD_WORD.fullmatch(ch))
+
+
+def _md_close(s, start, delim):
+    """Where an emphasis run opened just before `start` closes, or -1: not
+    after a space or a backslash, a single * or _ not part of a double, and
+    _ not inside a word."""
+    j = s.find(delim, start)
+    while j != -1:
+        before, after = s[j - 1 : j], s[j + len(delim) : j + len(delim) + 1]
+        if (
+            j > start
+            and before not in (" ", "\t", "\n", "\\")
+            and (len(delim) == 2 or (before != delim and after != delim))
+            and (delim[0] != "_" or not _md_word(after))
+        ):
+            return j
+        j = s.find(delim, j + 1)
+    return -1
+
+
+def _md_inline(s, links=True):
+    out, i, start, n = [], 0, 0, len(s)
+    while i < n:
+        ch, html, nxt = s[i], None, i
+        if ch == "\\" and i + 1 < n and s[i + 1] in MD_PUNCT:
+            html, nxt = esc(s[i + 1]), i + 2
+        elif ch == "`":
+            j = s.find("`", i + 1)
+            if j > i + 1:
+                html, nxt = "<code>" + esc(s[i + 1 : j]).replace("\n", " ") + "</code>", j + 1
+        elif ch == "[" and links:
+            m = MD_LINK.match(s, i)
+            if m:
+                html, nxt = f'<a href="{esc(safe_url(m.group(2)) or "#")}">{_md_inline(m.group(1), False)}</a>', m.end()
+        elif ch in "*_~":
+            for delim in MD_DELIMS:
+                after = s[i + len(delim) : i + len(delim) + 1]
+                if not s.startswith(delim, i) or after in ("", " ", "\t", "\n"):
+                    continue
+                if delim[0] == "_" and _md_word(s[i - 1 : i]):
+                    continue
+                j = _md_close(s, i + len(delim), delim)
+                if j != -1:
+                    tag = MD_TAGS[delim]
+                    html, nxt = f"<{tag}>{_md_inline(s[i + len(delim) : j], links)}</{tag}>", j + len(delim)
+                    break
+        if html is None:
+            i += 1
+            continue
+        out.append(esc(s[start:i]).replace("\n", "<br>") + html)
+        i = start = nxt
+    out.append(esc(s[start:]).replace("\n", "<br>"))
+    return "".join(out)
+
+
+def _md_starts_block(line, depth):
+    return bool(
+        MD_FENCE.match(line)
+        or MD_HEADING.match(line)
+        or MD_RULE.match(line)
+        or MD_BULLET.match(line)
+        or MD_NUMBER.match(line)
+        or (depth < 3 and MD_QUOTE.match(line))
+    )
+
+
+def _markdown(value, depth=0):
+    lines = _str(value).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        line = lines[i]
+        if not _md_strip(line):
+            i += 1
+            continue
+        if MD_FENCE.match(line):
+            j = i + 1
+            while j < n and not MD_FENCE.match(lines[j]):
+                j += 1
+            out.append('<pre class="sb-md"><code>' + esc("\n".join(lines[i + 1 : j])) + "</code></pre>")
+            i = j + 1
+            continue
+        m = MD_HEADING.match(line)
+        if m:
+            text, tag = _md_strip(m.group(2)), f"h{min(len(m.group(1)) + 1, 4)}"
+            out.append(f"<{tag}>{_md_inline(text)}</{tag}>" if text else "")
+            i += 1
+            continue
+        if MD_RULE.match(line):
+            out.append('<hr class="sb-md">')
+            i += 1
+            continue
+        if depth < 3 and MD_QUOTE.match(line):
+            inner = []
+            while i < n and MD_QUOTE.match(lines[i]):
+                inner.append(MD_QUOTE.match(lines[i]).group(1))
+                i += 1
+            out.append('<blockquote class="sb-md">' + _markdown("\n".join(inner), depth + 1) + "</blockquote>")
+            continue
+        bullet, number = MD_BULLET.match(line), MD_NUMBER.match(line)
+        if bullet or number:
+            items = []
+            while i < n:
+                m = (MD_BULLET if bullet else MD_NUMBER).match(lines[i])
+                if m:
+                    items.append(m.group(1) if bullet else m.group(2))
+                elif _md_strip(lines[i]) and lines[i][:1] in (" ", "\t") and not _md_starts_block(lines[i], depth):
+                    items[-1] += "\n" + _md_strip(lines[i])
+                else:
+                    break
+                i += 1
+            first = int(number.group(1)) if number else 1
+            tag = "ul" if bullet else "ol"
+            attr = f' start="{first}"' if first != 1 else ""
+            lis = "".join(f"<li>{_md_inline(_md_strip(item))}</li>" for item in items)
+            out.append(f'<{tag} class="sb-md"{attr}>{lis}</{tag}>')
+            continue
+        para = []
+        while i < n and _md_strip(lines[i]) and not (para and _md_starts_block(lines[i], depth)):
+            para.append(_md_strip(lines[i]))
+            i += 1
+        out.append("<p>" + _md_inline("\n".join(para)) + "</p>")
+    return "".join(out)
+
+
 def _heading(tag, value):
     return f"<{tag}>{esc(value)}</{tag}>" if _str(value) else ""
+
+
+def _block_heading(p):
+    """A block's own heading at its Heading size: small h3, large the page's
+    h1, else (unset) h2. The Content block has its own (with the older xlarge)."""
+    size = p.get("heading_size")
+    return _heading("h3" if size == "small" else "h1" if size == "large" else "h2", p.get("heading"))
 
 
 def _button(text, url):
@@ -392,7 +556,7 @@ def _hero(block, p, ctx):
 
 
 def _text(block, p, ctx):
-    return _section(block, [], f'<div class="sb-narrow">{_heading("h2", p.get("heading"))}{_paragraphs(p.get("body"))}</div>')
+    return _section(block, [], f'<div class="sb-narrow">{_block_heading(p)}{_markdown(p.get("body"))}</div>')
 
 
 def _image(block, p, ctx):
@@ -412,14 +576,14 @@ def _features(block, p, ctx):
     fold = p.get("collapse") is not False
 
     def card(item):
-        title, text = _heading("h3", item.get("title")), _paragraphs(item.get("text"))
+        title, text = _heading("h3", item.get("title")), _markdown(item.get("text"))
         if fold and title and text:
             return f'<details class="sb-card sb-card-fold"><summary>{title}</summary>{text}</details>'
         return f'<div class="sb-card">{title}{text}</div>'
 
     cards = "".join(card(item) for item in _list(p.get("items")))
     grid = "sb-grid sb-grid-fold" if fold else "sb-grid"
-    return _section(block, [], f'{_heading("h2", p.get("heading"))}<div class="{grid}">{cards}</div>')
+    return _section(block, [], f'{_block_heading(p)}<div class="{grid}">{cards}</div>')
 
 
 def _gallery(block, p, ctx):
@@ -429,12 +593,12 @@ def _gallery(block, p, ctx):
         if safe_url(item.get("src"))
     )
     body = f'<div class="sb-gallery">{images}</div>' if images else _placeholder(ctx, "Add some photos")
-    return _section(block, [], _heading("h2", p.get("heading")) + body)
+    return _section(block, [], _block_heading(p) + body)
 
 
 def _cta(block, p, ctx):
     return _section(
-        block, [], _heading("h2", p.get("heading")) + _paragraphs(p.get("text")) + _button(p.get("buttonText"), p.get("buttonUrl"))
+        block, [], _block_heading(p) + _markdown(p.get("text")) + _button(p.get("buttonText"), p.get("buttonUrl"))
     )
 
 
@@ -463,7 +627,7 @@ def _contact(block, p, ctx):
     email = _str(info.get("email"))
     phone = _str(info.get("phone"))
     street = _str(info.get("street_address"))
-    address = _str(info.get("address"))
+    address = _str(info.get("mailing_address"))
 
     def lines(text):
         return esc(text.replace("\r\n", "\n")).replace("\n", "<br>")
@@ -494,7 +658,7 @@ def _contact(block, p, ctx):
     people = _staff_cards(_staff_people(ctx.get("staff"), which), STAFF_FIELDS) if which else ""
     if which and not people:
         people = _placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.")
-    return _section(block, [], f'<div class="sb-narrow">{_heading("h2", p.get("heading"))}{details}{socials}</div>{people}')
+    return _section(block, [], f'<div class="sb-narrow">{_block_heading(p)}{details}{socials}</div>{people}')
 
 
 # Staff on the Contact block. ctx["staff"] is the club's Staff rows; only
@@ -573,7 +737,7 @@ def _staff(block, p, ctx):
     people = _staff_people(ctx.get("staff"), which)
     if not people:
         body = _placeholder(ctx, "No staff to show yet: turn on “Show on the website” in Edit Access.")
-        return _section(block, [], _heading("h2", p.get("heading")) + body) if body else ""
+        return _section(block, [], _block_heading(p) + body) if body else ""
     if layout == "cards":
         body = _staff_cards(people, fields)
     elif layout == "list":
@@ -604,7 +768,7 @@ def _staff(block, p, ctx):
                     cells.append(f"<td>{''.join(_staff_links(m, (key,)))}</td>")
             rows.append(f"<tr>{''.join(cells)}</tr>")
         body = f'<div class="sb-table-wrap"><table class="sb-staff-table"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
-    return _section(block, [], _heading("h2", p.get("heading")) + body)
+    return _section(block, [], _block_heading(p) + body)
 
 
 # News & Events. Stories are club data (the News table, ctx["news"]);
@@ -849,7 +1013,7 @@ def _news(block, p, ctx):
     if not body:
         body = f'<p class="sb-post-empty">{"No upcoming events." if show == "events" else "No news right now."}</p>'
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
-    return _section(block, [], _heading("h2", p.get("heading")) + body + more)
+    return _section(block, [], _block_heading(p) + body + more)
 
 
 # Schedule. Games, practices, and events are club data (the Schedule
@@ -1353,7 +1517,7 @@ def _schedule(block, p, ctx):
         )
         body = toggle + pane("list", body) + pane("calendar", _calendar(rows, team_label, show_team, ctx.get("today")))
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
-    return _section(block, [], _heading("h2", p.get("heading")) + filter_html + body + more)
+    return _section(block, [], _block_heading(p) + filter_html + body + more)
 
 
 # Roster. Players are club data (ctx["players"]). Only the public fields
@@ -1478,7 +1642,7 @@ def _roster(block, p, ctx):
     teams = _roster_teams(p)
     if not teams:
         empty = _placeholder(ctx, "Choose the teams for this roster.")
-        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
+        return _section(block, [], _block_heading(p) + empty) if empty else ""
     names = {_str(t.get("team_id")): _str(t.get("name")) for t in _list(ctx.get("teams"))}
 
     def roster_of(team, i):
@@ -1494,7 +1658,7 @@ def _roster(block, p, ctx):
             title = f'<h3 class="sb-roster-team-name">{esc(name)}</h3>' if name else ""
             parts.append(f'<div class="sb-roster-team">{title}{roster_of(team, i)}</div>')
         body = "".join(parts)
-    return _section(block, [], _heading("h2", p.get("heading")) + body)
+    return _section(block, [], _block_heading(p) + body)
 
 
 def _albums(block, p, ctx):
@@ -1518,7 +1682,7 @@ def _albums(block, p, ctx):
             + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3><p class="sb-post-meta">{esc(meta)}</p></div></a>'
         )
     body = f'<div class="sb-album-grid">{"".join(cards)}</div>' if cards else '<p class="sb-post-empty">No photo albums yet.</p>'
-    return _section(block, [], _heading("h2", p.get("heading")) + body)
+    return _section(block, [], _block_heading(p) + body)
 
 
 def _album(block, p, ctx):
@@ -1706,37 +1870,65 @@ def _video(block, p, ctx):
     src = youtube_embed(p.get("url"))
     if not src:
         empty = _placeholder(ctx, "Paste a YouTube link.")
-        return _section(block, [], _heading("h2", p.get("heading")) + empty) if empty else ""
+        return _section(block, [], _block_heading(p) + empty) if empty else ""
     title = _str(p.get("heading")) or "YouTube video"
     caption = f'<p class="sb-video-caption">{esc(p.get("caption"))}</p>' if _str(p.get("caption")) else ""
     player = (
         f'<div class="sb-video"><iframe src="{esc(src)}" title="{esc(title)}" loading="lazy" allow="{VIDEO_ALLOW}" '
         'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>'
     )
-    return _section(block, [], _heading("h2", p.get("heading")) + player + caption)
+    return _section(block, [], _block_heading(p) + player + caption)
 
 
-# Content block: a heading (large = the page title, h1; else h2), text,
+# Content block: a heading (small h3, medium h2, large and extra large
+# the page title, h1), Markdown text,
 # an optional button, and an optional background photo, every part
 # optional. Alignment, spacing, and a background tint come from the
 # block's Layout. It replaces the older hero / text / cta blocks, which
 # still render for pages that have them.
+CONTENT_HEADING_SIZES = ("small", "large", "xlarge")
+# The Content block's sponsor (`sponsor_on`): a random current sponsor from
+# one level (`sponsor_level`, empty = any), on the left or right of the
+# content (`sponsor_side`), taking 1/4, 1/3, 2/5, or 1/2 of the width
+# (`sponsor_width`). Phones stack it under the content.
+SPONSOR_SIDES = ("left", "right")
+SPONSOR_WIDTHS = ("25", "33", "40", "50")
+
+
+def _content_sponsor(p, ctx):
+    if p.get("sponsor_on") is not True:
+        return ""
+    level = _str(p.get("sponsor_level"))
+    sponsors = _live_sponsors(ctx, [level] if level else None)
+    if not sponsors:
+        return _placeholder(ctx, f"No current sponsors at the {level} level." if level else "No current sponsors.")
+    return _spotlight(sponsors) + "</div>"
+
+
 def _content(block, p, ctx):
     image = _css_url(p.get("image"))
-    large = p.get("heading_size") == "large"
-    text = _paragraphs(p.get("text"))
+    size = p.get("heading_size") if p.get("heading_size") in CONTENT_HEADING_SIZES else ""
+    large = size in ("large", "xlarge")
+    text = _markdown(p.get("text"))
     inner = (
-        _heading("h1" if large else "h2", p.get("heading"))
+        _heading("h1" if large else "h3" if size == "small" else "h2", p.get("heading"))
         + (f'<div class="sb-content-text">{text}</div>' if text else "")
         # The "Show a button" toggle; blocks from before it show one when it has text.
         + (_button(p.get("buttonText"), p.get("buttonUrl")) if p.get("show_button") is not False else "")
     )
-    if not inner and not image:
+    sponsor = _content_sponsor(p, ctx)
+    if not inner and not image and not sponsor:
         empty = _placeholder(ctx, "Add a heading or some text.")
         return _section(block, [], empty) if empty else ""
-    classes = (["sb-content-large"] if large else []) + (["sb-has-image"] if image else [])
+    classes = (["sb-content-large"] if large else []) + (["sb-content-xlarge"] if size == "xlarge" else []) + (["sb-has-image"] if image else [])
     style = f" style=\"background-image:url('{esc(image)}')\"" if image else ""
-    return _section(block, classes, f'<div class="sb-content-body">{inner}</div>', style)
+    body = f'<div class="sb-content-body">{inner}</div>'
+    if sponsor:
+        side = p.get("sponsor_side") if p.get("sponsor_side") in SPONSOR_SIDES else "right"
+        width = p.get("sponsor_width") if p.get("sponsor_width") in SPONSOR_WIDTHS else "33"
+        classes += [f"sb-split-{side}", f"sb-split-{width}"]
+        body = f'<div class="sb-content-split">{body}<aside class="sb-content-sponsor">{sponsor}</aside></div>'
+    return _section(block, classes, body, style)
 
 
 def _drawn_as(block_type, p):
@@ -1764,7 +1956,42 @@ def _photos(block, p, ctx):
 # "Other sponsors"), or one Spotlight sponsor, picked at random by
 # SITE_SCRIPT on each visit (without it, the first).
 SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
-SPONSOR_LAYOUTS = ("tiers", "spotlight")
+SPONSOR_LAYOUTS = ("tiers", "cards", "spotlight")
+
+
+def sponsor_active(s, today):
+    """A sponsor shows from its start_date through its end_date (either may
+    be empty); a date that isn't a real one counts as empty."""
+    start = _str(s.get("start_date")) if _parse_date(s.get("start_date")) else ""
+    end = _str(s.get("end_date")) if _parse_date(s.get("end_date")) else ""
+    return (not start or start <= today) and (not end or today <= end)
+
+
+def _sponsor_levels(value):
+    """A block's chosen levels (a list of names), or None for every level."""
+    levels = [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
+    return levels or None
+
+
+def _live_sponsors(ctx, levels=None):
+    """Named sponsors showing today, in their order; only those at `levels`
+    when given."""
+    today = _str(ctx.get("today"))
+    return sorted(
+        (
+            s
+            for s in _list(ctx.get("sponsors"))
+            if _str(s.get("name")) and sponsor_active(s, today) and (levels is None or _str(s.get("tier")) in levels)
+        ),
+        key=lambda s: (_num(s.get("order")), _str(s.get("name"))),
+    )
+
+
+def _spotlight(sponsors):
+    """Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows
+    one at random on each visit."""
+    cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0) for i, s in enumerate(sponsors))
+    return f'<div class="sb-spotlight" data-spotlight>{cards}'
 
 
 def _sponsor_card(s, cls, tier="", hidden=False):
@@ -1782,21 +2009,108 @@ def _sponsor_card(s, cls, tier="", hidden=False):
     )
 
 
+# Payments block: the ways to pay the club from Club Info's payment methods
+# (ctx["info"]["payments"], checked and normalized by the sites Lambda),
+# all of them or those for one purpose. The platform takes no money; each
+# card says where to send it and links to the service when it has a link.
+PAYMENT_KINDS = {"venmo": "Venmo", "paypal": "PayPal", "zelle": "Zelle", "cashapp": "Cash App", "check": "Check", "link": "Pay online"}
+PAYMENT_PURPOSES = ("support", "donation")
+PAYMENT_LAYOUTS = ("cards", "list")
+PAYMENT_QR_KINDS = ("venmo", "paypal", "zelle", "cashapp")
+PAYMENT_EXAMPLES = [
+    {"kind": "venmo", "account": "YourClub", "note": "Put your player's name in the memo."},
+    {"kind": "zelle", "account": "treasurer@yourclub.org"},
+    {"kind": "check", "account": "Your Club Inc."},
+    {"kind": "link", "label": "Donate by card", "url": "/"},
+]
+# Services with a standard payment link: only the name is saved (the sites
+# Lambda checks it), and the link is built here from it, so a name can't
+# point anywhere else. (Zelle has none: payments start in the payer's bank.)
+PAYMENT_NAMES = {
+    "venmo": (re.compile(r"@?([A-Za-z0-9_-]{5,30})"), "https://account.venmo.com/pay?recipients={}", "@{}"),
+    "cashapp": (re.compile(r"[$]?([A-Za-z][A-Za-z0-9_]{0,19})"), "https://cash.app/${}", "${}"),
+    "paypal": (re.compile(r"(?:paypal[.]me/)?([A-Za-z0-9]{1,20})"), "https://paypal.me/{}", "paypal.me/{}"),
+}
+
+
+def _payment_detail(m, info):
+    kind, account = m["kind"], _str(m.get("account"))
+    if kind in PAYMENT_NAMES:
+        pattern, url, shown = PAYMENT_NAMES[kind]
+        found = pattern.fullmatch(account)
+        if not found:
+            return ""
+        name = found.group(1)
+        return f'<a href="{esc(url.replace("{}", name))}" target="_blank" rel="noopener">{esc(shown.replace("{}", name))}</a>'
+    if kind == "zelle":
+        # Zelle's own link (the one its QR code opens), when the club gave it.
+        url = safe_url(m.get("url"))
+        link = f' <a href="{esc(url)}" target="_blank" rel="noopener">Open Zelle</a>' if url.startswith("https://") else ""
+        return (f"Send to <strong>{esc(account)}</strong> with Zelle in your bank's app." if account else "") + link
+    if kind == "check":
+        # Checks go to the club's mailing address (Club Info).
+        mail = _str(_obj(info).get("mailing_address"))
+        return (f"Make checks payable to <strong>{esc(account)}</strong>" if account else "") + (
+            f'</p><p class="sb-pay-account">Mail to:<br>{esc(mail).replace(chr(10), "<br>")}' if mail else ""
+        )
+    url = safe_url(m.get("url"))
+    return f'<a href="{esc(url)}" target="_blank" rel="noopener">Pay online</a>' if url and url != "#" else ""
+
+
+def _payment_card(m, info):
+    kind = m["kind"]
+    title = (_str(m.get("label")) if kind == "link" else "") or PAYMENT_KINDS[kind]
+    detail = _payment_detail(m, info)
+    # The app's QR code (an uploaded image), to scan with a phone.
+    qr = safe_url(m.get("qr")) if kind in PAYMENT_QR_KINDS else ""
+    return (
+        f'<div class="sb-pay-method sb-pay-{kind}"><h3>{esc(title)}</h3>'
+        + (f'<p class="sb-pay-account">{detail}</p>' if detail else "")
+        + (f'<p class="sb-pay-note">{esc(m.get("note"))}</p>' if _str(m.get("note")) else "")
+        + (f'<img class="sb-pay-qr" src="{esc(qr)}" alt="{PAYMENT_KINDS[kind]} QR code" loading="lazy">' if qr.startswith("https://") else "")
+        + "</div>"
+    )
+
+
+def _payments(block, p, ctx):
+    info = _obj(ctx.get("info"))
+    purpose = p.get("purpose") if p.get("purpose") in PAYMENT_PURPOSES else ""
+    layout = p.get("layout") if p.get("layout") in PAYMENT_LAYOUTS else "cards"
+    methods = [
+        m
+        for m in _list(info.get("payments"))
+        if _str(m.get("kind")) in PAYMENT_KINDS and (not purpose or (isinstance(m.get("purposes"), list) and purpose in m["purposes"]))
+    ]
+    # Nothing to show: the editor preview draws dimmed examples so the
+    # layout can be judged; published pages skip the block.
+    example = not methods
+    if example:
+        if not ctx.get("preview"):
+            return ""
+        methods = PAYMENT_EXAMPLES
+    cards = "".join(_payment_card(m, info) for m in methods)
+    cls = f"sb-pay sb-pay-{layout}" + (" sb-pay-example" if example else "")
+    return _section(block, [], _block_heading(p) + f'<div class="{cls}">{cards}</div>')
+
+
 def _sponsors(block, p, ctx):
     tiers = [t for t in ctx["sponsor_tiers"] if isinstance(t, str) and t] if isinstance(ctx.get("sponsor_tiers"), list) else SPONSOR_TIERS
-    sponsors = sorted(
-        (s for s in _list(ctx.get("sponsors")) if _str(s.get("name"))),
-        key=lambda s: (_num(s.get("order")), _str(s.get("name"))),
-    )
+    # `levels`: only sponsors at these levels (every level when empty).
+    levels = _sponsor_levels(p.get("levels"))
+    sponsors = _live_sponsors(ctx, levels)
     layout = p.get("layout") if p.get("layout") in SPONSOR_LAYOUTS else "tiers"
+    if levels:
+        tiers = [t for t in tiers if t in levels]
     if not sponsors:
         body = '<p class="sb-post-empty">No sponsors listed yet.</p>'
     elif layout == "spotlight":
         name = _str((ctx.get("tags") or {}).get("name"))
-        cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0) for i, s in enumerate(sponsors))
         thanks = f'<p class="sb-sponsor-thanks">Thank you for supporting {esc(name)}.</p>' if name else ""
         more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
-        body = f'<div class="sb-spotlight" data-spotlight>{cards}{thanks}</div>{more}'
+        body = f"{_spotlight(sponsors)}{thanks}</div>{more}"
+    elif layout == "cards":
+        # One grid of cards, each with its level; no level headings.
+        body = '<div class="sb-sponsor-grid">' + "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier"))) for s in sponsors) + "</div>"
     else:
         groups = [(tier, [s for s in sponsors if _str(s.get("tier")) == tier]) for tier in tiers]
         groups.append(("Other sponsors", [s for s in sponsors if _str(s.get("tier")) not in tiers]))
@@ -1807,7 +2121,7 @@ def _sponsors(block, p, ctx):
             for tier, group in groups
             if group
         )
-    return _section(block, [], _heading("h2", p.get("heading")) + body)
+    return _section(block, [], _block_heading(p) + body)
 
 
 RENDERERS = {
@@ -1829,6 +2143,7 @@ RENDERERS = {
     "photos": _photos,
     "content": _content,
     "sponsors": _sponsors,
+    "payments": _payments,
 }
 
 
@@ -1837,14 +2152,49 @@ RENDERERS = {
 # its name. Filled before escaping and URL checks, so a tag can't get round
 # either. Unknown tags stay as typed, so a typo shows on the page.
 CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
-CLUB_INFO_KEYS = ("email", "phone", "street_address", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
-# The footer's legal links, from Club Info: on every page when set.
+CLUB_INFO_KEYS = ("email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
+# The club's privacy policy and terms: Markdown text in Club Info, each
+# published as its own page (legal_pages) and linked from every page's
+# footer when set. Not tags: they're whole documents.
 LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"))
+LEGAL_KEYS = tuple(key for key, _label in LEGAL_LINKS)
+NOT_BLANK = re.compile(r"[^ \t\n\r\f]")
+
+
+def _has_legal(info, key):
+    return bool(NOT_BLANK.search(_str(_obj(info).get(key))))
+
+
+def legal_pages(info):
+    """The page each legal text gets, at legal/<key>/ (page paths are one
+    segment, so no club page can collide). Not in the nav."""
+    return [
+        {
+            "page_id": f"legal-{key}",
+            "title": label,
+            "path": f"legal/{key}",
+            "showInNav": False,
+            "blocks": [{"id": f"legal-{key}", "type": "legal", "props": {"key": key}}],
+        }
+        for key, label in LEGAL_LINKS
+        if _has_legal(info, key)
+    ]
+
+
+def _legal(block, p, ctx):
+    label = dict(LEGAL_LINKS).get(_str(p.get("key")))
+    if not label:
+        return ""
+    text = _markdown(_obj(ctx.get("info")).get(p["key"]))
+    return _section(block, [], f'<div class="sb-narrow"><h1>{label}</h1>{text}</div>')
+
+
+RENDERERS["legal"] = _legal
 
 
 def club_tags(site, info):
     info = _obj(info)
-    return {"name": _str(_obj(site).get("name")), **{k: _str(info.get(k)) for k in CLUB_INFO_KEYS}}
+    return {"name": _str(_obj(site).get("name")), **{k: _str(info.get(k)) for k in CLUB_INFO_KEYS if k not in LEGAL_KEYS}}
 
 
 def _fill_tags(value, tags):
@@ -1898,6 +2248,8 @@ def _panel(p):
         classes.append("sb-lay-panel-border")
     if p.get("layout_rounded") is True:
         classes.append("sb-lay-panel-rounded")
+        if p.get("layout_radius") in ("small", "large"):
+            classes.append(f"sb-lay-panel-r-{p['layout_radius']}")
     return classes, style
 
 
@@ -1917,6 +2269,17 @@ def render_block(block, ctx):
 
 def sort_pages(pages):
     return sorted(_list(pages), key=lambda p: (_num(p.get("order")), _str(p.get("path"))))
+
+
+# A page can be a link to another website (`link`: an https URL, like an
+# outside store): only a menu item, which opens that website in a new tab.
+# It isn't a page: publishing writes nothing for it.
+EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
+
+
+def external_link(page):
+    link = _str(_obj(page).get("link")).strip(" \t")
+    return link if EXTERNAL_LINK.fullmatch(link) else ""
 
 
 def page_href(base_path, page):
@@ -1970,7 +2333,7 @@ def _header(theme, site_name, logo, base_path, nav):
         '<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>'
         f'<nav class="sb-nav" id="sb-nav">{nav}</nav></div></header>'
     )
-    if theme["header_style"] == "banner" and theme["nav"] == "top":
+    if theme["header_style"] == "banner" and theme["nav"] != "side":
         tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
         return (
             f'<header class="sb-header sb-header-banner sb-logo-{theme["header_logo_size"]}"><div class="sb-inner">'
@@ -1980,7 +2343,7 @@ def _header(theme, site_name, logo, base_path, nav):
     return f'<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="{esc(base_path)}">{img}{esc(site_name)}</a>' + menu
 
 
-def _footer(theme, site_name, year, info):
+def _footer(theme, site_name, year, info, base_path):
     info = _obj(info)
     extras = ""
     if theme["footer_contact"]:
@@ -1997,9 +2360,7 @@ def _footer(theme, site_name, year, info):
         )
         extras += f'<span class="sb-socials">{links}</span>' if links else ""
     legal = "".join(
-        f'<a href="{esc(url)}">{label}</a>'
-        for url, label in ((safe_url(info.get(key)), label) for key, label in LEGAL_LINKS)
-        if url and url != "#"
+        f'<a href="{esc(page_href(base_path, {"path": f"legal/{key}"}))}">{label}</a>' for key, label in LEGAL_LINKS if _has_legal(info, key)
     )
     extras += f'<span class="sb-footer-legal">{legal}</span>' if legal else ""
     copyright = f"&copy; {year} {esc(site_name)}"
@@ -2032,8 +2393,10 @@ def render_page(site, pages, page, ctx):
         if p.get("showInNav") is False:
             continue
         active = ' class="sb-active"' if _str(p.get("page_id")) == _str(page.get("page_id")) else ""
+        link = external_link(p)
+        href = esc(link) + '" target="_blank" rel="noopener' if link else esc(page_href(base_path, p))
         nav_links.append(
-            f'<a href="{esc(page_href(base_path, p))}" data-page-id="{esc(p.get("page_id"))}"{active}>'
+            f'<a href="{href}" data-page-id="{esc(p.get("page_id"))}"{active}>'
             f'{esc(_str(p.get("title")) or "Untitled")}</a>'
         )
     # Families and staff sign in on the editor's origin (see "Two origins").
@@ -2070,7 +2433,7 @@ def render_page(site, pages, page, ctx):
         "<main>",
         main,
         "</main>",
-        _footer(theme, site_name, ctx["year"], ctx.get("info")),
+        _footer(theme, site_name, ctx["year"], ctx.get("info"), base_path),
         "</body>",
         "</html>",
     ]

@@ -52,6 +52,7 @@ published site.
   - [ ] Show admins which guardian emails have signed in, so typos (which
     would send a contract to the wrong person) are easier to catch.
   - Portal actions still "Coming soon" (frontend `workspaces.js`):
+    **Registration** for Parent, see Player Registration in §1;
     **Volunteer Sign-up** for Admin, Team Parent, and Parent, see §2b;
     and **Billing** for Admin, see §3/§4. Remove `soon` when each ships.
 - [ ] **Payment provider.** Recommend Stripe: Stripe Billing handles recurring
@@ -111,12 +112,28 @@ block types backed by data the admin manages.
 - [ ] **Team Store**: decide between an embed/link to an outside store
       (fast; the basketball site does this) and our own store on Stripe
       Checkout (much bigger). Start with an "Embed / Link out" block.
-- [ ] **Donate**: Stripe Payment Link or Checkout (one-time and recurring
-      amounts), or an embed block for an existing donation provider.
-- [ ] **Player Registration**: registration form (player + parent details;
-      see §2), season/program selection, fee with discount code (§4),
-      payment through Stripe Checkout, and a confirmation email. Admin sees
-      the submissions.
+- [x] **Payment methods** (2026-12-13): Club Info lists how to pay the
+      club (Venmo, PayPal, Zelle, Cash App, check, or a payment link) and
+      what each is for (support payments, donations); the Payments block
+      shows them. No money goes through the platform.
+- [ ] **Donate / pay on the site (next)**: Stripe Connect. The club
+      connects its own Stripe account (Express onboarding from Club Info),
+      and Stripe becomes one more payment method: one-time and monthly
+      donations and support payments through Stripe Checkout on the
+      club's account, with webhooks, receipts, and refunds in Stripe.
+- [ ] **Player Registration**, a signed-in Parent portal action (the
+      "Registration" tile, now "Coming soon"), as Jersey Watch sites like
+      builduphoops.com require an account before registering. The parent
+      picks a program (season, price, deadline, open / invite only), picks
+      or adds a child, fills in player + parent details (see §2) and any
+      waivers, applies a discount code (§4), and pays through Stripe
+      Checkout; a confirmation email follows. Admin sets up programs and
+      sees the submissions.
+  - [ ] **Registration block** for the public site: program cards (name,
+        deadline, price, status by the season's registration window) whose
+        Register button sends visitors to sign in and register in the
+        portal. Until the portal action ships, the button can link out to
+        wherever the club registers today.
 - [ ] **Parent / Player Login**: sign-in link in the site header (an
       account icon at the top right, as builduphoops.com has) and a member
       area on the published site (needs the §0 sign-in decision).
@@ -314,7 +331,8 @@ then 4-5, then 7-8, then 9.
 3. Member sign-in + profiles (§2). Start the 10DLC registration here.
    Scouting reports (§2a) follow once players can sign in. Volunteer
    sign-up sheets (§2b) can start before sign-in with name + email.
-4. Registration + Stripe + discount codes.
+4. Registration (Parent portal action + public Registration block) +
+   Stripe + discount codes.
 5. Billing statements + admin bills/recurring (§3, §4).
 6. Messaging (§5).
 7. Social posting (§6). Start Meta app review early, it's slow.

@@ -386,6 +386,71 @@ class RendererParityTest(unittest.TestCase):
                         ctx["info"] = ctx_info
                     self.assert_same(SITE, [page], ctx)
 
+    def test_markdown(self):
+        samples = [
+            "# Big\n## Mid\n### Small\n#### Tiny\n####### seven\n#nospace\n# ",
+            "**bold** *em* _em_ __strong__ ~~del~~ `code <b>` \\*lit\\* \\q",
+            "***both*** **a *b* c** *a **b** c* **unclosed *also _also",
+            "snake_case_name 2 * 3 * 4 a*b*c _x_y_ (_paren_) **  spaced** *trail *",
+            "[ok](https://x.example) [rel](/p) [js](javascript:alert(1)) [js2](JaVaScRiPt:x) [e](mailto:a@b.c) [](x) [a [b](c)](d) [**b**](#h)",
+            "- a\n* b\n+ c\n  more\n    deeper\n- \n-nospace\n1. one\n2) two\n\n07. seven\n1234567890. big",
+            "> q1\n> q2\n>> nested\n> > > > > deep\n>\n> after",
+            "```\n<script>alert(1)</script>\n  indented\n```\ntext\n```\nunclosed",
+            "---\n***\n___\n- - -\n--\nPara\n---\nline\n- list right after",
+            "😀**é**😀 _é_ *😀* ü_x_ü `😀` [😀](https://x.example/😀)",
+            "tab\tsep\r\nwindows\r\rold mac\n\n\n   \n spaced  ",
+            "<b onclick=x>&amp;</b> \" ' < > &",
+            NASTY,
+        ]
+        blocks = [{"id": f"m{i}", "type": "content", "props": {"text": s}} for i, s in enumerate(samples)]
+        blocks += [{"id": f"f{i}", "type": "features", "props": {"items": [{"title": "T", "text": s}]}} for i, s in enumerate(samples)]
+        blocks += [{"id": "t", "type": "text", "props": {"body": samples[5]}}, {"id": "c", "type": "cta", "props": {"text": samples[1]}}]
+        blocks += [{"id": f"h{size}", "type": "content", "props": {"heading": "H", "heading_size": size}} for size in ("small", "", "large", "xlarge", "bogus")]
+        # Every other block's heading takes the same sizes (blockHeading / _block_heading).
+        blocks += [{"id": f"hs{kind}{i}", "type": kind, "props": {"heading": "H", "heading_size": size}}
+                   for kind in ("features", "video", "contact")
+                   for i, size in enumerate(("small", "", "large", "xlarge", 5))]
+        page = {"page_id": "m", "title": "M", "path": "", "blocks": blocks}
+        self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
+        md = renderer._markdown
+        self.assertEqual(md("One\ntwo\n\nThree"), "<p>One<br>two</p><p>Three</p>")
+        self.assertEqual(md("[x](javascript:alert(1))"), "<p>[x](javascript:alert(1))</p>")
+        self.assertEqual(md("[x](javascript:y)"), '<p><a href="#">x</a></p>')
+        self.assertEqual(md("<script>"), "<p>&lt;script&gt;</p>")
+        self.assertEqual(md("snake_case and _it_"), "<p>snake_case and <em>it</em></p>")
+        self.assertEqual(md("3. c\n4. d"), '<ol class="sb-md" start="3"><li>c</li><li>d</li></ol>')
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertNotIn("<script>alert", html)
+        self.assertIn('<h3>H</h3>', html)
+        self.assertIn('sb-content-xlarge', html)
+
+    def test_payments_block(self):
+        methods = [
+            {"kind": "venmo", "account": "Rowdy", "purposes": ["support", "donation"], "note": NASTY},
+            {"kind": "venmo", "account": "@Rowdy_Bulldogs", "label": "ignored", "url": "https://evil.example", "purposes": ["donation"]},
+            {"kind": "venmo", "account": "bad name!", "purposes": ["donation"]},
+            {"kind": "cashapp", "account": "$Club1", "purposes": ["donation"]}, {"kind": "cashapp", "account": "1bad", "purposes": ["donation"]},
+            {"kind": "paypal", "account": "paypal.me/Club", "purposes": ["donation"]}, {"kind": "paypal", "account": "Club2", "purposes": ["support"]},
+            {"kind": "paypal", "account": "x\" onclick=1", "purposes": ["donation"]},
+            {"kind": "zelle", "label": "Zelle <b>", "account": NASTY, "purposes": ["support"]}, {"kind": "zelle", "account": "", "purposes": ["support"]},
+            {"kind": "zelle", "account": "a@b.co", "url": "https://enroll.zellepay.com/qr-codes?data=x\"y", "qr": "https://u.example/q.png", "purposes": ["support"]},
+            {"kind": "zelle", "account": "a@b.co", "url": "javascript:x", "qr": "javascript:x", "purposes": ["support"]},
+            {"kind": "venmo", "account": "Rowdy", "qr": "/uploads/rel.png", "purposes": ["support"]},
+            {"kind": "check", "account": "C", "qr": "https://u.example/q.png", "purposes": ["support"]},
+            {"kind": "check", "account": "Rowdy Inc.", "purposes": ["donation"]}, {"kind": "check", "account": "", "purposes": ["donation"]},
+            {"kind": "link", "label": "Donate by card", "url": "javascript:alert(1)", "purposes": ["donation"]},
+            {"kind": "link", "label": "", "url": "https://pay.example/x", "purposes": ["donation"]},
+            {"kind": "paypal", "account": "Club3", "purposes": "donation"},
+            {"kind": ["venmo"], "account": "x", "purposes": ["donation"]}, {"kind": "bitcoin"}, "junk",
+        ]
+        blocks = [{"id": f"p{i}", "type": "payments", "props": props} for i, props in enumerate([
+            {"heading": "All"}, {"purpose": "donation", "layout": "list"}, {"purpose": "support", "layout": "bogus"}, {"purpose": 5},
+        ])]
+        page = {"page_id": "p", "title": "Pay", "path": "", "blocks": blocks}
+        for info in ({"payments": methods, "mailing_address": "PO Box 1\r\nTown"}, {"payments": methods, "mailing_address": "PO Box 2\nCity"}, {"payments": methods}, {}, {"payments": "x"}):
+            for preview in (False, True):
+                self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "info": info})
+
     def test_content_block(self):
         blocks = [{"id": f"c{i}", "type": "content", "props": props} for i, props in enumerate([
             {"heading": "Welcome", "heading_size": "large", "text": "Building players.", "buttonText": "Register", "buttonUrl": "/r",
@@ -468,6 +533,9 @@ class RendererParityTest(unittest.TestCase):
             {"layout_bg_on": "true", "layout_border": True}, {"layout_bg_on": False, "layout_background": "accent"},
             {"layout_bg_on": True, "layout_bg_color": "secondary", "layout_border": True},
             {"layout_bg_on": True, "layout_bg_color": "toString"}, {"layout_bg_on": True, "layout_bg_color": ["accent"]},
+            {"layout_bg_on": True, "layout_rounded": True, "layout_radius": "small"},
+            {"layout_bg_on": True, "layout_rounded": True, "layout_radius": "large", "layout_border": True},
+            {"layout_bg_on": True, "layout_rounded": True, "layout_radius": "huge"}, {"layout_bg_on": True, "layout_radius": "large"},
         ]
         blocks = [{"id": f"p{i}", "type": kind, "props": dict(base, **c)}
                   for i, c in enumerate(combos)
@@ -581,6 +649,39 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count("<script"), 1)
 
+    def test_sponsor_cards_levels_dates_and_content_sponsor(self):
+        sponsors = [
+            {"sponsor_id": "a", "name": "Gold Now", "tier": "Gold", "order": 1, "start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"sponsor_id": "b", "name": "Gold Later", "tier": "Gold", "order": 2, "start_date": "2027-01-01"},
+            {"sponsor_id": "c", "name": "Silver Ended", "tier": "Silver", "order": 3, "end_date": "2026-03-01"},
+            {"sponsor_id": "d", "name": "Silver Open", "tier": "Silver", "order": 4, "start_date": "not a date", "end_date": "2026-02-30"},
+            {"sponsor_id": "e", "name": NASTY, "tier": NASTY, "order": 5, "logo": "/u/l.png", "website": "https://x.example"},
+            {"sponsor_id": "f", "name": "Old tier", "tier": "Bronze", "order": 6},
+        ]
+        blocks = [{"id": f"s{i}", "type": "sponsors", "props": props} for i, props in enumerate([
+            {"layout": "cards"}, {"layout": "cards", "levels": ["Silver"]}, {"layout": "tiers", "levels": ["Gold", "Bronze", 5]},
+            {"layout": "spotlight", "levels": ["Gold"]}, {"layout": "cards", "levels": "Gold"}, {"layout": "cards", "levels": ["Nobody"]},
+        ])]
+        blocks += [{"id": f"c{i}", "type": "content", "props": dict({"heading": "H", "text": "Body"}, **props)} for i, props in enumerate([
+            {"sponsor_on": True}, {"sponsor_on": True, "sponsor_level": "Silver", "sponsor_side": "left", "sponsor_width": "25"},
+            {"sponsor_on": True, "sponsor_level": "Gold", "sponsor_side": "right", "sponsor_width": "50", "image": "/u/bg.png"},
+            {"sponsor_on": True, "sponsor_level": "Nobody"}, {"sponsor_on": "true"}, {"sponsor_on": False, "sponsor_level": "Gold"},
+            {"sponsor_on": True, "sponsor_side": "middle", "sponsor_width": "90", "heading": "", "text": ""},
+        ])]
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        for today in ("2026-06-01", "2027-06-01", ""):
+            for preview in (False, True):
+                self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": today,
+                                                "sponsors": sponsors, "sponsor_tiers": ["Gold", "Silver"]})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
+                                                         "sponsors": sponsors, "sponsor_tiers": ["Gold", "Silver"]})
+        self.assertNotIn("Gold Later", html)  # not started
+        self.assertNotIn("Silver Ended", html)  # ended
+        self.assertIn("Silver Open", html)  # dates that don't parse are ignored
+        self.assertIn('class="sb-block sb-content sb-split-left sb-split-25"', html)
+        self.assertIn('<aside class="sb-content-sponsor"><div class="sb-spotlight" data-spotlight>', html)
+        self.assertEqual(html.count("<script"), 1)
+
     def test_text_styles(self):
         themes = [
             {},
@@ -589,6 +690,8 @@ class RendererParityTest(unittest.TestCase):
              "h1_color": "accent", "h2_color": "#ff0000", "h3_color": "text", "link_color": "text", "link_underline": "hover",
              "button_color": "#00AA00", "button_shape": "square", "button_case": "upper"},
             {"secondary": "#e11d48", "surface": "#f4f1ea", "h1_color": "secondary", "button_color": "secondary"},
+            {"button_text_color": "#1d2330"}, {"button_text_color": "text", "button_color": "#ffd400"}, {"button_text_color": "white"},
+            {"button_text_color": "red;}a{color:red"}, {"h1_color": "white"},
             {"secondary": "red;}*{x:1", "surface": ["#ffffff"], "link_color": "secondary"},
             {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
              "h3_color": "accent;--x:1", "button_color": ["#000000"], "h1_weight": "__proto__", "block_align": "justify"},
@@ -598,10 +701,12 @@ class RendererParityTest(unittest.TestCase):
 
     def test_header_and_footer(self):
         info = {"email": " hi@club.example ", "phone": "(555) 010-0123", "instagram": "https://instagram.com/club",
-                "facebook": "javascript:alert(1)", "youtube": NASTY, "privacy": "/my-club/privacy/", "terms": "javascript:x"}
+                "facebook": "javascript:alert(1)", "youtube": NASTY, "privacy": "# We respect you\n\n- no **selling**", "terms": " \n\t "}
         themes = [
             {"header_style": "banner", "header_tagline": NASTY, "header_logo_size": "l", "footer_contact": "on", "footer_socials": "on"},
             {"header_style": "banner", "nav": "side", "footer_contact": "on"},
+            {"header_style": "banner", "nav": "split", "header_tagline": "Go", "footer_socials": "on"},
+            {"nav": "split"}, {"nav": "toString"},
             {"header_style": "banner", "header_logo_size": "huge", "header_tagline": ["x"], "footer_socials": True},
             {"header_style": "__proto__", "header_logo_size": "constructor", "footer_contact": "yes"},
         ]
@@ -623,15 +728,47 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', banner)
         self.assertIn('<span class="sb-tagline">&lt;Go&gt;</span>', banner)
         self.assertIn('<span class="sb-footer-contact"><a href="mailto:a@b.co">a@b.co</a></span>', banner)
-        legal = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": "/c/privacy/", "terms": "https://t.example/"}))
-        self.assertIn('<span class="sb-footer-legal"><a href="/c/privacy/">Privacy policy</a><a href="https://t.example/">Terms</a></span>', legal)
+        legal = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": "Our policy", "terms": "Our terms"}))
+        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/terms/">Terms</a></span>', legal)
+        blank = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": " \n ", "terms": ["x"]}))
+        self.assertNotIn("sb-footer-legal", blank)
         side = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "side"}}, PAGES[:1], PAGES[0], ctx)
         self.assertNotIn("sb-header-banner", side)
+        split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<body class="sb-nav-split">', split)
+        self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', split)
+
+    def test_external_link_pages(self):
+        pages = [
+            {"page_id": "h", "title": "Home", "path": "", "blocks": [{"id": "a", "type": "text", "props": {"body": "Hi"}}]},
+            {"page_id": "s", "title": "Store", "path": "store", "link": " https://rowdy.myshopify.com/x?a=1&b=2 ", "blocks": [
+                {"id": "b", "type": "text", "props": {"body": "hidden"}}]},
+            {"page_id": "q", "title": "Bad", "path": "bad", "link": 'https://x"onmouseover=1', "blocks": []},
+            {"page_id": "w", "title": "Http", "path": "http", "link": "http://insecure.example", "blocks": []},
+            {"page_id": "n", "title": "Odd", "path": "odd", "link": ["https://x.example"], "showInNav": False, "blocks": []},
+        ]
+        for preview in (False, True):
+            self.assert_same(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        html = renderer.render_page(SITE, pages, pages[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn('<a href="https://rowdy.myshopify.com/x?a=1&amp;b=2" target="_blank" rel="noopener" data-page-id="s">Store</a>', html)
+        self.assertIn('href="/s/bad/"', html)  # an unsafe link is ignored
+
+    def test_legal_pages(self):
+        infos = [{"privacy": "# Privacy\n\nWe keep **nothing**.\n\n<script>alert(1)</script>", "terms": NASTY},
+                 {"privacy": "Only privacy", "terms": "   "}, {"privacy": 5, "terms": "Terms only"}, {}]
+        for info in infos:
+            self.assert_same(SITE, PAGES[:1] + renderer.legal_pages(info),
+                             {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "info": info})
+        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[0])], ["legal/privacy", "legal/terms"])
+        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[2])], ["legal/terms"])
+        html = renderer.render_page(SITE, PAGES[:1], renderer.legal_pages(infos[0])[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": infos[0]})
+        self.assertIn("<h1>Privacy policy</h1><h2>Privacy</h2><p>We keep <strong>nothing</strong>.</p><p>&lt;script&gt;", html)
+        self.assertEqual(html.count("<script"), 1)
 
     def test_block_layout(self):
         blocks = []
         for i, props in enumerate([
-            {}, {"layout_align": "center"}, {"layout_align": "right", "layout_width": "full"}, {"layout_width": "narrow", "layout_spacing": "roomy"},
+            {}, {"layout_align": "center"}, {"layout_align": "right", "layout_width": "wide"}, {"layout_width": "full"}, {"layout_width": "narrow", "layout_spacing": "roomy"},
             {"layout_spacing": "compact", "layout_background": "light"}, {"layout_background": "accent", "layout_align": "left"},
             {"layout_align": "bogus", "layout_width": 5, "layout_spacing": None, "layout_background": "none"},
         ]):
@@ -650,7 +787,7 @@ class RendererParityTest(unittest.TestCase):
             {"id": "a", "type": "text", "props": {"heading": "{{club.name}} · {{ club.email }}", "body": "Call {{club.phone}}. {{club.nope}} {{club.x}}"}},
             {"id": "b", "type": "cta", "props": {"heading": "Follow", "buttonText": "Instagram", "buttonUrl": "{{club.instagram}}"}},
             {"id": "c", "type": "cta", "props": {"heading": "Mail", "buttonText": "Email", "buttonUrl": "mailto:{{club.email}}"}},
-            {"id": "d", "type": "features", "props": {"items": [{"title": "{{club.website}}", "text": "{{club.address}}"}, "junk"]}},
+            {"id": "d", "type": "features", "props": {"items": [{"title": "{{club.website}}", "text": "{{club.mailing_address}}"}, "junk"]}},
         ]}
         for ctx_info in (info, {}, None, "junk"):
             ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
@@ -957,7 +1094,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertEqual(render({"heading_font": "nope"}), render({}))  # unknown: the pair, as before
 
     def test_contact_uses_club_info_and_staff_privacy_holds(self):
-        info = {"email": "info@club.example", "street_address": "1 Court St", "address": "PO Box 9", "instagram": "https://instagram.com/club",
+        info = {"email": "info@club.example", "street_address": "1 Court St", "mailing_address": "PO Box 9", "instagram": "https://instagram.com/club",
                 "website": "javascript:x"}
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
             {"id": "c", "type": "contact", "props": {"show": ["email", "street", "address", "map", "socials"], "email": "typed@club.example"}},

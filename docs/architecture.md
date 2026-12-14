@@ -32,7 +32,8 @@ reader, including both renderers, accepts either):
 
 - **Admin** (`admin`): everything. The staff Lambda refuses to remove the
   Admin role from, or delete, a club's last admin.
-- **Site Builder** (`site_builder`): pages, the Website Style (theme),
+- **Web Builder** (`site_builder`; shown as "Web Builder", the screen it
+  opens, while the app itself is "Site Builder"): pages, the Website Style (theme),
   and publishing. Nothing else (the club's name, description, and icon
   are Club Info, admins only).
 - **Content Editor** (`content_editor`): news, and the schedule (games,
@@ -55,7 +56,7 @@ adding someone before they have an account work.
 After sign-in the home screen lists the person's clubs. Each shows one
 set of **action** tiles from all of their roles there, without
 duplicates: Web Builder (pages, design, publishing), Edit Content
-(schedule, events, news), Edit Players, Edit Teams, Edit Seasons, Edit
+(schedule, events, news), Sponsors, Edit Players, Edit Teams, Edit Seasons, Edit
 Access (staff and roles), and the family portal's My Family, My Team,
 and My Profile. An action several roles share opens through the first
 role in `clubRoles` order (staff before family, Admin first), the one
@@ -121,9 +122,15 @@ club doesn't have their email; the hash survives the Cognito redirect
 **Club Info** (an Admin action) is the club's identity (`name`,
 `description`, `logo`: every page's header and browser-tab icon) and how
 to reach it: `info.email`,
-`phone`, `address`, `website`, and social links (`instagram`, `x`,
+`phone`, `street_address` (where the club is), `mailing_address`
+(renamed from `address`), `website`, and social links (`instagram`, `x`,
 `facebook`, `tiktok`, `youtube`, `threads`; the sites Lambda checks each
-is on that network's own site). It's for more than the website:
+is on that network's own site), plus its own **Privacy policy** and
+**Terms** (`privacy`, `terms`: Markdown text up to 30,000 characters).
+Each that's set is published as a page at `legal/privacy/` /
+`legal/terms/` (`legal_pages()`, added like album pages, a `legal` block
+the editor doesn't offer) and linked from every page's footer; they
+aren't tags. It's for more than the website:
 integrations (TODO §6) can read it, and the club list returns it to
 everyone with access (family included), though Home doesn't show it.
 
@@ -136,6 +143,30 @@ Info is **live club data**, not a draft setting: it's in `_club_data` and
 `_fingerprint`, and saving it (admins only, `PUT /sites/{id}` with
 `info`) refreshes the published site. The block editor lists the tags
 and their current values.
+
+### Payment methods and the Payments block
+
+Club Info also holds `info.payments`: up to 10 ways to pay the club, each
+`{kind, account, purposes, note}` (plus `label` and `url` for a payment
+link). `kind` is venmo, paypal, zelle, cashapp, check, or link; `purposes`
+is `support` and/or `donation`. Venmo, Cash App, and PayPal have standard
+payment links, so `account` is **just the name** (no `@`, `$`, or
+`paypal.me/`; the sites Lambda's `_clean_payment` strips and checks it) and
+both renderers build the link from it (`PAYMENT_NAMES`:
+`account.venmo.com/pay?recipients=`, `cash.app/$`, `paypal.me/`), so a
+name can't point anywhere else. Zelle's `account` is the email or phone
+to send to, with an optional `url`: the `enroll.zellepay.com` link its QR
+code opens (the Lambda accepts only https on zellepay.com), shown as
+"Open Zelle". Venmo, PayPal, Zelle, and Cash App can also have `qr`, the
+app's own QR code uploaded as an image (https only), shown on the card; a check is
+who it's payable to, shown with Club Info's `mailing_address`; a `link`
+(Stripe, Square, a donation site) is a name and its own https `url`.
+**No money goes through the platform.** The **Payments** block
+(`payments`: `purpose` all / donation / support, `layout` cards / list)
+shows each as a card whose name or address is a plain link (no buttons).
+They're live like the rest of Club Info (in the fingerprint). New clubs'
+Donate page has one. Taking payments on the site (Stripe Connect) is the
+planned next step; see TODO.md.
 
 ### Edit Access and disabling access
 
@@ -199,8 +230,9 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   as `--sb-secondary`/`--sb-surface` only when set, with site.css falling
   back to the accent and a light tint; `heading_font` and
   `body_font` (keys of `FONTS`, Google Fonts picked one by one; unset, the
-  `fonts` pair from `FONT_PAIRS` applies, as before), `nav` key from `NAV_LAYOUTS`: `top` header or `side`
-  bar, rendered as a `sb-nav-<key>` class on `<body>`), `info` (Club Info,
+  `fonts` pair from `FONT_PAIRS` applies, as before), `nav` key from `NAV_LAYOUTS`: `top` header, `side`
+  bar, or `split` (the header across the top, bar or banner, and the page
+  links down a left sidebar under it), rendered as a `sb-nav-<key>` class on `<body>`), `info` (Club Info,
   below), `created_by`, `created_at`/`updated_at`/`published_at`
   (epoch ms).
 - **Staff** - `site_id` + `email`. `role`, `name`, `added_at`, `added_by`,
@@ -264,12 +296,23 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   add a "Photos (n)" link to them. One that's linked can't be deleted.
   Managed by admins and content editors (Edit Content > Photos).
 - **Sponsors** - `site_id` + `sponsor_id`. As basketball-website's:
-  `name`, `kind` (a category line), `website`, `tier`, plus `logo` and
-  `order`. Each club names and orders its own tiers (the site's
+  `name`, `kind` (a category line), `website`, `tier`, plus `logo`,
+  `order`, and `start_date` / `end_date` (optional ISO dates: it shows on
+  the website only from the one through the other, `sponsor_active` in
+  the renderers; the fingerprint counts only sponsors showing that day, so
+  the nightly check adds and removes them). Each club names and orders its own tiers (the site's
   `sponsor_tiers`; unset, Banner / Court / Friend of the Program).
-  Managed by admins and content editors (Edit Content > Sponsors, the
-  sponsors Lambda, which also sets the tiers); saves refresh the live
-  site. The **Sponsors** block shows them by tier ("Other sponsors" for a
+  Managed by admins and content editors through the **Sponsors** action
+  (`SponsorsSection`, as basketball-website's Sponsors admin: the levels
+  (tiers) editor, then a searchable table of Sponsor / Level / Business /
+  Website; click a row to edit, drag ☰ to reorder within a level, which
+  saves the moved sponsor's `order`) and the sponsors Lambda, which also
+  sets the tiers; saves refresh the live site. The **Content** block can
+  show one too (`sponsor_on`): a random current sponsor from one level
+  (`sponsor_level`), left or right of the content (`sponsor_side`), taking
+  1/4, 1/3, 2/5, or 1/2 of the width (`sponsor_width`), through the same
+  Spotlight script; phones stack it under the content. The **Sponsors** block (`levels`: only those levels) shows them as
+  cards in one grid (`cards`), by tier (`tiers`; "Other sponsors" for a
   tier that no longer exists) or as a Spotlight: one sponsor at random on
   each visit (SITE_SCRIPT; without it, the first).
 - **Schedule** - `site_id` + `game_id`. `kind` (`game`/`practice`/
@@ -326,7 +369,13 @@ and only the **files** Lambda can read it. PDF, JPEG, or PNG up to 10 MB.
   manual Publish (see "Publishing and automatic updates").
 - **Pages** - `site_id` + `page_id`. `title`, `path` (`""` for the home
   page - exactly one per club, not deletable or renamable), `order`,
-  `showInNav`, `description`, and `blocks`: `[{id, type, props}]`. A whole
+  `showInNav`, `description`, `link` (optional: an https address that makes
+  the page a link to another website, like an outside store: only a menu
+  item, which opens it in a new tab (`external_link`/`externalLink` in the
+  renderers); publishing writes nothing for it, the editor shows no
+  address, search summary, or preview for it; it can't have
+  blocks: the pages Lambda refuses either while the other is set, and the
+  editor hides them; not the home page), and `blocks`: `[{id, type, props}]`. A whole
   page is one item, so DynamoDB's 400KB item limit is the page size limit
   (the pages Lambda returns 413).
 - **Slugs** - `slug` -> `site_id`. Claims a club's globally unique
@@ -410,13 +459,13 @@ original header, or `banner`: the accent color behind a large logo, the
 name, and `header_tagline`, with `header_logo_size`; top header only),
 and `footer_contact` / `footer_socials` (`"on"`: the club's email and
 phone, and social links, from Club Info). The Privacy policy and Terms
-links (Club Info `privacy`/`terms`: a web address or a path on the
-club's site) show in every footer when set. The defaults render the
+links (to the pages made from Club Info's `privacy`/`terms` text) show
+in every footer when set. The defaults render the
 original header and footer byte for byte.
 
 **Text styles and block layout** live in `theme` (drafts until Publish):
 per-element size, weight, font, case, and color for H1-H3, body size,
-link color/underline, button color/shape/case, heading letter spacing,
+link color/underline, button color/text color/shape/case, heading letter spacing,
 and the default block alignment, width, and spacing. The renderers
 (`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
 `--sb-*` variables, which `shared/site.css` reads with the original look
@@ -424,7 +473,9 @@ as each fallback, so a site that never sets them renders exactly as
 before. Each block can override the layout with `layout_align`,
 `layout_width`, `layout_spacing`, and `layout_background` props (empty =
 site default); sections get `sb-lay-*` classes only for non-default
-choices. The Hero keeps its own alignment and the Image its own width.
+choices. Content width is narrow, normal, or wide (a block's old
+`full` falls back to the site default). The Hero keeps its own alignment
+and the Image its own width.
 Every value is from a fixed list or a hex color, never typed CSS. A
 Columns block (blocks side by side, stacking on phones) is planned next.
 
@@ -439,9 +490,14 @@ renders and stays editable where it's set. Staff privacy holds either
 way: only `show_on_site` people, and email only with `show_email`.
 
 The **Content** block (`content`) is one block, every part optional: a
-heading (`heading_size` `large` = the page's h1, else h2), `text`
-(paragraphs), a button (`show_button` toggle; blocks from before it show
-one when it has text), and a background photo. Alignment, spacing, and
+heading (`heading_size`: `small` h3, unset h2, `large` the page's
+h1; the older `xlarge`, no longer offered, still renders bigger; every
+other block's heading takes the same three sizes, `blockHeading`/
+`_block_heading`, added to each block's Heading field in blockTypes.js; icons beside the heading, `inline: true` in
+blockTypes.js), `text` (Markdown), a button (`show_button` toggle; blocks from before it show
+one when it has text), and a full-width background photo (`image`, no longer
+offered: the editor shows it only where it's set; new blocks use the
+standard Background). Alignment, spacing, and
 background come from its Layout. It replaces the older `hero`, `text`, and
 `cta` blocks, which still render for pages that have them and convert on
 first edit (`becomes(props)` in blockTypes.js maps their fields: a Hero
@@ -452,7 +508,8 @@ centered one on a light panel).
 the block's content (`_panel`/`panel()`): a color (`layout_bg_color`
 light / accent / secondary / custom with `layout_bg_hex`) or a darkened photo
 (`layout_bg_kind` photo, `layout_bg_photo`), with an optional border
-(`layout_border`) and rounded corners (`layout_rounded`). The older
+(`layout_border`) and rounded corners (`layout_rounded`; `layout_radius`
+`small` 8px / unset 16px / `large` 28px). The older
 full-width `layout_background` still renders where it's set.
 
 **News & Events popups**: in the cards, featured, and compact layouts a
@@ -478,6 +535,15 @@ when it changes. Without JavaScript all of these just show everything.
 today + N days. The publish fingerprint records which of those windows
 each upcoming game is in (`days_window`), so the nightly refresh
 republishes when a game enters one.
+
+**Markdown** in block text (`markdown`/`_markdown`): the Content block's
+text, Features cards, and the older Text and Call to action blocks take
+a small, safe subset (paragraphs with single line breaks kept as `<br>`,
+`#`-`###` headings as h2-h4, `-`/`1.` lists, `>` quotes, fenced code,
+`---` rules; bold, italic, strike, code, `[text](url)` links through the
+usual URL check, backslash escapes). No raw HTML: `<` is always escaped.
+The Custom HTML block and club data (news, bios, event details) don't
+use it. The parity test runs a pile of edge cases through both ports.
 
 The **Features** block's cards are collapsible unless `collapse` is
 `false` (unset counts as on): a card with both a title and text renders
@@ -606,6 +672,14 @@ More of the Editor:
   if someone saved since, the pages/sites Lambda answers 409
   `{conflict: true, updated_by}` and the editor shows a banner: reload
   to get their version, or keep mine (the same save without the base).
+  Club Info works the same way (`info_updated_at`/`info_updated_by`,
+  `base_info_updated_at`; its screen offers reload or save anyway). The
+  check is part of the DynamoDB write itself (a ConditionExpression on the
+  version the request read), so two saves landing together can't both
+  win, and a club save is an UpdateItem of only the fields it changes, so a
+  Website Style save can't undo a Club Info save or a publish. A page
+  deleted elsewhere answers 404 `{deleted: true}`: the banner offers
+  reload, or keep mine (saved as a new page).
 - **A page's address** can't change while any block (any page, any text)
   links to `/<slug>/<path>`: the pages Lambda answers 409 with the
   blocks (`_links_to`), and Page settings checks first (`pageLinks.js`).
@@ -627,7 +701,13 @@ More of the Editor:
   `published_at`.
 - **Block settings** use `FieldList` with `visual`: picture cards for
   layouts, a stepper for how many, buttons/option cards for short choices,
-  chips for checklists (`visualKind` in Fields.jsx). Same saved values.
+  chips for checklists (`visualKind` in Fields.jsx), and icon buttons with
+  tooltips for Layout's alignment, width, and spacing (a field's `icons`).
+  A block's background and border (Layout's `background` fields) are set in
+  its Content section, each a box with a switch in its title (`ToggleBox`),
+  after a box of the block's own fields; the background's color is a drop-down with a swatch of each site color
+  (`colorselect`, Custom adds a picker beside it). List fields with `collapsible` (Features cards) fold each item
+  to its title. Same saved values.
 - **Add a block** (`BlockMenu.jsx`) groups the types with icons and a
   search; **New page** offers templates (`pageTemplates.js`), whose blocks
   go in the create request.

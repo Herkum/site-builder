@@ -9,6 +9,9 @@ Carried over from basketball-website, plus this project's own.
 - **Only the Video block makes iframes, and only YouTube's.** Keep it
   building the URL from the extracted ID; never pass a user's URL into
   `src`, and never allow `iframe` in the Custom HTML block.
+- **The Markdown parser is hand-written twice.** Keep `markdown()` and
+  `_markdown()` identical (same ASCII-only regexes, same index rules), and
+  never let it pass raw HTML through. Add a parity sample for any change.
 - **The Custom HTML sanitizer must stay identical in both renderers**, and
   only ever loosen with care: no attribute that can run code or load
   styles (`on*`, `style`, `class`), no `iframe`/`svg`/`script`. Use only
@@ -50,7 +53,7 @@ Carried over from basketball-website, plus this project's own.
   invoke it live in the same `for_each`, so referencing
   `aws_lambda_function.function["publish"]` from their env or IAM would be
   a dependency cycle. Renaming the function means changing the local.
-- **Album pages aren't in Pages.** The publish Lambda adds them on every
+- **Album and legal pages aren't in Pages.** (Legal pages: `legal_pages()`, the same way.) The publish Lambda adds them on every
   publish and refresh (`album_pages()`), so `_write_site`'s cleanup keeps
   them; anything that renders the site must add them the same way.
 - **Videos show only after conversion.** Album items with a `status`

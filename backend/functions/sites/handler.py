@@ -49,7 +49,7 @@ THEME_KEYS = (
     "primary", "background", "text", "secondary", "surface", "fonts", "nav", "heading_font", "body_font",
     "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
     "h1_case", "h2_case", "h3_case", "heading_spacing", "h1_color", "h2_color", "h3_color", "link_color", "link_underline",
-    "button_color", "button_shape", "button_case",
+    "button_color", "button_text_color", "button_shape", "button_case",
     "block_align", "block_width", "block_spacing",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
 )
@@ -60,8 +60,10 @@ THEME_TEXT_LIMITS = {"header_tagline": 120}
 # Club Info (admins): how to reach the club, for members in the app and for
 # the website's {{club.*}} tags. Live data, not a draft setting: saving it
 # refreshes the published site. Socials must be on the network's own site.
-# "address" is the mailing address; "street_address" where the club is.
-INFO_TEXT = {"phone": 40, "street_address": 300, "address": 300}
+# "mailing_address" is the mailing address; "street_address" where the club is.
+# privacy and terms are the club's own policy texts (Markdown), each
+# published as a page linked from the footer.
+INFO_TEXT = {"phone": 40, "street_address": 300, "mailing_address": 300, "privacy": 30000, "terms": 30000}
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 INFO_LINKS = {
     "website": None,
@@ -71,15 +73,103 @@ INFO_LINKS = {
     "tiktok": ("tiktok.com",),
     "youtube": ("youtube.com", "youtu.be"),
     "threads": ("threads.net", "threads.com"),
-    # The footer's legal links: anywhere on the web, or a page of the
-    # club's own site ("/my-club/privacy/").
-    "privacy": None,
-    "terms": None,
 }
-INFO_PAGE_LINKS = ("privacy", "terms")
 INFO_LABELS = {"website": "website", "instagram": "Instagram", "x": "X", "facebook": "Facebook", "tiktok": "TikTok",
-               "youtube": "YouTube", "threads": "Threads", "privacy": "Privacy policy", "terms": "Terms"}
+               "youtube": "YouTube", "threads": "Threads"}
 LINK_RE = re.compile(r"https?://([^/\s?#:]+)(:\d+)?([/?#]\S*)?", re.IGNORECASE)
+
+# Club Info "Payment methods": how people can pay the club, and what each
+# is for. The platform takes no money. Venmo, Cash App, and PayPal have
+# standard payment links, so only the name is saved (no @, $, or
+# paypal.me/) and the renderers build the link from it; Zelle saves the
+# email or phone registered with it (it has no link), a check who it's
+# payable to (mailed to Club Info's mailing address), and a payment link
+# (Stripe, Square, a donation site) its own https URL and a name.
+PAYMENT_KINDS = ("venmo", "paypal", "zelle", "cashapp", "check", "link")
+# The apps' own QR codes, uploaded as images; Zelle's link is the one its
+# QR code opens (enroll.zellepay.com/qr-codes?data=...).
+PAYMENT_QR_KINDS = ("venmo", "paypal", "zelle", "cashapp")
+ZELLE_HOSTS = ("zellepay.com",)
+PAYMENT_PURPOSES = ("support", "donation")
+MAX_PAYMENTS = 10
+PAYMENT_NAMES = {
+    "venmo": (re.compile(r"@?([A-Za-z0-9_-]{5,30})"), "The Venmo username should look like @YourClub (5 to 30 letters, numbers, - or _)."),
+    "cashapp": (re.compile(r"\$?([A-Za-z][A-Za-z0-9_]{0,19})"), "The Cash App $Cashtag should look like $YourClub."),
+    "paypal": (
+        re.compile(r"(?:(?:https?://)?(?:www\.)?paypal\.me/)?@?([A-Za-z0-9]{1,20})/?", re.IGNORECASE),
+        "For PayPal, enter the club's PayPal.Me name (paypal.me/YourClub). For another PayPal page, use a Payment link.",
+    ),
+}
+
+
+def _clean_payment(item, n):
+    """One payment method: (method, error)."""
+    if not isinstance(item, dict):
+        return None, f"Payment method {n} is invalid."
+    kind = item.get("kind")
+    if kind not in PAYMENT_KINDS:
+        return None, f"Pick a type for payment method {n}."
+    account = str(item.get("account") or "").strip()[:254]
+    method = {
+        "kind": kind,
+        "account": "",
+        "purposes": [p for p in PAYMENT_PURPOSES if isinstance(item.get("purposes"), list) and p in item["purposes"]],
+        "note": str(item.get("note") or "").strip()[:200],
+    }
+    if not method["purposes"]:
+        return None, f"Pick what payment method {n} is for: support payments, donations, or both."
+    if kind in PAYMENT_NAMES:
+        pattern, error = PAYMENT_NAMES[kind]
+        m = pattern.fullmatch(account)
+        if not m:
+            return None, error
+        method["account"] = m.group(1)
+    elif kind == "zelle":
+        digits = re.sub(r"[^0-9]", "", account)
+        if not (EMAIL_RE.fullmatch(account) or (len(digits) in (10, 11) and re.fullmatch(r"[0-9 ()+.-]+", account))):
+            return None, "Zelle needs the email or US phone number the club registered with Zelle."
+        method["account"] = account
+        url = str(item.get("url") or "").strip()[:1000]
+        if url:
+            link = LINK_RE.fullmatch(url)
+            host = link.group(1).lower() if link else ""
+            if not (link and url.lower().startswith("https://") and any(host == h or host.endswith("." + h) for h in ZELLE_HOSTS)):
+                return None, "The Zelle link should be the https://enroll.zellepay.com/… link from the club's Zelle QR code."
+            method["url"] = url
+    elif kind == "check":
+        method["account"] = account[:120]
+        if not method["account"]:
+            return None, "For checks, say who they're payable to."
+    else:
+        url = str(item.get("url") or "").strip()[:500]
+        if not (LINK_RE.fullmatch(url) and url.lower().startswith("https://")):
+            return None, "A payment link should start with https://."
+        method["label"] = str(item.get("label") or "").strip()[:60]
+        if not method["label"]:
+            return None, "Give the payment link a name, e.g. Donate by card."
+        method["url"] = url
+    if kind in PAYMENT_QR_KINDS:
+        qr = str(item.get("qr") or "").strip()[:1000]
+        if qr and not (LINK_RE.fullmatch(qr) and qr.lower().startswith("https://")):
+            return None, f"Upload the QR code for payment method {n} as an image."
+        if qr:
+            method["qr"] = qr
+    return method, None
+
+
+def _clean_payments(value):
+    """Club Info's payment methods: (methods, error)."""
+    if value in (None, ""):
+        return [], None
+    if not isinstance(value, list) or len(value) > MAX_PAYMENTS:
+        return None, f"Up to {MAX_PAYMENTS} payment methods."
+    methods = []
+    for n, item in enumerate(value, 1):
+        method, error = _clean_payment(item, n)
+        if error:
+            return None, error
+        methods.append(method)
+    return methods, None
 
 
 def _refresh_site(site_id):
@@ -105,15 +195,17 @@ def _clean_info(body):
         info[field] = str(body.get(field) or "").strip()[:limit]
     for field, hosts in INFO_LINKS.items():
         url = str(body.get(field) or "").strip()[:500]
-        if url and field in INFO_PAGE_LINKS and re.fullmatch(r"/[^\s]*", url):
-            pass  # a page of the club's site
-        elif url:
+        if url:
             m = LINK_RE.fullmatch(url)
             host = m.group(1).lower() if m else ""
             if not m or (hosts and not any(host == h or host.endswith("." + h) for h in hosts)):
-                example = f"https://{hosts[0]}/yourclub" if hosts else "https://… or /your-club/page/" if field in INFO_PAGE_LINKS else "https://…"
+                example = f"https://{hosts[0]}/yourclub" if hosts else "https://…"
                 return None, f"The {INFO_LABELS[field]} link should look like {example}."
         info[field] = url
+    payments, error = _clean_payments(body.get("payments"))
+    if error:
+        return None, error
+    info["payments"] = payments
     return info, None
 
 
@@ -241,7 +333,9 @@ def _club_template(site_id, name, slug):
         ]),
         ("Donate", "donate", [
             _block("content", layout_align="center", layout_background="light", heading="Support the club", text="Donations keep fees low and help every player take part.",
-                   buttonText="Donate", buttonUrl="#"),
+                   show_button=False),
+            # Shows the payment methods marked for donations in Club Info.
+            _block("payments", heading="Ways to give", purpose="donation", layout="cards"),
         ]),
         ("Register", "register", [
             _block("content", heading="Player registration",
@@ -357,40 +451,89 @@ def _create_club(email, body):
     return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
 
 
+# Two people saving the club at once: Website Style (theme) and Club Info
+# (name, description, icon, and info) each carry a version, as pages do
+# (see _conflict in the pages Lambda). A save based on an older version
+# (base_theme_updated_at / base_info_updated_at) is refused with a conflict
+# instead of silently overwriting; the write itself re-checks the version
+# this request read, so two saves at the same moment can't both win. Only
+# the fields a save changes are written, so a Website Style save can't undo
+# a Club Info save (or a publish) that landed in between.
+CLUB_INFO_FIELDS = ("name", "description", "logo", "info")
+VERSIONS = {
+    "theme": ("theme_updated_at", "theme_updated_by", "base_theme_updated_at", "The Website Style"),
+    "info": ("info_updated_at", "info_updated_by", "base_info_updated_at", "Club Info"),
+}
+
+
+def _version_conflict(site, group):
+    at, by_field, _base, what = VERSIONS[group]
+    by = str(site.get(by_field) or "")
+    return _response(409, {
+        "error": f"{what} was changed {'by ' + by if by else 'somewhere else'} since you opened it.",
+        "conflict": True,
+        "updated_by": by,
+        "updated_at": site.get(at),
+    })
+
+
 def _update_club(site, body, email=""):
+    groups = [g for g, fields in (("theme", ("theme",)), ("info", CLUB_INFO_FIELDS)) if set(fields) & set(body)]
+    for group in groups:
+        at, _by, base, _what = VERSIONS[group]
+        if base in body and body.get(base) != site.get(at):
+            return _version_conflict(site, group)
+    changes = {}
     # slug is fixed at creation: changing it would move every published URL.
     if "name" in body:
         name = str(body.get("name") or "").strip()[:100]
         if not name:
             return _response(400, {"error": "Give your club a name."})
-        site["name"] = name
+        changes["name"] = name
     if "description" in body:
-        site["description"] = str(body.get("description") or "")[:300]
+        changes["description"] = str(body.get("description") or "")[:300]
     if "logo" in body:
-        site["logo"] = str(body.get("logo") or "").strip()[:1000]
+        changes["logo"] = str(body.get("logo") or "").strip()[:1000]
     if "theme" in body:
-        # Two people changing the Website Style at once: as for pages (see
-        # _conflict in the pages Lambda), a save based on an older version
-        # (base_theme_updated_at) is refused instead of overwriting.
-        if "base_theme_updated_at" in body and body.get("base_theme_updated_at") != site.get("theme_updated_at"):
-            by = str(site.get("theme_updated_by") or "")
-            return _response(409, {
-                "error": f"The Website Style was changed {'by ' + by if by else 'somewhere else'} since you opened it.",
-                "conflict": True,
-                "updated_by": by,
-            })
-        site["theme"] = _clean_theme(body.get("theme"))
-        site["theme_updated_at"] = _now()
-        site["theme_updated_by"] = email
+        changes["theme"] = _clean_theme(body.get("theme"))
     if "info" in body:
         info, error = _clean_info(body.get("info"))
         if error:
             return _response(400, {"error": error})
-        site["info"] = info
-    site["updated_at"] = _now()
-    sites_table.put_item(Item=site)
+        changes["info"] = info
+    now = _now()
+    conditions, values = [], {}
+    for i, group in enumerate(groups):
+        at, by_field, _base, _what = VERSIONS[group]
+        if site.get(at) is None:
+            conditions.append(f"attribute_not_exists({at})")
+        else:
+            conditions.append(f"{at} = :read{i}")
+            values[f":read{i}"] = site[at]
+        changes[at] = now
+        changes[by_field] = email
+    changes["updated_at"] = now
+    names = {f"#f{i}": field for i, field in enumerate(changes)}
+    values.update({f":v{i}": value for i, value in enumerate(changes.values())})
+    update = {
+        "Key": {"site_id": site["site_id"]},
+        "UpdateExpression": "SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(changes))),
+        "ExpressionAttributeNames": names,
+        "ExpressionAttributeValues": values,
+    }
+    if conditions:
+        update["ConditionExpression"] = " AND ".join(conditions)
+    try:
+        sites_table.update_item(**update)
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        stored = sites_table.get_item(Key={"site_id": site["site_id"]}).get("Item") or site
+        clashed = next((g for g in groups if stored.get(VERSIONS[g][0]) != site.get(VERSIONS[g][0])), groups[0])
+        return _version_conflict(stored, clashed)
+    site.update(changes)
     # Club Info is live: the published site follows it (the look waits for Publish).
-    if {"info", "name", "description", "logo"} & set(body):
+    if set(CLUB_INFO_FIELDS) & set(body):
         _refresh_site(site["site_id"])
     return _response(200, site)
 
@@ -497,7 +640,7 @@ def handler(event, context):
     # site builders. Deleting the club is admins only.
     roles = _roles(member)
     if method == "PUT" and not {"admin", "site_builder"} & set(roles):
-        return _response(403, {"error": "Only admins and site builders can change club settings."})
+        return _response(403, {"error": "Only admins and web builders can change club settings."})
     body = _body(event) if method == "PUT" else {}
     # Club Info (identity and contacts) is admins'; the look is Site Builders' too.
     if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and "admin" not in roles:

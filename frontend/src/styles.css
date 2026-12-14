@@ -353,27 +353,56 @@ textarea {
 }
 
 .list-item {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 12px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  background: var(--surface);
 }
 
-.list-item legend {
+/* An item's header: its name (which opens and closes a collapsible one),
+   and move / remove at the right. */
+.list-item-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 4px;
-  font-size: 12px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 6px 4px 10px;
+}
+
+.list-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text);
+}
+
+.list-item-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .list-item-actions {
   display: inline-flex;
+  flex: none;
+  margin-left: auto;
+}
+
+.list-item-body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
 }
 
 /* Login & misc pages */
@@ -616,7 +645,7 @@ textarea {
   min-height: 0;
   display: grid;
   /* Pages mode: one side panel (Outline / Settings) and a wide preview. */
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 450px 1fr;
 }
 
 /* Web Builder's Website Style mode: the settings in a wider side panel,
@@ -773,6 +802,13 @@ textarea {
 .item-list li.selected .item-actions,
 .item-actions:focus-within {
   opacity: 1;
+}
+
+/* Touch screens can't hover: show every row's buttons. */
+@media (hover: none) {
+  .item-actions {
+    opacity: 1;
+  }
 }
 
 .preview-pane {
@@ -1393,6 +1429,8 @@ textarea {
   margin: 0;
   padding: 7px 0;
   color: var(--muted);
+  /* Multi-line values (a mailing address) keep their lines. */
+  white-space: pre-line;
 }
 
 @media (max-width: 960px) {
@@ -2219,24 +2257,47 @@ th[aria-sort="descending"] .th-sort-arrow {
 /* Pages mode's side panel: tabs on top (they stay put while the panel
    scrolls), then the outline or the settings form. */
 .builder-panel {
-  padding: 0;
+  padding: 16px;
   gap: 0;
 }
 
-.builder-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0;
-  background: var(--surface);
+/* Settings opened in place in the outline: under the selected block, or
+   under the page row (its ⋯). A card joined to the row above it. */
+.item-list li.inline-settings,
+.inline-settings {
+  display: block;
+  margin: 0 0 8px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  /* A light tint of the accent, so the open settings stand out from the
+     white outline around them (the boxes inside stay white). */
+  background: #f2f5fe;
+  cursor: default;
+  /* Darker borders inside (sections, boxes, cards, inputs), to show on the tint. */
+  --border: #c4ccd9;
+  --border-strong: #aeb7c6;
 }
 
-.builder-tabs button {
-  padding: 12px 0;
+.item-list li.inline-settings:hover {
+  background: #f2f5fe;
 }
 
-.builder-panel [role="tabpanel"] {
-  padding: 16px;
+.page-inline-settings {
+  margin-top: 0;
+}
+
+/* The row whose settings are open: joined to its card. */
+.item-list li.selected,
+.page-row.selected:has(+ .page-inline-settings) {
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.icon-btn.on {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* The top bar's one status: saving, then whether the latest is live. */
@@ -2519,14 +2580,17 @@ button.publish-status:disabled {
   user-select: none;
 }
 
+.page-row.dragging,
 .block-children li.dragging {
   opacity: 0.4;
 }
 
+.page-row.drop-before,
 .block-children li.drop-before {
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
+.page-row.drop-after,
 .block-children li.drop-after {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -2845,7 +2909,7 @@ button.publish-status:disabled {
 
 /* Website Style > Header & footer: a drawing of each header. */
 .header-choices {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .hdr-pic {
@@ -2923,6 +2987,21 @@ button.publish-status:disabled {
 
 .hdr-pic-side .hdr-top i {
   width: 100%;
+}
+
+/* Header + side menu: the bar across the top, a side column under it. */
+.hdr-pic-split {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  grid-template-rows: auto 1fr;
+}
+
+.hdr-pic-split .hdr-top {
+  grid-column: 1 / -1;
+}
+
+.hdr-side {
+  background: #dfe6fc;
 }
 
 .checkbox.switch {
@@ -3468,4 +3547,217 @@ button.publish-status:disabled {
   font-weight: 400;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* Website Style: a one-line note when text would be hard to read. */
+.contrast-warning {
+  padding: 8px 10px;
+  border-left: 3px solid #e0a03a;
+  border-radius: 6px;
+  background: #fff8ee;
+  color: #6b4a1a;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.text-style-row .contrast-warning {
+  margin-top: 8px;
+}
+
+/* Record tables whose rows open on click, and whose rows can be dragged by
+   their ☰ handle (RecordSection's rowOpens / onMove: Sponsors). */
+.record-table tr.row-opens {
+  cursor: pointer;
+}
+
+.record-table tr.row-opens:hover td {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.record-table .drag-col {
+  width: 28px;
+}
+
+.record-table td.drag-handle {
+  width: 28px;
+  text-align: center;
+}
+
+.record-table tr.row-dragging {
+  opacity: 0.4;
+}
+
+/* Layout settings: a row per setting, its label beside small icon buttons
+   whose names show as tooltips (Fields.jsx ChoiceIcon). */
+.field-grid.visual > .field:has(> .choices-icons) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.choices-icons {
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #eef0f3;
+}
+
+.choices-icons .choice {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: #4a5160;
+  font-size: 12px;
+}
+
+.choices-icons .choice.on {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
+}
+
+.choices-icons .choice[data-tip]:hover::after,
+.choices-icons .choice[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A field with another beside it (FieldList `inline`): the heading and its
+   size, the Rounded toggle and how round. */
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-inline > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-inline-extra {
+  flex: none;
+}
+
+/* A drop-down of colors with swatches (Fields.jsx ColorSelect). */
+.color-select {
+  position: relative;
+}
+
+.color-select-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.color-select-label {
+  flex: 1;
+}
+
+.color-select-caret {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.color-select .swatch {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px rgba(16, 24, 40, 0.18);
+}
+
+.color-select .swatch-any {
+  background: conic-gradient(#e5484d, #f5a623, #f7e94b, #46a758, #3e63dd, #8e4ec6, #e5484d);
+}
+
+.color-select-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+}
+
+.color-select-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.color-select-menu button:hover,
+.color-select-menu button.on {
+  background: #f1f4fa;
+}
+
+.color-select-menu button.on {
+  font-weight: 600;
+}
+
+/* Block settings' Content section: boxes for the block's own fields,
+   Background, and Border (the last two with a switch in the title). */
+.settings-box {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings-box:last-child {
+  margin-bottom: 0;
+}
+
+.settings-box > legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-box > legend .checkbox.switch {
+  gap: 8px;
+  font-size: 13px;
 }

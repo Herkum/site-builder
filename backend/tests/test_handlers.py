@@ -46,22 +46,50 @@ class FakeTable:
         item = self.items.get(self._key(Key))
         return {"Item": json.loads(json.dumps(item))} if item else {}
 
-    def put_item(self, Item, ConditionExpression=None):
-        if ConditionExpression and self._key(Item) in self.items:
+    @staticmethod
+    def _check(item, condition, names, values):
+        """The condition forms the Lambdas use: terms joined by AND (or OR),
+        each attribute_exists(f), attribute_not_exists(f) or f = :v, where
+        f may be a #name. Raises as DynamoDB does when it doesn't hold."""
+        if not condition:
+            return
+        item = item or {}
+        values = json.loads(json.dumps(values or {}, default=str))
+
+        def holds(term):
+            term = term.strip()
+            if term.startswith("(") and term.endswith(")"):
+                term = term[1:-1]
+            if " OR " in term:
+                return any(holds(t) for t in term.split(" OR "))
+            if term.startswith(("attribute_exists(", "attribute_not_exists(")):
+                field = (names or {}).get(term[term.index("(") + 1:-1], term[term.index("(") + 1:-1])
+                return (field in item) == term.startswith("attribute_exists(")
+            field, placeholder = term.split(" = ")
+            field = (names or {}).get(field, field)
+            return field in item and item[field] == values[placeholder]
+
+        if not all(holds(t) for t in condition.split(" AND ")):
             raise ClientError("ConditionalCheckFailedException")
+
+    def put_item(self, Item, ConditionExpression=None, ExpressionAttributeNames=None, ExpressionAttributeValues=None):
+        self._check(self.items.get(self._key(Item)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         self.items[self._key(Item)] = json.loads(json.dumps(Item, default=str))
 
     def delete_item(self, Key):
         self.items.pop(self._key(Key), None)
 
-    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None):
-        # Handles "SET a = :x, b = :y" and "REMOVE a, b".
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None, ExpressionAttributeNames=None,
+                    ConditionExpression=None):
+        # Handles "SET a = :x, b = :y" and "REMOVE a, b" (a may be a #name).
+        self._check(self.items.get(self._key(Key)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         item = self.items[self._key(Key)]
+        names = ExpressionAttributeNames or {}
         values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=str))
         if UpdateExpression.startswith("SET "):
             for assignment in UpdateExpression[4:].split(", "):
                 field, placeholder = assignment.split(" = ")
-                item[field] = values[placeholder]
+                item[names.get(field, field)] = values[placeholder]
         elif UpdateExpression.startswith("REMOVE "):
             for field in UpdateExpression[7:].split(", "):
                 item.pop(field, None)
@@ -545,15 +573,98 @@ class HandlerTest(unittest.TestCase):
                              body={"theme": {"primary": "#222222"}, "base_theme_updated_at": saved["theme_updated_at"]}, site_id=sid)
         self.assertEqual((status, saved["theme"]["primary"]), (200, "#222222"))
 
-    def test_club_info_legal_links(self):
+    def test_saves_landing_together_cannot_both_win(self):
+        """The version check is part of the write itself: a save that read
+        the page (or club) just before someone else's save landed is refused,
+        and a club save writes only its own fields."""
+        sid, _ = self.create_club()
+        self.add_staff(sid, BOB, "admin")
+        home = self.home_page(sid)
+        ids = dict(site_id=sid, page_id=home["page_id"])
+        pages = self.tables["Pages"]
+        real_put = pages.put_item
+
+        def bob_sneaks_in(Item, **kwargs):
+            # Bob's save lands after this request read the page, before it writes.
+            pages.put_item = real_put
+            stored = pages.items[(sid, home["page_id"])]
+            stored.update(title="Bob's", updated_at=123, updated_by=BOB)
+            return real_put(Item, **kwargs)
+
+        pages.put_item = bob_sneaks_in
+        status, body = call(self.pages, "PUT", body={"title": "Alice's", "base_updated_at": home.get("updated_at")}, **ids)
+        self.assertEqual((status, body["conflict"], body["updated_by"]), (409, True, BOB))
+        self.assertEqual(self.home_page(sid)["title"], "Bob's")
+
+        # A page deleted somewhere else: its saves say so, rather than failing.
+        status, about = call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)
+        self.assertEqual(call(self.pages, "DELETE", user=BOB, site_id=sid, page_id=about["page_id"])[0], 204)
+        status, body = call(self.pages, "PUT", body={"title": "Camps 2"}, site_id=sid, page_id=about["page_id"])
+        self.assertEqual((status, body.get("deleted")), (404, True))
+
+        # Club Info gets a version too.
+        site = call(self.sites, "GET", site_id=sid)[1]["site"]
+        base = site.get("info_updated_at")
+        status, saved = call(self.sites, "PUT", body={"info": {"phone": "555-0100"}, "base_info_updated_at": base}, site_id=sid)
+        self.assertEqual((status, saved["info_updated_by"]), (200, ALICE))
+        status, body = call(self.sites, "PUT", user=BOB, body={"name": "Bob's Club", "base_info_updated_at": base}, site_id=sid)
+        self.assertEqual((status, body["conflict"], body["updated_by"]), (409, True, ALICE))
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["site"]["name"], "My Club")
+
+        # A Website Style save writes only the style: Club Info saved after
+        # it read the club (here, between its read and its write) survives.
+        sites = self.tables["Sites"]
+        real_update = sites.update_item
+
+        def info_lands_first(**kwargs):
+            sites.update_item = real_update
+            sites.items[(sid,)]["info"] = {"phone": "555-0199"}
+            return real_update(**kwargs)
+
+        sites.update_item = info_lands_first
+        status, saved = call(self.sites, "PUT", body={"theme": {"primary": "#123456"}}, site_id=sid)
+        self.assertEqual(status, 200)
+        stored = call(self.sites, "GET", site_id=sid)[1]["site"]
+        self.assertEqual((stored["theme"]["primary"], stored["info"]["phone"]), ("#123456", "555-0199"))
+
+    def test_club_info_legal_pages(self):
         sid, _ = self.create_club()
         put = lambda info: call(self.sites, "PUT", body={"info": info}, site_id=sid)
-        status, site = put({"privacy": "/my-club/privacy/", "terms": "https://terms.example/club"})
-        self.assertEqual((status, site["info"]["privacy"], site["info"]["terms"]), (200, "/my-club/privacy/", "https://terms.example/club"))
-        for bad in ("javascript:alert(1)", "privacy page", "/has space/"):
-            status, body = put({"privacy": bad})
-            self.assertEqual(status, 400, bad)
-            self.assertIn("Privacy policy", body["error"])
+        status, site = put({"privacy": "  # Privacy\n\nWe keep **nothing**.  ", "terms": "x" * 40000})
+        self.assertEqual((status, site["info"]["privacy"], len(site["info"]["terms"])), (200, "# Privacy\n\nWe keep **nothing**.", 30000))
+        call(self.publish, "POST", site_id=sid)
+        self.assertIn("<h1>Privacy policy</h1><h2>Privacy</h2>", self.s3.objects["my-club/legal/privacy/index.html"].decode())
+        self.assertIn("my-club/legal/terms/index.html", self.s3.objects)
+        self.assertIn(b'<a href="/my-club/legal/privacy/">Privacy policy</a>', self.s3.objects["my-club/index.html"])
+        # Cleared: the page goes, and so does its footer link (live data, so on a refresh).
+        put({"privacy": "# Privacy", "terms": ""})
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertNotIn("my-club/legal/terms/index.html", self.s3.objects)
+        self.assertNotIn(b"legal/terms", self.s3.objects["my-club/index.html"])
+
+    def test_page_can_link_to_another_website(self):
+        sid, _ = self.create_club()
+        pages = call(self.sites, "GET", site_id=sid)[1]["pages"]
+        store = next(p for p in pages if p["path"] == "store")
+        home = next(p for p in pages if p["path"] == "")
+        put = lambda page, body: call(self.pages, "PUT", site_id=sid, page_id=page["page_id"], body=body)
+        for bad in ("http://shop.example", "shop.example", "javascript:alert(1)", "https://a b.example", 'https://x"y'):
+            self.assertEqual(put(store, {"link": bad})[0], 400, bad)
+        self.assertEqual(put(home, {"link": "https://shop.example"})[0], 400)  # not the home page
+        # It's only a menu item: no blocks, so the template's must go first.
+        status, body = put(store, {"link": "https://rowdy.myshopify.com"})
+        self.assertEqual(status, 400)
+        self.assertIn("can't have blocks", body["error"])
+        status, saved = put(store, {"link": " https://rowdy.myshopify.com ", "blocks": []})
+        self.assertEqual((status, saved["link"]), (200, "https://rowdy.myshopify.com"))
+        call(self.publish, "POST", site_id=sid)
+        index = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn('<a href="https://rowdy.myshopify.com" target="_blank" rel="noopener" data-page-id="' + store["page_id"], index)
+        # Only a menu item: no page of its own is published.
+        self.assertNotIn("my-club/store/index.html", self.s3.objects)
+        self.assertEqual(put(store, {"blocks": [{"id": "a", "type": "text", "props": {}}]})[0], 400)
+        self.assertEqual(put(store, {"link": ""})[1]["link"], "")
+        self.assertEqual(put(store, {"blocks": [{"id": "a", "type": "text", "props": {}}]})[0], 200)
 
     def test_blocks_are_validated(self):
         sid, _ = self.create_club()
@@ -1197,6 +1308,25 @@ class HandlerTest(unittest.TestCase):
 
     # Sponsors
 
+    def test_sponsor_dates(self):
+        sid = self.published_club()  # today: 2026-12-10
+        post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
+        for bad in ({"start_date": "2026-13-01"}, {"end_date": "12/31/2026"}, {"start_date": "2027-02-01", "end_date": "2027-01-01"}):
+            self.assertEqual(post(dict(bad, name="X"))[0], 400, bad)
+        status, later = post({"name": "Starts in January", "tier": "Banner", "start_date": "2027-01-01", "end_date": "2027-06-30"})
+        self.assertEqual((status, later["start_date"], later["end_date"]), (201, "2027-01-01", "2027-06-30"))
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
+             body={"blocks": [{"id": "s", "type": "sponsors", "props": {"layout": "cards"}}]})
+        call(self.publish, "POST", site_id=sid)
+        self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        # The nightly check republishes when its start date comes.
+        self.at("2027-01-01")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        self.at("2027-07-01")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+
     def test_sponsors(self):
         sid = self.published_club()
         self.add_staff(sid, BOB, "content_editor")
@@ -1228,6 +1358,67 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.sponsors, "DELETE", site_id=sid, sponsor_id=s1["sponsor_id"])[0], 204)
 
     # Club Info
+
+    def test_payment_methods(self):
+        sid, *_ = self.family_club()
+        both = ["support", "donation"]
+        methods = [
+            {"kind": "venmo", "account": "@Rowdy-Bulldogs", "label": "dropped", "url": "https://evil.example", "purposes": both,
+             "note": "Player's name in the memo"},
+            {"kind": "cashapp", "account": "$RowdyBulldogs", "purposes": ["donation"]},
+            {"kind": "paypal", "account": "https://paypal.me/RowdyBB", "purposes": ["support", "bogus"]},
+            {"kind": "paypal", "account": "RowdyBB2", "purposes": both},
+            {"kind": "zelle", "account": "(555) 010-2000", "purposes": ["support"], "url": "https://enroll.zellepay.com/qr-codes?data=eyJ9",
+             "qr": "https://sites.example/uploads/u/zelle.png"},
+            {"kind": "check", "account": "Rowdy Bulldogs Inc.", "purposes": both, "qr": "https://sites.example/uploads/u/x.png"},
+            {"kind": "link", "label": "Donate by card", "url": "https://donate.stripe.com/abc", "purposes": ["donation"]},
+        ]
+        info = {"mailing_address": "PO Box 1\nTown", "payments": methods}
+        status, site = call(self.sites, "PUT", body={"info": info}, site_id=sid)
+        self.assertEqual(status, 200, site)
+        saved = site["info"]["payments"]
+        # Just the name for services with standard links; a URL and name only for a payment link.
+        self.assertEqual([m["account"] for m in saved], ["Rowdy-Bulldogs", "RowdyBulldogs", "RowdyBB", "RowdyBB2", "(555) 010-2000",
+                                                         "Rowdy Bulldogs Inc.", ""])
+        self.assertEqual(saved[0], {"kind": "venmo", "account": "Rowdy-Bulldogs", "purposes": both, "note": "Player's name in the memo"})
+        self.assertEqual((saved[6]["label"], saved[6]["url"]), ("Donate by card", "https://donate.stripe.com/abc"))
+        self.assertEqual(saved[2]["purposes"], ["support"])
+        self.assertEqual((saved[4]["url"], saved[4]["qr"]), ("https://enroll.zellepay.com/qr-codes?data=eyJ9", "https://sites.example/uploads/u/zelle.png"))
+        self.assertNotIn("qr", saved[5])  # checks have no QR code
+        bad = [
+            {"kind": "venmo", "account": "@no", "purposes": both},  # too short
+            {"kind": "venmo", "account": "https://evil.example", "purposes": both},
+            {"kind": "paypal", "account": "https://evil.example/paypal.me", "purposes": both},
+            {"kind": "paypal", "account": "https://www.paypal.com/donate/?id=1", "purposes": both},
+            {"kind": "zelle", "account": "not a phone", "purposes": both},
+            {"kind": "zelle", "account": "a@b.co", "url": "https://evil.example/zellepay.com", "purposes": both},
+            {"kind": "zelle", "account": "a@b.co", "url": "http://enroll.zellepay.com/x", "purposes": both},
+            {"kind": "venmo", "account": "RowdyBulldogs", "qr": "javascript:alert(1)", "purposes": both},
+            {"kind": "check", "account": "", "purposes": both},
+            {"kind": "link", "label": "Pay", "url": "javascript:alert(1)", "purposes": both},
+            {"kind": "link", "label": "Pay", "url": "http://x.example", "purposes": both},
+            {"kind": "link", "label": "", "url": "https://x.example", "purposes": both},
+            {"kind": "venmo", "account": "@RowdyBulldogs", "purposes": []},
+            {"kind": "bitcoin", "account": "x", "purposes": both},
+            "junk",
+        ]
+        for method in bad:
+            self.assertEqual(call(self.sites, "PUT", body={"info": {"payments": [method]}}, site_id=sid)[0], 400, method)
+        self.assertEqual(call(self.sites, "PUT", body={"info": {"payments": methods * 2}}, site_id=sid)[0], 400)  # over 10
+
+        # A Payments block shows them; changing them republishes on its own.
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [
+            {"id": "p", "type": "payments", "props": {"heading": "Give", "purpose": "donation"}}]})
+        call(self.publish, "POST", site_id=sid)
+        live = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn('<a href="https://cash.app/$RowdyBulldogs" target="_blank" rel="noopener">$RowdyBulldogs</a>', live)
+        self.assertIn("Mail to:<br>PO Box 1<br>Town", live)
+        self.assertNotIn("(555) 010-2000", live)  # Zelle is for support payments only
+        self.assertEqual(self.refresh(sid), "unchanged")
+        call(self.sites, "PUT", body={"info": dict(info, payments=methods[:1])}, site_id=sid)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertNotIn("cash.app", self.s3.objects["my-club/index.html"].decode())
 
     def test_club_info(self):
         sid, team, _, _ = self.family_club()

@@ -17,6 +17,9 @@ staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 # A page's path becomes a folder under the site's slug; the home page is
 # the only one with an empty path.
 PATH_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$")
+# A page that's a link to another website (an outside store, say): https
+# only, no spaces or quotes (the renderers check the same).
+EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 MAX_PAGES = 50
 MAX_BLOCKS = 200
 
@@ -129,10 +132,20 @@ def _apply_fields(page, body, siblings):
         page["description"] = str(body.get("description") or "")[:300]
     if "showInNav" in body:
         page["showInNav"] = bool(body.get("showInNav"))
+    if "link" in body:
+        link = str(body.get("link") or "").strip()[:500]
+        if link and page.get("path") == "":
+            return "The home page can't be a link to another website."
+        if link and not EXTERNAL_LINK.fullmatch(link):
+            return "The link should be a full web address starting with https://."
+        page["link"] = link
     if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
         page["order"] = body["order"]
     if "blocks" in body:
         page["blocks"] = _clean_blocks(body.get("blocks"))
+    # A link to another website is only a menu item: no blocks.
+    if page.get("link") and page.get("blocks"):
+        return "A page that links to another website can't have blocks. Remove its blocks first."
     return None
 
 
@@ -198,13 +211,33 @@ def _conflict(page, body):
     })
 
 
-def _save(site, page):
+_NEW = object()
+
+
+def _save(site, page, prev=_NEW):
+    """Writes the page. The write itself checks that the stored page is
+    still the version this request read (prev, its updated_at; _NEW for a
+    page being created), so two saves landing at the same moment can't both
+    win: the later one gets the same conflict _conflict gives."""
+    if prev is _NEW:
+        condition = {"ConditionExpression": "attribute_not_exists(page_id)"}
+    elif prev is None:
+        condition = {"ConditionExpression": "attribute_exists(page_id) AND attribute_not_exists(updated_at)"}
+    else:
+        condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": prev}}
     try:
-        pages_table.put_item(Item=page)
+        pages_table.put_item(Item=page, **condition)
     except ClientError as e:
         # DynamoDB's 400KB item limit is the effective page size limit.
         if e.response["Error"]["Code"] == "ValidationException":
             return _response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
+        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            stored = pages_table.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
+            if stored is None:
+                return _response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+            return _conflict(stored, {"base_updated_at": prev}) or _response(
+                409, {"error": "This page was changed somewhere else since you opened it.", "conflict": True, "updated_by": ""}
+            )
         raise
     sites_table.update_item(
         Key={"site_id": site["site_id"]},
@@ -249,7 +282,8 @@ def handler(event, context):
 
     page = next((p for p in pages if p["page_id"] == page_id), None)
     if page is None:
-        return _response(404, {"error": "not found"})
+        return _response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+    read_version = page.get("updated_at")
 
     if method == "PUT":
         siblings = [p for p in pages if p["page_id"] != page_id]
@@ -271,7 +305,7 @@ def handler(event, context):
                 return _response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
         page["updated_at"] = int(time.time() * 1000)
         page["updated_by"] = _caller_email(event)
-        return _save(site, page) or _response(200, page)
+        return _save(site, page, read_version) or _response(200, page)
 
     if method == "DELETE":
         if page.get("path") == "":

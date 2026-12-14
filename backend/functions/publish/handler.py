@@ -211,11 +211,19 @@ def _fingerprint(data, today):
         # Club Info: the identity in every page's header, and what tags show.
         "identity": data["identity"],
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
+        # Payment methods (Payments blocks).
+        "payments": data["info"].get("payments") if isinstance(data["info"], dict) else None,
         "events": events,
         "news": news,
         "older_news": older,
+        # Sponsors showing today (their dates), so one starting or ending
+        # republishes on the nightly check.
         "sponsors": sorted(
-            ([s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order")] for s in data["sponsors"]),
+            (
+                [s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order")]
+                for s in data["sponsors"]
+                if renderer.sponsor_active(s, today)
+            ),
             key=lambda row: str(row[0]),
         ),
         "sponsor_tiers": data["sponsor_tiers"] if isinstance(data["sponsor_tiers"], list) else None,
@@ -245,8 +253,11 @@ def _write_site(site, pages, data, now):
         sign_in_url=f"{APP_ORIGIN}/#/club/{site['site_id']}" if APP_ORIGIN else "",
     )
     written = set()
-    # Club pages, then a page per photo album (photos/<album_id>/).
-    for page in list(pages) + renderer.album_pages(data.get("albums")):
+    # Club pages, a page per photo album (photos/<album_id>/), and the
+    # privacy policy and terms (legal/<key>/) when Club Info has them.
+    # A page that links to another website is only a menu item: nothing to write.
+    own = [p for p in pages if not renderer.external_link(p)]
+    for page in own + renderer.album_pages(data.get("albums")) + renderer.legal_pages(data.get("info")):
         path = page.get("path") or ""
         key = f"{slug}/{path}/index.html" if path else f"{slug}/index.html"
         s3.put_object(
@@ -353,7 +364,7 @@ def _unpublish(site):
 # Website Style against the copies Publish keeps (published_table and
 # published_site). Only what Publish puts live: club data, Club Info, and
 # date roll-overs go live by themselves, so they never count.
-PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order")
+PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order", "link")
 
 
 def _same(a, b):

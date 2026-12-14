@@ -41,8 +41,16 @@ export default function RecordSection({
   deleteMessage,
   onSave,
   onDelete,
+  // Optional, as basketball-website's lists: a click anywhere on a row
+  // edits it, and rows can be dragged by their ☰ handle onto another row
+  // (canMove(dragged, target) says where; onMove saves the new place).
+  rowOpens = false,
+  canMove,
+  onMove,
 }) {
   const [editing, setEditing] = useState(null); // { record | null, values }
+  const [dragKey, setDragKey] = useState(null);
+  const dragged = dragKey === null ? null : items.find((item) => rowKey(item) === dragKey);
   const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,6 +98,7 @@ export default function RecordSection({
           <table className="record-table">
             <thead>
               <tr>
+                {onMove && <th aria-label="Reorder" className="drag-col" />}
                 {columns.map((c) =>
                   c.sortKey && onSort ? (
                     <th key={c.label} aria-sort={sort?.key === c.sortKey ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
@@ -109,7 +118,34 @@ export default function RecordSection({
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={rowKey(item)} className={rowClass?.(item)}>
+                <tr
+                  key={rowKey(item)}
+                  className={[rowClass?.(item), rowOpens && canEdit(item) ? "row-opens" : "", dragKey === rowKey(item) ? "row-dragging" : ""]
+                    .filter(Boolean)
+                    .join(" ")}
+                  // A click on the row edits it, unless it was on a button or link in it.
+                  onClick={rowOpens && canEdit(item) ? (e) => !e.target.closest("button, a, input") && open(item) : undefined}
+                  draggable={!!onMove && canMove?.(item, item) !== false}
+                  onDragStart={onMove ? (e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    setDragKey(rowKey(item));
+                  } : undefined}
+                  onDragEnd={onMove ? () => setDragKey(null) : undefined}
+                  onDragOver={onMove ? (e) => {
+                    if (dragged && dragged !== item && (!canMove || canMove(dragged, item))) e.preventDefault();
+                  } : undefined}
+                  onDrop={onMove ? (e) => {
+                    e.preventDefault();
+                    const from = dragged;
+                    setDragKey(null);
+                    if (from && from !== item) run(() => onMove(from, item), () => {});
+                  } : undefined}
+                >
+                  {onMove && (
+                    <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
+                      ☰
+                    </td>
+                  )}
                   {columns.map((c) => (
                     <td key={c.label}>{c.render(item)}</td>
                   ))}
@@ -139,6 +175,7 @@ export default function RecordSection({
         </div>
       )}
       {footer}
+      {error && !editing && !deleting && <p className="error-text">{error}</p>}
 
       {editing && (
         <Modal

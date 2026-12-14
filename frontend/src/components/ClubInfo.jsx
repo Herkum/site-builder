@@ -21,7 +21,7 @@ export const INFO_FIELDS = [
     half: true,
   },
   {
-    name: "address",
+    name: "mailing_address",
     label: "Mailing address",
     type: "textarea",
     rows: 2,
@@ -35,24 +35,131 @@ export const INFO_FIELDS = [
   { name: "tiktok", label: "TikTok", type: "url", placeholder: "https://tiktok.com/@yourclub", half: true },
   { name: "youtube", label: "YouTube", type: "url", placeholder: "https://youtube.com/@yourclub", half: true },
   { name: "threads", label: "Threads", type: "url", placeholder: "https://threads.net/@yourclub", half: true },
-  {
-    name: "privacy",
-    label: "Privacy policy",
-    type: "url",
-    placeholder: "https://… or /your-club/privacy/",
-    hint: "Linked in the website's footer on every page.",
-    half: true,
-  },
-  {
-    name: "terms",
-    label: "Terms",
-    type: "url",
-    placeholder: "https://… or /your-club/terms/",
-    hint: "Linked in the website's footer on every page.",
-    half: true,
-  },
 ];
-const LABELS = Object.fromEntries([["name", "Club name"], ...INFO_FIELDS.map((f) => [f.name, f.label])]);
+// The club's own policy texts. Each is published as a page of the website
+// (legal/privacy/, legal/terms/) linked from every page's footer.
+const LEGAL_HINT =
+  "Published as its own page, linked from the footer of every page. Leave empty for none. Markdown: # headings, **bold**, - lists, [link](https://…).";
+export const LEGAL_FIELDS = [
+  { name: "privacy", label: "Privacy policy", type: "textarea", rows: 10, hint: LEGAL_HINT },
+  { name: "terms", label: "Terms", type: "textarea", rows: 10, hint: LEGAL_HINT },
+];
+// How people can pay the club, and what each method is for. The platform
+// takes no money. Venmo, Cash App, and PayPal have standard payment links,
+// so only the name is saved and the Payments block links to it; a check
+// shows the mailing address above. The sites Lambda checks each.
+const ACCOUNT_LABELS = {
+  venmo: "Venmo username",
+  cashapp: "$Cashtag",
+  paypal: "PayPal.Me name",
+  zelle: "Email or phone registered with Zelle",
+  check: "Make checks payable to",
+};
+const ACCOUNT_PLACEHOLDERS = {
+  venmo: "@RowdyBulldogs",
+  cashapp: "$RowdyBulldogs",
+  paypal: "RowdyBulldogs (from paypal.me/RowdyBulldogs)",
+  zelle: "treasurer@yourclub.org",
+  check: "Rowdy Bulldogs Basketball Inc.",
+};
+const ACCOUNT_HINTS = {
+  venmo: "Just the username: the website links to Venmo's payment page for it.",
+  cashapp: "Just the $Cashtag: the website links to Cash App's payment page for it.",
+  paypal: "Just the name: the website links to paypal.me/<name>.",
+  zelle: "Zelle has no payment link (payments start in each bank's app), so the website shows this to send to.",
+};
+
+// Where each app keeps the club's QR code; the website shows the uploaded
+// image on the method's card, for visitors to scan with their phone.
+const QR_HINTS = {
+  venmo: "Venmo's QR code: in the Venmo app, open your profile and tap the QR code icon, then save or screenshot it.",
+  zelle: "Zelle's QR code: in your bank's app (Zelle section), find your QR code and save or screenshot it.",
+  cashapp: "Cash App's QR code: in Cash App, tap your profile picture, then the QR code, and save it.",
+  paypal: "PayPal's QR code: in the PayPal app, find \"Get paid\" / your QR code, and save it.",
+};
+
+// The fields of one payment method. A check shows the mailing address
+// it'll go to, from Club Info above.
+export function paymentFields(mailingAddress) {
+  return [
+    {
+      name: "payments",
+      label: "Payment methods",
+      type: "list",
+      itemLabel: "Payment method",
+      fields: [
+        {
+          name: "kind",
+          label: "Type",
+          type: "select",
+          options: [
+            ["venmo", "Venmo"],
+            ["paypal", "PayPal"],
+            ["zelle", "Zelle"],
+            ["cashapp", "Cash App"],
+            ["check", "Check by mail"],
+            ["link", "Payment link (card payments, donation sites)"],
+          ],
+          half: true,
+        },
+        { name: "label", label: "Name", type: "text", placeholder: "e.g. Donate by card", half: true, showIf: (v) => v.kind === "link" },
+        {
+          name: "account",
+          label: (v) => ACCOUNT_LABELS[v.kind] || "Registered to",
+          type: "text",
+          placeholder: (v) => ACCOUNT_PLACEHOLDERS[v.kind] || "",
+          hint: (v) => ACCOUNT_HINTS[v.kind],
+          half: true,
+          showIf: (v) => v.kind !== "link",
+        },
+        {
+          name: "url",
+          label: "Payment link",
+          type: "url",
+          placeholder: "https://… (Stripe, Square, Zeffy, GoFundMe…)",
+          hint: "A page the club already has for taking payments. It must start with https://.",
+          showIf: (v) => v.kind === "link",
+        },
+        {
+          name: "url",
+          label: "Zelle link (optional)",
+          type: "url",
+          placeholder: "https://enroll.zellepay.com/qr-codes?data=…",
+          hint: "Scan the club's Zelle QR code with a phone camera and copy the link it opens. The website adds an \"Open Zelle\" link.",
+          showIf: (v) => v.kind === "zelle",
+        },
+        {
+          name: "qr",
+          label: "QR code (optional)",
+          type: "image",
+          hint: (v) => QR_HINTS[v.kind],
+          showIf: (v) => Object.hasOwn(QR_HINTS, v.kind),
+        },
+        {
+          name: "mailed_to",
+          label: "Mailed to",
+          readOnly: true,
+          display: () => mailingAddress || "Add the club's mailing address above.",
+          hint: "The club's mailing address (above): the website shows it with the check details.",
+          showIf: (v) => v.kind === "check",
+        },
+        {
+          name: "purposes",
+          label: "Use for",
+          type: "checklist",
+          options: [
+            ["support", "Support payments"],
+            ["donation", "Donations"],
+          ],
+        },
+        { name: "note", label: "Note (optional)", type: "text", placeholder: "e.g. Put your player's name in the memo." },
+      ],
+      newItem: { kind: "venmo", account: "", purposes: ["support", "donation"], note: "" },
+    },
+  ];
+}
+
+const LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
 
 const IDENTITY_FIELDS = [
   { name: "name", label: "Club name", type: "text" },
@@ -73,20 +180,36 @@ export function ClubInfoSection({ site, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  // Someone else saved Club Info since this screen loaded: who, until the
+  // user reloads or saves theirs anyway.
+  const [conflictBy, setConflictBy] = useState(null);
   const changed =
     CLUB_INFO_KEYS.some((k) => (values[k] || "") !== (site.info?.[k] || "")) ||
+    JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []) ||
     IDENTITY_KEYS.some((k) => (identity[k] || "") !== (site[k] || ""));
 
-  async function save() {
+  // Saves on top of the version this screen loaded (info_updated_at): if
+  // someone else saved since, the server refuses instead of overwriting.
+  // `anyway` saves over theirs.
+  async function save(anyway = false) {
     setBusy(true);
     setError("");
     setMessage("");
     try {
       if (!identity.name.trim()) throw new Error("Give your club a name.");
-      onSaved(await api.updateSite(site.site_id, { ...identity, info: values }));
+      const base = anyway ? {} : { base_info_updated_at: site.info_updated_at ?? null };
+      const saved = await api.updateSite(site.site_id, { ...identity, info: values, ...base });
+      onSaved(saved);
+      setConflictBy(null);
+      // A server from before payment methods keeps the rest of Club Info
+      // but silently drops them; say so rather than "Saved".
+      if ((values.payments || []).length && !Array.isArray(saved.info?.payments)) {
+        throw new Error("The rest of Club Info saved, but the server didn't keep the payment methods: it needs the latest deploy.");
+      }
       setMessage("Saved. The website updates with it.");
     } catch (e) {
-      setError(e.message);
+      if (e.status === 409 && e.data?.conflict) setConflictBy(e.data.updated_by || "");
+      else setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -108,13 +231,35 @@ export function ClubInfoSection({ site, onSaved }) {
       <FieldList fields={IDENTITY_FIELDS} values={identity} onChange={setIdentity} />
       <h2 className="modal-subheading">Contact &amp; social</h2>
       <FieldList fields={INFO_FIELDS} values={values} onChange={setValues} />
+      <h2 className="modal-subheading">Privacy policy &amp; terms</h2>
+      <FieldList fields={LEGAL_FIELDS} values={values} onChange={setValues} />
+      <h2 className="modal-subheading">Payment methods</h2>
+      <p className="muted small">
+        How people can pay the club, and what each is for. Payments blocks on the website show them (the Donate page has
+        one). No money goes through Site Builder.
+      </p>
+      <FieldList fields={paymentFields(values.mailing_address)} values={values} onChange={setValues} />
       <div className="club-info-actions">
-        <button className="btn btn-primary" disabled={busy || !changed} onClick={save}>
+        <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>
           {busy ? "Saving…" : "Save"}
         </button>
         {message && <span className="muted small">{message}</span>}
       </div>
       {error && <p className="error-text">{error}</p>}
+      {conflictBy !== null && (
+        <div className="banner-conflict" role="alert">
+          <span>
+            Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren't
+            saved.
+          </span>
+          <button className="btn btn-sm btn-primary" onClick={() => window.location.reload()}>
+            Reload to see theirs
+          </button>
+          <button className="btn btn-sm" disabled={busy} onClick={() => save(true)}>
+            Save mine anyway
+          </button>
+        </div>
+      )}
       <h2 className="modal-subheading">Tags for the website</h2>
       <ClubTagList site={{ ...site, name: identity.name, info: values }} />
     </div>

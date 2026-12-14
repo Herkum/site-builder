@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, publishedUrl } from "../api.js";
 import { BLOCK_TYPES, blockSummary, newBlock } from "../blockTypes.js";
-import { resolveTheme, sortPages } from "../render/render.js";
+import { externalLink, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
 import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
-import { PlayersSection, ScheduleNewsSection, SeasonsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { PlayersSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -17,7 +17,6 @@ import { pickFields, useEditHistory } from "./builder/useEditHistory.js";
 import { publishStatus } from "./builder/publishStatus.js";
 import { applyInlineEdit, startInlineEdit } from "./builder/inlineEdit.js";
 import BlockSettings from "./builder/BlockSettings.jsx";
-import EditingHeader from "./builder/EditingHeader.jsx";
 import NewPageModal from "./builder/NewPageModal.jsx";
 import PageOutline from "./builder/PageOutline.jsx";
 import PageSettings from "./builder/PageSettings.jsx";
@@ -38,9 +37,10 @@ export default function Editor({ siteId, workspace, action }) {
   // Web Builder's two modes: "build" (pages and blocks) or "style" (the
   // website's default style and other site-wide settings).
   const [mode, setMode] = useState("build");
-  // Pages mode's one side panel: the page/block outline, or the settings
-  // form for the selected block or page.
-  const [leftTab, setLeftTab] = useState("outline");
+  // The side panel is the page/block outline; a selected block's settings
+  // open under it there, and a page's settings under the page when this is
+  // on (its ⋯ button).
+  const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
   // Anything saved since this editor opened, for the "not live" status
   // when the changes list isn't available.
   const [editedSinceLoad, setEditedSinceLoad] = useState(false);
@@ -90,6 +90,12 @@ export default function Editor({ siteId, workspace, action }) {
     }
     if (kind === "site" && saved?.theme_updated_at !== undefined) {
       setSite((s) => ({ ...s, theme_updated_at: saved.theme_updated_at }));
+    }
+    // A page deleted elsewhere, saved again as a new page: swap it in.
+    if (kind === "recreated" && saved) {
+      setPages((all) => all.map((p) => (p.page_id === id ? saved : p)));
+      setPageId((current) => (current === id ? saved.page_id : current));
+      refreshChanges();
     }
   });
 
@@ -152,6 +158,14 @@ export default function Editor({ siteId, workspace, action }) {
   }, [action]);
 
   const page = pages.find((p) => p.page_id === pageId) || null;
+  // A page that links to another website is only a menu item, with nothing
+  // to preview: the preview stays on the last ordinary page (or Home).
+  const lastShownId = useRef(null);
+  if (page && !page.link) lastShownId.current = page.page_id;
+  const previewPage =
+    page && !page.link
+      ? page
+      : pages.find((p) => p.page_id === lastShownId.current && !p.link) || pages.find((p) => p.path === "") || null;
   const blocks = page?.blocks || [];
   const block = blocks.find((b) => b.id === blockId) || null;
   // Settings edits a block when one is selected (and still exists),
@@ -174,6 +188,7 @@ export default function Editor({ siteId, workspace, action }) {
   const setBlocks = (next, key = null) => updatePage(pageId, { blocks: next }, key);
 
   function openAddBlock(index) {
+    if (page?.link) return; // a link to another website has no blocks
     setInsertAt(index);
     setModal("addBlock");
   }
@@ -184,7 +199,7 @@ export default function Editor({ siteId, workspace, action }) {
     setBlocks([...blocks.slice(0, at), created, ...blocks.slice(at)]);
     setBlockId(created.id);
     setTab("block");
-    setLeftTab("settings");
+    setPageSettingsOpen(false);
     setModal(null);
   }
 
@@ -217,12 +232,30 @@ export default function Editor({ siteId, workspace, action }) {
     history.setToast({ message: `Deleted “${name}”`, id: Date.now(), undo: true });
   }
 
+  // The selected block's toolbar in the preview.
+  function blockAction(action, id) {
+    const index = blocks.findIndex((b) => b.id === id);
+    if (index < 0) return;
+    if (action === "up") moveBlock(index, -1);
+    else if (action === "down") moveBlock(index, 1);
+    else if (action === "duplicate") duplicateBlock(index);
+    else if (action === "delete") removeBlock(index);
+  }
+
   function movePage(id, delta) {
-    const sorted = sortPages(pages);
-    const index = sorted.findIndex((p) => p.page_id === id);
+    const index = sortPages(pages).findIndex((p) => p.page_id === id);
     const target = index + delta;
-    if (target < 0 || target >= sorted.length) return;
-    [sorted[index], sorted[target]] = [sorted[target], sorted[index]];
+    if (target < 0 || target >= pages.length) return;
+    movePageTo(index, delta > 0 ? target + 1 : target);
+  }
+
+  // Move the page at `from` (in page order) to before the page now at `to`
+  // (pages.length: the end), as dragging in the outline does.
+  function movePageTo(from, to) {
+    const sorted = sortPages(pages);
+    if (from < 0 || from >= sorted.length || to === from || to === from + 1) return;
+    const [moved] = sorted.splice(from, 1);
+    sorted.splice(to > from ? to - 1 : to, 0, moved);
     // Renumber everything so ties from older data can't make the move a
     // no-op; the whole move is one undo step.
     const changed = sorted.filter((p, i) => p.order !== i);
@@ -235,7 +268,7 @@ export default function Editor({ siteId, workspace, action }) {
   const selectBlock = useCallback((id) => {
     setBlockId(id);
     setTab("block");
-    setLeftTab("settings");
+    setPageSettingsOpen(false);
     setMode("build"); // a block clicked in the preview opens its form
   }, []);
 
@@ -243,12 +276,26 @@ export default function Editor({ siteId, workspace, action }) {
     setPageId(id);
     setBlockId(null);
     setTab("page");
+    setPageSettingsOpen(false);
   }, []);
 
-  // The selected page's own settings (title, address, ...).
-  function openPageSettings(id) {
+  // A menu link clicked in the preview. The preview swallows clicks (and,
+  // sandboxed, can't open tabs), so for a page that links to another
+  // website the editor opens it in a new tab, as the published menu does,
+  // and selects the page for editing.
+  const selectPageFromPreview = useCallback((id) => {
+    const target = latest.current.pages.find((p) => p.page_id === id);
+    const link = externalLink(target);
+    if (link) window.open(link, "_blank", "noopener,noreferrer");
     selectPage(id);
-    setLeftTab("settings");
+  }, [selectPage]);
+
+  // The selected page's own settings (title, address, ...).
+  // Its ⋯ button opens them under the page in the outline, or closes them.
+  function openPageSettings(id) {
+    const open = id === pageId && pageSettingsOpen && !editingBlock;
+    selectPage(id);
+    setPageSettingsOpen(!open);
   }
 
   const ignoreBlockClick = useCallback(() => {}, []);
@@ -331,7 +378,6 @@ export default function Editor({ siteId, workspace, action }) {
     const remaining = latest.current.pages.filter((p) => p.page_id !== id);
     setPages(remaining);
     if (id === latest.current.pageId) {
-      setLeftTab("outline");
       selectPage(sortPages(remaining)[0]?.page_id ?? null);
     }
     return structuredClone(gone);
@@ -340,13 +386,12 @@ export default function Editor({ siteId, workspace, action }) {
   // Undo of a delete: make the page again, with its title, address, menu
   // setting, search summary, place in the order and blocks. It gets a new id.
   async function restorePage(gone) {
-    const { title, path, showInNav, description, order, blocks: pageBlocks } = gone;
-    const created = await api.createPage(siteId, { title, path, showInNav, description, order, blocks: pageBlocks || [] });
+    const { title, path, showInNav, description, order, link, blocks: pageBlocks } = gone;
+    const created = await api.createPage(siteId, { title, path, showInNav, description, order, link, blocks: pageBlocks || [] });
     setPages((all) => [...all, created]);
     setEditedSinceLoad(true);
     refreshChanges();
     selectPage(created.page_id);
-    setLeftTab("outline");
     return created;
   }
 
@@ -454,7 +499,7 @@ export default function Editor({ siteId, workspace, action }) {
           <h1>Couldn't open this site</h1>
           <p className="error-text">{loadError}</p>
           <a className="btn" href="#/">
-            Back to your sites
+            Back to your clubs
           </a>
         </div>
       </div>
@@ -553,16 +598,32 @@ export default function Editor({ siteId, workspace, action }) {
       {(publishError || autosave.state === "error") && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
       {section === "pages" && conflict && (
         <div className="banner-conflict" role="alert">
-          <span>
-            <strong>{conflict.title}</strong> was changed {conflict.by ? `by ${conflict.by}` : "in another window"} since you opened it, so
-            your latest edits to it aren't saved.
-          </span>
-          <button className="btn btn-sm btn-primary" onClick={reloadTheirs}>
-            Reload to get their version
-          </button>
-          <button className="btn btn-sm" onClick={autosave.keepMine}>
-            Keep mine (replace theirs)
-          </button>
+          {conflict.kind === "deleted" ? (
+            <>
+              <span>
+                <strong>{conflict.title}</strong> was deleted somewhere else since you opened it, so your latest edits to it aren't saved.
+              </span>
+              <button className="btn btn-sm btn-primary" onClick={reloadTheirs}>
+                Reload (let it go)
+              </button>
+              <button className="btn btn-sm" onClick={autosave.keepMine}>
+                Keep it (save mine as a new page)
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                <strong>{conflict.title}</strong> was changed {conflict.by ? `by ${conflict.by}` : "in another window"} since you opened it,
+                so your latest edits to it aren't saved.
+              </span>
+              <button className="btn btn-sm btn-primary" onClick={reloadTheirs}>
+                Reload to get their version
+              </button>
+              <button className="btn btn-sm" onClick={autosave.keepMine}>
+                Keep mine (replace theirs)
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -570,6 +631,7 @@ export default function Editor({ siteId, workspace, action }) {
         <main className="club-section">
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
           {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} myEmail={myEmail} />}
+          {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersSection club={club} setClub={setClub} isAdmin={!!ws.playersAll} myEmail={myEmail} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
@@ -577,8 +639,8 @@ export default function Editor({ siteId, workspace, action }) {
             <ClubInfoSection
               site={site}
               onSaved={(saved) => {
-                const { name, description, logo, info } = saved;
-                setSite((s) => ({ ...s, name, description, logo, info }));
+                const { name, description, logo, info, info_updated_at } = saved;
+                setSite((s) => ({ ...s, name, description, logo, info, info_updated_at }));
               }}
             />
           )}
@@ -591,69 +653,41 @@ export default function Editor({ siteId, workspace, action }) {
             <WebsiteStyle site={site} theme={theme} setTheme={setTheme} updateSite={updateSite} />
           </aside>
         )}
-        <aside className="panel panel-left builder-panel" hidden={mode === "style"}>
-          {/* One side panel: the outline of pages and blocks, or the
-              settings of the selected block or page. Picking a block (here
-              or in the preview) opens Settings. */}
-          <div className="tabs builder-tabs" role="tablist" aria-label="Side panel">
-            {[
-              ["outline", "Outline"],
-              ["settings", editingBlock ? "Block settings" : "Page settings"],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                role="tab"
-                id={`builder-tab-${key}`}
-                aria-controls={`builder-panel-${key}`}
-                aria-selected={leftTab === key}
-                className={leftTab === key ? "active" : ""}
-                onClick={() => setLeftTab(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel" id="builder-panel-outline" aria-labelledby="builder-tab-outline" hidden={leftTab !== "outline"}>
-            <PageOutline
-              pages={pages}
-              pageId={pageId}
-              blocks={blocks}
-              selectedBlockId={editingBlock ? blockId : null}
-              onSelectPage={selectPage}
-              onPageSettings={openPageSettings}
-              onDeletePage={askDeletePage}
-              onMovePage={movePage}
-              onAddPage={() => setModal("addPage")}
-              onSelectBlock={selectBlock}
-              onMoveBlock={moveBlock}
-              onMoveBlockTo={moveBlockTo}
-              onDuplicateBlock={duplicateBlock}
-              onRemoveBlock={removeBlock}
-              onAddBlock={openAddBlock}
-            />
-          </div>
-          <div
-            role="tabpanel"
-            id="builder-panel-settings"
-            aria-labelledby="builder-tab-settings"
-            className="builder-settings"
-            hidden={leftTab !== "settings"}
-          >
-            {/* What the form below edits: the page, or one of its blocks. */}
-            {page && <EditingHeader page={page} block={editingBlock ? block : null} onBackToPage={() => selectPage(page.page_id)} />}
-            {editingBlock && (
-              <BlockSettings
-                block={block}
-                theme={theme}
-                site={site}
-                clubData={clubData}
-                onChange={(next, key) => setBlocks(blocks.map((b) => (b.id === block.id ? next : b)), key)}
-              />
-            )}
-            {!editingBlock && page && (
-              <PageSettings page={page} pages={pages} site={site} updatePage={updatePage} />
-            )}
-          </div>
+        <aside className="panel panel-left builder-panel" hidden={mode === "style"} aria-label="Pages and blocks">
+          {/* The outline of pages and blocks. A selected block's settings
+              open right under it, a page's under the page (its ⋯ button). */}
+          <PageOutline
+            pages={pages}
+            pageId={pageId}
+            blocks={blocks}
+            selectedBlockId={editingBlock ? blockId : null}
+            pageSettingsOpen={pageSettingsOpen && !editingBlock}
+            onSelectPage={selectPage}
+            onPageSettings={openPageSettings}
+            onDeletePage={askDeletePage}
+            onMovePage={movePage}
+            onMovePageTo={movePageTo}
+            onAddPage={() => setModal("addPage")}
+            onSelectBlock={selectBlock}
+            onCloseBlock={() => setBlockId(null)}
+            onMoveBlock={moveBlock}
+            onMoveBlockTo={moveBlockTo}
+            onDuplicateBlock={duplicateBlock}
+            onRemoveBlock={removeBlock}
+            onAddBlock={openAddBlock}
+            blockSettings={
+              editingBlock && (
+                <BlockSettings
+                  block={block}
+                  theme={theme}
+                  site={site}
+                  clubData={clubData}
+                  onChange={(next, key) => setBlocks(blocks.map((b) => (b.id === block.id ? next : b)), key)}
+                />
+              )
+            }
+            pageSettings={page && <PageSettings page={page} pages={pages} site={site} updatePage={updatePage} />}
+          />
         </aside>
 
         <main className="preview-pane">
@@ -684,7 +718,7 @@ export default function Editor({ siteId, workspace, action }) {
             <Preview
               site={site}
               pages={pages}
-              page={page}
+              page={previewPage}
               news={clubData.news}
               staff={clubData.staff}
               schedule={clubData.schedule}
@@ -704,8 +738,9 @@ export default function Editor({ siteId, workspace, action }) {
               // In Style, clicking the preview doesn't leave Style.
               onSelectBlock={mode === "style" ? ignoreBlockClick : selectBlock}
               onInsertBlock={mode === "build" ? insertBlockAfter : undefined}
+              onBlockAction={mode === "build" ? blockAction : undefined}
               onEditText={mode === "build" ? editTextInPreview : undefined}
-              onSelectPage={selectPage}
+              onSelectPage={selectPageFromPreview}
             />
           ) : (
             <p className="muted">This club has no pages.</p>
@@ -746,7 +781,6 @@ export default function Editor({ siteId, workspace, action }) {
             setEditedSinceLoad(true);
             refreshChanges();
             selectPage(created.page_id);
-            setLeftTab("outline");
             setModal(null);
           }}
         />

@@ -101,6 +101,7 @@ const TEXT_ROWS = [
     tag: "button",
     settings: [
       ["button_color", "Color", "color"],
+      ["button_text_color", "Text color", "color"],
       [
         "button_shape",
         "Shape",
@@ -124,11 +125,13 @@ function cssValue(key, value, theme) {
   return choices[value];
 }
 
-function ColorChoice({ value, theme, onChange }) {
-  const custom = !["text", "accent", "secondary"].includes(value);
+// White is offered for the buttons' text only (its default).
+function ColorChoice({ value, theme, onChange, white = false }) {
+  const custom = !["text", "accent", "secondary", ...(white ? ["white"] : [])].includes(value);
   return (
     <span className="color-choice">
       <select value={custom ? "custom" : value} onChange={(e) => onChange(e.target.value === "custom" ? theme.text : e.target.value)}>
+        {white && <option value="white">White</option>}
         <option value="text">Text color</option>
         <option value="accent">Accent color</option>
         <option value="secondary">Secondary color</option>
@@ -176,7 +179,7 @@ function Sample({ row, theme }) {
       padding: "8px 20px",
       borderRadius: css("button_shape", "999px"),
       background: css("button_color", theme.primary),
-      color: "#fff",
+      color: css("button_text_color", "#fff"),
       fontWeight: 600,
       textTransform: css("button_case", "none"),
     };
@@ -204,7 +207,7 @@ export function TextStyles({ theme, setTheme }) {
               <label key={key} className="field">
                 <span>{label}</span>
                 {options === "color" ? (
-                  <ColorChoice value={theme[key]} theme={theme} onChange={(v) => setTheme({ [key]: v })} />
+                  <ColorChoice value={theme[key]} theme={theme} white={key === "button_text_color"} onChange={(v) => setTheme({ [key]: v })} />
                 ) : (
                   <select value={theme[key]} onChange={(e) => setTheme({ [key]: e.target.value })}>
                     {options.map(([v, text]) => (
@@ -217,6 +220,7 @@ export function TextStyles({ theme, setTheme }) {
               </label>
             ))}
           </div>
+          {row.title === "Buttons" && <ContrastWarning theme={theme} />}
         </div>
       ))}
     </section>
@@ -391,9 +395,44 @@ export function FontPickers({ theme, setTheme }) {
   );
 }
 
+// Contrast between two #rrggbb colors, as WCAG measures it (1 to 21).
+function luminance(hex) {
+  const n = parseInt(String(hex).slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(a, b) {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+// Text that's hard to read: the site's text on its background, and the
+// buttons' text color (white unless changed) on the button color (site.css). Clubs type in their
+// team colors, and a yellow button with white text can't be read. Shows
+// nothing while both are readable (4.5 : 1 or more, as WCAG asks).
+const CONTRAST_MIN = 4.5;
+export function ContrastWarning({ theme }) {
+  const low = [
+    ["Text on the background", theme.text, theme.background],
+    ["Button text on the button color", colorOf(theme.button_text_color || "white", theme), colorOf(theme.button_color, theme)],
+  ].filter(([, a, b]) => /^#[0-9a-f]{6}$/i.test(a) && /^#[0-9a-f]{6}$/i.test(b) && contrastRatio(a, b) < CONTRAST_MIN);
+  if (!low.length) return null;
+  return (
+    <div className="contrast-warning" role="note">
+      <strong>Hard to read:</strong>{" "}
+      {low.map(([label, a, b]) => `${label} (${contrastRatio(a, b).toFixed(1)} : 1)`).join("; ")}. Try a darker color or a lighter
+      background (aim for 4.5 : 1).
+    </div>
+  );
+}
+
 // The color a choice draws with; "secondary" is the accent until it's set.
 const colorOf = (value, theme) =>
-  value === "text" ? theme.text : value === "accent" ? theme.primary : value === "secondary" ? theme.secondary || theme.primary : value;
+  value === "text" ? theme.text : value === "accent" ? theme.primary : value === "secondary" ? theme.secondary || theme.primary : value === "white" ? "#ffffff" : value;
 
 // What the card color is until it's set: site.css's light tint (4% text on
 // the background), as a hex color for the color picker.
@@ -472,7 +511,7 @@ export function ColorSchemes({ theme, setTheme }) {
 }
 
 export const ALIGN_LABELS = { left: "Left", center: "Centered", right: "Right" };
-export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide", full: "Full width" };
+export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide" };
 export const SPACING_LABELS = { compact: "Compact", normal: "Normal", roomy: "Roomy" };
 
 export function BlockLayoutDefaults({ theme, setTheme }) {
@@ -507,35 +546,40 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
   );
 }
 
-// A block's own Layout fields (props layout_*), each starting at the site default.
+// A block's own Layout fields (props layout_*), each starting at the site
+// default. Alignment, width, and spacing are icon buttons (Fields.jsx
+// ChoiceIcon), with the label as each one's tooltip.
 export function blockLayoutFields(type, theme) {
   const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
   return [
     type !== "hero" && {
       name: "layout_align",
-      label: "Section alignment",
-      hint: "How everything in this block's section lines up: its heading, text, and buttons.",
+      label: "Section",
+      hint: "",
       type: "select",
       options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
-      half: true,
+      icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
     },
     type !== "image" && {
       name: "layout_width",
-      label: "Content width",
+      label: "Width",
       type: "select",
       options: [...site(WIDTH_LABELS, "block_width"), ...Object.entries(WIDTH_LABELS)],
-      half: true,
+      icons: { "": "default", narrow: "width-narrow", normal: "width-normal", wide: "width-wide" },
     },
     {
       name: "layout_spacing",
       label: "Spacing",
       type: "select",
       options: [...site(SPACING_LABELS, "block_spacing"), ...Object.entries(SPACING_LABELS)],
-      half: true,
+      icons: { "": "default", compact: "spacing-compact", normal: "spacing-normal", roomy: "spacing-roomy" },
     },
     // Background: a panel around the block's content (see _panel/panel()).
-    { name: "layout_bg_on", label: "Background", type: "checkbox", text: "Use a background" },
+    // These `background` fields show in the block's Content section, in a
+    // Background box and a Border box, each switched on by its `toggle`.
+    { background: "background", toggle: true, name: "layout_bg_on", label: "Background", type: "checkbox", text: "Background" },
     {
+      background: "background",
       name: "layout_bg_kind",
       label: "Background type",
       type: "select",
@@ -546,44 +590,66 @@ export function blockLayoutFields(type, theme) {
       half: true,
       showIf: (p) => p.layout_bg_on === true,
     },
+    // Each color with a swatch of what it is on this site (Fields.jsx
+    // ColorSelect); Custom adds a color picker beside it.
     {
+      background: "background",
       name: "layout_bg_color",
       label: "Color",
-      type: "select",
+      type: "colorselect",
       options: [
-        ["light", "Light"],
-        ["accent", "Accent color"],
-        ["secondary", "Secondary color"],
-        ["custom", "Custom…"],
+        ["light", "Light", theme.surface || `color-mix(in srgb, ${theme.text} 5%, ${theme.background})`],
+        ["accent", "Accent color", theme.primary],
+        ["secondary", "Secondary color", theme.secondary || theme.primary],
+        ["custom", "Custom", null],
       ],
-      half: true,
       showIf: (p) => p.layout_bg_on === true && p.layout_bg_kind !== "photo",
     },
     {
+      background: "background",
       name: "layout_bg_hex",
       label: "Custom color",
       type: "color",
-      half: true,
+      inline: true,
       showIf: (p) => p.layout_bg_on === true && p.layout_bg_kind !== "photo" && p.layout_bg_color === "custom",
     },
     {
+      background: "background",
       name: "layout_bg_photo",
       label: "Background photo",
       type: "image",
       hint: "Darkened a little so white text stays readable.",
       showIf: (p) => p.layout_bg_on === true && p.layout_bg_kind === "photo",
     },
-    { name: "layout_border", label: "Border", type: "checkbox", text: "Show a border", half: true, showIf: (p) => p.layout_bg_on === true },
+    { background: "border", toggle: true, name: "layout_border", label: "Border", type: "checkbox", text: "Border", showIf: (p) => p.layout_bg_on === true },
+    // Rounded is part of the border; a block rounded before that rule keeps
+    // the toggle so it can be turned off.
     {
+      background: "border",
       name: "layout_rounded",
-      label: "Corners",
+      label: "",
       type: "checkbox",
-      text: "Round the corners",
-      half: true,
-      showIf: (p) => p.layout_bg_on === true,
+      text: "Rounded",
+      showIf: (p) => p.layout_bg_on === true && (p.layout_border === true || p.layout_rounded === true),
+    },
+    // How round, beside the Rounded toggle; unset is medium (16px).
+    {
+      background: "border",
+      name: "layout_radius",
+      label: "Rounding",
+      type: "select",
+      inline: true,
+      options: [
+        ["small", "Slightly rounded"],
+        ["", "Rounded"],
+        ["large", "Very rounded"],
+      ],
+      icons: { small: "radius-small", "": "radius-medium", large: "radius-large" },
+      showIf: (p) => p.layout_bg_on === true && p.layout_rounded === true,
     },
     // The older full-width background, only on blocks that use it.
     {
+      background: "background",
       name: "layout_background",
       label: "Full-width background (old)",
       type: "select",
@@ -605,6 +671,12 @@ const HEADER_CHOICES = [
   ["bar", "Simple bar", "Club name and page links in one row"],
   ["banner", "Banner", "Large logo, name, and tagline above the links"],
   ["side", "Side menu", "Page links down the left on wider screens"],
+  ["split", "Header + side menu", "Header across the top, page links down the left"],
+];
+// The header's own look with "Header + side menu".
+const SPLIT_STYLES = [
+  ["bar", "Simple bar"],
+  ["banner", "Banner"],
 ];
 const LOGO_SIZE_LABELS = [
   ["s", "Small"],
@@ -619,6 +691,7 @@ function HeaderPicture({ kind }) {
         <i />
         {kind === "banner" && <b />}
       </span>
+      {kind === "split" && <span className="hdr-side" />}
       <span className="hdr-body">
         <i />
         <i />
@@ -628,8 +701,12 @@ function HeaderPicture({ kind }) {
 }
 
 export function HeaderFooter({ site, theme, setTheme }) {
-  const current = theme.nav === "side" ? "side" : theme.header_style;
-  const pick = (kind) => setTheme(kind === "side" ? { nav: "side" } : { nav: "top", header_style: kind });
+  // Side menu and Header + side menu are the theme's nav; the other two its
+  // header_style with the top header. Header + side menu keeps header_style
+  // for its own header (bar or banner).
+  const current = theme.nav === "side" || theme.nav === "split" ? theme.nav : theme.header_style;
+  const pick = (kind) => setTheme(kind === "side" || kind === "split" ? { nav: kind } : { nav: "top", header_style: kind });
+  const banner = theme.header_style === "banner" && theme.nav !== "side";
   const switchField = (key, label) => (
     <label className="checkbox switch">
       <input type="checkbox" checked={theme[key] === "on"} onChange={(e) => setTheme({ [key]: e.target.checked ? "on" : "" })} />
@@ -651,7 +728,19 @@ export function HeaderFooter({ site, theme, setTheme }) {
           ))}
         </div>
       </div>
-      {current === "banner" && (
+      {current === "split" && (
+        <div className="field">
+          <span>Header style</span>
+          <div className="choices choices-segmented" role="radiogroup" aria-label="Header style">
+            {SPLIT_STYLES.map(([style, label]) => (
+              <button key={style} type="button" role="radio" aria-checked={theme.header_style === style} className={theme.header_style === style ? "choice on" : "choice"} onClick={() => setTheme({ header_style: style })}>
+                <span className="choice-title">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {banner && (
         <>
           <label className="field">
             <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>

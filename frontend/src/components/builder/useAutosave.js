@@ -14,17 +14,21 @@ export const SAVE_LABELS = {
 // saw: if someone else saved the page since, the server refuses with a
 // conflict instead of overwriting their work (pages Lambda). Left out when
 // the user chose to keep their own version.
-function pageFields(page, force) {
+function pageFields(page, force, version) {
   const { title, path, description, showInNav, order, blocks } = page;
-  return { title, path, description, showInNav, order, blocks, ...(force ? {} : { base_updated_at: page.updated_at ?? null }) };
+  // "Link to another website": sent once it's a whole https address (or
+  // cleared), so a half-typed one isn't refused on every keystroke.
+  const link = (page.link || "").trim();
+  const linkField = !link || /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? { link } : {};
+  return { title, path, description, showInNav, order, blocks, ...linkField, ...(force ? {} : { base_updated_at: version ?? null }) };
 }
 
 // What Web Builder saves for the club: its look (and the theme's version,
 // as for pages). The club's name, description, and icon are Club Info
 // (admins), saved there.
-function siteFields(site, force) {
+function siteFields(site, force, version) {
   const { theme } = site;
-  return { theme, ...(force ? {} : { base_theme_updated_at: site.theme_updated_at ?? null }) };
+  return { theme, ...(force ? {} : { base_theme_updated_at: version ?? null }) };
 }
 
 // Edits apply to local state immediately (so the preview is live) and are
@@ -35,13 +39,23 @@ function siteFields(site, force) {
 // Two people editing at once: a save someone else's newer save would
 // overwrite comes back as a conflict. That page (or the style) stops
 // saving and `conflict` says who and what; keepMine() saves this version
-// over theirs, and the editor offers reloading to get theirs instead.
-// onSaved(kind, id, saved) passes the server's new version back.
+// over theirs, and the editor offers reloading to get theirs instead. A
+// page deleted somewhere else is a conflict too (kind "deleted"): keepMine()
+// saves this version as a new page.
+// onSaved(kind, id, saved) passes the server's new version back; kind
+// "recreated" passes the new page that replaced a deleted one.
+//
+// The versions a save is checked against come from `versions` (each save's
+// result) before the editor's state: a save queued behind another starts
+// as soon as that one ends, before React has re-rendered with its new
+// version, and sending the old one would be refused as a clash with
+// ourselves.
 export function useAutosave(siteId, latest, onSaved) {
   const dirty = useRef({ site: false, pages: new Set() });
   const force = useRef(new Set()); // "site" or page ids: save without the version check
   const timer = useRef(null);
   const saving = useRef(null);
+  const versions = useRef(new Map()); // "site" or page id -> the version our last save made
   const savedRef = useRef(onSaved);
   savedRef.current = onSaved;
   const [state, setState] = useState("saved");
@@ -63,10 +77,13 @@ export function useAutosave(siteId, latest, onSaved) {
       let lastError = "";
       let clash = null;
       const isClash = (e) => e.status === 409 && e.data?.conflict;
+      const isDeleted = (e) => e.status === 404 && e.data?.deleted;
       if (siteDirty) {
         try {
-          const saved = await api.updateSite(siteId, siteFields(site, force.current.has("site")));
+          const base = versions.current.has("site") ? versions.current.get("site") : site.theme_updated_at;
+          const saved = await api.updateSite(siteId, siteFields(site, force.current.has("site"), base));
           force.current.delete("site");
+          if (saved?.theme_updated_at !== undefined) versions.current.set("site", saved.theme_updated_at);
           savedRef.current?.("site", null, saved);
         } catch (e) {
           if (isClash(e)) clash = { kind: "site", id: null, by: e.data.updated_by || "", title: "Website Style" };
@@ -80,11 +97,14 @@ export function useAutosave(siteId, latest, onSaved) {
         const page = pages.find((p) => p.page_id === pageId);
         if (!page) continue;
         try {
-          const saved = await api.updatePage(siteId, pageId, pageFields(page, force.current.has(pageId)));
+          const base = versions.current.has(pageId) ? versions.current.get(pageId) : page.updated_at;
+          const saved = await api.updatePage(siteId, pageId, pageFields(page, force.current.has(pageId), base));
           force.current.delete(pageId);
+          if (saved?.updated_at !== undefined) versions.current.set(pageId, saved.updated_at);
           savedRef.current?.("page", pageId, saved);
         } catch (e) {
           if (isClash(e)) clash = { kind: "page", id: pageId, by: e.data.updated_by || "", title: page.title || "Untitled" };
+          else if (isDeleted(e)) clash = { kind: "deleted", id: pageId, by: "", title: page.title || "Untitled" };
           else {
             failedPages.add(pageId);
             lastError = e.message;
@@ -120,8 +140,25 @@ export function useAutosave(siteId, latest, onSaved) {
   const forgetPage = useCallback((pageId) => dirty.current.pages.delete(pageId), []);
 
   // Save this editor's version over the other one.
-  const keepMine = useCallback(() => {
+  const keepMine = useCallback(async () => {
     if (!conflict) return;
+    if (conflict.kind === "deleted") {
+      // Theirs is gone: save this version as a new page (it gets a new id).
+      const page = latest.current.pages.find((p) => p.page_id === conflict.id);
+      if (!page) return setConflict(null);
+      setState("saving");
+      try {
+        const { title, path, description, showInNav, order, blocks } = page;
+        const created = await api.createPage(siteId, { title, path, description, showInNav, order, blocks });
+        setConflict(null);
+        setState("saved");
+        savedRef.current?.("recreated", conflict.id, created);
+      } catch (e) {
+        setError(e.message);
+        setState("conflict");
+      }
+      return;
+    }
     const key = conflict.kind === "site" ? "site" : conflict.id;
     force.current.add(key);
     setConflict(null);
@@ -129,7 +166,7 @@ export function useAutosave(siteId, latest, onSaved) {
     if (conflict.kind === "site") dirty.current.site = true;
     else dirty.current.pages.add(conflict.id);
     flush();
-  }, [conflict, flush]);
+  }, [conflict, flush, latest, siteId]);
 
   useEffect(() => {
     const warn = (e) => {

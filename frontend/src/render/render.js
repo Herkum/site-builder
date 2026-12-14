@@ -42,7 +42,9 @@ export const DEFAULT_THEME = {
 
 // Where the site's page links go: a header bar across the top, or a
 // sidebar down the left (which falls back to the top bar on phones).
-export const NAV_LAYOUTS = { top: "Top header", side: "Left sidebar" };
+// "split": the header across the top (bar or banner) and the page links
+// down a left sidebar under it.
+export const NAV_LAYOUTS = { top: "Top header", side: "Left sidebar", split: "Header and left sidebar" };
 
 // Header & footer (Website Style). The defaults - the "bar" header and no
 // footer extras - render exactly the original header and footer. The banner
@@ -82,8 +84,11 @@ export const STYLE_VARS = [
   ["button_color", "--sb-button-color", "color", "accent"],
   ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
+  ["button_text_color", "--sb-button-text", "color", "white"],
 ];
-const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))" };
+// Named colors a color setting may use besides a hex color ("white" is the
+// buttons' text color until it's changed).
+const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))", white: "#fff" };
 
 // Two optional site colors beside the accent, background, and text:
 // secondary (card details: titles, numbers, tags, date tiles, calendar
@@ -101,7 +106,7 @@ export const EXTRA_COLORS = [
 // before. The Hero keeps its own alignment and the Image its own width.
 export const LAYOUT_DEFAULTS = { block_align: ["left", "center"], block_width: ["normal", "narrow", "wide"], block_spacing: ["normal", "compact", "roomy"] };
 const LAYOUT_ALIGN = ["left", "center", "right"];
-const LAYOUT_WIDTH = ["narrow", "normal", "wide", "full"];
+const LAYOUT_WIDTH = ["narrow", "normal", "wide"];
 const LAYOUT_SPACING = ["compact", "normal", "roomy"];
 const LAYOUT_BACKGROUND = ["light", "accent"];
 const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
@@ -358,8 +363,187 @@ function paragraphs(value) {
     .join("");
 }
 
+// Markdown in block text (the Content block, Features cards, and the older
+// Text and Call to action blocks; not the Custom HTML block, and not club
+// data like news): a small, safe subset, the same in both renderers.
+// Blocks: paragraphs (a single line break stays a <br>, as before), # to
+// ### headings (h2 to h4, under the block's own heading), - * + and 1.
+// lists, > quotes, ``` code, and --- rules. Inline: **bold**, *italic* or
+// _italic_, ~~strike~~, `code`, [text](url) links (through safeUrl), and
+// backslash escapes. No raw HTML: everything else is escaped. ASCII-only
+// character classes, so Python and JS agree.
+const MD_HEADING = /^(#{1,6})[ \t]+(.*)$/;
+const MD_RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const MD_BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
+const MD_NUMBER = /^ {0,3}([0-9]{1,9})[.)][ \t]+(.*)$/;
+const MD_QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+const MD_FENCE = /^ {0,3}```/;
+const MD_LINK = /\[([^\]\n]+)\]\(([^ \t\n()]*)\)/y;
+const MD_PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+const MD_DELIMS = ["**", "__", "~~", "*", "_"];
+const MD_TAGS = { "**": "strong", __: "strong", "~~": "del", "*": "em", _: "em" };
+
+const mdStrip = (s) => s.replace(/^[ \t]+|[ \t]+$/g, "");
+const mdWord = (ch) => /^[A-Za-z0-9]$/.test(ch);
+
+// Where an emphasis run opened just before `start` closes, or -1: not after
+// a space or a backslash, a single * or _ not part of a double, and _ not
+// inside a word.
+function mdClose(s, start, delim) {
+  let j = s.indexOf(delim, start);
+  while (j !== -1) {
+    const before = s.slice(j - 1, j);
+    const after = s.slice(j + delim.length, j + delim.length + 1);
+    if (
+      j > start &&
+      ![" ", "\t", "\n", "\\"].includes(before) &&
+      (delim.length === 2 || (before !== delim && after !== delim)) &&
+      (delim[0] !== "_" || !mdWord(after))
+    ) {
+      return j;
+    }
+    j = s.indexOf(delim, j + 1);
+  }
+  return -1;
+}
+
+function mdInline(s, links = true) {
+  const out = [];
+  let i = 0;
+  let start = 0;
+  const n = s.length;
+  while (i < n) {
+    const ch = s[i];
+    let html = null;
+    let next = i;
+    if (ch === "\\" && i + 1 < n && MD_PUNCT.includes(s[i + 1])) {
+      html = esc(s[i + 1]);
+      next = i + 2;
+    } else if (ch === "`") {
+      const j = s.indexOf("`", i + 1);
+      if (j > i + 1) {
+        html = "<code>" + esc(s.slice(i + 1, j)).replace(/\n/g, " ") + "</code>";
+        next = j + 1;
+      }
+    } else if (ch === "[" && links) {
+      MD_LINK.lastIndex = i;
+      const m = MD_LINK.exec(s);
+      if (m) {
+        html = `<a href="${esc(safeUrl(m[2]) || "#")}">${mdInline(m[1], false)}</a>`;
+        next = i + m[0].length;
+      }
+    } else if ("*_~".includes(ch)) {
+      for (const delim of MD_DELIMS) {
+        const after = s.slice(i + delim.length, i + delim.length + 1);
+        if (!s.startsWith(delim, i) || ["", " ", "\t", "\n"].includes(after)) continue;
+        if (delim[0] === "_" && mdWord(s.slice(i - 1, i))) continue;
+        const j = mdClose(s, i + delim.length, delim);
+        if (j !== -1) {
+          const tag = MD_TAGS[delim];
+          html = `<${tag}>${mdInline(s.slice(i + delim.length, j), links)}</${tag}>`;
+          next = j + delim.length;
+          break;
+        }
+      }
+    }
+    if (html === null) {
+      i += 1;
+      continue;
+    }
+    out.push(esc(s.slice(start, i)).replace(/\n/g, "<br>") + html);
+    i = start = next;
+  }
+  out.push(esc(s.slice(start)).replace(/\n/g, "<br>"));
+  return out.join("");
+}
+
+function mdStartsBlock(line, depth) {
+  return (
+    MD_FENCE.test(line) ||
+    MD_HEADING.test(line) ||
+    MD_RULE.test(line) ||
+    MD_BULLET.test(line) ||
+    MD_NUMBER.test(line) ||
+    (depth < 3 && MD_QUOTE.test(line))
+  );
+}
+
+function markdown(value, depth = 0) {
+  const lines = str(value).replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  const n = lines.length;
+  while (i < n) {
+    const line = lines[i];
+    if (!mdStrip(line)) {
+      i += 1;
+      continue;
+    }
+    if (MD_FENCE.test(line)) {
+      let j = i + 1;
+      while (j < n && !MD_FENCE.test(lines[j])) j += 1;
+      out.push('<pre class="sb-md"><code>' + esc(lines.slice(i + 1, j).join("\n")) + "</code></pre>");
+      i = j + 1;
+      continue;
+    }
+    const h = MD_HEADING.exec(line);
+    if (h) {
+      const text = mdStrip(h[2]);
+      const tag = `h${Math.min(h[1].length + 1, 4)}`;
+      out.push(text ? `<${tag}>${mdInline(text)}</${tag}>` : "");
+      i += 1;
+      continue;
+    }
+    if (MD_RULE.test(line)) {
+      out.push('<hr class="sb-md">');
+      i += 1;
+      continue;
+    }
+    if (depth < 3 && MD_QUOTE.test(line)) {
+      const inner = [];
+      while (i < n && MD_QUOTE.test(lines[i])) {
+        inner.push(MD_QUOTE.exec(lines[i])[1]);
+        i += 1;
+      }
+      out.push('<blockquote class="sb-md">' + markdown(inner.join("\n"), depth + 1) + "</blockquote>");
+      continue;
+    }
+    const bullet = MD_BULLET.exec(line);
+    const number = MD_NUMBER.exec(line);
+    if (bullet || number) {
+      const items = [];
+      while (i < n) {
+        const m = (bullet ? MD_BULLET : MD_NUMBER).exec(lines[i]);
+        if (m) items.push(bullet ? m[1] : m[2]);
+        else if (mdStrip(lines[i]) && [" ", "\t"].includes(lines[i].slice(0, 1)) && !mdStartsBlock(lines[i], depth)) {
+          items[items.length - 1] += "\n" + mdStrip(lines[i]);
+        } else break;
+        i += 1;
+      }
+      const first = number ? Number(number[1]) : 1;
+      const tag = bullet ? "ul" : "ol";
+      const attr = first !== 1 ? ` start="${first}"` : "";
+      out.push(`<${tag} class="sb-md"${attr}>${items.map((item) => `<li>${mdInline(mdStrip(item))}</li>`).join("")}</${tag}>`);
+      continue;
+    }
+    const para = [];
+    while (i < n && mdStrip(lines[i]) && !(para.length && mdStartsBlock(lines[i], depth))) {
+      para.push(mdStrip(lines[i]));
+      i += 1;
+    }
+    out.push("<p>" + mdInline(para.join("\n")) + "</p>");
+  }
+  return out.join("");
+}
+
 function heading(tag, value) {
   return str(value) ? `<${tag}>${esc(value)}</${tag}>` : "";
+}
+
+// A block's own heading at its Heading size: small h3, large the page's h1,
+// else (unset) h2. The Content block has its own (with the older xlarge).
+function blockHeading(p) {
+  return heading(p.heading_size === "small" ? "h3" : p.heading_size === "large" ? "h1" : "h2", p.heading);
 }
 
 function button(text, url) {
@@ -568,6 +752,23 @@ function calendar(rows, teamLabel, showTeam, today) {
 
 // Schedule "Days ahead": upcoming rows no later than today + N days.
 const SCHEDULE_DAYS = [7, 14, 30, 60, 90];
+
+// Content block heading sizes besides the default (medium, h2).
+const CONTENT_HEADING_SIZES = ["small", "large", "xlarge"];
+// The Content block's sponsor (`sponsor_on`): a random current sponsor from
+// one level (`sponsor_level`, empty = any), on the left or right of the
+// content (`sponsor_side`), taking 1/4, 1/3, 2/5, or 1/2 of the width
+// (`sponsor_width`). Phones stack it under the content.
+const SPONSOR_SIDES = ["left", "right"];
+const SPONSOR_WIDTHS = ["25", "33", "40", "50"];
+
+function contentSponsor(p, ctx) {
+  if (p.sponsor_on !== true) return "";
+  const level = str(p.sponsor_level);
+  const sponsors = liveSponsors(ctx, level ? [level] : null);
+  if (!sponsors.length) return placeholder(ctx, level ? `No current sponsors at the ${level} level.` : "No current sponsors.");
+  return spotlight(sponsors) + "</div>";
+}
 
 // Schedule paging: rows per page when "How many" is All.
 const SCHEDULE_PAGE_SIZE = 10;
@@ -1180,7 +1381,104 @@ const PHOTO_SOURCES = { upload: "gallery", album: "album", albums: "albums" };
 // sponsors"), or one Spotlight sponsor, picked at random by SITE_SCRIPT on
 // each visit (without it, the first).
 const SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
-const SPONSOR_LAYOUTS = ["tiers", "spotlight"];
+
+// Payments block: the ways to pay the club from Club Info's payment methods
+// (ctx.info.payments, checked and normalized by the sites Lambda), all of
+// them or those for one purpose. The platform takes no money; each card
+// says where to send it and links to the service when it has a link.
+const PAYMENT_KINDS = { venmo: "Venmo", paypal: "PayPal", zelle: "Zelle", cashapp: "Cash App", check: "Check", link: "Pay online" };
+const PAYMENT_PURPOSES = ["support", "donation"];
+const PAYMENT_LAYOUTS = ["cards", "list"];
+const PAYMENT_QR_KINDS = ["venmo", "paypal", "zelle", "cashapp"];
+const PAYMENT_EXAMPLES = [
+  { kind: "venmo", account: "YourClub", note: "Put your player's name in the memo." },
+  { kind: "zelle", account: "treasurer@yourclub.org" },
+  { kind: "check", account: "Your Club Inc." },
+  { kind: "link", label: "Donate by card", url: "/" },
+];
+// Services with a standard payment link: only the name is saved (the sites
+// Lambda checks it), and the link is built here from it, so a name can't
+// point anywhere else. (Zelle has none: payments start in the payer's bank.)
+const PAYMENT_NAMES = {
+  venmo: [/^@?([A-Za-z0-9_-]{5,30})$/, "https://account.venmo.com/pay?recipients={}", "@{}"],
+  cashapp: [/^[$]?([A-Za-z][A-Za-z0-9_]{0,19})$/, "https://cash.app/${}", "${}"],
+  paypal: [/^(?:paypal[.]me\/)?([A-Za-z0-9]{1,20})$/, "https://paypal.me/{}", "paypal.me/{}"],
+};
+
+function paymentDetail(m, info) {
+  const kind = m.kind;
+  const account = str(m.account);
+  if (Object.hasOwn(PAYMENT_NAMES, kind)) {
+    const [pattern, url, shown] = PAYMENT_NAMES[kind];
+    const found = pattern.exec(account);
+    if (!found) return "";
+    const name = found[1];
+    return `<a href="${esc(url.replace("{}", () => name))}" target="_blank" rel="noopener">${esc(shown.replace("{}", () => name))}</a>`;
+  }
+  if (kind === "zelle") {
+    // Zelle's own link (the one its QR code opens), when the club gave it.
+    const url = safeUrl(m.url);
+    const link = url.startsWith("https://") ? ` <a href="${esc(url)}" target="_blank" rel="noopener">Open Zelle</a>` : "";
+    return (account ? `Send to <strong>${esc(account)}</strong> with Zelle in your bank's app.` : "") + link;
+  }
+  if (kind === "check") {
+    // Checks go to the club's mailing address (Club Info).
+    const mail = str(obj(info).mailing_address);
+    return (
+      (account ? `Make checks payable to <strong>${esc(account)}</strong>` : "") +
+      (mail ? `</p><p class="sb-pay-account">Mail to:<br>${esc(mail).replace(/\n/g, "<br>")}` : "")
+    );
+  }
+  const url = safeUrl(m.url);
+  return url && url !== "#" ? `<a href="${esc(url)}" target="_blank" rel="noopener">Pay online</a>` : "";
+}
+
+function paymentCard(m, info) {
+  const kind = m.kind;
+  const title = (kind === "link" ? str(m.label) : "") || PAYMENT_KINDS[kind];
+  const detail = paymentDetail(m, info);
+  // The app's QR code (an uploaded image), to scan with a phone.
+  const qr = PAYMENT_QR_KINDS.includes(kind) ? safeUrl(m.qr) : "";
+  return (
+    `<div class="sb-pay-method sb-pay-${kind}"><h3>${esc(title)}</h3>` +
+    (detail ? `<p class="sb-pay-account">${detail}</p>` : "") +
+    (str(m.note) ? `<p class="sb-pay-note">${esc(m.note)}</p>` : "") +
+    (qr.startsWith("https://") ? `<img class="sb-pay-qr" src="${esc(qr)}" alt="${PAYMENT_KINDS[kind]} QR code" loading="lazy">` : "") +
+    "</div>"
+  );
+}
+
+const SPONSOR_LAYOUTS = ["tiers", "cards", "spotlight"];
+
+// A sponsor shows from its start_date through its end_date (either may be
+// empty); a date that isn't a real one counts as empty.
+export function sponsorActive(s, today) {
+  const start = parseDate(s.start_date) ? str(s.start_date) : "";
+  const end = parseDate(s.end_date) ? str(s.end_date) : "";
+  return (!start || start <= today) && (!end || today <= end);
+}
+
+// A block's chosen levels (a list of names), or null for every level.
+function sponsorLevels(value) {
+  const levels = Array.isArray(value) ? value.filter((v) => typeof v === "string" && v) : [];
+  return levels.length ? levels : null;
+}
+
+// Named sponsors showing today, in their order; only those at `levels`
+// when given.
+function liveSponsors(ctx, levels = null) {
+  const today = str(ctx.today);
+  return list(ctx.sponsors)
+    .filter((s) => str(s.name) && sponsorActive(s, today) && (levels === null || levels.includes(str(s.tier))))
+    .sort((a, b) => num(a.order) - num(b.order) || (str(a.name) < str(b.name) ? -1 : str(a.name) > str(b.name) ? 1 : 0));
+}
+
+// Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows one
+// at random on each visit.
+function spotlight(sponsors) {
+  const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0)).join("");
+  return `<div class="sb-spotlight" data-spotlight>${cards}`;
+}
 
 function sponsorCard(s, cls, tier = "", hidden = false) {
   const logo = safeUrl(s.logo);
@@ -1210,7 +1508,7 @@ const RENDERERS = {
   },
 
   text(block, p) {
-    return section(block, [], `<div class="sb-narrow">${heading("h2", p.heading)}${paragraphs(p.body)}</div>`);
+    return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${markdown(p.body)}</div>`);
   },
 
   image(block, p, ctx) {
@@ -1231,12 +1529,12 @@ const RENDERERS = {
     const fold = p.collapse !== false;
     const card = (item) => {
       const title = heading("h3", item.title);
-      const text = paragraphs(item.text);
+      const text = markdown(item.text);
       if (fold && title && text) return `<details class="sb-card sb-card-fold"><summary>${title}</summary>${text}</details>`;
       return `<div class="sb-card">${title}${text}</div>`;
     };
     const cards = list(p.items).map(card).join("");
-    return section(block, [], `${heading("h2", p.heading)}<div class="${fold ? "sb-grid sb-grid-fold" : "sb-grid"}">${cards}</div>`);
+    return section(block, [], `${blockHeading(p)}<div class="${fold ? "sb-grid sb-grid-fold" : "sb-grid"}">${cards}</div>`);
   },
 
   gallery(block, p, ctx) {
@@ -1245,11 +1543,11 @@ const RENDERERS = {
       .map((item) => `<img src="${esc(safeUrl(item.src))}" alt="${esc(item.alt)}" loading="lazy">`)
       .join("");
     const body = images ? `<div class="sb-gallery">${images}</div>` : placeholder(ctx, "Add some photos");
-    return section(block, [], heading("h2", p.heading) + body);
+    return section(block, [], blockHeading(p) + body);
   },
 
   cta(block, p) {
-    return section(block, [], heading("h2", p.heading) + paragraphs(p.text) + button(p.buttonText, p.buttonUrl));
+    return section(block, [], blockHeading(p) + markdown(p.text) + button(p.buttonText, p.buttonUrl));
   },
 
   contact(block, p, ctx) {
@@ -1259,7 +1557,7 @@ const RENDERERS = {
     const email = str(info.email);
     const phone = str(info.phone);
     const street = str(info.street_address);
-    const address = str(info.address);
+    const address = str(info.mailing_address);
     const lines = (text) => esc(text.replace(/\r\n/g, "\n")).replace(/\n/g, "<br>");
     const rows = [];
     if (shown.includes("email") && email) {
@@ -1289,7 +1587,7 @@ const RENDERERS = {
     const which = STAFF_FILTERS.includes(p.staff) ? p.staff : "";
     let people = which ? staffCards(staffPeople(ctx.staff, which), STAFF_FIELDS) : "";
     if (which && !people) people = placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.");
-    return section(block, [], `<div class="sb-narrow">${heading("h2", p.heading)}${details}${socials}</div>${people}`);
+    return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${details}${socials}</div>${people}`);
   },
   // Content block: a heading (large = the page title, h1; else h2), text,
   // an optional button, and an optional background photo, every part
@@ -1298,37 +1596,75 @@ const RENDERERS = {
   // still render for pages that have them.
   content(block, p, ctx) {
     const image = cssUrl(p.image);
-    const large = p.heading_size === "large";
-    const text = paragraphs(p.text);
+    const size = CONTENT_HEADING_SIZES.includes(p.heading_size) ? p.heading_size : "";
+    const large = size === "large" || size === "xlarge";
+    const text = markdown(p.text);
     const inner =
-      heading(large ? "h1" : "h2", p.heading) +
+      heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading) +
       (text ? `<div class="sb-content-text">${text}</div>` : "") +
       // The "Show a button" toggle; blocks from before it show one when it has text.
       (p.show_button !== false ? button(p.buttonText, p.buttonUrl) : "");
-    if (!inner && !image) {
+    const sponsor = contentSponsor(p, ctx);
+    if (!inner && !image && !sponsor) {
       const empty = placeholder(ctx, "Add a heading or some text.");
       return empty ? section(block, [], empty) : "";
     }
-    const classes = [...(large ? ["sb-content-large"] : []), ...(image ? ["sb-has-image"] : [])];
+    const classes = [...(large ? ["sb-content-large"] : []), ...(size === "xlarge" ? ["sb-content-xlarge"] : []), ...(image ? ["sb-has-image"] : [])];
     const style = image ? ` style="background-image:url('${esc(image)}')"` : "";
-    return section(block, classes, `<div class="sb-content-body">${inner}</div>`, style);
+    let body = `<div class="sb-content-body">${inner}</div>`;
+    if (sponsor) {
+      const side = SPONSOR_SIDES.includes(p.sponsor_side) ? p.sponsor_side : "right";
+      const width = SPONSOR_WIDTHS.includes(p.sponsor_width) ? p.sponsor_width : "33";
+      classes.push(`sb-split-${side}`, `sb-split-${width}`);
+      body = `<div class="sb-content-split">${body}<aside class="sb-content-sponsor">${sponsor}</aside></div>`;
+    }
+    return section(block, classes, body, style);
+  },
+  legal(block, p, ctx) {
+    const labels = Object.fromEntries(LEGAL_LINKS);
+    const key = str(p.key);
+    if (!Object.hasOwn(labels, key)) return "";
+    const label = labels[key];
+    return section(block, [], `<div class="sb-narrow"><h1>${label}</h1>${markdown(obj(ctx.info)[key])}</div>`);
+  },
+  payments(block, p, ctx) {
+    const info = obj(ctx.info);
+    const purpose = PAYMENT_PURPOSES.includes(p.purpose) ? p.purpose : "";
+    const layout = PAYMENT_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    let methods = list(info.payments).filter(
+      (m) => typeof m.kind === "string" && Object.hasOwn(PAYMENT_KINDS, m.kind) && (!purpose || (Array.isArray(m.purposes) && m.purposes.includes(purpose)))
+    );
+    // Nothing to show: the editor preview draws dimmed examples so the
+    // layout can be judged; published pages skip the block.
+    const example = !methods.length;
+    if (example) {
+      if (!ctx.preview) return "";
+      methods = PAYMENT_EXAMPLES;
+    }
+    const cards = methods.map((m) => paymentCard(m, info)).join("");
+    const cls = `sb-pay sb-pay-${layout}` + (example ? " sb-pay-example" : "");
+    return section(block, [], blockHeading(p) + `<div class="${cls}">${cards}</div>`);
   },
   sponsors(block, p, ctx) {
     const tiers = Array.isArray(ctx.sponsor_tiers) ? ctx.sponsor_tiers.filter((t) => typeof t === "string" && t) : SPONSOR_TIERS;
-    const sponsors = list(ctx.sponsors)
-      .filter((s) => str(s.name))
-      .sort((a, b) => num(a.order) - num(b.order) || (str(a.name) < str(b.name) ? -1 : str(a.name) > str(b.name) ? 1 : 0));
+    // `levels`: only sponsors at these levels (every level when empty).
+    const levels = sponsorLevels(p.levels);
+    const sponsors = liveSponsors(ctx, levels);
     const layout = SPONSOR_LAYOUTS.includes(p.layout) ? p.layout : "tiers";
+    const shownTiers = levels ? tiers.filter((t) => levels.includes(t)) : tiers;
     let body;
     if (!sponsors.length) {
       body = '<p class="sb-post-empty">No sponsors listed yet.</p>';
     } else if (layout === "spotlight") {
       const name = str(obj(ctx.tags).name);
-      const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0)).join("");
       const thanks = name ? `<p class="sb-sponsor-thanks">Thank you for supporting ${esc(name)}.</p>` : "";
       const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
-      body = `<div class="sb-spotlight" data-spotlight>${cards}${thanks}</div>${more}`;
+      body = `${spotlight(sponsors)}${thanks}</div>${more}`;
+    } else if (layout === "cards") {
+      // One grid of cards, each with its level; no level headings.
+      body = '<div class="sb-sponsor-grid">' + sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier))).join("") + "</div>";
     } else {
+      const tiers = shownTiers;
       const groups = tiers.map((tier) => [tier, sponsors.filter((s) => str(s.tier) === tier)]);
       groups.push(["Other sponsors", sponsors.filter((s) => !tiers.includes(str(s.tier)))]);
       body = groups
@@ -1341,7 +1677,7 @@ const RENDERERS = {
         )
         .join("");
     }
-    return section(block, [], heading("h2", p.heading) + body);
+    return section(block, [], blockHeading(p) + body);
   },
   photos(block, p, ctx) {
     const kind = own(PHOTO_SOURCES, str(p.source)) ? PHOTO_SOURCES[str(p.source)] : "gallery";
@@ -1354,7 +1690,7 @@ const RENDERERS = {
     const people = staffPeople(ctx.staff, which);
     if (!people.length) {
       const empty = placeholder(ctx, "No staff to show yet: turn on “Show on the website” in Edit Access.");
-      return empty ? section(block, [], heading("h2", p.heading) + empty) : "";
+      return empty ? section(block, [], blockHeading(p) + empty) : "";
     }
     let body;
     if (layout === "cards") {
@@ -1389,7 +1725,7 @@ const RENDERERS = {
       });
       body = `<div class="sb-table-wrap"><table class="sb-staff-table"><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
     }
-    return section(block, [], heading("h2", p.heading) + body);
+    return section(block, [], blockHeading(p) + body);
   },
   news(block, p, ctx) {
     const layout = NEWS_LAYOUTS.includes(p.layout) ? p.layout : "cards";
@@ -1432,7 +1768,7 @@ const RENDERERS = {
     }
     if (!body) body = `<p class="sb-post-empty">${show === "events" ? "No upcoming events." : "No news right now."}</p>`;
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
-    return section(block, [], heading("h2", p.heading) + body + more);
+    return section(block, [], blockHeading(p) + body + more);
   },
   schedule(block, p, ctx) {
     const layout = SCHEDULE_LAYOUTS.includes(p.layout) ? p.layout : "table";
@@ -1500,7 +1836,7 @@ const RENDERERS = {
       body = toggle + pane("list", body) + pane("calendar", calendar(rows, teamLabel, showTeam, ctx.today));
     }
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
-    return section(block, [], heading("h2", p.heading) + filter + body + more);
+    return section(block, [], blockHeading(p) + filter + body + more);
   },
   // Every album with photos, newest first, each linking to its own page.
   albums(block, p, ctx) {
@@ -1522,7 +1858,7 @@ const RENDERERS = {
       );
     });
     const body = cards.length ? `<div class="sb-album-grid">${cards.join("")}</div>` : '<p class="sb-post-empty">No photo albums yet.</p>';
-    return section(block, [], heading("h2", p.heading) + body);
+    return section(block, [], blockHeading(p) + body);
   },
   // One album's photos: the page each album gets, or a block on any page.
   album(block, p, ctx) {
@@ -1562,14 +1898,14 @@ const RENDERERS = {
     const src = youtubeEmbed(p.url);
     if (!src) {
       const empty = placeholder(ctx, "Paste a YouTube link.");
-      return empty ? section(block, [], heading("h2", p.heading) + empty) : "";
+      return empty ? section(block, [], blockHeading(p) + empty) : "";
     }
     const title = str(p.heading) || "YouTube video";
     const caption = str(p.caption) ? `<p class="sb-video-caption">${esc(p.caption)}</p>` : "";
     const player =
       `<div class="sb-video"><iframe src="${esc(src)}" title="${esc(title)}" loading="lazy" allow="${VIDEO_ALLOW}" ` +
       'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>';
-    return section(block, [], heading("h2", p.heading) + player + caption);
+    return section(block, [], blockHeading(p) + player + caption);
   },
   html(block, p, ctx) {
     const content = sanitizeHtml(p.html);
@@ -1588,7 +1924,7 @@ const RENDERERS = {
     const teams = rosterTeams(p);
     if (!teams.length) {
       const empty = placeholder(ctx, "Choose the teams for this roster.");
-      return empty ? section(block, [], heading("h2", p.heading) + empty) : "";
+      return empty ? section(block, [], blockHeading(p) + empty) : "";
     }
     const names = new Map(list(ctx.teams).map((t) => [str(t.team_id), str(t.name)]));
     const rosterOf = (team, i) =>
@@ -1607,7 +1943,7 @@ const RENDERERS = {
               return `<div class="sb-roster-team">${name ? `<h3 class="sb-roster-team-name">${esc(name)}</h3>` : ""}${rosterOf(team, i)}</div>`;
             })
             .join("");
-    return section(block, [], heading("h2", p.heading) + body);
+    return section(block, [], blockHeading(p) + body);
   },
 };
 
@@ -1690,16 +2026,36 @@ function rosterBody(players, layout, showSize, ids) {
 // its name. Filled before escaping and URL checks, so a tag can't get round
 // either. Unknown tags stay as typed, so a typo shows on the page.
 const CLUB_TAG = /\{\{\s*club\.([a-z_]+)\s*\}\}/g;
-export const CLUB_INFO_KEYS = ["email", "phone", "street_address", "address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms"];
-// The footer's legal links, from Club Info: on every page when set.
+export const CLUB_INFO_KEYS = ["email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms"];
+// The club's privacy policy and terms: Markdown text in Club Info, each
+// published as its own page (legalPages) and linked from every page's
+// footer when set. Not tags: they're whole documents.
 const LEGAL_LINKS = [
   ["privacy", "Privacy policy"],
   ["terms", "Terms"],
 ];
+const LEGAL_KEYS = LEGAL_LINKS.map(([key]) => key);
+
+const hasLegal = (info, key) => /[^ \t\n\r\f]/.test(str(obj(info)[key]));
+
+// The page each legal text gets, at legal/<key>/ (page paths are one
+// segment, so no club page can collide). Not in the nav.
+export function legalPages(info) {
+  return LEGAL_LINKS.filter(([key]) => hasLegal(info, key)).map(([key, label]) => ({
+    page_id: `legal-${key}`,
+    title: label,
+    path: `legal/${key}`,
+    showInNav: false,
+    blocks: [{ id: `legal-${key}`, type: "legal", props: { key } }],
+  }));
+}
 
 export function clubTags(site, info) {
   info = obj(info);
-  return { name: str(obj(site).name), ...Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, str(info[k])])) };
+  return {
+    name: str(obj(site).name),
+    ...Object.fromEntries(CLUB_INFO_KEYS.filter((k) => !LEGAL_KEYS.includes(k)).map((k) => [k, str(info[k])])),
+  };
 }
 
 function fillTags(value, tags) {
@@ -1732,7 +2088,10 @@ function panel(p) {
     classes.push(`sb-lay-panel-${kind}`);
   }
   if (p.layout_border === true) classes.push("sb-lay-panel-border");
-  if (p.layout_rounded === true) classes.push("sb-lay-panel-rounded");
+  if (p.layout_rounded === true) {
+    classes.push("sb-lay-panel-rounded");
+    if (["small", "large"].includes(p.layout_radius)) classes.push(`sb-lay-panel-r-${p.layout_radius}`);
+  }
   return [classes, style];
 }
 
@@ -1771,6 +2130,14 @@ export function sortPages(pages) {
     const pb = str(b.path);
     return pa < pb ? -1 : pa > pb ? 1 : 0;
   });
+}
+
+// A page can be a link to another website (`link`: an https URL, like an
+// outside store): only a menu item, which opens that website in a new tab.
+// It isn't a page: publishing writes nothing for it.
+export function externalLink(page) {
+  const link = str(obj(page).link).replace(/^[ \t]+|[ \t]+$/g, "");
+  return /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? link : "";
 }
 
 export function pageHref(basePath, page) {
@@ -1824,7 +2191,7 @@ function header(theme, siteName, logo, basePath, nav) {
   const menu =
     `<button type="button" class="sb-menu-button" aria-controls="sb-nav" aria-expanded="false">Menu</button>` +
     `<nav class="sb-nav" id="sb-nav">${nav}</nav></div></header>`;
-  if (theme.header_style === "banner" && theme.nav === "top") {
+  if (theme.header_style === "banner" && theme.nav !== "side") {
     const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
     return (
       `<header class="sb-header sb-header-banner sb-logo-${theme.header_logo_size}"><div class="sb-inner">` +
@@ -1836,7 +2203,7 @@ function header(theme, siteName, logo, basePath, nav) {
   return `<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="${esc(basePath)}">${img}${esc(siteName)}</a>` + menu;
 }
 
-function footer(theme, siteName, year, info) {
+function footer(theme, siteName, year, info, basePath) {
   info = obj(info);
   let extras = "";
   if (theme.footer_contact) {
@@ -1854,9 +2221,8 @@ function footer(theme, siteName, year, info) {
       .join("");
     extras += links ? `<span class="sb-socials">${links}</span>` : "";
   }
-  const legal = LEGAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label])
-    .filter(([url]) => url && url !== "#")
-    .map(([url, label]) => `<a href="${esc(url)}">${label}</a>`)
+  const legal = LEGAL_LINKS.filter(([key]) => hasLegal(info, key))
+    .map(([key, label]) => `<a href="${esc(pageHref(basePath, { path: `legal/${key}` }))}">${label}</a>`)
     .join("");
   extras += legal ? `<span class="sb-footer-legal">${legal}</span>` : "";
   const copyright = `&copy; ${year} ${esc(siteName)}`;
@@ -1884,7 +2250,9 @@ export function renderPage(site, pages, page, ctx) {
     .filter((p) => p.showInNav !== false)
     .map((p) => {
       const active = str(p.page_id) === str(page.page_id) ? ' class="sb-active"' : "";
-      return `<a href="${esc(pageHref(ctx.basePath, p))}" data-page-id="${esc(p.page_id)}"${active}>${esc(str(p.title) || "Untitled")}</a>`;
+      const link = externalLink(p);
+      const href = link ? esc(link) + '" target="_blank" rel="noopener' : esc(pageHref(ctx.basePath, p));
+      return `<a href="${href}" data-page-id="${esc(p.page_id)}"${active}>${esc(str(p.title) || "Untitled")}</a>`;
     });
   // Families and staff sign in on the editor's origin (see "Two origins").
   const signIn = safeUrl(ctx.signInUrl);
@@ -1922,7 +2290,7 @@ export function renderPage(site, pages, page, ctx) {
     "<main>",
     main,
     "</main>",
-    footer(theme, siteName, ctx.year, ctx.info),
+    footer(theme, siteName, ctx.year, ctx.info, ctx.basePath),
     "</body>",
     "</html>",
   ];

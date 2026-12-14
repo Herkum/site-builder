@@ -3,6 +3,7 @@ import os
 import re
 import time
 import uuid
+from datetime import date
 from decimal import Decimal
 
 import boto3
@@ -25,6 +26,9 @@ URL_LIMIT = 500
 DEFAULT_TIERS = ["Banner", "Court", "Friend of the Program"]
 MAX_TIERS = 10
 LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+# When a sponsor shows on the website: from start_date through end_date
+# (ISO YYYY-MM-DD, either may be empty).
+DATE_FIELDS = ("start_date", "end_date")
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -102,6 +106,19 @@ def _apply_fields(sponsor, body):
             sponsor[field] = value
     if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
         sponsor["order"] = body["order"]
+    for field in DATE_FIELDS:
+        if field in body:
+            value = str(body.get(field) or "").strip()
+            if value:
+                try:
+                    date.fromisoformat(value)
+                except ValueError:
+                    return "Dates look like 2026-09-01."
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                    return "Dates look like 2026-09-01."
+            sponsor[field] = value
+    if sponsor.get("start_date") and sponsor.get("end_date") and sponsor["end_date"] < sponsor["start_date"]:
+        return "The end date can't be before the start date."
     if not sponsor.get("name"):
         return "Give the sponsor a name."
     return None

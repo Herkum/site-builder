@@ -108,6 +108,42 @@ function SearchSummary({ page, site, onChange }) {
   );
 }
 
+// Makes the page a link to another website (an outside store, say): the
+// menu item goes straight there, and the page's own address forwards
+// there. Such a page has no blocks (the pages Lambda refuses both), so
+// the field is locked until its blocks are removed.
+function ExternalLinkField({ page, onChange }) {
+  const link = page.link || "";
+  const bad = link && !/^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link.trim());
+  const blockCount = (page.blocks || []).length;
+  return (
+    <div className="field">
+      <span className="label-with-tip">
+        <label htmlFor="page-link">Link to another website</label>
+        <InfoTip>
+          For something that lives on another site, like a store on Shopify: the menu item opens that website in a new tab,
+          and this page's own address forwards there. Leave empty for a normal page.
+        </InfoTip>
+      </span>
+      <input
+        id="page-link"
+        type="url"
+        value={link}
+        maxLength={500}
+        placeholder="https://yourclub.myshopify.com"
+        disabled={!link && blockCount > 0}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {!link && blockCount > 0 && (
+        <p className="muted small">
+          A page that links to another website has no blocks. Remove this page's {blockCount} block{blockCount === 1 ? "" : "s"} first.
+        </p>
+      )}
+      {bad && <p className="error-text small">Use a full web address starting with https://.</p>}
+    </div>
+  );
+}
+
 // An ⓘ that shows a note on hover or keyboard focus (read out with the
 // field it describes).
 // The selected page's own settings, in sections like a block's: Content
@@ -126,22 +162,28 @@ export default function PageSettings({ page, pages, site, updatePage }) {
               <span>Title</span>
               <input value={page.title || ""} maxLength={100} onChange={(e) => updatePage(page.page_id, { title: e.target.value })} />
             </label>
-            <AddressField page={page} pages={pages} slug={slug} onChange={(path) => updatePage(page.page_id, { path }, null)} />
+            {/* A link to another website is only a menu item: no address of its own, no search summary. */}
+            {!page.link && (
+              <AddressField page={page} pages={pages} slug={slug} onChange={(path) => updatePage(page.page_id, { path }, null)} />
+            )}
             <label className="checkbox switch">
               <input type="checkbox" checked={page.showInNav !== false} onChange={(e) => updatePage(page.page_id, { showInNav: e.target.checked })} />
               Show in navigation
             </label>
+            {page.path !== "" && <ExternalLinkField page={page} onChange={(link) => updatePage(page.page_id, { link })} />}
           </div>
         </Section>
-        <Section
-          id="page-search"
-          title="Search result"
-          note={page.description ? "Set" : "Uses club description"}
-          open={openSection === "search"}
-          onToggle={toggle("search")}
-        >
-          <SearchSummary page={page} site={site} onChange={(description) => updatePage(page.page_id, { description })} />
-        </Section>
+        {!page.link && (
+          <Section
+            id="page-search"
+            title="Search result"
+            note={page.description ? "Set" : "Uses club description"}
+            open={openSection === "search"}
+            onToggle={toggle("search")}
+          >
+            <SearchSummary page={page} site={site} onChange={(description) => updatePage(page.page_id, { description })} />
+          </Section>
+        )}
       </div>
     </div>
   );

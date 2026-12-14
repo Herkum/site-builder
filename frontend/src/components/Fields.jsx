@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, tooLarge } from "../api.js";
 import { imagePreview, videoStill } from "../media.js";
-import { TipLabel } from "./InfoTip.jsx";
+import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
 
 // An image: upload one, or paste a URL. With `crop` (the shape the site
@@ -193,51 +193,127 @@ function PhotosField({ field, value, onChange }) {
   );
 }
 
+// A list of items, each a small form. With `collapsible`, each item folds
+// to its header (its first field's value, e.g. a card's title); new items
+// start open.
 function ListField({ field, value, onChange }) {
   const items = Array.isArray(value) ? value : [];
+  const [open, setOpen] = useState(() => new Set());
   const update = (index, next) => onChange(items.map((item, i) => (i === index ? next : item)));
+  // Which items are open follows them as they move or go.
   const move = (index, delta) => {
     const next = [...items];
     const [item] = next.splice(index, 1);
     next.splice(index + delta, 0, item);
+    setOpen((was) => new Set([...was].map((i) => (i === index ? index + delta : i === index + delta ? index : i))));
     onChange(next);
   };
+  const remove = (index) => {
+    setOpen((was) => new Set([...was].filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))));
+    onChange(items.filter((_, i) => i !== index));
+  };
+  const add = () => {
+    setOpen((was) => new Set([...was, items.length]));
+    onChange([...items, structuredClone(field.newItem)]);
+  };
+  const toggle = (index) => setOpen((was) => {
+    const next = new Set(was);
+    next.has(index) ? next.delete(index) : next.add(index);
+    return next;
+  });
 
   return (
     <div className="list-field">
-      {items.map((item, index) => (
-        <fieldset key={index} className="list-item">
-          <legend>
-            {field.itemLabel} {index + 1}
-            <span className="list-item-actions">
-              <button type="button" className="icon-btn" title="Move up" disabled={index === 0} onClick={() => move(index, -1)}>
-                ↑
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Move down"
-                disabled={index === items.length - 1}
-                onClick={() => move(index, 1)}
-              >
-                ↓
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Remove"
-                onClick={() => onChange(items.filter((_, i) => i !== index))}
-              >
-                ×
-              </button>
-            </span>
-          </legend>
-          <FieldList fields={field.fields} values={item} onChange={(next) => update(index, next)} />
-        </fieldset>
-      ))}
-      <button type="button" className="btn btn-sm" onClick={() => onChange([...items, structuredClone(field.newItem)])}>
+      {items.map((item, index) => {
+        const shut = field.collapsible && !open.has(index);
+        const name = String(item?.[field.fields[0].name] || "").trim();
+        return (
+          <div key={index} className={shut ? "list-item shut" : "list-item"} role="group" aria-label={`${field.itemLabel} ${index + 1}`}>
+            <div className="list-item-head">
+              {field.collapsible ? (
+                <button type="button" className="list-item-toggle" aria-expanded={!shut} onClick={() => toggle(index)}>
+                  <span className="settings-caret" aria-hidden="true">
+                    {shut ? "▸" : "▾"}
+                  </span>
+                  <span className="list-item-name">{name || `${field.itemLabel} ${index + 1}`}</span>
+                </button>
+              ) : (
+                <span className="list-item-name">
+                  {field.itemLabel} {index + 1}
+                </span>
+              )}
+              <span className="list-item-actions">
+                <button type="button" className="icon-btn" title="Move up" disabled={index === 0} onClick={() => move(index, -1)}>
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Move down"
+                  disabled={index === items.length - 1}
+                  onClick={() => move(index, 1)}
+                >
+                  ↓
+                </button>
+                <button type="button" className="icon-btn" title="Remove" onClick={() => remove(index)}>
+                  ×
+                </button>
+              </span>
+            </div>
+            {!shut && (
+              <div className="list-item-body">
+                <FieldList fields={field.fields} values={item} onChange={(next) => update(index, next)} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <button type="button" className="btn btn-sm" onClick={add}>
         + Add {field.itemLabel.toLowerCase()}
       </button>
+    </div>
+  );
+}
+
+// A drop-down of colors, each with a swatch of the color it is on this site
+// (options are [value, label, css color]; no color draws a rainbow, for
+// Custom). Unset is the first option.
+function ColorSelect({ field, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const current = field.options.find(([v]) => v === value) || field.options[0];
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const swatch = (color) => <span className={color ? "swatch" : "swatch swatch-any"} style={color ? { background: color } : undefined} aria-hidden="true" />;
+  const pick = (v) => {
+    setOpen(false);
+    onChange(v);
+  };
+  return (
+    <div className="color-select" ref={ref} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <button type="button" className="color-select-button" aria-haspopup="listbox" aria-expanded={open} aria-label={field.label} onClick={() => setOpen(!open)}>
+        {swatch(current[2])}
+        <span className="color-select-label">{current[1]}</span>
+        <span className="color-select-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <ul className="color-select-menu" role="listbox" aria-label={field.label}>
+          {field.options.map(([v, label, color]) => (
+            <li key={v} role="option" aria-selected={v === current[0]}>
+              <button type="button" className={v === current[0] ? "on" : ""} onClick={() => pick(v)}>
+                {swatch(color)}
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -323,13 +399,86 @@ function LayoutPicture({ kind }) {
   );
 }
 
+// Small drawings for the Layout settings' choices (a field's `icons`:
+// option value -> one of these); the label is the tooltip.
+const ICONS = {
+  "align-left": [[2, 3, 14], [2, 7, 10], [2, 11, 12]],
+  "align-center": [[3, 3, 14], [5, 7, 10], [4, 11, 12]],
+  "align-right": [[4, 3, 14], [8, 7, 10], [6, 11, 12]],
+};
+
+function ChoiceIcon({ kind }) {
+  const box = { width: 20, height: 16, viewBox: "0 0 20 16", "aria-hidden": true, className: "choice-icon" };
+  if (ICONS[kind]) {
+    return (
+      <svg {...box}>
+        {ICONS[kind].map(([x, y, w]) => (
+          <rect key={y} x={x} y={y} width={w} height="2" rx="1" fill="currentColor" />
+        ))}
+      </svg>
+    );
+  }
+  // Heading sizes: a letter H, bigger for each.
+  const letters = { "h-small": 9, "h-medium": 12, "h-large": 16 };
+  if (letters[kind]) {
+    return (
+      <svg {...box}>
+        <text x="10" y="14" textAnchor="middle" fontSize={letters[kind]} fontWeight="700" fontFamily="system-ui, sans-serif" fill="currentColor">
+          H
+        </text>
+      </svg>
+    );
+  }
+  // How round a panel's corners are: one corner, drawn rounder for each.
+  const radii = { "radius-small": 2, "radius-medium": 5, "radius-large": 9 };
+  if (radii[kind]) {
+    return (
+      <svg {...box}>
+        <path d={`M4 15 V${3 + radii[kind]} Q4 3 ${4 + radii[kind]} 3 H17`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  // The site default: a blank square.
+  if (kind === "default") {
+    return (
+      <svg {...box}>
+        <rect x="3.5" y="1.5" width="13" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+  // Width: the content's share of the page. Spacing: room above and below.
+  const widths = { "width-narrow": 6, "width-normal": 10, "width-wide": 14 };
+  if (widths[kind]) {
+    const w = widths[kind];
+    return (
+      <svg {...box}>
+        <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
+        <rect x={10 - w / 2} y="4" width={w} height="8" rx="1" fill="currentColor" />
+      </svg>
+    );
+  }
+  const gaps = { "spacing-compact": 1, "spacing-normal": 3, "spacing-roomy": 5 };
+  if (gaps[kind] !== undefined) {
+    const g = gaps[kind];
+    return (
+      <svg {...box}>
+        <rect x="2" y="1" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
+        <rect x="2" y="13.5" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
+        <rect x="5" y={2.5 + g} width="10" height={11 - 2 * g} rx="1" fill="currentColor" />
+      </svg>
+    );
+  }
+  return null;
+}
+
 // Shorter words where a row of buttons has little room (the full label is
 // the button's tooltip).
 const SHORT_TITLES = { "Site default": "Default", "Full width": "Full" };
 
 // One choice from a few, as radio buttons drawn as cards or pills.
 function Choices({ field, value, onChange, kind }) {
-  const current = value ?? field.options[0][0];
+  // Unset is the empty option where there is one (as the renderers read it).
+  const current = value ?? (field.options.some(([v]) => v === "") ? "" : field.options[0][0]);
   return (
     <div className={`choices choices-${kind}`} role="radiogroup" aria-label={field.label}>
       {field.options.map(([optionValue, label]) => {
@@ -343,10 +492,16 @@ function Choices({ field, value, onChange, kind }) {
             aria-checked={on}
             className={on ? "choice on" : "choice"}
             title={kind === "segmented" ? label : undefined}
+            aria-label={kind === "icons" ? label : undefined}
+            data-tip={kind === "icons" ? label : undefined}
             onClick={() => onChange(optionValue)}
           >
             {kind === "pictures" && <LayoutPicture kind={optionValue} />}
-            <span className="choice-title">{kind === "segmented" ? SHORT_TITLES[title] || title : title}</span>
+            {kind === "icons" ? (
+              field.icons[optionValue] ? <ChoiceIcon kind={field.icons[optionValue]} /> : <span className="choice-title">{SHORT_TITLES[title] || title}</span>
+            ) : (
+              <span className="choice-title">{kind === "segmented" ? SHORT_TITLES[title] || title : title}</span>
+            )}
             {kind === "cards" && detail && <span className="choice-detail">{detail}</span>}
           </button>
         );
@@ -464,7 +619,8 @@ function OrderedField({ field, value, onChange }) {
 function visualKind(field) {
   const options = Array.isArray(field.options) ? field.options : null;
   if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
-  if (field.type !== "select" || !options || options.length < 2) return null;
+  if (field.type !== "select" || field.dropdown || !options || options.length < 2) return null;
+  if (field.icons) return "icons";
   if (field.name === "layout" && options.every(([v]) => PICTURES[v])) return "pictures";
   if (field.name === "limit" || field.name === "days") return "stepper";
   const short = options.every(([, label]) => splitLabel(label)[0].length <= 12);
@@ -494,6 +650,8 @@ function Field({ field, value, onChange, visual }) {
           ))}
         </select>
       );
+    case "colorselect":
+      return <ColorSelect field={field} value={value} onChange={onChange} />;
     case "image":
       return <ImageField field={field} value={value} onChange={onChange} />;
     case "list":
@@ -540,6 +698,8 @@ function Field({ field, value, onChange, visual }) {
         <label className="checkbox">
           <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
           {field.text}
+          {/* No label above it: the hint goes beside the words. */}
+          {!field.label && field.hint && <InfoTip>{field.hint}</InfoTip>}
         </label>
       );
     case "url":
@@ -555,16 +715,45 @@ function Field({ field, value, onChange, visual }) {
 // short fields, like date and time), anything else the full width. With
 // `visual` (block settings), choices show as pictures, buttons, cards,
 // steppers, and chips instead of drop-downs where they fit.
+// A field's label, hint, and placeholder may be functions of the values
+// (a payment method's "Registered to" changes with its type), and showIf
+// hides a field the values don't need.
+function resolveField(field, values) {
+  const at = (v) => (typeof v === "function" ? v(values || {}) : v);
+  return { ...field, label: at(field.label), hint: at(field.hint), placeholder: at(field.placeholder) };
+}
+
+// A field with `inline: true` sits beside the one before it (the Content
+// block's heading size, next to the heading), without a label of its own.
 export function FieldList({ fields, values, onChange, visual = false }) {
+  const shown = fields.filter((f) => !f.showIf || f.showIf(values || {})).map((f) => resolveField(f, values));
+  const rows = [];
+  for (const field of shown) {
+    if (field.inline && rows.length) rows[rows.length - 1].inline.push(field);
+    else rows.push({ field, inline: [] });
+  }
+  const control = (field) =>
+    field.readOnly ? (
+      <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
+    ) : (
+      <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v) => onChange({ ...values, [field.name]: v })} />
+    );
   return (
     <div className={visual ? "field-grid visual" : "field-grid"}>
-      {fields.map((field) => (
+      {rows.map(({ field, inline }) => (
         <div key={field.name} className={field.half ? "field half" : "field"}>
-          <TipLabel hint={field.hint}>{field.label}</TipLabel>
-          {field.readOnly ? (
-            <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
+          {field.label ? <TipLabel hint={field.hint}>{field.label}</TipLabel> : null}
+          {inline.length ? (
+            <div className="field-inline">
+              {control(field)}
+              {inline.map((f) => (
+                <span key={f.name} className="field-inline-extra">
+                  {control(f)}
+                </span>
+              ))}
+            </div>
           ) : (
-            <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v) => onChange({ ...values, [field.name]: v })} />
+            control(field)
           )}
         </div>
       ))}

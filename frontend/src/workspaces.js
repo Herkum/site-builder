@@ -19,13 +19,20 @@ export const ACTIONS = {
   players: { label: "Edit Players", description: "Rosters and family contacts for every team." },
   teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
+  sponsors: { label: "Sponsors", description: "The club's sponsors and their levels, shown on the website by Sponsors blocks." },
   staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
   // Family portal actions (FamilyPortal.jsx).
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
   me: { label: "My Profile", description: "Your profile and your team's schedule." },
-  // Planned (TODO.md §3/§4 and §2b): listed so each role shows its full set
-  // of actions, but they don't open anything yet.
+  // Planned (TODO.md §1 Player Registration, §3/§4, and §2b): listed so
+  // each role shows its full set of actions, but they don't open anything
+  // yet.
+  registration: {
+    label: "Registration",
+    description: "Register your children for the club's programs and seasons, and pay.",
+    soon: true,
+  },
   billing: {
     label: "Billing",
     description: "Bills, recurring schedules, discount codes, payments, and balances.",
@@ -43,7 +50,7 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["info", "pages", "schedule", "players", "teams", "seasons", "staff", "signups", "billing"],
+    actions: ["info", "pages", "schedule", "sponsors", "players", "teams", "seasons", "staff", "signups", "billing"],
     describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
     scheduleAll: true,
     playersAll: true,
@@ -53,7 +60,9 @@ export const WORKSPACES = {
   },
   site_builder: {
     slug: "site-builder",
-    label: "Site Builder",
+    // Named for the screen it opens (Web Builder), so the screen and role
+    // share one name; the app itself is "Site Builder".
+    label: "Web Builder",
     description: "The website's pages and look.",
     actions: ["pages"],
     pages: true,
@@ -63,7 +72,7 @@ export const WORKSPACES = {
     slug: "content",
     label: "Content Editor",
     description: "Schedule, events, and news.",
-    actions: ["schedule"],
+    actions: ["schedule", "sponsors"],
     scheduleAll: true,
   },
   coach: {
@@ -86,7 +95,7 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "signups"],
+    actions: ["family", "registration", "signups"],
     describe: { signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
     family: true,
   },

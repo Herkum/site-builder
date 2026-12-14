@@ -8,6 +8,13 @@ import { teamLabel } from "./teams.js";
 // A field's `group` puts it in a section of the block's settings (see
 // SETTINGS_GROUPS in components/builder/BlockSettings.jsx); without one it's
 // in Content.
+// The club's sponsor levels, for block fields (as the sponsors Lambda's
+// default when the club hasn't named its own).
+const sponsorLevels = (club) => (club.sponsor_tiers || ["Banner", "Court", "Friend of the Program"]).map((t) => [t, t]);
+
+// Block text fields that take Markdown (renderers' markdown()).
+const MARKDOWN_HINT = "Markdown: **bold**, *italic*, [link](https://…), - lists, 1. numbered, # headings, > quotes. Blank line = new paragraph.";
+
 export const BLOCK_TYPES = {
   // One Content block: heading, text, button, and background photo, all
   // optional; alignment, spacing, and tint are in its Layout. The older
@@ -15,19 +22,10 @@ export const BLOCK_TYPES = {
   // blocks, and editing one turns it into a Content block (see becomes).
   content: {
     label: "Content",
-    description: "A heading, text, an optional button, and an optional background photo",
+    description: "A heading, text, and an optional button",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
-      {
-        name: "heading_size",
-        label: "Heading size",
-        type: "select",
-        options: [
-          ["", "Normal (a section heading)"],
-          ["large", "Large (the page's main title; use once per page)"],
-        ],
-      },
-      { name: "text", label: "Text", type: "textarea", rows: 6, hint: "Leave a blank line between paragraphs" },
+      { name: "heading", label: "Header", type: "text" },
+      { name: "text", label: "Text", type: "textarea", rows: 6, hint: MARKDOWN_HINT },
       {
         name: "show_button",
         label: "",
@@ -39,7 +37,49 @@ export const BLOCK_TYPES = {
       },
       { name: "buttonText", label: "Button text", type: "text", half: true, group: "button", showIf: (p) => p.show_button === true },
       { name: "buttonUrl", label: "Button link", type: "url", half: true, group: "button", showIf: (p) => p.show_button === true },
-      { group: "background", name: "image", label: "Background photo", type: "image", hint: "Optional. Text shows in white over it." },
+      // The older full-width photo, only on blocks that have one (new ones
+      // use the standard Background).
+      { name: "image", label: "Full-width photo (old)", type: "image", hint: "Text shows in white over it. Remove it to use Background instead.", onlyIfSet: true },
+      // A random current sponsor beside the content (both renderers'
+      // contentSponsor): from one level, on either side, at a set width.
+      { group: "sponsor", name: "sponsor_on", label: "", type: "checkbox", text: "Show a sponsor beside the content" },
+      {
+        group: "sponsor",
+        name: "sponsor_level",
+        label: "From level",
+        type: "select",
+        dropdown: true,
+        options: (club) => [["", "Any level"], ...sponsorLevels(club)],
+        hint: "A different sponsor from this level, picked at random on each visit.",
+        showIf: (p) => p.sponsor_on === true,
+      },
+      {
+        group: "sponsor",
+        name: "sponsor_side",
+        label: "Side",
+        type: "select",
+        options: [
+          ["left", "Left"],
+          ["right", "Right"],
+        ],
+        half: true,
+        showIf: (p) => p.sponsor_on === true,
+      },
+      {
+        group: "sponsor",
+        name: "sponsor_width",
+        label: "Sponsor's share of the width",
+        type: "select",
+        dropdown: true,
+        options: [
+          ["25", "1/4"],
+          ["33", "1/3"],
+          ["40", "2/5"],
+          ["50", "1/2"],
+        ],
+        half: true,
+        showIf: (p) => p.sponsor_on === true,
+      },
     ],
     defaults: {
       heading: "About",
@@ -48,6 +88,10 @@ export const BLOCK_TYPES = {
       show_button: false,
       buttonText: "",
       buttonUrl: "",
+      sponsor_on: false,
+      sponsor_level: "",
+      sponsor_side: "right",
+      sponsor_width: "33",
     },
   },
   hero: {
@@ -67,7 +111,7 @@ export const BLOCK_TYPES = {
     }),
     description: "Big headline with an optional button and background photo",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       { name: "subheading", label: "Subheading", type: "textarea" },
       { name: "buttonText", label: "Button text", type: "text", hint: "Leave empty for no button" },
       { name: "buttonUrl", label: "Button link", type: "url" },
@@ -89,8 +133,8 @@ export const BLOCK_TYPES = {
     becomes: (p) => ({ type: "content", props: { ...p, text: p.body || "" } }),
     description: "A heading and paragraphs",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
-      { name: "body", label: "Text", type: "textarea", rows: 8, hint: "Leave a blank line between paragraphs" },
+      { name: "heading", label: "Header", type: "text" },
+      { name: "body", label: "Text", type: "textarea", rows: 8, hint: MARKDOWN_HINT },
     ],
     defaults: { heading: "About", body: "Tell visitors who you are and what you offer." },
   },
@@ -109,28 +153,30 @@ export const BLOCK_TYPES = {
     label: "Features",
     description: "A grid of cards: services, highlights, reasons",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "collapse",
+        group: "cards",
+        label: "",
+        type: "checkbox",
+        text: "Collapsible: show titles, open to read the text",
+        hint: "Cards without both a title and text always show in full.",
+        // Unset (blocks from before this setting) means collapsible.
+        fallback: () => true,
+      },
       {
         name: "items",
         group: "cards",
         label: "Cards",
         type: "list",
         itemLabel: "Card",
+        // Each card folds to its title in the editor.
+        collapsible: true,
         fields: [
           { name: "title", label: "Title", type: "text" },
-          { name: "text", label: "Text", type: "textarea" },
+          { name: "text", label: "Text", type: "textarea", hint: MARKDOWN_HINT },
         ],
         newItem: { title: "New card", text: "" },
-      },
-      {
-        name: "collapse",
-        group: "display",
-        label: "Cards",
-        type: "checkbox",
-        text: "Collapsible: show titles, open to read the text",
-        hint: "Cards without both a title and text always show in full.",
-        // Unset (blocks from before this setting) means collapsible.
-        fallback: () => true,
       },
     ],
     defaults: {
@@ -163,7 +209,7 @@ export const BLOCK_TYPES = {
         ],
         fallback: "upload",
       },
-      { name: "heading", label: "Heading", type: "text", showIf: (p) => p.source !== "album" },
+      { name: "heading", label: "Header", type: "text", showIf: (p) => p.source !== "album" },
       {
         name: "images",
         group: "photos",
@@ -203,7 +249,7 @@ export const BLOCK_TYPES = {
     becomes: (p) => ({ type: "photos", props: { ...p, source: "upload" } }),
     description: "A grid of photos uploaded to this block",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "images",
         label: "Photos",
@@ -228,8 +274,8 @@ export const BLOCK_TYPES = {
     }),
     description: "A highlighted band with a button",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
-      { name: "text", label: "Text", type: "textarea" },
+      { name: "heading", label: "Header", type: "text" },
+      { name: "text", label: "Text", type: "textarea", hint: MARKDOWN_HINT },
       { name: "buttonText", label: "Button text", type: "text" },
       { name: "buttonUrl", label: "Button link", type: "url" },
     ],
@@ -239,7 +285,7 @@ export const BLOCK_TYPES = {
     label: "Contact",
     description: "Email, phone, addresses, and social links, all from Club Info",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "show",
         group: "show",
@@ -283,31 +329,70 @@ export const BLOCK_TYPES = {
     ],
     defaults: { heading: "Contact", show: ["email", "phone", "street", "socials"], layout: "list" },
   },
+  payments: {
+    label: "Payments",
+    description: "Ways to pay or donate (from Club Info's payment methods)",
+    fields: [
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "purpose",
+        label: "Show",
+        type: "select",
+        dropdown: true,
+        options: [
+          ["", "Every payment method"],
+          ["donation", "Ways to donate"],
+          ["support", "Ways to make support payments"],
+        ],
+        hint: "Add payment methods, and what each is for, in Club Info.",
+      },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        dropdown: true,
+        options: [
+          ["cards", "Cards"],
+          ["list", "List"],
+        ],
+      },
+    ],
+    defaults: { heading: "Ways to give", purpose: "donation", layout: "cards" },
+  },
   sponsors: {
     label: "Sponsors",
-    description: "Your sponsors by tier, or one at a time as a Spotlight (from Edit Content > Sponsors)",
+    description: "Your sponsors as cards, by level, or one at a time as a Spotlight (from the Sponsors action)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "layout",
         group: "display",
         label: "Show",
         type: "select",
         options: [
-          ["tiers", "All sponsors, by tier"],
+          ["cards", "Cards: one grid of sponsor cards"],
+          ["tiers", "By level: cards under each level's heading"],
           ["spotlight", "Spotlight: one sponsor at random on each visit"],
         ],
+      },
+      {
+        name: "levels",
+        group: "display",
+        label: "Levels",
+        type: "checklist",
+        options: sponsorLevels,
+        hint: "Show only sponsors at these levels. None ticked: every level.",
       },
       { name: "moreText", label: "Button text", type: "text", hint: "e.g. All sponsors. Leave empty for no button.", group: "button", showIf: (p) => p.layout === "spotlight" },
       { name: "moreUrl", label: "Button link", type: "url", group: "button", showIf: (p) => p.layout === "spotlight" },
     ],
-    defaults: { heading: "Our sponsors", layout: "tiers", moreText: "", moreUrl: "" },
+    defaults: { heading: "Our sponsors", layout: "cards", levels: [], moreText: "", moreUrl: "" },
   },
   staff: {
     label: "Staff",
     description: "Coaches and staff (from Edit Access)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "which",
         group: "people",
@@ -353,7 +438,7 @@ export const BLOCK_TYPES = {
     label: "Roster",
     description: "One or more teams' players, in the order you pick (from Teams and Players)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "teams",
         group: "players",
@@ -397,7 +482,7 @@ export const BLOCK_TYPES = {
     label: "Schedule",
     description: "Games, practices, and events (from Schedule & News)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "team",
         group: "show",
@@ -463,7 +548,7 @@ export const BLOCK_TYPES = {
     label: "News & Events",
     description: "News stories and upcoming events (from Schedule & News)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       {
         name: "show",
         group: "show",
@@ -510,7 +595,7 @@ export const BLOCK_TYPES = {
     becomes: (p) => ({ type: "photos", props: { ...p, source: "albums" } }),
     description: "Your photo albums, newest first (from Edit Content > Photos)",
     fields: [
-      { name: "heading", label: "Heading", type: "text" },
+      { name: "heading", label: "Header", type: "text" },
       { name: "limit", label: "How many", type: "select", options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "12"].map((n) => [n, n])] },
     ],
     defaults: { heading: "Photos", limit: "" },
@@ -564,6 +649,28 @@ export const BLOCK_TYPES = {
     defaults: { album: "" },
   },
 };
+
+// Every block's Header has the same size icons beside it (blockHeading /
+// _block_heading in the renderers; the Content block's own, with the older
+// xlarge). Shown whenever the heading is.
+const HEADING_SIZE = {
+  name: "heading_size",
+  label: "Header size",
+  type: "select",
+  inline: true,
+  options: [
+    ["small", "Small"],
+    ["", "Medium"],
+    ["large", "Large"],
+  ],
+  // Blocks set to the older "xlarge" (Content only) still render it.
+  icons: { small: "h-small", "": "h-medium", large: "h-large" },
+};
+for (const def of Object.values(BLOCK_TYPES)) {
+  const at = def.fields.findIndex((f) => f.name === "heading");
+  if (def.hidden || at < 0) continue;
+  def.fields.splice(at + 1, 0, { ...HEADING_SIZE, group: def.fields[at].group, showIf: def.fields[at].showIf });
+}
 
 export function newBlock(type) {
   return { id: crypto.randomUUID(), type, props: structuredClone(BLOCK_TYPES[type].defaults) };
