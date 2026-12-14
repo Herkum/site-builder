@@ -229,14 +229,17 @@ pre.sb-md code {
   padding-bottom: 18px;
 }
 
+/* The site title (the club name in the header): Website Style's Site
+   title font, weight, case, and color (--sb-title-*), else the original. */
 .sb-brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--sb-heading-font);
-  font-weight: 700;
+  font-family: var(--sb-title-font, var(--sb-heading-font));
+  font-weight: var(--sb-title-weight, 700);
   font-size: 1.25rem;
-  color: var(--sb-text);
+  color: var(--sb-title-color, var(--sb-text));
+  text-transform: var(--sb-title-case, none);
   text-decoration: none;
 }
 
@@ -264,6 +267,80 @@ pre.sb-md code {
 .sb-nav a.sb-active {
   opacity: 1;
   color: var(--sb-primary);
+}
+
+/* Sub-menus (a child page under the page before it) and dividers. In the
+   top header a group's children drop down on hover or keyboard focus (no
+   script); in a sidebar and the phone menu they're always shown, indented. */
+.sb-nav-group {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.sb-nav-group > a::after {
+  content: " ▾";
+  font-size: 0.7em;
+}
+
+.sb-nav-sub {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: -12px;
+  z-index: 30;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 6px 0;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-radius: 8px;
+  background: var(--sb-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* A bridge over the gap, so the drop-down stays open on the way down. */
+.sb-nav-sub::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+
+.sb-nav-group:hover .sb-nav-sub,
+.sb-nav-group:focus-within .sb-nav-sub {
+  display: flex;
+  margin-top: 8px;
+}
+
+.sb-header .sb-nav .sb-nav-sub a {
+  padding: 6px 14px;
+  color: var(--sb-text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sb-header .sb-nav .sb-nav-sub a:hover,
+.sb-header .sb-nav .sb-nav-sub a.sb-active {
+  color: var(--sb-primary);
+}
+
+.sb-nav-divider {
+  align-self: stretch;
+  width: 1px;
+  background: color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.sb-nav-label {
+  align-self: center;
+  width: auto;
+  background: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.6;
 }
 
 .sb-nav a.sb-signin {
@@ -296,7 +373,7 @@ pre.sb-md code {
 .sb-header-banner .sb-brand {
   gap: 16px;
   padding-bottom: 18px;
-  color: #fff;
+  color: var(--sb-title-color, #fff);
 }
 
 .sb-brand-text {
@@ -314,6 +391,7 @@ pre.sb-md code {
   font-family: var(--sb-body-font);
   font-size: 1rem;
   font-weight: 400;
+  text-transform: none;
   opacity: 0.85;
 }
 
@@ -410,9 +488,12 @@ pre.sb-md code {
 /* Colors: --sb-hdr-bg and --sb-hdr-text, set on the header from the
    club's choices (unset: no fill and the site's text color). */
 .sb-hdr,
-.sb-hdr .sb-brand,
 .sb-hdr .sb-nav a {
   color: var(--sb-hdr-text, var(--sb-text));
+}
+
+.sb-hdr .sb-brand {
+  color: var(--sb-title-color, var(--sb-hdr-text, var(--sb-text)));
 }
 
 .sb-hdr .sb-nav a:hover,
@@ -662,6 +743,42 @@ pre.sb-md code {
     border-top: 1px solid color-mix(in srgb, var(--sb-text) 10%, transparent);
     font-size: 1rem;
   }
+
+  /* Phone menu: sub-menus open and indented; dividers as rules or labels. */
+  .sb-js.sb-menu-open .sb-nav-group {
+    display: flex;
+  }
+
+  .sb-js.sb-menu-open .sb-nav-group > a::after {
+    content: none;
+  }
+
+  .sb-js.sb-menu-open .sb-nav-sub {
+    display: flex;
+    position: static;
+    min-width: 0;
+    margin: 0;
+    padding: 0 0 0 16px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .sb-js.sb-menu-open .sb-header .sb-nav .sb-nav-sub a {
+    padding: 12px 0;
+  }
+
+  .sb-js.sb-menu-open .sb-nav-divider {
+    width: auto;
+    height: 1px;
+    margin: 6px 0;
+  }
+
+  .sb-js.sb-menu-open .sb-nav-label {
+    align-self: flex-start;
+    height: auto;
+    margin: 14px 0 2px;
+  }
 }
 
 /* Left sidebar navigation (theme nav "side"). Same markup as the top
@@ -713,11 +830,63 @@ pre.sb-md code {
     background: color-mix(in srgb, var(--sb-primary) 12%, transparent);
   }
 
+  /* Sub-menus in the sidebar: always shown, indented under their page. */
+  .sb-nav-side .sb-nav-group,
+  .sb-nav-split .sb-nav-group {
+    display: flex;
+  }
+
+  .sb-nav-side .sb-nav-group > a::after,
+  .sb-nav-split .sb-nav-group > a::after {
+    content: none;
+  }
+
+  .sb-nav-side .sb-nav-sub,
+  .sb-nav-split .sb-nav-sub {
+    display: flex;
+    position: static;
+    min-width: 0;
+    margin: 0;
+    padding: 0 0 0 14px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .sb-nav-side .sb-nav-sub::before,
+  .sb-nav-split .sb-nav-sub::before {
+    content: none;
+  }
+
+  .sb-nav-side .sb-header .sb-nav .sb-nav-sub a,
+  .sb-nav-split .sb-header .sb-nav .sb-nav-sub a {
+    padding: 6px 12px;
+    font-size: 0.9rem;
+  }
+
+  .sb-nav-side .sb-nav-divider,
+  .sb-nav-split .sb-nav-divider {
+    width: auto;
+    height: 1px;
+    margin: 8px 12px;
+  }
+
+  .sb-nav-side .sb-nav-label,
+  .sb-nav-split .sb-nav-label {
+    align-self: flex-start;
+    height: auto;
+    margin: 14px 12px 4px;
+    background: none;
+  }
+
   /* A club's own header settings in the sidebar: its title and icon
      apply; the sidebar keeps its own color and link list. */
-  .sb-nav-side .sb-hdr .sb-brand,
   .sb-nav-side .sb-hdr .sb-nav a {
     color: var(--sb-text);
+  }
+
+  .sb-nav-side .sb-hdr .sb-brand {
+    color: var(--sb-title-color, var(--sb-text));
   }
 
   .sb-nav-side .sb-hdr .sb-nav a:hover,
@@ -1455,10 +1624,12 @@ ul.sb-contact-inline li {
   cursor: pointer;
 }
 
+/* The selected team: Website Style's Team filter colors, else the same as
+   the site's buttons (so a light accent gets the buttons' readable text). */
 .sb-team-filter button[aria-pressed="true"] {
-  border-color: var(--sb-primary);
-  background: var(--sb-primary);
-  color: #fff;
+  border-color: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
+  background: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
+  color: var(--sb-filter-text, var(--sb-button-text, #fff));
 }
 
 .sb-month {
@@ -1809,21 +1980,47 @@ p.sb-game-details {
   margin-top: 16px;
 }
 
+/* The date line is faded, its pill isn't. */
 .sb-post-meta {
   margin: 0 0 6px;
+  /* 70% of whatever color the text has here (white on a dark panel). */
+  color: color-mix(in srgb, currentColor 70%, transparent);
   font-size: 0.85rem;
-  opacity: 0.7;
 }
 
+/* Kind pills: Event (and on Schedule & News, Game, Result, Practice, and
+   News), each its own color (Website Style's tag_*_color, else these). */
 .sb-post-tag {
   display: inline-block;
   margin-right: 8px;
   padding: 1px 8px;
   border-radius: 999px;
   background: var(--sb-secondary, var(--sb-primary));
-  color: #fff;
+  color: var(--sb-tag-text, #fff);
   font-size: 0.75rem;
   font-weight: 600;
+  vertical-align: 1px;
+}
+
+.sb-tag-game {
+  background: var(--sb-tag-game, var(--sb-primary));
+}
+
+.sb-tag-result {
+  background: var(--sb-tag-result, color-mix(in srgb, var(--sb-text) 80%, var(--sb-bg)));
+}
+
+.sb-tag-practice {
+  background: var(--sb-tag-practice, color-mix(in srgb, var(--sb-text) 65%, var(--sb-bg)));
+}
+
+.sb-tag-event {
+  /* The Secondary color, or purple so it differs from a Game's accent. */
+  background: var(--sb-tag-event, var(--sb-secondary, #7c3aed));
+}
+
+.sb-tag-news {
+  background: var(--sb-tag-news, #b45309);
 }
 
 .sb-post-photo {
@@ -2703,4 +2900,30 @@ p.sb-game-details {
 .sb-sponsor-thanks {
   margin-top: 12px;
   opacity: 0.75;
+}
+
+/* Schedule & News block (feed): stories as rows in the table and calendar,
+   and a game's tags and score on its card. */
+.sb-schedule tr.sb-kind-news .sb-game-matchup {
+  font-weight: 600;
+}
+
+.sb-cal-items li.sb-kind-news {
+  border-left-color: var(--sb-secondary, var(--sb-primary));
+}
+
+.sb-post-extra .sb-game-label {
+  margin-left: 0;
+}
+
+.sb-post-extra {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.sb-post-title .sb-post-extra {
+  margin: 0 0 0 8px;
 }

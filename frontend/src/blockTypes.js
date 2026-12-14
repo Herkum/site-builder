@@ -1,3 +1,4 @@
+import { FEED_DEFAULT_TYPES } from "./render/render.js";
 import { teamLabel } from "./teams.js";
 
 // What the editor offers for each block type: its form fields and the props
@@ -480,6 +481,8 @@ export const BLOCK_TYPES = {
   },
   schedule: {
     label: "Schedule",
+    hidden: true,
+    becomes: (p) => ({ type: "feed", props: feedFromOld("schedule", p) }),
     description: "Games, practices, and events (from Schedule & News)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -546,6 +549,8 @@ export const BLOCK_TYPES = {
   },
   news: {
     label: "News & Events",
+    hidden: true,
+    becomes: (p) => ({ type: "feed", props: feedFromOld("news", p) }),
     description: "News stories and upcoming events (from Schedule & News)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -590,6 +595,87 @@ export const BLOCK_TYPES = {
       },
     ],
     defaults: { heading: "Latest news", show: "both", layout: "cards", moreText: "", moreUrl: "" },
+  },
+  // Schedule & News: games, results, practices, events, and stories in
+  // one block (the renderers' `feed`). It replaced the Schedule and News &
+  // Events blocks; theirs convert on first edit (feedFromOld).
+  feed: {
+    label: "Schedule & News",
+    description: "Games, results, practices, events, and news stories (from Edit Content)",
+    fields: [
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "types",
+        label: "Show",
+        type: "checklist",
+        options: [
+          ["games", "Upcoming games"],
+          ["results", "Results"],
+          ["practices", "Practices"],
+          ["events", "Events"],
+          ["news", "News"],
+        ],
+        fallback: () => [...FEED_DEFAULT_TYPES],
+        hint: "Mixed items show closest to today first (Table and Calendar go by date).",
+      },
+      {
+        name: "team",
+        label: "Team",
+        type: "select",
+        dropdown: true,
+        // Resolved against the club's teams by the Editor.
+        options: (club) => [["", "All teams"], ...club.teams.map((t) => [t.team_id, teamLabel(t)])],
+        hint: "Club-wide events and news stories always show.",
+      },
+      {
+        name: "team_filter",
+        label: "Team filter",
+        type: "select",
+        segmented: true,
+        options: [
+          ["", "On"],
+          ["off", "Off"],
+        ],
+        hint: "Buttons on the page so visitors can show one team (when more than one team has items).",
+        showIf: (p) => !p.team,
+      },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["cards", "Cards: photo grid with short previews"],
+          ["featured", "Featured: one large item, the rest as cards"],
+          ["calendar", "Calendar: a month at a time"],
+          ["table", "Table: grouped by month"],
+          ["list", "List: full items with photos"],
+          ["compact", "Compact: dates and headlines only"],
+        ],
+        fallback: "cards",
+      },
+      {
+        name: "calendar",
+        label: "Calendar switch",
+        type: "select",
+        dropdown: true,
+        options: [
+          ["", "Off"],
+          ["list", "On: List / Calendar, list first"],
+          ["calendar", "On: List / Calendar, calendar first"],
+        ],
+        hint: "Visitors switch between the layout above and a month calendar of the same items.",
+        showIf: (p) => p.layout !== "calendar",
+      },
+      { name: "moreText", label: "Button text", type: "text", hint: "e.g. Full schedule. Leave empty for no button.", group: "button" },
+      {
+        name: "moreUrl",
+        label: "Button link",
+        type: "url",
+        group: "button",
+        hint: "Usually your Schedule or News page. Cards and headlines then link to their full story there.",
+      },
+    ],
+    defaults: { heading: "Schedule & news", types: [...FEED_DEFAULT_TYPES], team: "", layout: "cards", moreText: "", moreUrl: "" },
   },
   albums: {
     label: "Photos",
@@ -672,6 +758,20 @@ for (const def of Object.values(BLOCK_TYPES)) {
   const at = def.fields.findIndex((f) => f.name === "heading");
   if (def.hidden || at < 0) continue;
   def.fields.splice(at + 1, 0, { ...HEADING_SIZE, group: def.fields[at].group, showIf: def.fields[at].showIf });
+}
+
+// An older Schedule or News & Events block's props as a Schedule & News
+// block's (the same as convert_feed_blocks.py's feed_props, which converted
+// the saved pages): what it showed becomes `types`; News & Events had no
+// team filter.
+export function feedFromOld(type, p) {
+  const { show, paging, ...rest } = p; // eslint-disable-line no-unused-vars
+  if (type === "news") {
+    const types = show === "news" ? ["news"] : show === "events" ? ["events"] : ["events", "news"];
+    return { ...rest, types, layout: rest.layout || "cards", team: "", team_filter: "off" };
+  }
+  const types = show === "results" ? ["results"] : show === "all" ? ["games", "results", "practices", "events"] : ["games", "practices", "events"];
+  return { ...rest, types, layout: rest.layout || "table" };
 }
 
 export function newBlock(type) {

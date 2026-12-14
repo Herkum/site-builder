@@ -16,11 +16,13 @@ export const SAVE_LABELS = {
 // the user chose to keep their own version.
 function pageFields(page, force, version) {
   const { title, path, description, showInNav, order, blocks } = page;
+  // A sub-menu page (under the page above it in the menu).
+  const child = page.child === true;
   // "Link to another website": sent once it's a whole https address (or
   // cleared), so a half-typed one isn't refused on every keystroke.
   const link = (page.link || "").trim();
   const linkField = !link || /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? { link } : {};
-  return { title, path, description, showInNav, order, blocks, ...linkField, ...(force ? {} : { base_updated_at: version ?? null }) };
+  return { title, path, description, showInNav, order, child, blocks, ...linkField, ...(force ? {} : { base_updated_at: version ?? null }) };
 }
 
 // What Web Builder saves for the club: its look (and the theme's version,

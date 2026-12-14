@@ -4,9 +4,21 @@ import { sortPages } from "../../render/render.js";
 import { Icon } from "../Icons.jsx";
 
 // The side panel's outline: pages, with the open page's blocks nested under
-// it (blocks belong to their page). Blocks move by dragging or with ↑ ↓.
+// it (blocks belong to their page). Blocks move by dragging or with ↑ ↓,
+// and to another page by dropping them on that page's row (its end).
+// Menu dividers (a line, or a label) sit among the pages and move the same
+// way; ⇥ makes a page a sub-page of the one above (a sub-menu on the site).
 // Settings open in place: the selected block's under it (click it again to
 // close), and the page's under the page row (its ⋯ button).
+// A block's type name; an older block that's now part of another
+// (Schedule -> Schedule & News) shows the new name, as its settings do.
+function typeLabel(b) {
+  const def = BLOCK_TYPES[b.type];
+  if (!def) return b.type;
+  const now = def.becomes ? BLOCK_TYPES[def.becomes(b.props || {}).type] : def;
+  return now?.label || def.label;
+}
+
 export default function PageOutline({
   pages,
   pageId,
@@ -21,16 +33,21 @@ export default function PageOutline({
   onMovePage,
   onMovePageTo,
   onAddPage,
+  onAddDivider,
+  onRenameDivider,
+  onToggleChild,
   onSelectBlock,
   onCloseBlock,
   onMoveBlock,
   onMoveBlockTo,
+  onMoveBlockToPage,
   onDuplicateBlock,
   onRemoveBlock,
   onAddBlock,
 }) {
   const [drag, setDrag] = useState(null); // { from, to }: the block dragged and where it would land
   const [pageDrag, setPageDrag] = useState(null); // the same, for a page
+  const [dropPage, setDropPage] = useState(null); // another page a dragged block is over
   // Bring what just opened into view (e.g. a block clicked in the preview).
   const openRef = useRef(null);
   useEffect(() => {
@@ -40,21 +57,33 @@ export default function PageOutline({
     <section>
       <div className="panel-heading">
         <h3>Pages</h3>
-        <button className="btn btn-sm" onClick={onAddPage}>
-          + Page
-        </button>
+        <span className="panel-heading-actions">
+          <button className="btn btn-sm btn-ghost" onClick={onAddDivider} title="A line or label between pages in the menu">
+            + Divider
+          </button>
+          <button className="btn btn-sm" onClick={onAddPage}>
+            + Page
+          </button>
+        </span>
       </div>
       <ul className="item-list page-tree">
         {sortPages(pages).map((p, i, all) => {
           const open = p.page_id === pageId;
+          const divider = p.divider === true;
+          // A dragged block can drop on any other page that has blocks.
+          const takesBlock = !!drag && !open && !p.link && !divider;
+          // A sub-page needs a page above it (not a divider) to sit under.
+          const above = all[i - 1];
+          const canIndent = !divider && p.path !== "" && above && above.divider !== true;
           return (
-            <li key={p.page_id} className="page-node">
+            <li key={p.page_id} className={["page-node", divider ? "divider-node" : "", p.child === true && !divider ? "child" : ""].join(" ").trim()}>
               <div
                 className={[
                   open ? (selectedBlockId ? "page-row current" : "page-row selected") : "page-row",
                   pageDrag && pageDrag.from === i ? "dragging" : "",
                   pageDrag && pageDrag.to === i && pageDrag.from !== i && pageDrag.from !== i - 1 ? "drop-before" : "",
                   pageDrag && pageDrag.to === i + 1 && i === all.length - 1 && pageDrag.from !== i ? "drop-after" : "",
+                  takesBlock && dropPage === p.page_id ? "drop-into" : "",
                 ].join(" ")}
                 ref={open && pageSettingsOpen ? openRef : null}
                 // Drag a page to move it (the ↑ ↓ buttons do the same from
@@ -66,14 +95,28 @@ export default function PageOutline({
                   setPageDrag({ from: i, to: i });
                 }}
                 onDragOver={(e) => {
+                  if (takesBlock) {
+                    e.preventDefault();
+                    if (dropPage !== p.page_id) setDropPage(p.page_id);
+                    return;
+                  }
                   if (!pageDrag) return;
                   e.preventDefault();
                   const box = e.currentTarget.getBoundingClientRect();
                   const to = e.clientY < box.top + box.height / 2 ? i : i + 1;
                   if (to !== pageDrag.to) setPageDrag({ ...pageDrag, to });
                 }}
+                onDragLeave={(e) => {
+                  if (takesBlock && !e.currentTarget.contains(e.relatedTarget)) setDropPage(null);
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
+                  if (takesBlock) {
+                    onMoveBlockToPage(drag.from, p.page_id);
+                    setDrag(null);
+                    setDropPage(null);
+                    return;
+                  }
                   if (pageDrag) onMovePageTo(pageDrag.from, pageDrag.to);
                   setPageDrag(null);
                 }}
@@ -82,6 +125,23 @@ export default function PageOutline({
                 <span className="drag-handle" aria-hidden="true">
                   ⠿
                 </span>
+                {divider ? (
+                  // A divider: its label, typed in place (empty: just a line).
+                  <span className="item-main divider-main">
+                    <span className="divider-line" aria-hidden="true" />
+                    <input
+                      className="divider-label"
+                      value={p.title || ""}
+                      placeholder="Divider (add a label)"
+                      aria-label="Divider label"
+                      maxLength={100}
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
+                      onChange={(e) => onRenameDivider(p.page_id, e.target.value)}
+                    />
+                    <span className="divider-line" aria-hidden="true" />
+                  </span>
+                ) : (
                 <button className="item-main" onClick={() => onSelectPage(p.page_id)} aria-expanded={open}>
                   <span>
                     <span className="tree-caret" aria-hidden="true">
@@ -94,7 +154,21 @@ export default function PageOutline({
                     {p.link || open ? "" : ` · ${(p.blocks || []).length} blocks`}
                   </small>
                 </button>
+                )}
                 <span className="item-actions">
+                  {!divider && (
+                    <button
+                      className={p.child === true ? "icon-btn on" : "icon-btn"}
+                      title={p.child === true ? "Move out of the sub-menu" : canIndent ? `Make a sub-page of “${above.title || "Untitled"}”` : "Needs a page above it to go under"}
+                      aria-label={p.child === true ? "Move out of the sub-menu" : "Make a sub-page"}
+                      aria-pressed={p.child === true}
+                      disabled={p.child !== true && !canIndent}
+                      onClick={() => onToggleChild(p.page_id)}
+                    >
+                      {p.child === true ? "⇤" : "⇥"}
+                    </button>
+                  )}
+                  {!divider && (
                   <button
                     className={open && pageSettingsOpen ? "icon-btn on" : "icon-btn"}
                     title="Page settings"
@@ -104,6 +178,7 @@ export default function PageOutline({
                   >
                     <Icon name="more" />
                   </button>
+                  )}
                   <button className="icon-btn" title="Move up" aria-label="Move page up" disabled={i === 0} onClick={() => onMovePage(p.page_id, -1)}>
                     ↑
                   </button>
@@ -128,7 +203,7 @@ export default function PageOutline({
                 </div>
               )}
               {/* A page that links to another website has no blocks. */}
-              {open && !p.link && (
+              {open && !p.link && !divider && (
                 <ul className="item-list block-children" aria-label={`Blocks on ${p.title || "this page"}`}>
                   {blocks.map((b, bi) => (
                     <Fragment key={b.id}>
@@ -160,7 +235,10 @@ export default function PageOutline({
                         if (drag) onMoveBlockTo(drag.from, drag.to);
                         setDrag(null);
                       }}
-                      onDragEnd={() => setDrag(null)}
+                      onDragEnd={() => {
+                        setDrag(null);
+                        setDropPage(null);
+                      }}
                     >
                       <span className="drag-handle" aria-hidden="true">
                         ⠿
@@ -171,8 +249,8 @@ export default function PageOutline({
                         aria-expanded={b.id === selectedBlockId}
                         onClick={() => (b.id === selectedBlockId ? onCloseBlock() : onSelectBlock(b.id))}
                       >
-                        <span>{blockSummary(b) || BLOCK_TYPES[b.type]?.label || b.type}</span>
-                        <small>{BLOCK_TYPES[b.type]?.label || b.type}</small>
+                        <span>{blockSummary(b) || typeLabel(b)}</span>
+                        <small>{typeLabel(b)}</small>
                       </button>
                       <span className="item-actions">
                         <button className="icon-btn" title="Move up" aria-label="Move block up" disabled={bi === 0} onClick={() => onMoveBlock(bi, -1)}>

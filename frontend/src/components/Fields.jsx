@@ -379,6 +379,7 @@ const PICTURES = {
   inline: ["pills"],
   tiers: ["tier-big", "tier-small"],
   spotlight: ["spot"],
+  calendar: ["cal"],
 };
 
 function LayoutPicture({ kind }) {
@@ -394,6 +395,7 @@ function LayoutPicture({ kind }) {
           {part === "media" && <i />}
           {part === "line" && <i />}
           {part === "spot" && <i />}
+          {part === "cal" && [0, 1, 2, 3, 4, 5, 6, 7].map((n) => <i key={n} />)}
         </span>
       ))}
     </span>

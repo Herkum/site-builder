@@ -666,6 +666,31 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(put(store, {"link": ""})[1]["link"], "")
         self.assertEqual(put(store, {"blocks": [{"id": "a", "type": "text", "props": {}}]})[0], 200)
 
+    def test_menu_dividers_and_child_pages(self):
+        sid, _ = self.create_club()
+        pages = call(self.sites, "GET", site_id=sid)[1]["pages"]
+        home = next(p for p in pages if p["path"] == "")
+        about = next(p for p in pages if p["path"] == "about")
+        put = lambda page, body: call(self.pages, "PUT", site_id=sid, page_id=page["page_id"], body=body)
+        # A divider: a line (an empty label) or a label; it gets its own address, never blocks.
+        status, line = call(self.pages, "POST", site_id=sid, body={"divider": True, "title": "", "blocks": [{"id": "a", "type": "text"}]})
+        self.assertEqual((status, line["divider"], line["title"], line["blocks"]), (201, True, "", []))
+        self.assertTrue(line["path"].startswith("divider-"))
+        self.assertEqual(put(line, {"title": " Teams "})[1]["title"], "Teams")
+        self.assertEqual(put(line, {"blocks": [{"id": "a", "type": "text", "props": {}}]})[0], 400)
+        self.assertEqual(put(line, {"child": True})[1].get("child"), False)  # dividers aren't children
+        # A child page; the home page can't be one.
+        self.assertEqual(put(about, {"child": True})[1]["child"], True)
+        self.assertEqual(put(home, {"child": True})[1]["child"], False)
+        call(self.publish, "POST", site_id=sid)
+        index = self.s3.objects["my-club/index.html"].decode()
+        # About is a child of Home (the page above it): a sub-menu under Home.
+        self.assertIn('<div class="sb-nav-group sb-has-active"><a href="/my-club/" data-page-id="' + home["page_id"], index)
+        self.assertIn('<div class="sb-nav-sub"><a href="/my-club/about/" data-page-id="' + about["page_id"], index)
+        self.assertIn('<span class="sb-nav-divider sb-nav-label">Teams</span>', index)
+        # Only a menu item: no page of its own is published.
+        self.assertNotIn(f"my-club/{line['path']}/index.html", self.s3.objects)
+
     def test_blocks_are_validated(self):
         sid, _ = self.create_club()
         ids = dict(site_id=sid, page_id=self.home_page(sid)["page_id"])

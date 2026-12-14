@@ -18,10 +18,18 @@ const WEIGHTS = [
   ["semibold", "Semi-bold"],
   ["bold", "Bold"],
 ];
+// The site title's sizes (the header's header_title_size).
+const TITLE_SIZES = [
+  ["s", "Small"],
+  ["m", "Medium"],
+  ["l", "Large"],
+];
+
 // Sizes and weights show as icon buttons (Fields.jsx ChoiceIcon), the name as each one's tooltip.
 const ICON_SETS = new Map([
   [SIZES, (v) => `size-${v}`],
   [WEIGHTS, (v) => `weight-${v}`],
+  [TITLE_SIZES, (v) => ({ s: "h-small", m: "h-medium", l: "h-large" })[v]],
 ]);
 
 function IconChoices({ label, options, value, icon, onChange }) {
@@ -47,9 +55,23 @@ const CASES = [
 
 // Each row: what it styles, a sample, and its settings ([key, label, options | "color"]).
 const TEXT_ROWS = [
+  // The club name in every page's header (not a heading on the page). Its
+  // size is the header's header_title_size; the rest are style vars.
   {
-    title: "Page title (H1)",
-    sample: "Welcome to the club",
+    title: "Site title",
+    sample: "Site Title",
+    tag: "title",
+    settings: [
+      ["header_title_size", "Size", SIZES],
+      ["title_weight", "Weight", WEIGHTS],
+      ["title_font", "Font", FONT_ROLES],
+      ["title_case", "Case", CASES],
+      ["title_color", "Color", "color"],
+    ],
+  },
+  {
+    title: "H1 heading",
+    sample: "Header One",
     tag: "h1",
     settings: [
       ["h1_size", "Size", SIZES],
@@ -61,7 +83,7 @@ const TEXT_ROWS = [
   },
   {
     title: "Section heading (H2)",
-    sample: "Upcoming games",
+    sample: "Header Two",
     tag: "h2",
     settings: [
       ["h2_size", "Size", SIZES],
@@ -73,7 +95,7 @@ const TEXT_ROWS = [
   },
   {
     title: "Sub-heading (H3)",
-    sample: "Practice schedule",
+    sample: "Header Three",
     tag: "h3",
     settings: [
       ["h3_size", "Size", SIZES],
@@ -133,7 +155,57 @@ const TEXT_ROWS = [
       ["button_case", "Case", CASES],
     ],
   },
+  // The Schedule & News block's kind pills, each its own color
+  // ("tagcolor": Automatic is site.css's default for that kind).
+  {
+    title: "Schedule & News tags",
+    sample: "tags",
+    tag: "tags",
+    settings: [
+      ["tag_game_color", "Game", "tagcolor"],
+      ["tag_result_color", "Result", "tagcolor"],
+      ["tag_practice_color", "Practice", "tagcolor"],
+      ["tag_event_color", "Event", "tagcolor"],
+      ["tag_news_color", "News", "tagcolor"],
+      ["tag_text_color", "Text color", "color"],
+    ],
+  },
+  {
+    title: "Team filter",
+    sample: "filter",
+    tag: "filter",
+    settings: [
+      ["filter_color", "Selected", "filtercolor"],
+      ["filter_text_color", "Selected text", "filtercolor"],
+    ],
+  },
 ];
+
+// Each pill's color when it's left Automatic (as site.css draws it).
+function tagDefaults(theme) {
+  const mix = (n) => mixHex(theme.text, theme.background, n) || `color-mix(in srgb, ${theme.text} ${n}%, ${theme.background})`;
+  return {
+    tag_game_color: theme.primary,
+    tag_result_color: mix(80),
+    tag_practice_color: mix(65),
+    tag_event_color: theme.secondary || "#7c3aed",
+    tag_news_color: "#b45309",
+  };
+}
+const TAG_LABELS = [
+  ["tag_game_color", "Game"],
+  ["tag_result_color", "Result"],
+  ["tag_practice_color", "Practice"],
+  ["tag_event_color", "Event"],
+  ["tag_news_color", "News"],
+];
+// The team filter's selected button until it's set: the buttons' colors.
+const filterDefault = (key, theme) =>
+  key === "filter_color" ? colorOf(theme.button_color || "accent", theme) : colorOf(theme.button_text_color || "white", theme);
+const filterColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? filterDefault(key, theme) : colorOf(theme[key], theme));
+const tagColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? tagDefaults(theme)[key] : colorOf(theme[key], theme));
+// White is offered for these text colors (their default).
+const WHITE_KEYS = ["button_text_color", "tag_text_color", "filter_text_color"];
 
 const VAR_FOR = Object.fromEntries(STYLE_VARS.map(([key, cssVar, choices]) => [key, { cssVar, choices }]));
 
@@ -200,6 +272,44 @@ function Sample({ row, theme }) {
     };
   } else if (row.tag === "p") {
     style = { fontFamily: pair.body, fontSize: SAMPLE_SIZES.p[theme.body_size], color: theme.text };
+  } else if (row.tag === "title") {
+    const [bg, headerText] = headerColors(theme);
+    const sizes = { s: "1.1rem", m: "1.3rem", l: "1.55rem" };
+    const size = (theme.header_custom === "on" ? theme : { ...theme, ...headerSeed(theme) }).header_title_size;
+    return (
+      <div className="style-sample" style={{ background: bg }}>
+        <span
+          style={{
+            fontFamily: theme.title_font === "body" ? pair.body : pair.heading,
+            fontSize: sizes[size] || sizes.s,
+            fontWeight: css("title_weight", "700"),
+            textTransform: css("title_case", "none"),
+            color: !theme.title_color || theme.title_color === "auto" ? headerText : colorOf(theme.title_color, theme),
+          }}
+        >
+          {row.sample}
+        </span>
+      </div>
+    );
+  } else if (row.tag === "tags") {
+    const pill = { display: "inline-block", marginRight: 6, padding: "1px 8px", borderRadius: 999, fontSize: 12, fontWeight: 600, color: css("tag_text_color", "#fff") };
+    return (
+      <div className="style-sample" style={{ background: theme.background }}>
+        {TAG_LABELS.map(([key, label]) => (
+          <span key={key} style={{ ...pill, background: tagColor(key, theme) }}>
+            {label}
+          </span>
+        ))}
+      </div>
+    );
+  } else if (row.tag === "filter") {
+    const chip = { display: "inline-block", marginRight: 6, padding: "4px 12px", borderRadius: 999, fontSize: 13, fontFamily: pair.body };
+    return (
+      <div className="style-sample" style={{ background: theme.background }}>
+        <span style={{ ...chip, background: filterColor("filter_color", theme), color: filterColor("filter_text_color", theme) }}>All teams</span>
+        <span style={{ ...chip, border: `1px solid color-mix(in srgb, ${theme.text} 20%, transparent)`, color: theme.text }}>U12 Black</span>
+      </div>
+    );
   } else if (row.tag === "a") {
     style = { fontFamily: pair.body, color: css("link_color", theme.primary), textDecoration: theme.link_underline === "hover" ? "none" : "underline" };
   } else {
@@ -221,29 +331,87 @@ function Sample({ row, theme }) {
   );
 }
 
+// Each row folds to its title and sample; click to open its settings. A
+// row with a hard-to-read setting shows a red dot (even when it's closed).
 export function TextStyles({ theme, setTheme }) {
+  const [open, setOpen] = useState(() => new Set());
+  const problemKeys = new Set(contrastProblems(theme, "text").map((p) => p.key));
+  const toggle = (title) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      next.has(title) ? next.delete(title) : next.add(title);
+      return next;
+    });
+  // The site title's size lives with the header's settings (headerSeed:
+  // the first change there keeps the old bar or banner's look).
+  const valueOf = (key) => (key === "header_title_size" && theme.header_custom !== "on" ? headerSeed(theme)[key] : theme[key]);
+  const setValue = (key, v) =>
+    setTheme(key === "header_title_size" && theme.header_custom !== "on" ? { ...headerSeed(theme), header_custom: "on", [key]: v } : { [key]: v });
   return (
     <section className="style-section style-section-wide stack">
       <h2>Text styles</h2>
-      <p className="muted small">How headings, text, links, and buttons look on every page. Sizes shrink on phones.</p>
-      {TEXT_ROWS.map((row) => (
-        <div key={row.title} className="text-style-row">
-          <div className="text-style-head">
-            <strong>{row.title}</strong>
+      <p className="muted small">How the site title, headings, text, links, and buttons look on every page. Sizes shrink on phones.</p>
+      <ContrastWarning theme={theme} tab="text" />
+      {TEXT_ROWS.map((row) => {
+        const isOpen = open.has(row.title);
+        const problem = row.settings.some(([key]) => problemKeys.has(key));
+        return (
+        <div key={row.title} className={isOpen ? "text-style-row open" : "text-style-row"}>
+          <button type="button" className="text-style-head" aria-expanded={isOpen} onClick={() => toggle(row.title)}>
+            <span className="text-style-title">
+              <span className="settings-caret" aria-hidden="true">
+                {isOpen ? "▾" : "▸"}
+              </span>
+              <strong>{row.title}</strong>
+              {problem && <span className="text-style-problem" title="Some text here is hard to read" aria-label="Hard to read" />}
+            </span>
             <Sample row={row} theme={theme} />
-          </div>
+          </button>
+          {isOpen && (
           <div className="text-style-settings">
             {row.settings.map(([key, label, options]) =>
               ICON_SETS.has(options) ? (
                 <div key={key} className="field">
                   <span>{label}</span>
-                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={theme[key]} icon={ICON_SETS.get(options)} onChange={(v) => setTheme({ [key]: v })} />
+                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueOf(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
                 </div>
-              ) : options === "color" ? (
+              ) : options === "color" || options === "tagcolor" || options === "filtercolor" || options === "titlecolor" ? (
                 // Not a <label>: it would pass clicks to the drop-down's first button.
                 <div key={key} className="field">
                   <span>{label}</span>
-                  <ColorChoice value={theme[key]} theme={theme} label={`${row.title} ${label.toLowerCase()}`} white={key === "button_text_color"} onChange={(v) => setTheme({ [key]: v })} />
+                  <ColorChoice
+                    value={(options === "tagcolor" || options === "filtercolor" || options === "titlecolor") && !theme[key] ? "auto" : theme[key]}
+                    theme={theme}
+                    label={`${row.title} ${label.toLowerCase()}`}
+                    white={WHITE_KEYS.includes(key)}
+                    named={
+                      options === "tagcolor"
+                        ? [
+                            ["auto", "Automatic", tagDefaults(theme)[key]],
+                            ["text", "Text color", theme.text],
+                            ["accent", "Accent color", theme.primary],
+                            ["secondary", "Secondary color", theme.secondary || theme.primary],
+                          ]
+                        : options === "filtercolor"
+                          ? [
+                              ["auto", "Same as buttons", filterDefault(key, theme)],
+                              ...(key === "filter_text_color" ? [["white", "White", "#ffffff"]] : []),
+                              ["text", "Text color", theme.text],
+                              ["accent", "Accent color", theme.primary],
+                              ["secondary", "Secondary color", theme.secondary || theme.primary],
+                            ]
+                          : options === "titlecolor"
+                            ? [
+                                ["auto", "Same as header text", headerColors(theme)[1]],
+                                ["text", "Text color", theme.text],
+                                ["white", "White", "#ffffff"],
+                                ["accent", "Accent color", theme.primary],
+                                ["secondary", "Secondary color", theme.secondary || theme.primary],
+                              ]
+                            : null
+                    }
+                    onChange={(v) => setTheme({ [key]: v })}
+                  />
                 </div>
               ) : (
                 <label key={key} className="field">
@@ -259,9 +427,10 @@ export function TextStyles({ theme, setTheme }) {
               ),
             )}
           </div>
-          {row.title === "Buttons" && <ContrastWarning theme={theme} />}
+          )}
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 }
@@ -449,22 +618,75 @@ function contrastRatio(a, b) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-// Text that's hard to read: the site's text on its background, and the
-// buttons' text color (white unless changed) on the button color (site.css). Clubs type in their
-// team colors, and a yellow button with white text can't be read. Shows
-// nothing while both are readable (4.5 : 1 or more, as WCAG asks).
-const CONTRAST_MIN = 4.5;
-export function ContrastWarning({ theme }) {
-  const low = [
-    ["Text on the background", theme.text, theme.background],
-    ["Button text on the button color", colorOf(theme.button_text_color || "white", theme), colorOf(theme.button_color, theme)],
-  ].filter(([, a, b]) => /^#[0-9a-f]{6}$/i.test(a) && /^#[0-9a-f]{6}$/i.test(b) && contrastRatio(a, b) < CONTRAST_MIN);
+// Text that's hard to read: every color pair a visitor reads that Website
+// Style sets - body text, headings, and links on the page; button text on
+// buttons; the team filter's selected button; each Schedule & News pill;
+// and the header's text on its fill. Clubs type in their team colors, and
+// a yellow button with white text can't be read. Body text needs 4.5 : 1;
+// headings, links, and short bold labels (buttons, tags, the header) 3 : 1,
+// WCAG's level for large text. Pairs that aren't plain colors can't be
+// measured and are skipped. Each pair belongs to the Website Style tab
+// that sets it (`tab`), which shows it and turns red.
+const CONTRAST_BODY = 4.5;
+const CONTRAST_LABEL = 3;
+const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+
+// `pct`% of a over b, as site.css's color-mix draws it.
+function mixHex(a, b, pct) {
+  if (!isHex(a) || !isHex(b)) return "";
+  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
+  return (
+    "#" +
+    [1, 3, 5]
+      .map((i) => Math.round((channel(a, i) * pct + channel(b, i) * (100 - pct)) / 100))
+      .map((v) => v.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+// The header's fill and text (theme header_bg / header_text, or the older
+// banner's accent with white).
+function headerColors(theme) {
+  if (theme.header_custom !== "on") {
+    return theme.header_style === "banner" && theme.nav !== "side" ? [theme.primary, "#ffffff"] : [theme.background, theme.text];
+  }
+  const bgs = { page: theme.background, light: theme.surface || mixHex(theme.text, theme.background, 5), accent: theme.primary, secondary: theme.secondary || theme.primary };
+  const bg = bgs[theme.header_bg] ?? theme.header_bg;
+  const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : "#ffffff";
+  return [bg, theme.header_text === "auto" ? auto : colorOf(theme.header_text, theme)];
+}
+
+export function contrastProblems(theme, tab = null) {
+  const page = theme.background;
+  const pillText = colorOf(theme.tag_text_color || "white", theme);
+  const [headerBg, headerText] = headerColors(theme);
+  const titleColor = !theme.title_color || theme.title_color === "auto" ? headerText : colorOf(theme.title_color, theme);
+  // [tab, the setting to change, label, text color, background, minimum]
+  const pairs = [
+    ["colors", "text", "Text on the background", theme.text, page, CONTRAST_BODY],
+    ...[1, 2, 3].map((n) => ["text", `h${n}_color`, `H${n} headings on the background`, colorOf(theme[`h${n}_color`] || "text", theme), page, CONTRAST_LABEL]),
+    ["text", "link_color", "Links on the background", colorOf(theme.link_color || "accent", theme), page, CONTRAST_LABEL],
+    ["text", "button_text_color", "Button text on the button color", colorOf(theme.button_text_color || "white", theme), colorOf(theme.button_color || "accent", theme), CONTRAST_LABEL],
+    ["text", "filter_text_color", "Team filter: selected text on its color", filterColor("filter_text_color", theme), filterColor("filter_color", theme), CONTRAST_LABEL],
+    ...TAG_LABELS.map(([key, label]) => ["text", key, `${label} tag text on its color`, pillText, tagColor(key, theme), CONTRAST_LABEL]),
+    ["text", "title_color", "Site title on the header", titleColor, headerBg, CONTRAST_LABEL],
+    ["header", "header_text", "Header text on the header", headerText, headerBg, CONTRAST_LABEL],
+  ];
+  return pairs
+    .filter(([where, , , a, b]) => (!tab || where === tab) && isHex(a) && isHex(b))
+    .map(([where, key, label, a, b, min]) => ({ tab: where, key, label, ratio: contrastRatio(a, b), min }))
+    .filter(({ ratio, min }) => ratio < min);
+}
+
+// The "Hard to read" note for one Website Style tab's pairs.
+export function ContrastWarning({ theme, tab }) {
+  const low = contrastProblems(theme, tab);
   if (!low.length) return null;
   return (
     <div className="contrast-warning" role="note">
       <strong>Hard to read:</strong>{" "}
-      {low.map(([label, a, b]) => `${label} (${contrastRatio(a, b).toFixed(1)} : 1)`).join("; ")}. Try a darker color or a lighter
-      background (aim for 4.5 : 1).
+      {low.map(({ label, ratio, min }) => `${label} (${ratio.toFixed(1)} : 1, needs ${min} : 1)`).join("; ")}. Try a darker color or a
+      lighter background.
     </div>
   );
 }
@@ -742,7 +964,6 @@ const SIZE3 = [
   ["m", "Medium"],
   ["l", "Large"],
 ];
-const TITLE_ICONS = { s: "h-small", m: "h-medium", l: "h-large" };
 const TITLE_ALIGNS = [
   ["left", "Left"],
   ["center", "Centered"],
@@ -848,6 +1069,7 @@ export function HeaderFooter({ site, theme, setTheme }) {
       </div>
 
       <h3 className="style-subheading">Header</h3>
+      <ContrastWarning theme={{ ...theme, ...h }} tab="header" />
       {/* The side menu shows the header across the top on phones, so its colors still apply there. */}
       {row(
         "Background",
@@ -860,7 +1082,7 @@ export function HeaderFooter({ site, theme, setTheme }) {
         layout === "side" ? "On phones, where the side menu becomes a header across the top." : undefined,
       )}
       <div className="field-grid visual">
-        {row("Title size", <IconChoices label="Title size" options={SIZE3} value={h.header_title_size} icon={(v) => TITLE_ICONS[v]} onChange={(v) => setHeader({ header_title_size: v })} />)}
+        {/* The title's size, font, and color are in Text > Site title. */}
         {row("Title alignment", <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />)}
         <div className="field">
           <span className="field-inline">

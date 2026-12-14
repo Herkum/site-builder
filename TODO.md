@@ -191,10 +191,10 @@ then 4-5, then 7-8, then 9.
 - [x] **6. Fuller footer**: Club Info's email and phone and social links
       (Website Style switches), and Privacy policy and Terms links on every
       page when Club Info has them.
-- [ ] **7. Dropdown menus**: nav folders with sub-pages (e.g. About Us >
-      Coaching Staff, Mission). Needs a parent page/folder in the page
-      model, a hover/tap menu (SITE_SCRIPT on phones), and the editor's
-      page list to nest.
+- [x] **7. Dropdown menus** (2026-12-14): a page marked as a sub-page
+      (⇥ in the Outline) sits under the page above it: a drop-down in the
+      top header (hover or keyboard focus, no script), indented in the
+      sidebar and the phone menu. Menu dividers (a line or a label) too.
 - [x] **8. External links in the nav**: a page with a `link` (https) is
       only a menu item that opens that site in a new tab; it has no blocks
       and publishes nothing.
@@ -259,9 +259,10 @@ Finished work that wasn't planned above, so the list reflects what exists.
       deleted once converted.
 - [x] **Impersonation for local dev**: Switch account to see the app as
       any user (dev server only, real Cognito tokens).
-- [ ] Contrast warning for the header: its text color on its background
-      isn't checked (the Website Style warning covers body text and
-      buttons only).
+- [x] Readability check covers every color pair Website Style sets
+      (2026-12-14): body text, headings, and links on the page; button
+      text; the team filter's selected button; each Schedule & News pill;
+      and the header's text on its fill (`contrastProblems`).
 - [ ] Site-wide alignment default offers only Left and Centered (blocks
       can also use Right).
 

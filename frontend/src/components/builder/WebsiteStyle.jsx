@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DEFAULT_THEME } from "../../render/render.js";
 import { TipLabel } from "../InfoTip.jsx";
-import { BlockLayoutDefaults, ColorSchemes, ContrastWarning, FontPickers, HeaderFooter, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
+import { BlockLayoutDefaults, ColorSchemes, ContrastWarning, FontPickers, HeaderFooter, TextStyles, contrastProblems, defaultSurface } from "../WebsiteStyleSections.jsx";
 
 function ColorField({ label, value, onChange }) {
   return (
@@ -57,6 +57,8 @@ const STYLE_GROUPS = [
 export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [group, setGroup] = useState("colors");
+  // Tabs with a hard-to-read pair turn red.
+  const problems = new Set(contrastProblems(theme).map((p) => p.tab));
   return (
     <div className="website-style-inner">
       <div className="dashboard-heading">
@@ -77,8 +79,8 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
             id={`style-tab-${key}`}
             aria-controls="style-group"
             aria-selected={group === key}
-            title={full}
-            className={group === key ? "active" : ""}
+            title={problems.has(key) ? `${full}: some text is hard to read` : full}
+            className={[group === key ? "active" : "", problems.has(key) ? "has-problem" : ""].join(" ").trim()}
             onClick={() => setGroup(key)}
           >
             {label}
@@ -107,7 +109,7 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
                 value={theme.text}
                 onChange={(v) => setTheme({ text: v })}
               />
-              <ContrastWarning theme={theme} />
+              <ContrastWarning theme={theme} tab="colors" />
               <OptionalColorField
                 label="Secondary color"
                 hint="For the details on cards: titles, numbers, tags, game date tiles, calendar marks, and the social media icons. Headings, links, and buttons can use it too (Text styles)."

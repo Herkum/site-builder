@@ -43,8 +43,8 @@ export const PAGE_TEMPLATES = [
     title: "Schedule",
     path: "schedule",
     blocks: () => [
-      block("schedule", { heading: "Schedule", show: "upcoming", layout: "table", calendar: "list" }),
-      block("schedule", { heading: "Results", show: "results", layout: "compact", paging: "on" }),
+      block("feed", { heading: "Schedule", types: ["games", "practices", "events"], layout: "table", calendar: "list" }),
+      block("feed", { heading: "Results", types: ["results"], layout: "compact" }),
     ],
   },
   {
@@ -54,7 +54,7 @@ export const PAGE_TEMPLATES = [
     title: "News & Events",
     path: "news",
     blocks: () => [
-      block("news", { heading: "News & events", show: "both", layout: "list" }),
+      block("feed", { heading: "News & events", types: ["events", "news"], team_filter: "off", layout: "list" }),
       block("photos", { heading: "Photo albums", source: "albums" }),
     ],
   },

@@ -19,6 +19,10 @@ and S3, so no boto3 or AWS is needed; `tests/test_renderer_parity.py`
 needs `node`. Run `python3 -m unittest discover backend/tests` from the
 repo root.
 
+One-off data scripts live in `scripts/` (dry run by default, `--apply`
+to write): `convert_feed_blocks.py` turned Schedule and News & Events
+blocks into Schedule & News blocks.
+
 ## Player files
 
 Contracts, medical forms, and the like, attached to a player by admins
@@ -66,6 +70,8 @@ fingerprint.
 - **Nightly** (EventBridge rule, 00:10 UTC) invokes it with
   `{"nightly": true}`; it scans for published clubs and fans out one
   async refresh per club, so date windows roll over with no save.
+- Schedule & News blocks order items by closeness to today, so the
+  fingerprint includes that order (`_feed_order`).
 - Direct invokes have no `requestContext`, which is how the handler tells
   them from API calls; only IAM principals can send them. Clubs published
   before automatic updates existed have no snapshot and need one manual

@@ -62,7 +62,10 @@ Sign in / Sign up / Sign in / Sign up; all open the same sign-in page)
 apply with or without `header_custom`.
 
 **Text styles and block layout** live in `theme` (drafts until Publish):
-per-element size, weight, font, case, and color for H1-H3, body size,
+the site title (the club name in the header: `title_weight`, `title_font`,
+`title_case`, `title_color` ("auto" = the header's text color), with its
+size the header's `header_title_size`), per-element size, weight, font,
+case, and color for H1-H3, body size,
 link color/underline, button color/text color/shape/case, heading letter spacing,
 and the default block alignment, width, and spacing. The renderers
 (`STYLE_VARS`, `style_vars`/`styleVars`) write only *changed* values as
@@ -116,7 +119,29 @@ light / accent / secondary / custom with `layout_bg_hex`) or a darkened photo
 `small` 8px / unset 16px / `large` 28px). The older
 full-width `layout_background` still renders where it's set.
 
-**News & Events order**: with Show "Events & news" the block is one
+**Schedule & News** (`feed`) is the one block for club dates and stories;
+it replaced the Schedule and News & Events blocks (hidden in the editor,
+still rendered, converted on first edit by `feedFromOld` in blockTypes.js;
+saved pages were converted by `backend/scripts/convert_feed_blocks.py`).
+`types` picks any of `games` (upcoming), `results` (past games),
+`practices` and `events` (upcoming), and `news` (current stories); `team`
+one team or all (club-wide events and stories always show), with the team
+filter unless `team_filter` is "off". Layouts: `list`, `cards`, `featured`,
+`compact` (closest to today first, `closestFirst`/`closest_first`; games
+become posts with a Game / Result / Practice tag and their tags and score
+as `extra`), `table` (by month), and `calendar` (stories as rows of kind
+`news`, which isn't a game); `calendar` "list"/"calendar" adds a List /
+Calendar switch. Every layout but the calendar pages (6, or 10 for the
+table; an old block's `limit` sets the size). The fingerprint records the
+order (`feed_order`).
+Each kind's pill has its own class (`sb-tag-game/result/practice/event/
+news`) and color: Website Style's `tag_*_color` ("auto" = site.css's
+default per kind) and `tag_text_color`; the team filter's selected button
+uses `filter_color`/`filter_text_color` ("auto": the site's button
+colors). Items name their team with its division, "Black (14U)", as
+the editor's `teamLabel` does.
+
+**News & Events order** (the older block): with Show "Events & news" the block is one
 list (no "Upcoming events" / "News" headings), closest to `ctx.today`
 first on either side, an event under way counting as today, and the
 event first on a tie (`byToday`/`by_today`); it pages like news. The
@@ -171,6 +196,12 @@ from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
 `youtube-nocookie.com/embed/...` URL itself, so a link can't embed any
 other site. In the editor preview (a sandboxed iframe) the player may
 not play; published pages are unaffected.
+
+**The menu** (`navItems`/`nav_items`): each shown page's link in order; a
+divider page is a line or a label, and a child page goes in a sub-menu
+under the page before it (`sb-nav-group` / `sb-nav-sub`: a CSS drop-down
+on hover or focus in the top header, always open and indented in sidebars
+and the phone menu). Without dividers or children it's the original list.
 
 Published pages carry exactly one script, the platform's own
 `SITE_SCRIPT` (in both renderers): below 720px it hides the page links

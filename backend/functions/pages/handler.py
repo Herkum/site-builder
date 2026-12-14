@@ -119,8 +119,10 @@ def _clean_blocks(blocks):
 def _apply_fields(page, body, siblings):
     """Copies editable fields from body onto page, returning an error
     message or None. siblings: the site's other pages."""
+    # A divider's title is its optional label (empty: just a line).
     if "title" in body:
-        page["title"] = str(body.get("title") or "").strip()[:100] or "Untitled"
+        title = str(body.get("title") or "").strip()[:100]
+        page["title"] = title if page.get("divider") else title or "Untitled"
     if "path" in body and page.get("path") != "":
         path = str(body.get("path") or "").strip().lower()
         if not PATH_RE.match(path):
@@ -139,6 +141,10 @@ def _apply_fields(page, body, siblings):
         if link and not EXTERNAL_LINK.fullmatch(link):
             return "The link should be a full web address starting with https://."
         page["link"] = link
+    # A child page sits in a sub-menu under the page above it. The home page
+    # and dividers can't be children.
+    if "child" in body:
+        page["child"] = bool(body.get("child")) and page.get("path") != "" and not page.get("divider")
     if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
         page["order"] = body["order"]
     if "blocks" in body:
@@ -146,6 +152,9 @@ def _apply_fields(page, body, siblings):
     # A link to another website is only a menu item: no blocks.
     if page.get("link") and page.get("blocks"):
         return "A page that links to another website can't have blocks. Remove its blocks first."
+    # A divider is only a line (and label) in the menu.
+    if page.get("divider") and (page.get("blocks") or page.get("link")):
+        return "A divider can't have blocks or a link."
     return None
 
 
@@ -270,6 +279,11 @@ def handler(event, context):
             "showInNav": True,
             "blocks": [],
         }
+        # A divider (a line or label in the menu) gets an address of its own
+        # so addresses stay unique, but nothing is published there.
+        if body.get("divider") is True:
+            page["divider"] = True
+            body = {**body, "path": f"divider-{uuid.uuid4().hex[:8]}", "blocks": [], "link": ""}
         try:
             error = _apply_fields(page, {**body, "path": body.get("path", "")}, pages)
         except ValueError as e:

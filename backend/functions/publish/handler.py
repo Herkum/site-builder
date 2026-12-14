@@ -160,6 +160,23 @@ def _club_data(site):
     }
 
 
+def _feed_order(schedule, news, today):
+    """The order Schedule & News blocks show every item in on `today`
+    (renderer.closest_first over what a block can show), as [kind, id]."""
+    rows = sorted(
+        (g for g in schedule if renderer._parse_date(g.get("date"))),
+        key=lambda g: g["date"],
+    )
+    items = []
+    for g in rows:
+        past = renderer.schedule_past(g, today)
+        if g.get("kind") in ("practice", "event") and past:
+            continue
+        items.append({"id": ["row", str(g.get("game_id"))], "date": g["date"], "upcoming": not past})
+    items += [{"id": ["news", str(p.get("post_id"))], "date": str(p.get("date") or ""), "upcoming": False} for p in news]
+    return [it["id"] for it in renderer.closest_first(items, today)]
+
+
 def _fingerprint(data, today):
     """A hash of the club data as the site shows it on `today`: which news
     posts and events are current, each game and whether it's upcoming or a
@@ -218,6 +235,9 @@ def _fingerprint(data, today):
         # "Events & news" blocks order them by closeness to today, which
         # changes day by day.
         "by_today": [[p.get("kind"), str(p.get("post_id"))] for p in renderer.by_today(events, news, today)],
+        # Schedule & News blocks order games, results, practices, events, and
+        # stories by closeness to today too.
+        "feed_order": _feed_order(data["schedule"], news, today),
         "older_news": older,
         # Sponsors showing today (their dates), so one starting or ending
         # republishes on the nightly check.
@@ -258,8 +278,9 @@ def _write_site(site, pages, data, now):
     written = set()
     # Club pages, a page per photo album (photos/<album_id>/), and the
     # privacy policy and terms (legal/<key>/) when Club Info has them.
-    # A page that links to another website is only a menu item: nothing to write.
-    own = [p for p in pages if not renderer.external_link(p)]
+    # A page that links to another website, or a divider, is only a menu
+    # item: nothing to write.
+    own = [p for p in pages if not renderer.external_link(p) and p.get("divider") is not True]
     for page in own + renderer.album_pages(data.get("albums")) + renderer.legal_pages(data.get("info")):
         path = page.get("path") or ""
         key = f"{slug}/{path}/index.html" if path else f"{slug}/index.html"
@@ -367,7 +388,7 @@ def _unpublish(site):
 # Website Style against the copies Publish keeps (published_table and
 # published_site). Only what Publish puts live: club data, Club Info, and
 # date roll-overs go live by themselves, so they never count.
-PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order", "link")
+PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order", "link", "child")
 
 
 def _same(a, b):
@@ -378,6 +399,8 @@ def _page_field(page, field):
     # Missing and empty mean the same thing to the renderers.
     if field == "showInNav":
         return page.get("showInNav") is not False
+    if field == "child":
+        return page.get("child") is True
     if field == "order":
         return renderer._num(page.get("order"))
     return str(page.get(field) or "")

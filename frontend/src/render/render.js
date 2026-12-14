@@ -113,6 +113,23 @@ export const STYLE_VARS = [
   ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
   ["button_text_color", "--sb-button-text", "color", "white"],
+  // Schedule & News pills, one color per kind ("auto": site.css's own), and
+  // the team filter's selected button.
+  ["tag_game_color", "--sb-tag-game", "color", "auto"],
+  ["tag_result_color", "--sb-tag-result", "color", "auto"],
+  ["tag_practice_color", "--sb-tag-practice", "color", "auto"],
+  ["tag_event_color", "--sb-tag-event", "color", "auto"],
+  ["tag_news_color", "--sb-tag-news", "color", "auto"],
+  ["tag_text_color", "--sb-tag-text", "color", "white"],
+  // The site title (the club name in the header); "auto" color: the
+  // header's own text color.
+  ["title_weight", "--sb-title-weight", { regular: "400", semibold: "600", bold: "" }, "bold"],
+  ["title_font", "--sb-title-font", { heading: "", body: "var(--sb-body-font)" }, "heading"],
+  ["title_case", "--sb-title-case", { normal: "", upper: "uppercase" }, "normal"],
+  ["title_color", "--sb-title-color", "color", "auto"],
+  // "auto": the same as the site's buttons.
+  ["filter_color", "--sb-filter-color", "color", "auto"],
+  ["filter_text_color", "--sb-filter-text", "color", "auto"],
 ];
 // Named colors a color setting may use besides a hex color ("white" is the
 // buttons' text color until it's changed).
@@ -736,7 +753,7 @@ function calendar(rows, teamLabel, showTeam, today) {
   for (let y = first.y, mo = first.mo; y * 12 + mo <= last.y * 12 + last.mo; mo === 12 ? ((mo = 1), y++) : mo++) months.push([y, mo]);
   const now = /^(\d{4})-(\d{2})/.exec(str(today));
   const start = now ? Math.max(0, Math.min(months.length - 1, Number(now[1]) * 12 + Number(now[2]) - (first.y * 12 + first.mo))) : 0;
-  const kindClass = (g) => (g.kind === "event" ? "sb-kind-event" : g.kind === "practice" ? "sb-kind-practice" : "");
+  const kindClass = (g) => (g.kind === "event" ? "sb-kind-event" : g.kind === "practice" ? "sb-kind-practice" : g.kind === "news" ? "sb-kind-news" : "");
   const html = months
     .map(([y, mo], i) => {
       let busy = false;
@@ -809,8 +826,10 @@ function addDays(iso, days) {
   return new Date(Date.UTC(d.y, d.mo - 1, d.d + days)).toISOString().slice(0, 10);
 }
 
+// Story rows in the Schedule & News block's table and calendar have kind
+// "news": not games either.
 function isGame(g) {
-  return g.kind !== "practice" && g.kind !== "event";
+  return g.kind !== "practice" && g.kind !== "event" && g.kind !== "news";
 }
 
 // A multi-day event's last day, if it has a real one after its first.
@@ -862,6 +881,7 @@ function mapsUrl(address) {
 function matchup(g) {
   if (g.kind === "practice") return "Practice";
   if (g.kind === "event") return str(g.title) || "Event";
+  if (g.kind === "news") return str(g.title) || "News";
   return (g.home_away === "away" ? "at " : "vs ") + str(g.opponent);
 }
 
@@ -966,7 +986,7 @@ function eventLink(g) {
 // Events' details: in full in the table, the first paragraph on cards
 // (clamped by CSS).
 function eventDetails(g, full) {
-  if (g.kind !== "event" || !str(g.details)) return "";
+  if ((g.kind !== "event" && g.kind !== "news") || !str(g.details)) return "";
   if (full) return `<div class="sb-game-details">${paragraphs(g.details)}</div>`;
   const first = str(g.details).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
   return first ? `<p class="sb-game-details">${esc(first)}</p>` : "";
@@ -977,7 +997,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
   // Club-wide events (no team) match every team in the filter.
   const teamAttr = (g) => (showTeam ? ` data-team="${esc(str(g.team_id) || "*")}"` : "");
   const pageAttrAt = (i) => (pageNo ? pageAttr(pageNo[i]) : "");
-  const kindClass = (g) => (g.kind === "event" ? " sb-kind-event" : g.kind === "practice" ? " sb-kind-practice" : "");
+  const kindClass = (g) => (g.kind === "event" ? " sb-kind-event" : g.kind === "practice" ? " sb-kind-practice" : g.kind === "news" ? " sb-kind-news" : "");
   if (layout === "cards") {
     const cards = rows.map(({ g, date }, i) => {
       const end = eventEnd(g);
@@ -1153,6 +1173,33 @@ export function byToday(events, news, today) {
 
 const NEWS_PAGE_SIZE = 6;
 
+// Schedule & News block (`feed`): games, results, practices, and events
+// from ctx.schedule and current stories from ctx.news, picked by `types`,
+// in one of six layouts. Mirrors renderer.py (parity).
+export const FEED_TYPES = ["games", "results", "practices", "events", "news"];
+export const FEED_DEFAULT_TYPES = ["games", "events", "news"];
+export const FEED_LAYOUTS = ["list", "cards", "featured", "compact", "table", "calendar"];
+
+// items ({date, upcoming}) closest to today first, on either side (an
+// upcoming item already under way counts as today); a tie puts upcoming
+// first, otherwise the input order stays.
+function closestFirst(items, today) {
+  const day = (iso) => {
+    const d = parseDate(iso);
+    return d ? Date.UTC(d.y, d.mo - 1, d.d) / 86400000 : null;
+  };
+  const now = day(today);
+  const away = (it) => {
+    const d = day(it.date);
+    if (now === null || d === null) return 1e9;
+    return Math.max(0, it.upcoming ? d - now : now - d);
+  };
+  return items
+    .map((it, i) => ({ it, i, away: away(it), later: it.upcoming ? 0 : 1 }))
+    .sort((a, b) => a.away - b.away || a.later - b.later || a.i - b.i)
+    .map((row) => row.it);
+}
+
 // Back / forward buttons for a paged list of `size` per page (SITE_SCRIPT
 // runs them; without it every item shows).
 function pager(pages, size, back = "‹ Newer", forward = "Older ›") {
@@ -1174,8 +1221,21 @@ function postMeta(post) {
   let when = formatDate(post.date);
   if (post.kind === "event" && str(post.end_date) && post.end_date !== post.date) when += ` – ${formatDate(post.end_date)}`;
   const parts = [when, str(post.time), str(post.location)].filter((part) => part);
-  const tag = post.kind === "event" ? '<span class="sb-post-tag">Event</span>' : "";
+  // Schedule & News posts made from games and practices carry their own tag.
+  // Each kind's pill has its own class (and color, Website Style's tag_*_color).
+  const tag =
+    post.kind === "event"
+      ? '<span class="sb-post-tag sb-tag-event">Event</span>'
+      : str(post.tag)
+        ? `<span class="sb-post-tag sb-tag-${esc(post.tag_kind)}">${esc(post.tag)}</span>`
+        : "";
   return `<p class="sb-post-meta">${tag}${esc(parts.join(" · "))}</p>`;
+}
+
+// A game's tags and score on a Schedule & News post (markup built by the
+// renderer, never typed); stories have none.
+function postExtra(post) {
+  return str(post.extra) ? `<span class="sb-post-extra">${post.extra}</span>` : "";
 }
 
 function postImage(post) {
@@ -1233,14 +1293,14 @@ function postDialog(post, dialog, albums, basePath) {
   return (
     `<dialog class="sb-post-dialog" id="${esc(dialog)}" aria-labelledby="${esc(dialog)}-title"><div class="sb-dialog-inner">` +
     '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
-    `${postImage(post)}${postMeta(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>` +
+    `${postImage(post)}${postMeta(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
     `${paragraphs(post.body)}${more}${strip}</div></dialog>`
   );
 }
 
 function postCard(post, moreUrl, photos, cls, dialog = "", page = "") {
   const title = str(post.title) ? `<h3>${postTitle(post, moreUrl, dialog)}</h3>` : "";
-  return `<div class="${cls}"${page}>${postImage(post)}<div class="sb-post-text">${postMeta(post)}${title}${excerpt(post)}${photos(post)}</div></div>`;
+  return `<div class="${cls}"${page}>${postImage(post)}<div class="sb-post-text">${postMeta(post)}${title}${postExtra(post)}${excerpt(post)}${photos(post)}</div></div>`;
 }
 
 // dialog(post): the id of the post's popup (cards, featured, compact);
@@ -1251,13 +1311,13 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
       .map(
         (p) =>
           `<article class="sb-post" id="${postId(p)}"${page(p)}>${postImage(p)}<div class="sb-post-text">` +
-          `${postMeta(p)}${heading("h3", p.title)}${paragraphs(p.body)}${photos(p)}</div></article>`
+          `${postMeta(p)}${heading("h3", p.title)}${postExtra(p)}${paragraphs(p.body)}${photos(p)}</div></article>`
       )
       .join("");
   }
   if (layout === "compact") {
     const rows = posts.map(
-      (p) => `<li${page(p)}><div class="sb-post-row">${postMeta(p)}<span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}${photos(p)}</span></div></li>`
+      (p) => `<li${page(p)}><div class="sb-post-row">${postMeta(p)}<span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}${postExtra(p)}${photos(p)}</span></div></li>`
     );
     return `<ul class="sb-post-compact">${rows.join("")}</ul>`;
   }
@@ -1888,6 +1948,135 @@ const RENDERERS = {
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], blockHeading(p) + filter + body + more);
   },
+  // Schedule & News: the club's games, results, practices, events, and
+  // stories (`types`), for one team or all (club-wide events and stories
+  // always show). Table and Calendar go by date (newest first when only
+  // past items show); the other layouts closest to today first. Every
+  // layout pages except the calendar.
+  feed(block, p, ctx) {
+    const layout = FEED_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const types = Array.isArray(p.types) ? FEED_TYPES.filter((t) => p.types.includes(t)) : FEED_DEFAULT_TYPES;
+    const today = str(ctx.today);
+    const team = str(p.team);
+    const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
+    // "Black (14U)": the name and its division, as the editor names teams.
+    const teamName = (t) => {
+      const division = str(t?.division).replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
+      return division ? `${str(t?.name)} (${division})` : str(t?.name);
+    };
+    const teamLabel = (g) => (str(g.team_id) ? teamName(teams.get(str(g.team_id))) : g.kind === "event" ? "All teams" : "");
+    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+    const days = SCHEDULE_DAYS.map(String).includes(str(p.days)) ? Number(p.days) : 0;
+    const cutoff = days ? addDays(today, days) : "";
+    const kindOf = (g) => {
+      const past = schedulePast(g, today);
+      if (g.kind === "practice") return past ? "" : "practices";
+      if (g.kind === "event") return past ? "" : "events";
+      return past ? "results" : "games";
+    };
+    const rows = list(ctx.schedule)
+      .map((g) => ({ g, date: parseDate(g.date) }))
+      .filter(({ g, date }) => date && (!team || str(g.team_id) === team || (g.kind === "event" && !str(g.team_id))))
+      .filter(({ g }) => types.includes(kindOf(g)) && (!cutoff || kindOf(g) === "results" || g.date <= cutoff))
+      .sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+    const stories = types.includes("news") ? currentPosts(ctx.news, [], today, ctx.locations).news : [];
+    const upcomingTypes = types.some((t) => t === "games" || t === "practices" || t === "events");
+
+    // The team filter: a block for every team with more than one on it.
+    const showTeam = !team;
+    const filterOn = showTeam && p.team_filter !== "off";
+    const present = new Set(rows.map(({ g }) => str(g.team_id)));
+    const filterTeams = [...teams.values()]
+      .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
+      .sort((a, b) => num(a.order) - num(b.order));
+    const filter =
+      filterOn && filterTeams.length > 1
+        ? '<div class="sb-team-filter" role="group" aria-label="Show one team">' +
+          '<button type="button" data-filter="" aria-pressed="true">All teams</button>' +
+          filterTeams.map((t) => `<button type="button" data-filter="${esc(t.team_id)}" aria-pressed="false">${esc(str(t.name) || "Team")}</button>`).join("") +
+          "</div>"
+        : "";
+
+    const albums = albumsById(ctx.albums);
+    const places = placesById(ctx.locations);
+    // Table and Calendar: stories as rows of their own kind.
+    const dated = [
+      ...rows,
+      ...stories
+        .map((post) => ({ g: { kind: "news", game_id: post.post_id, title: post.title, date: post.date, details: post.body, album_id: post.album_id }, date: parseDate(post.date) }))
+        .filter(({ date }) => date),
+    ].sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+    if (!upcomingTypes) dated.reverse();
+    const empty = '<p class="sb-post-empty">Nothing to show right now.</p>';
+    let body;
+    if (layout === "calendar") {
+      body = dated.length ? calendar(dated, teamLabel, showTeam, ctx.today) : empty;
+    } else if (layout === "table") {
+      const pageSize = limit || SCHEDULE_PAGE_SIZE;
+      const pages = Math.ceil(dated.length / pageSize);
+      const pageNo = pages > 1 ? dated.map((_, i) => Math.floor(i / pageSize) + 1) : null;
+      body = dated.length
+        ? renderSchedule(dated, "table", teamLabel, showTeam, places, (g) => photosLink(g, albums, ctx.basePath, "sb-game-link"), pageNo)
+        : empty;
+      if (pageNo) body = `<div class="sb-paged">${body}</div>` + pager(pages, pageSize, ...(upcomingTypes ? ["‹ Earlier", "Later ›"] : ["‹ Newer", "Older ›"]));
+    } else {
+      // Games, practices, and events as posts beside the stories.
+      const toPost = ({ g }) => ({
+        post_id: g.game_id,
+        kind: g.kind === "event" ? "event" : "",
+        tag: g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game",
+        tag_kind: g.kind === "event" ? "" : g.kind === "practice" ? "practice" : schedulePast(g, today) ? "result" : "game",
+        title: (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g),
+        date: g.date,
+        end_date: eventEnd(g) ? g.end_date : "",
+        time: timeLabel(g),
+        location: place(g, places).name,
+        body: g.kind === "event" ? g.details : g.notes,
+        link: g.kind === "event" ? g.link : "",
+        image: "",
+        album_id: g.album_id,
+        extra: gameLabel(g) + gameResult(g),
+      });
+      const items = closestFirst(
+        [
+          ...rows.map((row) => ({ post: toPost(row), date: row.g.date, upcoming: kindOf(row.g) !== "results", team: str(row.g.team_id) || "*" })),
+          ...stories.map((post) => ({ post: { ...post, tag: "News", tag_kind: "news" }, date: str(post.date), upcoming: false, team: "*" })),
+        ],
+        today
+      );
+      const posts = items.map((it) => it.post);
+      const pageSize = limit || NEWS_PAGE_SIZE;
+      const pages = Math.ceil(posts.length / pageSize);
+      const attrs = (post) => {
+        const i = posts.indexOf(post);
+        return (filterOn ? ` data-team="${esc(items[i].team)}"` : "") + (pages > 1 ? pageAttr(Math.floor(i / pageSize) + 1) : "");
+      };
+      const dialog = (post) => (layout === "list" ? "" : `sb-dlg-${block.id}-${str(post.post_id)}`);
+      const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
+      body = posts.length
+        ? `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, attrs)}</div>` +
+          pager(pages, pageSize, "‹ Previous", "Next ›") +
+          (layout === "list" ? "" : posts.map((post) => postDialog(post, dialog(post), albums, ctx.basePath)).join(""))
+        : empty;
+    }
+    // A List / Calendar switch beside the list layouts (`calendar`: which first).
+    const first = layout !== "calendar" && SCHEDULE_CALENDAR.includes(p.calendar) ? p.calendar : "";
+    if (first && dated.length) {
+      const pane = (view, html) => `<div class="sb-view" data-view-pane="${view}"${first === view ? "" : " data-view-hidden"}>${html}</div>`;
+      const toggle =
+        '<div class="sb-view-toggle" role="group" aria-label="View">' +
+        [
+          ["list", "List"],
+          ["calendar", "Calendar"],
+        ]
+          .map(([view, label]) => `<button type="button" data-view="${view}" aria-pressed="${first === view ? "true" : "false"}">${label}</button>`)
+          .join("") +
+        "</div>";
+      body = toggle + pane("list", body) + pane("calendar", calendar(dated, teamLabel, showTeam, ctx.today));
+    }
+    const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
+    return section(block, [], blockHeading(p) + filter + body + more);
+  },
   // Every album with photos, newest first, each linking to its own page.
   albums(block, p, ctx) {
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
@@ -2191,6 +2380,48 @@ export function sortPages(pages) {
 // A page can be a link to another website (`link`: an https URL, like an
 // outside store): only a menu item, which opens that website in a new tab.
 // It isn't a page: publishing writes nothing for it.
+// The menu: each shown page's link, in order. A divider page is a line (or
+// its title as a small label); a child page goes in a sub-menu under the
+// page before it (a drop-down in the top header, indented in a sidebar), or
+// stays on its own when there's no page before it. Without dividers or
+// children it's the original list of links. Mirrors nav_items in
+// renderer.py (parity).
+function navItems(pages, page, basePath) {
+  const out = [];
+  let group = null; // { parent, children, active }
+  const flush = () => {
+    if (!group) return;
+    out.push(
+      group.children.length
+        ? `<div class="sb-nav-group${group.active ? " sb-has-active" : ""}">${group.parent}<div class="sb-nav-sub">${group.children.join("")}</div></div>`
+        : group.parent
+    );
+    group = null;
+  };
+  for (const p of sortPages(pages)) {
+    if (p.showInNav === false) continue;
+    if (p.divider === true) {
+      flush();
+      const label = str(p.title);
+      out.push(label ? `<span class="sb-nav-divider sb-nav-label">${esc(label)}</span>` : '<span class="sb-nav-divider" role="separator"></span>');
+      continue;
+    }
+    const current = str(p.page_id) === str(page.page_id);
+    const link = externalLink(p);
+    const href = link ? esc(link) + '" target="_blank" rel="noopener' : esc(pageHref(basePath, p));
+    const a = `<a href="${href}" data-page-id="${esc(p.page_id)}"${current ? ' class="sb-active"' : ""}>${esc(str(p.title) || "Untitled")}</a>`;
+    if (p.child === true && group) {
+      group.children.push(a);
+      if (current) group.active = true;
+      continue;
+    }
+    flush();
+    group = { parent: a, children: [], active: current };
+  }
+  flush();
+  return out;
+}
+
 export function externalLink(page) {
   const link = str(obj(page).link).replace(/^[ \t]+|[ \t]+$/g, "");
   return /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? link : "";
@@ -2337,14 +2568,7 @@ export function renderPage(site, pages, page, ctx) {
     pair.families.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;600;700`).join("&") +
     "&display=swap";
 
-  const navLinks = sortPages(pages)
-    .filter((p) => p.showInNav !== false)
-    .map((p) => {
-      const active = str(p.page_id) === str(page.page_id) ? ' class="sb-active"' : "";
-      const link = externalLink(p);
-      const href = link ? esc(link) + '" target="_blank" rel="noopener' : esc(pageHref(ctx.basePath, p));
-      return `<a href="${href}" data-page-id="${esc(p.page_id)}"${active}>${esc(str(p.title) || "Untitled")}</a>`;
-    });
+  const navLinks = navItems(pages, page, ctx.basePath);
   // Families and staff sign in on the editor's origin (see "Two origins").
   // Where it shows and its words: Website Style's Sign-in link settings.
   const signIn = safeUrl(ctx.signInUrl);

@@ -485,6 +485,86 @@ class RendererParityTest(unittest.TestCase):
         for preview in (False, True):
             self.assert_same(SITE, [page(new + weird)], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "albums": ALBUMS})
 
+    def test_menu_dividers_and_children(self):
+        pages = [
+            {"page_id": "h", "title": "Home", "path": "", "order": 1, "blocks": []},
+            {"page_id": "c0", "title": "Orphan child", "path": "o", "order": 0, "child": True, "blocks": []},
+            {"page_id": "a", "title": "About", "path": "about", "order": 2, "blocks": []},
+            {"page_id": "a1", "title": "Coaches", "path": "coaches", "order": 3, "child": True, "blocks": []},
+            {"page_id": "a2", "title": NASTY, "path": "mission", "order": 4, "child": True, "blocks": []},
+            {"page_id": "d1", "title": "", "path": "divider-1", "order": 5, "divider": True, "blocks": []},
+            {"page_id": "x", "title": "Hidden", "path": "x", "order": 6, "showInNav": False, "blocks": []},
+            {"page_id": "x1", "title": "Child of hidden", "path": "x1", "order": 7, "child": True, "blocks": []},
+            {"page_id": "d2", "title": "Teams <b>", "path": "divider-2", "order": 8, "divider": True, "blocks": []},
+            {"page_id": "t", "title": "Store", "path": "store", "order": 9, "link": "https://shop.example", "child": "yes", "blocks": []},
+            {"page_id": "t1", "title": "Shop child", "path": "shop", "order": 10, "child": True, "blocks": []},
+            {"page_id": "d3", "title": "Hidden divider", "path": "divider-3", "order": 11, "divider": "true", "showInNav": False, "blocks": []},
+        ]
+        for nav in ("top", "side", "split"):
+            for current in (pages[0], pages[3], pages[10]):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
+                site = dict(SITE, theme={"nav": nav})
+                js, py = _render_js(site, pages, ctx), _render_py(site, pages, ctx)
+                self.assertEqual(js, py)
+        html = renderer.render_page({"name": "S"}, pages, pages[3], {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn('<div class="sb-nav-group sb-has-active"><a href="/s/about/"', html)
+        self.assertIn('<span class="sb-nav-divider" role="separator"></span>', html)
+        self.assertIn('<span class="sb-nav-divider sb-nav-label">Teams &lt;b&gt;</span>', html)
+
+    def test_feed_block(self):
+        """Schedule & News: every layout, type mix, and team choice, with hostile props, in both renderers."""
+        type_sets = [None, ["games"], ["results"], ["practices", "events"], ["news"], ["games", "results", "practices", "events", "news"],
+                     [], ["events", "news", "bogus", 5], "games", ["results", "news"]]
+        layouts = ["list", "cards", "featured", "compact", "table", "calendar", "bogus", None]
+        blocks = []
+        for i, types in enumerate(type_sets):
+            for j, layout in enumerate(layouts):
+                props = {"heading": "Feed", "layout": layout, "moreText": "All", "moreUrl": "/s/news/"}
+                if types is not None:
+                    props["types"] = types
+                if (i + j) % 3 == 0:
+                    props["team"] = "t1"
+                if (i + j) % 4 == 1:
+                    props["team_filter"] = "off"
+                if (i + j) % 5 == 2:
+                    props["calendar"] = "calendar" if j % 2 else "list"
+                if (i + j) % 7 == 3:
+                    props["limit"] = "2"
+                if (i + j) % 6 == 4:
+                    props["days"] = "14"
+                blocks.append({"id": f"f{i}-{j}", "type": "feed", "props": props})
+        page = {"page_id": "f", "title": "Feed", "path": "", "blocks": blocks}
+        for today in (TODAY, "2026-11-20", "", "bad"):
+            teams = TEAMS + [{"team_id": "t1", "name": "Black", "division": " 14U\n", "order": 3}]
+            for team_list in (TEAMS, [dict(t, division=d) if isinstance(t, dict) else t for t, d in zip(teams, ("U12", NASTY, 5, "", "\u00a0"))]):
+                self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
+                                                "schedule": SCHEDULE + NEWS_EVENTS, "news": NEWS, "teams": team_list, "locations": LOCATIONS,
+                                                "albums": ALBUMS})
+
+    def test_feed_order_and_kinds(self):
+        page = {"page_id": "f", "title": "Feed", "path": "", "blocks": [
+            {"id": "a", "type": "feed", "props": {"types": ["games", "results", "events", "news"], "layout": "compact"}},
+            {"id": "b", "type": "feed", "props": {"types": ["games", "news"], "layout": "table"}}]}
+        rows = [{"game_id": "g1", "kind": "game", "team_id": "t1", "date": "2026-12-11", "opponent": "Eagles"},
+                {"game_id": "g2", "kind": "game", "team_id": "t1", "date": "2026-12-08", "opponent": "Hawks", "our_score": "54",
+                 "opponent_score": "48"},
+                {"game_id": "e1", "kind": "event", "team_id": "", "date": "2026-12-20", "title": "Banquet"}]
+        news = [{"post_id": "n1", "title": "Tryout results", "date": "2026-12-09", "body": "B"}]
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY,
+                                                                   "schedule": rows, "news": news,
+                                                                   "teams": [{"team_id": "t1", "name": "Black", "division": "14U", "order": 1}]})
+        compact = html[html.index('data-block-id="a"'):html.index('data-block-id="b"')]
+        # Closest to Dec 10 first: Dec 11 game, Dec 9 story, Dec 8 result, Dec 20 event.
+        order = [compact.index(t) for t in ("vs Eagles", "Tryout results", "vs Hawks", "Banquet")]
+        self.assertIn("Black (14U): vs Eagles", compact)  # the team's name and division
+        self.assertEqual(order, sorted(order))
+        self.assertIn('<span class="sb-post-tag sb-tag-result">Result</span>', compact)
+        self.assertIn('<span class="sb-post-tag sb-tag-news">News</span>', compact)
+        self.assertIn('<span class="sb-post-extra"><span class="sb-result sb-result-win">W 54–48</span></span>', compact)
+        table = html[html.index('data-block-id="b"'):]
+        self.assertIn('class="sb-kind-news"', table)  # a story as a table row
+        self.assertNotIn(">Home<", table.split("Tryout results")[1].split("</tr>")[0])  # not treated as a game
+
     def test_schedule_days_ahead(self):
         rows = [{"game_id": f"g{i}", "kind": kind, "team_id": "t1", "date": date, "opponent": "X", "title": "E"}
                 for i, (kind, date) in enumerate([("game", "2026-12-12"), ("game", "2026-12-19"), ("game", "2026-12-26"), ("event", "2027-01-10"),
@@ -693,6 +773,8 @@ class RendererParityTest(unittest.TestCase):
             {"secondary": "#e11d48", "surface": "#f4f1ea", "h1_color": "secondary", "button_color": "secondary"},
             {"button_text_color": "#1d2330"}, {"button_text_color": "text", "button_color": "#ffd400"}, {"button_text_color": "white"},
             {"button_text_color": "red;}a{color:red"}, {"h1_color": "white"},
+            {"title_weight": "regular", "title_font": "body", "title_case": "upper", "title_color": "#ff0000"}, {"title_color": "auto", "title_weight": "x"},
+            {"title_color": "accent", "header_custom": "on", "header_bg": "accent"},
             {"secondary": "red;}*{x:1", "surface": ["#ffffff"], "link_color": "secondary"},
             {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
              "h3_color": "accent;--x:1", "button_color": ["#000000"], "h1_weight": "__proto__", "block_align": "justify"},

@@ -10,6 +10,7 @@ const FIELD_LABELS = {
   path: "Address changed",
   description: "Search description changed",
   showInNav: "Shown in the menu changed",
+  child: "Sub-menu changed",
   order: "Moved in the menu",
 };
 

@@ -326,14 +326,19 @@ download is logged in FileLog.
   renderers); publishing writes nothing for it, the editor shows no
   address, search summary, or preview for it; it can't have
   blocks: the pages Lambda refuses either while the other is set, and the
-  editor hides them; not the home page), and `blocks`: `[{id, type, props}]`. A whole
+  editor hides them; not the home page), `child` (a sub-menu page under
+  the page before it; not the home page), `divider` (set on create only: a
+  line in the menu, or its `title` as a small label; it gets an automatic
+  `divider-…` address but no blocks, and nothing is published for it), and
+  `blocks`: `[{id, type, props}]`. A whole
   page is one item, so DynamoDB's 400KB item limit is the page size limit
   (the pages Lambda returns 413).
 - **Slugs** - `slug` -> `site_id`. Claims a club's globally unique
   address with a conditional put. Slugs are fixed after creation.
 
 New clubs start from `_club_template()` in the sites Lambda: Home, About
-Us, Schedule, News & Events, Sponsors, Team Store, Donate, and Register.
+Us, Schedule, News & Events, Sponsors, Team Store, Donate, and Register
+(their schedule and news blocks are Schedule & News blocks).
 
 ## API (`infra/api.tf`)
 

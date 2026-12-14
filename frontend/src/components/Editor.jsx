@@ -27,6 +27,10 @@ import WebsiteStyle from "./builder/WebsiteStyle.jsx";
 // actions (sections). "pages" is Web Builder: the page outline or Website
 // Style beside a live preview, with autosave, undo, and publishing; the
 // others are the club data sections (ClubSections.jsx, ClubInfo.jsx).
+// Menu dividers are page records (divider: true) that are only a line or
+// label in the menu: never opened, previewed, or given blocks.
+const isPage = (p) => p?.divider !== true;
+
 export default function Editor({ siteId, workspace, action }) {
   const [site, setSite] = useState(null);
   const [pages, setPages] = useState([]);
@@ -117,7 +121,7 @@ export default function Editor({ siteId, workspace, action }) {
       (data) => {
         setSite(data.site);
         setPages(data.pages);
-        setPageId(sortPages(data.pages)[0]?.page_id ?? null);
+        setPageId(sortPages(data.pages).filter(isPage)[0]?.page_id ?? null);
         const held = ROLE_ORDER.filter((r) => (data.roles || []).includes(r));
         setRoles(held);
         const current = held.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : held[0];
@@ -215,6 +219,23 @@ export default function Editor({ siteId, workspace, action }) {
 
   function moveBlock(index, delta) {
     moveBlockTo(index, delta > 0 ? index + delta + 1 : index + delta);
+  }
+
+  // A block dragged onto another page's row in the Outline moves to the end
+  // of that page: one undo step puts both pages back. (Duplicate first to
+  // copy it to another page.)
+  function moveBlockToPage(index, targetId) {
+    const from = latest.current.pages.find((p) => p.page_id === pageId);
+    const target = latest.current.pages.find((p) => p.page_id === targetId);
+    if (!from || !target || target.link || target.divider || targetId === pageId) return;
+    const moved = (from.blocks || [])[index];
+    if (!moved) return;
+    history.remember({ pages: { [pageId]: { blocks: from.blocks }, [targetId]: { blocks: target.blocks || [] } } }, null);
+    applyPage(pageId, { blocks: from.blocks.filter((_, i) => i !== index) });
+    applyPage(targetId, { blocks: [...(target.blocks || []), moved] });
+    if (moved.id === blockId) setBlockId(null);
+    const name = blockSummary(moved) || BLOCK_TYPES[moved.type]?.label || "block";
+    history.setToast({ message: `Moved “${name}” to the end of ${target.title || "Untitled"}`, id: Date.now(), undo: true });
   }
 
   function duplicateBlock(index) {
@@ -378,7 +399,7 @@ export default function Editor({ siteId, workspace, action }) {
     const remaining = latest.current.pages.filter((p) => p.page_id !== id);
     setPages(remaining);
     if (id === latest.current.pageId) {
-      selectPage(sortPages(remaining)[0]?.page_id ?? null);
+      selectPage(sortPages(remaining).filter(isPage)[0]?.page_id ?? null);
     }
     return structuredClone(gone);
   }
@@ -386,13 +407,28 @@ export default function Editor({ siteId, workspace, action }) {
   // Undo of a delete: make the page again, with its title, address, menu
   // setting, search summary, place in the order and blocks. It gets a new id.
   async function restorePage(gone) {
-    const { title, path, showInNav, description, order, link, blocks: pageBlocks } = gone;
-    const created = await api.createPage(siteId, { title, path, showInNav, description, order, link, blocks: pageBlocks || [] });
+    const { title, path, showInNav, description, order, link, child, divider, blocks: pageBlocks } = gone;
+    const created = await api.createPage(siteId, {
+      title, path, showInNav, description, order, link, child: child === true, divider: divider === true, blocks: pageBlocks || [],
+    });
     setPages((all) => [...all, created]);
     setEditedSinceLoad(true);
     refreshChanges();
-    selectPage(created.page_id);
+    if (isPage(created)) selectPage(created.page_id);
     return created;
+  }
+
+  // A divider in the menu: a line, or its title as a small label. It goes
+  // at the end; drag it into place.
+  async function addDivider() {
+    try {
+      const created = await api.createPage(siteId, { divider: true, title: "" });
+      setPages((all) => [...all, created]);
+      setEditedSinceLoad(true);
+      refreshChanges();
+    } catch (e) {
+      history.setToast({ message: e.message, id: Date.now() });
+    }
   }
 
   async function deletePage() {
@@ -510,7 +546,7 @@ export default function Editor({ siteId, workspace, action }) {
   const theme = resolveTheme(site.theme);
   const setTheme = (patch) => updateSite({ theme: { ...theme, ...patch } }, `theme:${Object.keys(patch).join()}`);
   const [statusKind, statusLabel] = publishStatus({ saveState: autosave.state, site, changes, editedSinceLoad });
-  const sortedPages = sortPages(pages);
+  const sortedPages = sortPages(pages).filter(isPage);
   const conflict = autosave.conflict;
 
   // Club sections read the club as one object and update it with a function.
@@ -668,10 +704,17 @@ export default function Editor({ siteId, workspace, action }) {
             onMovePage={movePage}
             onMovePageTo={movePageTo}
             onAddPage={() => setModal("addPage")}
+            onAddDivider={addDivider}
+            onRenameDivider={(id, title) => updatePage(id, { title })}
+            onToggleChild={(id) => {
+              const p = pages.find((x) => x.page_id === id);
+              if (p) updatePage(id, { child: p.child !== true });
+            }}
             onSelectBlock={selectBlock}
             onCloseBlock={() => setBlockId(null)}
             onMoveBlock={moveBlock}
             onMoveBlockTo={moveBlockTo}
+            onMoveBlockToPage={moveBlockToPage}
             onDuplicateBlock={duplicateBlock}
             onRemoveBlock={removeBlock}
             onAddBlock={openAddBlock}

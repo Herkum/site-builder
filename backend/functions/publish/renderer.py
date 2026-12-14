@@ -163,6 +163,23 @@ STYLE_VARS = [
     ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("button_text_color", "--sb-button-text", "color", "white"),
+    # Schedule & News pills, one color per kind ("auto": site.css's own), and
+    # the team filter's selected button.
+    ("tag_game_color", "--sb-tag-game", "color", "auto"),
+    ("tag_result_color", "--sb-tag-result", "color", "auto"),
+    ("tag_practice_color", "--sb-tag-practice", "color", "auto"),
+    ("tag_event_color", "--sb-tag-event", "color", "auto"),
+    ("tag_news_color", "--sb-tag-news", "color", "auto"),
+    ("tag_text_color", "--sb-tag-text", "color", "white"),
+    # The site title (the club name in the header); "auto" color: the
+    # header's own text color.
+    ("title_weight", "--sb-title-weight", {"regular": "400", "semibold": "600", "bold": ""}, "bold"),
+    ("title_font", "--sb-title-font", {"heading": "", "body": "var(--sb-body-font)"}, "heading"),
+    ("title_case", "--sb-title-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    ("title_color", "--sb-title-color", "color", "auto"),
+    # "auto": the same as the site's buttons.
+    ("filter_color", "--sb-filter-color", "color", "auto"),
+    ("filter_text_color", "--sb-filter-text", "color", "auto"),
 ]
 # Named colors a color setting may use besides a hex color ("white" is the
 # buttons' text color until it's changed).
@@ -897,8 +914,19 @@ def _post_meta(post):
     if post.get("kind") == "event" and _str(post.get("end_date")) and post.get("end_date") != post.get("date"):
         when += f" – {_format_date(post.get('end_date'))}"
     parts = [part for part in (when, _str(post.get("time")), _str(post.get("location"))) if part]
-    tag = '<span class="sb-post-tag">Event</span>' if post.get("kind") == "event" else ""
+    # Schedule & News posts made from games and practices carry their own tag.
+    # Each kind's pill has its own class (and color, Website Style's tag_*_color).
+    if post.get("kind") == "event":
+        tag = '<span class="sb-post-tag sb-tag-event">Event</span>'
+    else:
+        tag = f'<span class="sb-post-tag sb-tag-{esc(post.get("tag_kind"))}">{esc(post.get("tag"))}</span>' if _str(post.get("tag")) else ""
     return f'<p class="sb-post-meta">{tag}{esc(" · ".join(parts))}</p>'
+
+
+def _post_extra(post):
+    """A game's tags and score on a Schedule & News post (markup built by
+    the renderer, never typed); stories have none."""
+    return f'<span class="sb-post-extra">{post["extra"]}</span>' if _str(post.get("extra")) else ""
 
 
 def _post_image(post):
@@ -952,7 +980,7 @@ def _post_dialog(post, dialog, albums, base_path):
     return (
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
-        f'{_post_image(post)}{_post_meta(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>'
+        f'{_post_image(post)}{_post_meta(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}'
         f"{_paragraphs(post.get('body'))}{more}{strip}</div></dialog>"
     )
 
@@ -961,7 +989,7 @@ def _post_card(post, more_url, photos, cls, dialog="", page=""):
     title = f"<h3>{_post_title(post, more_url, dialog)}</h3>" if _str(post.get("title")) else ""
     return (
         f'<div class="{cls}"{page}>{_post_image(post)}<div class="sb-post-text">'
-        f"{_post_meta(post)}{title}{_excerpt(post)}{photos(post)}</div></div>"
+        f"{_post_meta(post)}{title}{_post_extra(post)}{_excerpt(post)}{photos(post)}</div></div>"
     )
 
 
@@ -971,12 +999,12 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
     if layout == "list":
         return "".join(
             f'<article class="sb-post" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
-            f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
+            f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_post_extra(p)}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "compact":
         rows = "".join(
-            f'<li{page(p)}><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url, dialog(p))}{photos(p)}</span></div></li>'
+            f'<li{page(p)}><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url, dialog(p))}{_post_extra(p)}{photos(p)}</span></div></li>'
             for p in posts
         )
         return f'<ul class="sb-post-compact">{rows}</ul>'
@@ -1106,7 +1134,9 @@ def by_today(events, news, today):
 
 
 def _is_game(g):
-    return g.get("kind") not in ("practice", "event")
+    """Story rows in the Schedule & News block's table and calendar have
+    kind "news": not games either."""
+    return g.get("kind") not in ("practice", "event", "news")
 
 
 def _event_end(g):
@@ -1165,6 +1195,8 @@ def _matchup(g):
         return "Practice"
     if g.get("kind") == "event":
         return _str(g.get("title")) or "Event"
+    if g.get("kind") == "news":
+        return _str(g.get("title")) or "News"
     return ("at " if g.get("home_away") == "away" else "vs ") + _str(g.get("opponent"))
 
 
@@ -1297,7 +1329,7 @@ def _event_link(g):
 def _event_details(g, full):
     """Events' details: in full in the table, the first paragraph on cards
     (clamped by CSS)."""
-    if g.get("kind") != "event" or not _str(g.get("details")):
+    if g.get("kind") not in ("event", "news") or not _str(g.get("details")):
         return ""
     if full:
         return f'<div class="sb-game-details">{_paragraphs(g.get("details"))}</div>'
@@ -1306,7 +1338,8 @@ def _event_details(g, full):
 
 
 def _kind_class(g):
-    return " sb-kind-event" if g.get("kind") == "event" else " sb-kind-practice" if g.get("kind") == "practice" else ""
+    kinds = {"event": " sb-kind-event", "practice": " sb-kind-practice", "news": " sb-kind-news"}
+    return kinds.get(g.get("kind"), "") if isinstance(g.get("kind"), str) else ""
 
 
 def _render_schedule(rows, layout, team_label, show_team, places, photos, page_no=None):
@@ -2175,6 +2208,207 @@ def _sponsors(block, p, ctx):
     return _section(block, [], _block_heading(p) + body)
 
 
+# Schedule & News block (`feed`): games, results, practices, and events
+# from ctx["schedule"] and current stories from ctx["news"], picked by
+# `types`, in one of six layouts. Mirrors render.js (parity).
+FEED_TYPES = ("games", "results", "practices", "events", "news")
+# Leading and trailing ASCII whitespace (JS's trim() would take more).
+TRIM = re.compile(r"^[ \t\n\r\f]+|[ \t\n\r\f]+\Z")
+FEED_DEFAULT_TYPES = ["games", "events", "news"]
+FEED_LAYOUTS = ("list", "cards", "featured", "compact", "table", "calendar")
+
+
+def closest_first(items, today):
+    """items ({date, upcoming}) closest to today first, on either side (an
+    upcoming item already under way counts as today); a tie puts upcoming
+    first, otherwise the input order stays."""
+
+    def day(iso):
+        d = _parse_date(iso)
+        return Date(d["y"], d["mo"], d["d"]).toordinal() if d else None
+
+    now = day(today)
+
+    def away(it):
+        d = day(it["date"])
+        if now is None or d is None:
+            return 10**9
+        return max(0, d - now if it["upcoming"] else now - d)
+
+    keyed = sorted((away(it), 0 if it["upcoming"] else 1, i) for i, it in enumerate(items))
+    return [items[k[2]] for k in keyed]
+
+
+def _feed(block, p, ctx):
+    """Schedule & News: the club's games, results, practices, events, and
+    stories (`types`), for one team or all (club-wide events and stories
+    always show). Table and Calendar go by date (newest first when only past
+    items show); the other layouts closest to today first. Every layout
+    pages except the calendar."""
+    layout = p.get("layout") if p.get("layout") in FEED_LAYOUTS else "cards"
+    types = [t for t in FEED_TYPES if t in p["types"]] if isinstance(p.get("types"), list) else FEED_DEFAULT_TYPES
+    today = _str(ctx.get("today"))
+    team = _str(p.get("team"))
+    teams = {}
+    for t in _list(ctx.get("teams")):
+        teams[_str(t.get("team_id"))] = t
+
+    def team_name(t):
+        """"Black (14U)": the name and its division, as the editor names teams."""
+        t = t or {}
+        division = TRIM.sub("", _str(t.get("division")))
+        return f'{_str(t.get("name"))} ({division})' if division else _str(t.get("name"))
+
+    def team_label(g):
+        if _str(g.get("team_id")):
+            return team_name(teams.get(_str(g.get("team_id"))))
+        return "All teams" if g.get("kind") == "event" else ""
+
+    limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
+    days = int(p["days"]) if _str(p.get("days")) in {str(n) for n in SCHEDULE_DAYS} else 0
+    cutoff = add_days(today, days) if days else ""
+
+    def kind_of(g):
+        past = schedule_past(g, today)
+        if g.get("kind") == "practice":
+            return "" if past else "practices"
+        if g.get("kind") == "event":
+            return "" if past else "events"
+        return "results" if past else "games"
+
+    rows = [(g, _parse_date(g.get("date"))) for g in _list(ctx.get("schedule"))]
+    rows = [
+        (g, date)
+        for g, date in rows
+        if date and (not team or _str(g.get("team_id")) == team or (g.get("kind") == "event" and not _str(g.get("team_id"))))
+    ]
+    rows = [(g, date) for g, date in rows if kind_of(g) in types and (not cutoff or kind_of(g) == "results" or g["date"] <= cutoff)]
+    rows.sort(key=lambda row: row[0]["date"])
+    stories = _current_posts(ctx.get("news"), [], today, ctx.get("locations"))[1] if "news" in types else []
+    upcoming_types = any(t in ("games", "practices", "events") for t in types)
+
+    # The team filter: a block for every team with more than one on it.
+    show_team = not team
+    filter_on = show_team and p.get("team_filter") != "off"
+    present = {_str(g.get("team_id")) for g, _ in rows}
+    filter_teams = sorted(
+        (t for t in teams.values() if _str(t.get("team_id")) and _str(t.get("team_id")) in present),
+        key=lambda t: _num(t.get("order")),
+    )
+    filter_html = ""
+    if filter_on and len(filter_teams) > 1:
+        filter_html = (
+            '<div class="sb-team-filter" role="group" aria-label="Show one team">'
+            '<button type="button" data-filter="" aria-pressed="true">All teams</button>'
+            + "".join(
+                f'<button type="button" data-filter="{esc(t.get("team_id"))}" aria-pressed="false">{esc(_str(t.get("name")) or "Team")}</button>'
+                for t in filter_teams
+            )
+            + "</div>"
+        )
+
+    albums = _albums_by_id(ctx.get("albums"))
+    places = _places_by_id(ctx.get("locations"))
+    # Table and Calendar: stories as rows of their own kind.
+    story_rows = [
+        ({"kind": "news", "game_id": post.get("post_id"), "title": post.get("title"), "date": post.get("date"), "details": post.get("body"),
+          "album_id": post.get("album_id")}, _parse_date(post.get("date")))
+        for post in stories
+    ]
+    dated = sorted(rows + [row for row in story_rows if row[1]], key=lambda row: row[0]["date"])
+    if not upcoming_types:
+        dated.reverse()
+    empty = '<p class="sb-post-empty">Nothing to show right now.</p>'
+    if layout == "calendar":
+        body = _calendar(dated, team_label, show_team, ctx.get("today")) if dated else empty
+    elif layout == "table":
+        page_size = limit or SCHEDULE_PAGE_SIZE
+        pages = (len(dated) + page_size - 1) // page_size
+        page_no = [i // page_size + 1 for i in range(len(dated))] if pages > 1 else None
+        body = (
+            _render_schedule(dated, "table", team_label, show_team, places,
+                             lambda g: _photos_link(g, albums, ctx.get("base_path"), "sb-game-link"), page_no)
+            if dated
+            else empty
+        )
+        if page_no:
+            back, forward = ("‹ Earlier", "Later ›") if upcoming_types else ("‹ Newer", "Older ›")
+            body = f'<div class="sb-paged">{body}</div>' + _pager(pages, page_size, back, forward)
+    else:
+        # Games, practices, and events as posts beside the stories.
+        def to_post(g):
+            label = team_label(g)
+            if g.get("kind") == "event":
+                tag = ""
+            elif g.get("kind") == "practice":
+                tag = "Practice"
+            else:
+                tag = "Result" if schedule_past(g, today) else "Game"
+            return {
+                "tag_kind": tag.lower(),
+                "post_id": g.get("game_id"),
+                "kind": "event" if g.get("kind") == "event" else "",
+                "tag": tag,
+                "title": (f"{label}: " if show_team and label else "") + _matchup(g),
+                "date": g.get("date"),
+                "end_date": g.get("end_date") if _event_end(g) else "",
+                "time": _time_label(g),
+                "location": _place(g, places)[0],
+                "body": g.get("details") if g.get("kind") == "event" else g.get("notes"),
+                "link": g.get("link") if g.get("kind") == "event" else "",
+                "image": "",
+                "album_id": g.get("album_id"),
+                "extra": _game_label(g) + _game_result(g),
+            }
+
+        items = closest_first(
+            [{"post": to_post(g), "date": g["date"], "upcoming": kind_of(g) != "results", "team": _str(g.get("team_id")) or "*"}
+             for g, _ in rows]
+            + [{"post": dict(post, tag="News", tag_kind="news"), "date": _str(post.get("date")), "upcoming": False, "team": "*"}
+               for post in stories],
+            today,
+        )
+        posts = [it["post"] for it in items]
+        page_size = limit or NEWS_PAGE_SIZE
+        pages = (len(posts) + page_size - 1) // page_size
+        index = {id(post): i for i, post in enumerate(posts)}
+
+        def attrs(post):
+            i = index[id(post)]
+            return (f' data-team="{esc(items[i]["team"])}"' if filter_on else "") + (_page_attr(i // page_size + 1) if pages > 1 else "")
+
+        def dialog(post):
+            return "" if layout == "list" else f"sb-dlg-{block['id']}-{_str(post.get('post_id'))}"
+
+        def photos(post):
+            return _photos_link(post, albums, ctx.get("base_path"), "sb-post-photos")
+
+        body = (
+            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, attrs)}</div>'
+            + _pager(pages, page_size, "‹ Previous", "Next ›")
+            + ("" if layout == "list" else "".join(_post_dialog(post, dialog(post), albums, ctx.get("base_path")) for post in posts))
+            if posts
+            else empty
+        )
+    # A List / Calendar switch beside the list layouts (`calendar`: which first).
+    first = p.get("calendar") if layout != "calendar" and p.get("calendar") in SCHEDULE_CALENDAR else ""
+    if first and dated:
+        def pane(view, html):
+            return f'<div class="sb-view" data-view-pane="{view}"{"" if first == view else " data-view-hidden"}>{html}</div>'
+
+        toggle = (
+            '<div class="sb-view-toggle" role="group" aria-label="View">'
+            + "".join(
+                f'<button type="button" data-view="{view}" aria-pressed="{"true" if first == view else "false"}">{label}</button>'
+                for view, label in (("list", "List"), ("calendar", "Calendar"))
+            )
+            + "</div>"
+        )
+        body = toggle + pane("list", body) + pane("calendar", _calendar(dated, team_label, show_team, ctx.get("today")))
+    more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
+    return _section(block, [], _block_heading(p) + filter_html + body + more)
+
+
 RENDERERS = {
     "hero": _hero,
     "text": _text,
@@ -2185,6 +2419,7 @@ RENDERERS = {
     "contact": _contact,
     "news": _news,
     "schedule": _schedule,
+    "feed": _feed,
     "roster": _roster,
     "albums": _albums,
     "album": _album,
@@ -2340,6 +2575,51 @@ def external_link(page):
     return link if EXTERNAL_LINK.fullmatch(link) else ""
 
 
+def nav_items(pages, page, base_path):
+    """The menu: each shown page's link, in order. A divider page is a line
+    (or its title as a small label); a child page goes in a sub-menu under
+    the page before it (a drop-down in the top header, indented in a
+    sidebar), or stays on its own when there's no page before it. Without
+    dividers or children it's the original list of links. Mirrors navItems
+    in render.js (parity)."""
+    out = []
+    group = None  # {"parent", "children", "active"}
+
+    def flush():
+        nonlocal group
+        if group is None:
+            return
+        if group["children"]:
+            active = " sb-has-active" if group["active"] else ""
+            out.append(f'<div class="sb-nav-group{active}">{group["parent"]}<div class="sb-nav-sub">{"".join(group["children"])}</div></div>')
+        else:
+            out.append(group["parent"])
+        group = None
+
+    for p in sort_pages(pages):
+        if p.get("showInNav") is False:
+            continue
+        if p.get("divider") is True:
+            flush()
+            label = _str(p.get("title"))
+            out.append(f'<span class="sb-nav-divider sb-nav-label">{esc(label)}</span>' if label else '<span class="sb-nav-divider" role="separator"></span>')
+            continue
+        current = _str(p.get("page_id")) == _str(page.get("page_id"))
+        link = external_link(p)
+        href = esc(link) + '" target="_blank" rel="noopener' if link else esc(page_href(base_path, p))
+        active = ' class="sb-active"' if current else ""
+        a = f'<a href="{href}" data-page-id="{esc(p.get("page_id"))}"{active}>{esc(_str(p.get("title")) or "Untitled")}</a>'
+        if p.get("child") is True and group is not None:
+            group["children"].append(a)
+            if current:
+                group["active"] = True
+            continue
+        flush()
+        group = {"parent": a, "children": [], "active": current}
+    flush()
+    return out
+
+
 def page_href(base_path, page):
     path = _str(page.get("path"))
     return base_path + (f"{path}/" if path else "")
@@ -2478,17 +2758,7 @@ def render_page(site, pages, page, ctx):
         + "&display=swap"
     )
 
-    nav_links = []
-    for p in sort_pages(pages):
-        if p.get("showInNav") is False:
-            continue
-        active = ' class="sb-active"' if _str(p.get("page_id")) == _str(page.get("page_id")) else ""
-        link = external_link(p)
-        href = esc(link) + '" target="_blank" rel="noopener' if link else esc(page_href(base_path, p))
-        nav_links.append(
-            f'<a href="{href}" data-page-id="{esc(p.get("page_id"))}"{active}>'
-            f'{esc(_str(p.get("title")) or "Untitled")}</a>'
-        )
+    nav_links = nav_items(pages, page, base_path)
     # Families and staff sign in on the editor's origin (see "Two origins").
     # Where it shows and its words: Website Style's Sign-in link settings.
     sign_in = safe_url(ctx.get("sign_in_url"))

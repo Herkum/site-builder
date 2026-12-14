@@ -2097,10 +2097,37 @@ th[aria-sort="descending"] .th-sort-arrow {
   border-top: 1px solid var(--border);
 }
 
+.text-style-row:not(.open) {
+  grid-template-columns: 1fr;
+}
+
+/* Each Text row folds to its title and sample (a button); open, its
+   settings show under it. */
 .text-style-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.text-style-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.text-style-problem {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
 }
 
 .style-sample {
@@ -2621,6 +2648,12 @@ button.publish-status:disabled {
 }
 
 .page-row.drop-after,
+/* A block dragged onto another page's row: it moves to that page. */
+.page-row.drop-into {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .block-children li.drop-after {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
@@ -3050,6 +3083,26 @@ button.publish-status:disabled {
 
 .style-tabs button {
   padding: 10px 0;
+}
+
+/* A tab with hard-to-read colors (contrastProblems): red, with a dot. */
+.style-tabs button.has-problem {
+  color: var(--danger);
+}
+
+.style-tabs button.has-problem::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: 2px;
+}
+
+.style-tabs button.has-problem.active {
+  border-bottom-color: var(--danger);
 }
 
 /* Website Style > Start from a look. */
@@ -3794,4 +3847,61 @@ button.publish-status:disabled {
 .settings-box > legend .checkbox.switch {
   gap: 8px;
   font-size: 13px;
+}
+
+/* Layout picture: a month calendar (Schedule & News block). */
+.pic-cal {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  width: 100%;
+}
+
+.pic-cal i {
+  height: 6px;
+  border-radius: 1px;
+}
+
+/* Outline: menu dividers and sub-pages (PageOutline.jsx). */
+.panel-heading-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.page-node.child {
+  margin-left: 18px;
+}
+
+.divider-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+
+.divider-line {
+  flex: 1;
+  min-width: 12px;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.divider-label {
+  flex: 0 1 150px;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.divider-label:focus {
+  border-style: solid;
+  color: var(--text);
 }
