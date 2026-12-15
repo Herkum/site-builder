@@ -404,6 +404,21 @@ NOT_PHONE_CHAR = re.compile(r"[^0-9+]")
 IMAGE_WIDTHS = ["full", "wide", "narrow"]
 
 
+# An Image block's picture size: small or medium caps it (for headshots and
+# logos); unset (Large) fills the block's width.
+IMAGE_SIZES = ("small", "medium")
+# Image alignment: where the picture, or each row of photos, sits
+# (`sb-imgal-*`); unset keeps the original look.
+IMAGE_ALIGNS = ("left", "center", "right")
+
+
+def _image_own_width(p):
+    """An Image block's own width (narrow / wide / full), from before it took
+    the standard Layout width like every other block; a Layout width
+    replaces it. Mirrors imageOwnWidth in render.js."""
+    return p.get("width") if p.get("width") in IMAGE_WIDTHS and p.get("layout_width") not in LAYOUT_WIDTH else ""
+
+
 # Block props come from user-edited JSON, so anything that isn't the
 # expected type is treated as empty rather than stringified.
 def _str(value):
@@ -653,14 +668,21 @@ def _text(block, p, ctx):
 
 
 def _image(block, p, ctx):
+    """One picture, or (`source`: upload / album / albums) the photos a Photos
+    block shows, drawn exactly as it draws them."""
+    aligned = [f"sb-imgal-{p['image_align']}"] if p.get("image_align") in IMAGE_ALIGNS else []
+    if _str(p.get("source")) in PHOTO_SOURCES:
+        kind = PHOTO_SOURCES[_str(p.get("source"))]
+        return RENDERERS[kind](dict(block, type=kind, layout=list(block.get("layout") or []) + aligned), p, ctx)
     src = safe_url(p.get("src"))
-    width = p.get("width") if p.get("width") in IMAGE_WIDTHS else "wide"
+    own = _image_own_width(p)
+    classes = ([f"sb-width-{own}"] if own else []) + ([f"sb-img-{p['image_size']}"] if p.get("image_size") in IMAGE_SIZES else []) + aligned
     if not src:
         empty = _placeholder(ctx, "Add an image")
-        return _section(block, [f"sb-width-{width}"], empty) if empty else ""
+        return _section(block, classes, empty) if empty else ""
     caption = f"<figcaption>{esc(p.get('caption'))}</figcaption>" if _str(p.get("caption")) else ""
     figure = f'<figure class="sb-figure"><img src="{esc(src)}" alt="{esc(p.get("alt"))}" loading="lazy">{caption}</figure>'
-    return _section(block, [f"sb-width-{width}"], figure)
+    return _section(block, classes, figure)
 
 
 def _features(block, p, ctx):
@@ -777,7 +799,7 @@ def _role_title(m):
 # The Staff block: people from the Staff table who chose to be on the site,
 # as photo cards, a compact list, or a table, with the fields the block
 # picks. Their email shows only with show_email, whatever the block says.
-STAFF_LAYOUTS = ("cards", "list", "table")
+STAFF_LAYOUTS = ("cards", "list", "list2", "table")
 STAFF_FIELDS = ("photo", "title", "bio", "phone", "email")
 
 
@@ -833,7 +855,8 @@ def _staff(block, p, ctx):
         return _section(block, [], _block_heading(p) + body) if body else ""
     if layout == "cards":
         body = _staff_cards(people, fields)
-    elif layout == "list":
+    elif layout in ("list", "list2"):
+        # The compact list, in one column or (list2) two, one on phones.
         items = []
         for m in people:
             image = _staff_photo(m, "sb-staff-avatar") if "photo" in fields else ""
@@ -846,7 +869,7 @@ def _staff(block, p, ctx):
                 + (_paragraphs(m.get("bio")) if "bio" in fields else "")
                 + "</div></li>"
             )
-        body = f'<ul class="sb-staff-list">{"".join(items)}</ul>'
+        body = f'<ul class="sb-staff-list{" sb-staff-list-2" if layout == "list2" else ""}">{"".join(items)}</ul>'
     else:
         cols = [("title", "Role"), ("phone", "Phone"), ("email", "Email")]
         cols = [c for c in cols if c[0] in fields]
@@ -1006,8 +1029,12 @@ def _post_id(post):
 def _excerpt(post):
     """The first paragraph; CSS clamps it to a few lines (rather than
     cutting characters here, where JS and Python count emoji differently)."""
-    first = PARAGRAPH_BREAK.split(_str(post.get("body")).replace("\r\n", "\n"))[0].strip()
+    first = _first_paragraph(post)
     return f'<p class="sb-post-excerpt">{esc(first)}</p>' if first else ""
+
+
+def _first_paragraph(post):
+    return PARAGRAPH_BREAK.split(_str(post.get("body")).replace("\r\n", "\n"))[0].strip()
 
 
 def _post_title(post, more_url, dialog=""):
@@ -1042,10 +1069,16 @@ def _post_dialog(post, dialog, albums, base_path):
             + (f'<div class="sb-dialog-thumbs">{thumbs}</div>' if thumbs else "")
             + f'<a href="{esc(_album_href(base_path, album["album_id"]))}">View the album ({_media_count(items)})</a></div>'
         )
+    place_html = post.get("place_html")
+    if isinstance(place_html, str):
+        where = f'<p class="sb-post-where">{place_html}</p>' if place_html else ""
+    else:
+        where = _post_where(post)
+    team = f'<p class="sb-post-where">{esc(post.get("team"))}</p>' if _str(post.get("team")) else ""
     return (
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
-        f'{_post_image(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{_post_when(post)}{_post_where(post)}'
+        f'{_post_image(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{team}{_post_when(post)}{where}'
         f"{_paragraphs(post.get('body'))}{more}{strip}</div></dialog>"
     )
 
@@ -1066,7 +1099,7 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
     if layout == "list" and posts and dialog(posts[0]):
         return "".join(
             f'<article class="sb-post sb-post-brief" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
-            f'<h3 class="sb-post-head">{_post_title(p, more_url, dialog(p))}{_post_tag(p)}</h3>{_post_extra(p)}{_post_when(p, False)}{_post_where(p)}{photos(p)}</div></article>'
+            f'<h3 class="sb-post-head">{_post_title(p, more_url, dialog(p))}{_post_tag(p)}</h3>{_post_extra(p)}{_post_when(p, False)}{_post_where(p)}{_excerpt(p)}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "list":
@@ -1076,12 +1109,13 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
             for p in posts
         )
     if layout == "compact":
-        # One line: the title (cut short to fit) with its tag, then the date
-        # and time, then the place; the row opens the popup.
+        # One line: the title (cut short to fit), its tags, the date and time,
+        # and a snippet of its text in the space left (the place is in the
+        # popup); the row opens the popup.
         rows = "".join(
             f'<li{page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">{_post_title(p, more_url, dialog(p))}</span>'
-            f'{_post_tag(p)}{_post_extra(p)}</span><span class="sb-post-at">{esc(_post_when_text(p))}</span>'
-            f'<span class="sb-post-place">{esc(_str(p.get("location")))}</span>{photos(p)}</div></li>'
+            f'{_post_tag(p)}{_post_extra(p)}<span class="sb-post-at">{esc(_post_when_text(p))}</span></span>'
+            f'<span class="sb-post-snippet">{esc(_first_paragraph(p))}</span>{photos(p)}</div></li>'
             for p in posts
         )
         return f'<ul class="sb-post-compact">{rows}</ul>'
@@ -1469,10 +1503,10 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     # Table: one per month (by first day), like basketball-website's list.
     has_results = any(_game_result(g) for g, _ in rows)
     head = (
-        "<thead><tr><th>Event</th><th>Date</th><th>Time</th>"
-        + ("<th>Team</th>" if show_team else "")
-        + "<th>Location</th>"
-        + ("<th>Result</th>" if has_results else "")
+        '<thead><tr><th class="sb-col-event">Event</th><th class="sb-col-date">Date</th><th class="sb-col-time">Time</th>'
+        + ('<th class="sb-col-team">Team</th>' if show_team else "")
+        + '<th class="sb-col-place">Location</th>'
+        + ('<th class="sb-col-result">Result</th>' if has_results else "")
         + "</tr></thead>"
     )
     months = []
@@ -1485,12 +1519,12 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     for month in months:
         body = "".join(
             f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}>'
-            f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
+            f'<td class="sb-col-event"><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
             f"{_event_details(g, True)}{_event_link(g)}{photos(g)}</td>"
-            f"<td>{esc(_numeric_when(g))}</td><td>{esc(_time_label(g))}</td>"
-            + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
-            + f"<td>{_game_location(g, places)}</td>"
-            + (f"<td>{_game_result(g)}</td>" if has_results else "")
+            f'<td class="sb-col-date">{esc(_numeric_when(g))}</td><td class="sb-col-time">{esc(_time_label(g))}</td>'
+            + (f'<td class="sb-col-team">{esc(team_label(g))}</td>' if show_team else "")
+            + f'<td class="sb-col-place">{_game_location(g, places)}</td>'
+            + (f'<td class="sb-col-result">{_game_result(g)}</td>' if has_results else "")
             + "</tr>"
             for i, g, date in month["rows"]
         )
@@ -2048,10 +2082,21 @@ def _video(block, p, ctx):
         return _section(block, [], _block_heading(p) + empty) if empty else ""
     title = _str(p.get("heading")) or "YouTube video"
     caption = f'<p class="sb-video-caption">{esc(p.get("caption"))}</p>' if _str(p.get("caption")) else ""
-    player = (
-        f'<div class="sb-video"><iframe src="{esc(src)}" title="{esc(title)}" loading="lazy" allow="{VIDEO_ALLOW}" '
-        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>'
-    )
+    # The editor's preview is a sandboxed frame with no origin, where
+    # YouTube's player won't load (it needs to know the site), so the
+    # preview shows the video's thumbnail instead. Published pages play it.
+    at = src.index("/embed/") + 7
+    video_id = src[at:at + 11]
+    if ctx.get("preview"):
+        player = (
+            f'<div class="sb-video sb-video-preview"><img src="https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" alt="">'
+            '<span class="sb-video-play" aria-hidden="true"></span><span class="sb-video-note">Plays on the published site</span></div>'
+        )
+    else:
+        player = (
+            f'<div class="sb-video"><iframe src="{esc(src)}" title="{esc(title)}" loading="lazy" allow="{VIDEO_ALLOW}" '
+            'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>'
+        )
     return _section(block, [], _block_heading(p) + player + caption)
 
 
@@ -2119,6 +2164,8 @@ def _drawn_as(block_type, p):
     so layout exceptions like the Image's own width apply."""
     if block_type == "photos":
         return PHOTO_SOURCES.get(_str(p.get("source")), "gallery")
+    if block_type == "image" and _str(p.get("source")) in PHOTO_SOURCES:
+        return PHOTO_SOURCES[_str(p.get("source"))]
     return block_type
 
 
@@ -2457,6 +2504,11 @@ def _feed(block, p, ctx):
             "image": "",
             "album_id": g.get("album_id"),
             "extra": _game_label(g) + _game_result(g),
+            # For the popup: the place with its map link (renderer-built
+            # markup), and the team when the title leaves it out (a one-team
+            # block).
+            "place_html": _game_location(g, places),
+            "team": "" if show_team else team_label(g),
         }
 
     # The calendar: each item is its start time, team, and tag, and opens a
@@ -2646,7 +2698,7 @@ def _layout_classes(block_type, p, theme):
     position = p.get("layout_position") if p.get("layout_position") in BLOCK_POSITIONS else theme["block_position"]
     if position != "center":
         classes.append(f"sb-pos-{position}")
-    if block_type != "image":
+    if block_type != "image" or not _image_own_width(p):
         width = p.get("layout_width") if p.get("layout_width") in LAYOUT_WIDTH else theme["block_width"]
         if width != "normal":
             classes.append(f"sb-lay-w-{width}")

@@ -86,9 +86,21 @@ the site's `block_align`) lines up the heading, text, and buttons as
 centered by default; a block's `layout_position` left / center / right, empty
 = the site's) moves the block's column, background box included, against the
 page's standard 1080px column (`sb-pos-*`); it shows when the block is
-narrower than the page. Content width is narrow, normal, or wide (a block's old
-`full` falls back to the site default). The Hero keeps its own alignment
-and the Image its own width.
+narrower than the page. Left and Right also move the block's text column
+(`.sb-narrow`, `.sb-content-body`, `.sb-rich`, `div.sb-video`, the Image's
+`.sb-figure`) at any width, and a Contact block's details shrink to their
+own width so they can move. Blocks that fill the column (cards, tables)
+can't move at Normal or Wide. The Video block's section and its player
+share the class `sb-video`, so the player's rules are `div.sb-video`. Content width is narrow, normal, or wide (a block's old
+`full` falls back to the site default). The Hero keeps its own alignment.
+The Image takes the standard Layout width too; an Image block from before
+keeps its own `width` (narrow / wide / full, `imageOwnWidth`/
+`_image_own_width`) until a Layout width is set, and the editor shows it as
+the nearest one (narrow, normal, wide). Picking a photo for it opens the
+crop tool with a Shape choice (Original, Landscape, Wide, Square, Portrait:
+`crop: "any"` on the image field, `shapes` in CropDialog). Its `image_size`
+(`small` 320px / `medium` 480px; unset = Large, filling the width) caps the
+picture for headshots and logos (`sb-img-*`); Block alignment places it.
 Every value is from a fixed list or a hex color, never typed CSS. A
 Columns block (blocks side by side, stacking on phones) is planned next.
 
@@ -147,9 +159,14 @@ Calendar switch. Every item reads title first, then its tag, date (MM/DD/YYYY,
 (`postWhere`, `sb-post-where`); the table's columns are Event, Date, Time,
 Team, Location. Items on the same day go by start time (`byDateTime`/
 `_by_date_time`). Every item opens a popup with all its details
-(`postDialog`): the **List** shows just the title with its tag, the date
-and time, and the place (`sb-post-brief`); **Compact** is one line per
-item, the title cut short to fit beside its tag, date and time, and place;
+(`postDialog`: title, tags and score, the team on a one-team block, date
+and time, the place with its map link (`place_html`, from `gameLocation`),
+the full text, More info, and the album): the **List** shows the title with its tag, the date and
+time, the place, and the first paragraph (`sb-post-brief`); **Compact** is
+one line per item: the title cut short to fit, its tags, the date and
+time, and a snippet of its text (`sb-post-snippet`) in the room left (no
+place: it's in the popup); the **Table** keeps Date, Time, Team, and Location
+on one line (`sb-col-*` classes) so Event wraps;
 the **Calendar** shows each item as its start time, team, and tag
 (`calendar(..., popup)`, `sb-cal-link`, popups `sb-dlg-<block>-cal-<id>`). Every layout but the calendar pages (6, or 10 for the
 table; an old block's `limit` sets the size). The fingerprint records the
@@ -209,7 +226,19 @@ The **Features** block's cards are collapsible unless `collapse` is
 `false` (unset counts as on): a card with both a title and text renders
 as `<details>`, title in the `<summary>`, so it opens without any script.
 
-The **Photos** block (`photos`) covers every photo grid: `source` is
+The **Image & photos** block (`image`) is one picture, or with `source`
+(`upload` / `album` / `albums`) exactly what the Photos block shows, drawn
+by the same renderers (the parity test checks the two match). The Photos
+block is retired into it: hidden in the editor, still rendered, and an
+Image block with its source on first edit (as are gallery / album /
+albums). "Several photos" uploads many images at once (`ImagesField`,
+`type: "images"`, items `{src, alt}`). **Image alignment** (`image_align` left /
+center / right; unset keeps the original look: one picture centered,
+photo grids filling the width) puts the picture and its caption, or each
+row of photos, to that side (`sb-imgal-*` on the section: photo grids
+become fixed-size wrapping tiles so the last row aligns too).
+
+The **Photos** block (`photos`, retired) covers every photo grid: `source` is
 `upload` (photos uploaded into the block), `album` (one album), or
 `albums` (all albums as cards). It renders through the older `gallery`,
 `album`, and `albums` renderers, byte for byte, so blocks of those types
@@ -221,8 +250,11 @@ The **Video** block (`video`) is the only thing that puts an `<iframe>`
 on a page: it takes just the 11-character video ID (and a start time)
 from a YouTube link (`youtube_embed` / `youtubeEmbed`) and builds the
 `youtube-nocookie.com/embed/...` URL itself, so a link can't embed any
-other site. In the editor preview (a sandboxed iframe) the player may
-not play; published pages are unaffected.
+other site. The editor preview is a sandboxed iframe with no origin,
+where YouTube's player won't load (it now refuses embeds that don't say
+which site they're on), so with `preview` both renderers draw the video's
+thumbnail (`i.ytimg.com/vi/<id>/hqdefault.jpg`), a play button, and
+"Plays on the published site" instead; published pages get the player.
 
 **Header kept in place** (`header_fixed`: "" = the layout's default, on
 for Header + side menu and off for the top header; `headerFixed`/

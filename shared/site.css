@@ -99,7 +99,8 @@ img {
 }
 
 /* Video block: a 16:9 YouTube player that resizes with the page. */
-.sb-video {
+/* The player box (div): the Video block's section has the same class name. */
+div.sb-video {
   position: relative;
   max-width: 960px;
   aspect-ratio: 16 / 9;
@@ -108,7 +109,48 @@ img {
   background: #000;
 }
 
-.sb-video iframe {
+/* In the editor's preview (YouTube can't play there): the thumbnail, a
+   play button, and a note. */
+div.sb-video-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sb-video-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 68px;
+  height: 48px;
+  border-radius: 12px;
+  background: #ff0000;
+  transform: translate(-50%, -50%);
+}
+
+.sb-video-play::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 54%;
+  border-width: 11px 0 11px 18px;
+  border-style: solid;
+  border-color: transparent transparent transparent #ffffff;
+  transform: translate(-50%, -50%);
+}
+
+.sb-video-note {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #ffffff;
+  font-size: 0.8rem;
+}
+
+div.sb-video iframe {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1199,6 +1241,16 @@ pre.sb-md code {
   max-width: 640px;
 }
 
+/* Image size: Small and Medium cap the picture (headshots, logos); Block
+   alignment places it. */
+.sb-img-small .sb-figure {
+  max-width: 320px;
+}
+
+.sb-img-medium .sb-figure {
+  max-width: 480px;
+}
+
 .sb-width-full .sb-inner {
   max-width: none;
   padding: 0;
@@ -1276,14 +1328,16 @@ pre.sb-md code {
   margin-bottom: 12px;
 }
 
-.sb-gallery {
+/* The photo grid (div): the block's section can have the same class name
+   (a Gallery, or Image & photos showing several photos). */
+div.sb-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 12px;
   margin-top: 24px;
 }
 
-.sb-gallery img {
+div.sb-gallery img {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
@@ -1409,6 +1463,14 @@ section.sb-contact .sb-narrow {
   max-width: none;
 }
 
+/* Moved left or right (Block alignment), the details keep to their own
+   width so they can move with it. */
+section.sb-contact.sb-pos-left .sb-narrow,
+section.sb-contact.sb-pos-right .sb-narrow {
+  width: fit-content;
+  max-width: 100%;
+}
+
 ul.sb-contact-cards {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
@@ -1519,6 +1581,18 @@ ul.sb-contact-inline li {
   padding: 0;
   display: grid;
   gap: 18px;
+}
+
+/* Compact list in two columns (one on phones). */
+.sb-staff-list-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 32px;
+}
+
+@media (max-width: 640px) {
+  .sb-staff-list-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .sb-staff-list li {
@@ -1671,7 +1745,8 @@ ul.sb-contact-inline li {
   overflow-x: auto;
 }
 
-.sb-schedule {
+/* The table: the older Schedule block's section has the same class name. */
+table.sb-schedule {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.95rem;
@@ -1692,9 +1767,26 @@ ul.sb-contact-inline li {
   vertical-align: top;
 }
 
-.sb-schedule td:first-child {
+/* Date, Time, Team, and Location keep to one line (Date, Time, and Team
+   with a minimum width); Event wraps in the room left. */
+.sb-schedule .sb-col-date,
+.sb-schedule .sb-col-time,
+.sb-schedule .sb-col-team,
+.sb-schedule .sb-col-place {
   white-space: nowrap;
+}
+
+.sb-schedule td.sb-col-date {
+  min-width: 7.5em;
   font-weight: 600;
+}
+
+.sb-schedule .sb-col-time {
+  min-width: 6em;
+}
+
+.sb-schedule .sb-col-team {
+  min-width: 7em;
 }
 
 .sb-game-label {
@@ -1859,7 +1951,8 @@ p.sb-game-details {
 
 /* Roster block. Layouts: table, cards. */
 
-.sb-roster {
+/* The table: the Roster block's section has the same class name. */
+table.sb-roster {
   width: 100%;
   margin-top: 16px;
   border-collapse: collapse;
@@ -2280,7 +2373,7 @@ p.sb-game-details {
 .sb-lay-center .sb-narrow,
 .sb-lay-center .sb-content-body,
 .sb-lay-center .sb-rich,
-.sb-lay-center .sb-video,
+.sb-lay-center div.sb-video,
 .sb-lay-center .sb-lead {
   margin-left: auto;
   margin-right: auto;
@@ -2289,7 +2382,7 @@ p.sb-game-details {
 .sb-lay-right .sb-narrow,
 .sb-lay-right .sb-content-body,
 .sb-lay-right .sb-rich,
-.sb-lay-right .sb-video,
+.sb-lay-right div.sb-video,
 .sb-lay-right .sb-lead {
   margin-left: auto;
 }
@@ -2304,6 +2397,29 @@ p.sb-game-details {
 
 .sb-pos-right > .sb-inner {
   margin-right: max(0px, calc((100% - 1080px) / 2));
+  margin-left: auto;
+}
+
+/* At any width, Block alignment also moves the block's text column (the
+   narrower box its heading and text sit in) to that side; Text alignment
+   then only lines the text up inside it. */
+.sb-block.sb-pos-left .sb-narrow,
+.sb-block.sb-pos-left .sb-content-body,
+.sb-block.sb-pos-left .sb-rich,
+.sb-block.sb-pos-left div.sb-video,
+.sb-block.sb-pos-left .sb-figure,
+.sb-block.sb-pos-left .sb-lead {
+  margin-right: auto;
+  margin-left: 0;
+}
+
+.sb-block.sb-pos-right .sb-narrow,
+.sb-block.sb-pos-right .sb-content-body,
+.sb-block.sb-pos-right .sb-rich,
+.sb-block.sb-pos-right div.sb-video,
+.sb-block.sb-pos-right .sb-figure,
+.sb-block.sb-pos-right .sb-lead {
+  margin-right: 0;
   margin-left: auto;
 }
 
@@ -2325,7 +2441,7 @@ p.sb-game-details {
   max-width: 960px;
 }
 
-.sb-lay-w-wide .sb-video {
+.sb-lay-w-wide div.sb-video {
   max-width: 1200px;
 }
 
@@ -2895,27 +3011,15 @@ p.sb-game-details {
   max-width: none;
 }
 
-/* Readable over a Content block's background photo, and centered: the
-   card's contents across it, and the sponsor beside the text, up and down. */
+/* Readable over a Content block's background photo, and level with the
+   text beside it. */
 .sb-content-sponsor {
   align-self: center;
 }
 
 .sb-content-sponsor .sb-sponsor-spotlight {
-  align-items: center;
   color: var(--sb-text);
   background: var(--sb-bg);
-  text-align: center;
-}
-
-.sb-content-sponsor .sb-sponsor-text {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.sb-content-sponsor .sb-sponsor-logo {
-  object-position: center;
 }
 
 @media (max-width: 720px) {
@@ -2943,21 +3047,37 @@ p.sb-game-details {
   gap: 16px;
 }
 
+/* Every sponsor card (Sponsors block cards, levels, and Spotlight, and the
+   Content block's sponsor): logo and words centered, the website link at
+   the bottom so a row of cards lines up. */
 .sb-sponsor,
 .sb-sponsor-spotlight {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 10px;
   padding: 18px;
   border-radius: 14px;
   background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  text-align: center;
+}
+
+.sb-sponsor-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sb-sponsor-text .sb-sponsor-link {
+  margin-top: auto;
 }
 
 .sb-sponsor-logo {
   width: 100%;
   max-height: 96px;
   object-fit: contain;
-  object-position: left center;
+  object-position: center;
 }
 
 .sb-sponsor h3,
@@ -3156,7 +3276,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
    tag, the date and time, and the place; the whole row opens the popup. */
 .sb-post-head {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -3175,26 +3295,26 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   margin: 0;
 }
 
-.sb-post-at,
-.sb-post-place {
+.sb-post-at {
   flex: 0 0 auto;
   color: color-mix(in srgb, currentColor 70%, transparent);
   font-size: 0.85rem;
   white-space: nowrap;
 }
 
-.sb-post-at,
-.sb-post-place {
+.sb-post-row .sb-post-at {
+  flex: none;
+}
+
+/* What's left of the line: the start of the item's text. */
+.sb-post-snippet {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
+  font-size: 0.9rem;
+  opacity: 0.8;
   text-overflow: ellipsis;
-}
-
-.sb-post-at {
-  width: 240px;
-}
-
-.sb-post-place {
-  width: 130px;
+  white-space: nowrap;
 }
 
 @media (max-width: 640px) {
@@ -3207,9 +3327,8 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
     flex-basis: 100%;
   }
 
-  .sb-post-at,
-  .sb-post-place {
-    width: auto;
+  .sb-post-snippet {
+    flex-basis: 100%;
   }
 }
 
@@ -3253,4 +3372,68 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   margin: 0;
   padding: 0 6px;
   font-size: 0.7rem;
+}
+
+/* Image alignment (Image & photos): one picture and its caption to the
+   left, center, or right; and photos (several, an album, all albums) as
+   fixed-size tiles in rows, each row, the last too, to that side. Unset,
+   the picture is centered and photo grids fill the width. Later than Block
+   alignment's rules, so it decides where the picture sits in the block. */
+.sb-block.sb-imgal-left .sb-figure {
+  margin-right: auto;
+  margin-left: 0;
+}
+
+.sb-block.sb-imgal-center .sb-figure {
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.sb-block.sb-imgal-right .sb-figure {
+  margin-right: 0;
+  margin-left: auto;
+}
+
+.sb-imgal-left .sb-figure figcaption {
+  text-align: left;
+}
+
+.sb-imgal-right .sb-figure figcaption {
+  text-align: right;
+}
+
+.sb-imgal-left div.sb-gallery,
+.sb-imgal-center div.sb-gallery,
+.sb-imgal-right div.sb-gallery,
+.sb-imgal-left .sb-album-photos,
+.sb-imgal-center .sb-album-photos,
+.sb-imgal-right .sb-album-photos,
+.sb-imgal-left .sb-album-grid,
+.sb-imgal-center .sb-album-grid,
+.sb-imgal-right .sb-album-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.sb-imgal-center div.sb-gallery,
+.sb-imgal-center .sb-album-photos,
+.sb-imgal-center .sb-album-grid {
+  justify-content: center;
+}
+
+.sb-imgal-right div.sb-gallery,
+.sb-imgal-right .sb-album-photos,
+.sb-imgal-right .sb-album-grid {
+  justify-content: flex-end;
+}
+
+[class*="sb-imgal-"] div.sb-gallery > img,
+[class*="sb-imgal-"] .sb-album-photos > * {
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+[class*="sb-imgal-"] .sb-album-grid > * {
+  flex: 0 1 240px;
+  min-width: 180px;
 }

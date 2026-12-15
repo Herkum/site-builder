@@ -55,7 +55,7 @@ export const PAGE_TEMPLATES = [
     path: "news",
     blocks: () => [
       block("feed", { heading: "News & events", types: ["events", "news"], team_filter: "off", layout: "list" }),
-      block("photos", { heading: "Photo albums", source: "albums" }),
+      block("image", { heading: "Photo albums", source: "albums" }),
     ],
   },
   {

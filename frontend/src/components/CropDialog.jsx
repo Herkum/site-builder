@@ -6,18 +6,23 @@ import { Modal } from "./Modal.jsx";
 // site uses (`aspect`, width / height); drag to move it, scroll or slide
 // to zoom, and "Use this crop" draws exactly the window onto a new image.
 // The window is always filled: the image can't zoom out or move past it.
-// Keyboard: arrow keys move, + and - zoom.
+// Keyboard: arrow keys move, + and - zoom. With `shapes` ([label, width /
+// height], null for the photo's own shape) the person picks the shape too.
 const FRAME = 440; // the square the image is shown in, in px
 const WINDOW = 0.82; // the crop window's longer side, as a share of FRAME
 const OUT = 1200; // the cropped image's longer side, in px
 const MAX_ZOOM = 6;
 
-export function CropDialog({ file, aspect = 1, title = "Crop photo", onUse, onClose }) {
+export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title = "Crop photo", onUse, onClose }) {
   const [src, setSrc] = useState("");
   const [image, setImage] = useState(null); // the loaded <img>
   const [error, setError] = useState("");
   const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
+  const [shape, setShape] = useState(0); // which of `shapes`
   const frameRef = useRef(null);
+  const nw = image?.naturalWidth || 1;
+  const nh = image?.naturalHeight || 1;
+  const aspect = shapes ? shapes[shape][1] || nw / nh : fixedAspect;
 
   // The crop window, centered in the frame.
   const FW = aspect >= 1 ? FRAME * WINDOW : FRAME * WINDOW * aspect;
@@ -25,19 +30,25 @@ export function CropDialog({ file, aspect = 1, title = "Crop photo", onUse, onCl
   const fx = (FRAME - FW) / 2;
   const fy = (FRAME - FH) / 2;
 
+  // Load the file. A load this effect has cleaned up (React runs effects
+  // twice in development) is ignored, so revoking its URL can't report the
+  // file as unreadable.
   useEffect(() => {
     const url = URL.createObjectURL(file);
+    let live = true;
     setSrc(url);
+    setError("");
     const img = new Image();
-    img.onload = () => setImage(img);
-    img.onerror = () => setError("That file couldn't be read as an image.");
+    img.onload = () => live && setImage(img);
+    img.onerror = () => live && setError("That file couldn't be read as an image.");
     img.src = url;
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      live = false;
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   // Zoom 1 fits the whole image in the frame; the least zoom covers the window.
-  const nw = image?.naturalWidth || 1;
-  const nh = image?.naturalHeight || 1;
   const fit = Math.min(FRAME / nw, FRAME / nh);
   const minZoom = Math.max(FW / nw, FH / nh) / fit;
 
@@ -53,7 +64,7 @@ export function CropDialog({ file, aspect = 1, title = "Crop photo", onUse, onCl
   const reset = () => setView(clamp({ zoom: minZoom, ox: 0, oy: 0 }));
   useEffect(() => {
     if (image) reset();
-  }, [image]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [image, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { zoom, ox, oy } = view;
   const scale = fit * zoom;
@@ -147,6 +158,15 @@ export function CropDialog({ file, aspect = 1, title = "Crop photo", onUse, onCl
       <p className="muted small">
         The bright window is what the website shows. Drag the photo to move it; scroll or use the slider to zoom.
       </p>
+      {shapes && (
+        <div className="segmented crop-shapes" role="radiogroup" aria-label="Shape">
+          {shapes.map(([label], i) => (
+            <button key={label} type="button" role="radio" aria-checked={shape === i} className={shape === i ? "active" : ""} onClick={() => setShape(i)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {error ? (
         <p className="error-text">{error}</p>
       ) : (

@@ -1042,7 +1042,7 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
         {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
           "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
         {row("block_position", "Block alignment", POSITION_LABELS, ["left", "center", "right"], (v) => `block-${v}`,
-          "Where each block sits on the page when it's narrower than the page (Narrow or Normal width). A block can set its own in its Layout.")}
+          "Where each block sits on the page: left, centered, or right. At Normal or Wide width a block that fills the page can't move, but its text column still does. A block can set its own in its Layout.")}
         {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`,
           "How wide each block's content runs on the page: Narrow, Normal, or Wide. A block can set its own in its Layout.")}
         {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`,
@@ -1061,7 +1061,9 @@ export function blockLayoutFields(type, theme) {
     // Text alignment shows in the block's Content section (`content`); it
     // replaces the older Layout alignment (layout_align), which BlockSettings
     // shows here and clears on the first change.
-    type !== "hero" && {
+    // Not on the Image: its picture fills its width and its caption is always
+    // centered (Block alignment moves the picture).
+    type !== "hero" && type !== "image" && {
       content: true,
       name: "content_align",
       label: "Text alignment",
@@ -1074,12 +1076,12 @@ export function blockLayoutFields(type, theme) {
     {
       name: "layout_position",
       label: "Block alignment",
-      hint: "Where the block sits on the page when it's narrower than the page (Narrow or Normal width).",
+      hint: "Where the block sits on the page: left, centered, or right. At Normal or Wide width a block that fills the page can't move, but its text column still does.",
       type: "select",
       options: [...site(POSITION_LABELS, "block_position"), ...Object.entries(POSITION_LABELS)],
       icons: { "": "default", left: "block-left", center: "block-center", right: "block-right" },
     },
-    type !== "image" && {
+    {
       name: "layout_width",
       label: "Width",
       type: "select",

@@ -141,16 +141,79 @@ export const BLOCK_TYPES = {
     ],
     defaults: { heading: "About", body: "Tell visitors who you are and what you offer." },
   },
+  // One image, or (`source`) a grid of photos uploaded here, one photo
+  // album, or every album: the Photos block's choices, which it now covers.
   image: {
-    label: "Image",
-    description: "A single photo with an optional caption",
+    label: "Image & photos",
+    description: "One image, several photos in a grid, or a photo album",
     fields: [
-      { name: "src", label: "Image", type: "image" },
-      { name: "alt", label: "Description", type: "text", hint: "Read aloud by screen readers" },
-      { name: "caption", label: "Caption", type: "text" },
-      { group: "display", name: "width", label: "Width", type: "select", options: [["narrow", "Narrow"], ["wide", "Wide"], ["full", "Full width"]] },
+      {
+        name: "source",
+        label: "Show",
+        type: "select",
+        options: [
+          ["", "One image"],
+          ["upload", "Several photos"],
+          ["album", "A photo album"],
+          ["albums", "All albums"],
+        ],
+      },
+      { name: "heading", label: "Header", type: "text", showIf: (p) => p.source === "upload" || p.source === "albums" },
+      {
+        name: "image_align",
+        label: "Image alignment",
+        type: "select",
+        options: [
+          ["", "Default"],
+          ["left", "Left"],
+          ["center", "Centered"],
+          ["right", "Right"],
+        ],
+        icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
+        hint: "Where the picture, or each row of photos, sits. Default: one picture centered, photos filling the width.",
+      },
+      {
+        name: "images",
+        label: "Photos",
+        type: "images",
+        showIf: (p) => p.source === "upload",
+      },
+      {
+        name: "album",
+        label: "Album",
+        type: "select",
+        options: (club) => [["", "Choose an album…"], ...(club.albums || []).map((a) => [a.album_id, a.title])],
+        hint: "Albums are made in Edit Content > Photos. It shows the album's title and updates when the album is saved.",
+        showIf: (p) => p.source === "album",
+      },
+      {
+        name: "limit",
+        label: "How many",
+        type: "select",
+        options: [["", "All"], ...["1", "2", "3", "4", "6", "8", "12"].map((n) => [n, n])],
+        showIf: (p) => p.source === "albums",
+      },
+      // A picked photo opens the crop tool, where its shape is chosen too.
+      { name: "src", label: "Image", type: "image", crop: "any", showIf: (p) => !p.source },
+      {
+        name: "image_size",
+        label: "Image size",
+        type: "select",
+        options: [
+          ["small", "Small"],
+          ["medium", "Medium"],
+          ["", "Large"],
+        ],
+        icons: { small: "img-small", medium: "img-medium", "": "img-large" },
+        showIf: (p) => !p.source,
+        hint: "Small and Medium suit headshots and logos; Large fills the block's Width. Block alignment (Layout) places a smaller picture.",
+      },
+      { name: "alt", label: "Description", type: "text", hint: "Read aloud by screen readers", showIf: (p) => !p.source },
+      { name: "caption", label: "Caption", type: "text", showIf: (p) => !p.source },
+      // Its size is the standard Width in Layout. Blocks from before keep
+      // their own `width` until a Layout width replaces it (BlockSettings).
     ],
-    defaults: { src: "", alt: "", caption: "", width: "wide" },
+    defaults: { source: "", src: "", alt: "", caption: "" },
   },
   features: {
     label: "Features",
@@ -195,9 +258,13 @@ export const BLOCK_TYPES = {
   // One Photos block for all three kinds of photo grid. The older gallery,
   // album, and albums blocks still render (the Photos block draws exactly
   // the same HTML); they aren't offered for new blocks, and editing one
-  // turns it into a Photos block (see becomes and the Editor).
+  // turns it into an Image block with that source (see becomes and the Editor).
+  // Retired into the Image block (same choices, same pages): it still
+  // renders, and becomes an Image block on its first edit.
   photos: {
     label: "Photos",
+    hidden: true,
+    becomes: (p) => ({ type: "image", props: { ...p, source: p.source || "upload" } }),
     description: "Photos uploaded here, one album's photos, or all your albums",
     fields: [
       {
@@ -249,7 +316,7 @@ export const BLOCK_TYPES = {
   gallery: {
     label: "Photos",
     hidden: true,
-    becomes: (p) => ({ type: "photos", props: { ...p, source: "upload" } }),
+    becomes: (p) => ({ type: "image", props: { ...p, source: "upload" } }),
     description: "A grid of photos uploaded to this block",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -289,9 +356,19 @@ export const BLOCK_TYPES = {
     description: "Email, phone, addresses, and social links, all from Club Info",
     fields: [
       { name: "heading", label: "Header", type: "text" },
+      // Display and what to show are in Content, as on the other blocks.
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["list", "List"],
+          ["cards", "Cards, side by side"],
+          ["inline", "One line"],
+        ],
+      },
       {
         name: "show",
-        group: "show",
         label: "Show",
         type: "checklist",
         options: [
@@ -305,19 +382,7 @@ export const BLOCK_TYPES = {
         fallback: ["email", "phone", "address"],
       },
       {
-        name: "layout",
-        group: "display",
-        label: "Layout",
-        type: "select",
-        options: [
-          ["list", "List"],
-          ["cards", "Cards, side by side"],
-          ["inline", "One line"],
-        ],
-      },
-      {
         name: "staff",
-        group: "show",
         label: "Staff list (old: use a Staff block instead)",
         type: "select",
         options: [
@@ -337,6 +402,16 @@ export const BLOCK_TYPES = {
     description: "Ways to pay or donate (from Club Info's payment methods)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
+      // Display as picture cards, as the other blocks show it.
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["cards", "Cards"],
+          ["list", "List"],
+        ],
+      },
       {
         name: "purpose",
         label: "Show",
@@ -349,28 +424,19 @@ export const BLOCK_TYPES = {
         ],
         hint: "Add payment methods, and what each is for, in Club Info.",
       },
-      {
-        name: "layout",
-        label: "Display",
-        type: "select",
-        dropdown: true,
-        options: [
-          ["cards", "Cards"],
-          ["list", "List"],
-        ],
-      },
     ],
     defaults: { heading: "Ways to give", purpose: "donation", layout: "cards" },
   },
   sponsors: {
     label: "Sponsors",
+    // Display and levels are in Content; then Layout, then the Button.
+    sectionOrder: ["content", "layout", "button"],
     description: "Your sponsors as cards, by level, or one at a time as a Spotlight (from the Sponsors action)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
       {
         name: "layout",
-        group: "display",
-        label: "Show",
+        label: "Display",
         type: "select",
         options: [
           ["cards", "Cards: one grid of sponsor cards"],
@@ -380,7 +446,6 @@ export const BLOCK_TYPES = {
       },
       {
         name: "levels",
-        group: "display",
         label: "Levels",
         type: "checklist",
         options: sponsorLevels,
@@ -394,11 +459,11 @@ export const BLOCK_TYPES = {
   staff: {
     label: "Staff",
     description: "Coaches and staff (from Edit Access)",
+    // Everything (who, display, and what to show) is in Content; then Layout.
     fields: [
       { name: "heading", label: "Header", type: "text" },
       {
         name: "which",
-        group: "people",
         label: "Who",
         type: "select",
         options: [
@@ -410,19 +475,18 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
-        group: "display",
-        label: "Layout",
+        label: "Display",
         type: "select",
         options: [
           ["cards", "Photo cards"],
           ["list", "Compact list"],
+          ["list2", "Compact list"],
           ["table", "Table"],
         ],
         half: true,
       },
       {
         name: "fields",
-        group: "people",
         label: "Show",
         type: "checklist",
         options: [
@@ -439,12 +503,12 @@ export const BLOCK_TYPES = {
   },
   roster: {
     label: "Roster",
+    // Teams, Display, and Height and weight are all in Content; then Layout.
     description: "One or more teams' players, in the order you pick (from Teams and Players)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
       {
         name: "teams",
-        group: "players",
         label: "Teams",
         type: "ordered",
         // The club's teams, in their Teams order (resolved by the Editor).
@@ -459,7 +523,6 @@ export const BLOCK_TYPES = {
       },
       {
         name: "layout",
-        group: "display",
         label: "Display",
         type: "select",
         options: [
@@ -469,7 +532,6 @@ export const BLOCK_TYPES = {
       },
       {
         name: "size",
-        group: "players",
         label: "Height and weight",
         type: "select",
         options: [
@@ -683,7 +745,7 @@ export const BLOCK_TYPES = {
   albums: {
     label: "Photos",
     hidden: true,
-    becomes: (p) => ({ type: "photos", props: { ...p, source: "albums" } }),
+    becomes: (p) => ({ type: "image", props: { ...p, source: "albums" } }),
     description: "Your photo albums, newest first (from Edit Content > Photos)",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -726,7 +788,7 @@ export const BLOCK_TYPES = {
   album: {
     label: "Photos",
     hidden: true,
-    becomes: (p) => ({ type: "photos", props: { ...p, source: "album" } }),
+    becomes: (p) => ({ type: "image", props: { ...p, source: "album" } }),
     description: "One album's photos (from Edit Content > Photos)",
     fields: [
       {

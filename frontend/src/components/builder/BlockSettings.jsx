@@ -139,7 +139,8 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
       .map(([, section]) => section);
   const all = BLOCK_TYPES[type].fields;
   const props = block.props || {};
-  const layoutAll = blockLayoutFields(block.type, theme).filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]));
+  // The layout fields of the block it is (or becomes, for an older one).
+  const layoutAll = blockLayoutFields(type, theme).filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]));
   // The block's background and border (Layout props) are set in its Content
   // section, each in its own box (ToggleBox).
   const backgroundFields = layoutAll.filter((f) => f.background);
@@ -148,6 +149,17 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   // Text alignment: a block from before it shows its older Layout
   // alignment, which the first change replaces.
   const alignView = { ...props, content_align: props.content_align || props.layout_align || "" };
+  // An Image block from before the standard Width shows its own width as
+  // the nearest one; the first Width change replaces it.
+  const OLD_IMAGE_WIDTHS = { narrow: "narrow", wide: "normal", full: "wide" };
+  const oldImageWidth = type === "image" && !props.layout_width ? OLD_IMAGE_WIDTHS[props.width] : undefined;
+  const layoutView = oldImageWidth ? { ...props, layout_width: oldImageWidth } : props;
+  const editLayoutFields = (next) => {
+    if (type === "image" && next.layout_width !== layoutView.layout_width) {
+      const { width, ...rest } = next; // eslint-disable-line no-unused-vars
+      editLayout(rest);
+    } else editLayout(oldImageWidth ? { ...next, layout_width: props.layout_width } : next);
+  };
   const editAlign = (next) => {
     const { layout_align, ...rest } = next; // eslint-disable-line no-unused-vars
     editLayout(rest);
@@ -163,7 +175,7 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   const first = sections[0]?.id || "layout";
   const [openSection, setOpenSection] = useState(first);
   useEffect(() => setOpenSection(first), [block.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const customLayout = layoutFields.some((f) => props[f.name]);
+  const customLayout = layoutFields.some((f) => layoutView[f.name]);
   // An older block becomes its new block on its first edit.
   const edit = (next) => onChange({ ...block, type, props: next }, `block:${block.id}:${changedKeys(values, next)}`);
   const editLayout = (next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`);
@@ -210,7 +222,7 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
               open={openSection === "layout"}
               onToggle={toggle("layout")}
             >
-              <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
+              <FieldList visual fields={layoutFields} values={layoutView} onChange={editLayoutFields} />
             </Section>,
           ],
         ])}

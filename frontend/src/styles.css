@@ -1101,6 +1101,14 @@ textarea {
   cursor: pointer;
 }
 
+.crop-shapes {
+  margin: 0 0 12px;
+}
+
+.crop-shapes button {
+  padding: 6px 12px;
+}
+
 .segmented button.active {
   background: var(--surface);
   color: var(--text);
@@ -2787,6 +2795,18 @@ button.publish-status:disabled {
 
 .pic-tier-small i {
   height: 8px;
+}
+
+/* Two columns of photo-and-line rows (a compact list in two columns). */
+.pic-media2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pic-media2 .pic-media i {
+  width: 12px;
+  height: 12px;
 }
 
 .pic-line,

@@ -5,7 +5,7 @@ import { Modal } from "./Modal.jsx";
 // "Add a block": the block types in groups, with an icon each and a search.
 // Types not listed in a group (a new one, say) show under Other.
 const GROUPS = [
-  ["Text & media", ["content", "features", "image", "photos", "video"]],
+  ["Text & media", ["content", "features", "image", "video"]],
   ["Club data · updates by itself", ["feed", "roster", "staff", "sponsors", "albums"]],
   ["Other", ["contact", "html"]],
 ];

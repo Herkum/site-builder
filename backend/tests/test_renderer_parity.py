@@ -375,6 +375,7 @@ class RendererParityTest(unittest.TestCase):
             {}, {"heading": "Coaches", "which": "coaches", "layout": "list"}, {"which": "admins", "layout": "table"},
             {"layout": "table", "fields": ["title", "email"]}, {"layout": "list", "fields": ["photo", "bio", "phone"]},
             {"layout": "cards", "fields": []}, {"layout": "cards", "fields": "photo", "which": "bogus"},
+            {"layout": "list2"}, {"layout": "list2", "fields": ["title", "phone"], "which": "coaches"},
         ]):
             blocks.append({"id": f"s{i}", "type": "staff", "props": props})
         page = {"page_id": "c", "title": "Contact", "path": "", "blocks": blocks}
@@ -385,6 +386,8 @@ class RendererParityTest(unittest.TestCase):
                     if ctx_info is not None:
                         ctx["info"] = ctx_info
                     self.assert_same(SITE, [page], ctx)
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "staff": STAFF})
+        self.assertIn('<ul class="sb-staff-list sb-staff-list-2">', html)  # the compact list in two columns
 
     def test_markdown(self):
         samples = [
@@ -774,7 +777,8 @@ class RendererParityTest(unittest.TestCase):
         self.assertEqual(html.count("<script"), 1)
 
     def test_feed_calendar_list_and_compact_popups(self):
-        rows = [{"game_id": "g1", "kind": "game", "team_id": "t1", "date": "2026-12-16", "time": "18:00", "opponent": "Eagles", "location": "Main Gym"},
+        rows = [{"game_id": "g1", "kind": "game", "team_id": "t1", "date": "2026-12-16", "time": "18:00", "opponent": "Eagles", "location": "Main Gym",
+                 "address": "1 Main St"},
                 {"game_id": "p1", "kind": "practice", "team_id": "t1", "date": "2026-12-17", "time": "17:30", "end_time": "19:00", "notes": "Bring water"},
                 {"game_id": "e1", "kind": "event", "team_id": "", "date": "2026-12-20", "end_date": "2026-12-21", "title": "Banquet", "details": "Dinner"}]
         news = [{"post_id": "n1", "title": "Tryouts", "date": "2026-12-09", "body": "Sign up"}]
@@ -806,6 +810,13 @@ class RendererParityTest(unittest.TestCase):
         both = html[html.index('data-block-id="cards"'):html.index('data-block-id="one"')]
         self.assertIn('id="sb-dlg-cards-g1"', both)
         self.assertIn('id="sb-dlg-cards-cal-g1"', both)
+        # The popup has everything: the place with its map link, and on a
+        # one-team block (whose titles leave the team out) the team.
+        self.assertIn('<p class="sb-post-meta"><span class="sb-post-tag sb-tag-game">Game</span>12/16/2026 · 6:00 PM</p>'
+                      '<p class="sb-post-where"><a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Main%20St" target="_blank" '
+                      'rel="noopener">Main Gym</a></p>', lst)
+        one = html[html.index('data-block-id="one"'):]
+        self.assertIn('<h2 id="sb-dlg-one-g1-title">vs Eagles</h2><p class="sb-post-where">Black (14U)</p>', one)
 
     def test_team_names_filter_dropdown_and_toc(self):
         teams = [{"team_id": f"t{i}", "name": f"Team {i}", "division": f" {10 + i}U " if i % 2 else "", "order": i} for i in range(8)]
@@ -975,6 +986,66 @@ class RendererParityTest(unittest.TestCase):
         self.assertRegex(html, r'class="sb-block sb-text( sb-lay-[^"]*)?" data-block-id="text10"')
         self.assertNotIn("sb-pos-", renderer.render_page(SITE, [{"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}],
                                                          {"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}, ctx))
+
+    def test_image_width(self):
+        # New Image blocks take the standard Layout width; older ones keep their
+        # own width until a Layout width replaces it.
+        variants = [{}, {"width": "narrow"}, {"width": "wide"}, {"width": "full"}, {"layout_width": "narrow"},
+                    {"width": "full", "layout_width": "wide"}, {"width": "narrow", "layout_width": "bogus"}, {"width": 5},
+                    {"image_size": "small", "layout_position": "left"}, {"image_size": "medium", "width": "narrow"}, {"image_size": "huge"}]
+        blocks = [{"id": f"i{i}", "type": "image", "props": dict({"src": "/u/a.png"}, **v)} for i, v in enumerate(variants)]
+        blocks.append({"id": "empty", "type": "image", "props": {"width": "narrow"}})
+        page = {"page_id": "i", "title": "I", "path": "", "blocks": blocks}
+        for theme in ({}, {"block_width": "wide"}):
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn('class="sb-block sb-image" data-block-id="i0"', html)
+        self.assertIn('class="sb-block sb-image sb-width-full" data-block-id="i3"', html)
+        self.assertIn('class="sb-block sb-image sb-lay-w-narrow" data-block-id="i4"', html)
+        self.assertIn('class="sb-block sb-image sb-lay-w-wide" data-block-id="i5"', html)  # the Layout width replaced "full"
+        self.assertIn('class="sb-block sb-image sb-img-small sb-pos-left" data-block-id="i8"', html)
+        self.assertIn('class="sb-block sb-image sb-width-narrow sb-img-medium" data-block-id="i9"', html)
+        self.assertIn('class="sb-block sb-image" data-block-id="i10"', html)  # not a size: Large
+
+    def test_image_block_photo_sources(self):
+        # An Image block with a source draws exactly as a Photos block with the
+        # same settings (the Photos block now converts into it).
+        albums = [{"album_id": "a1", "title": "Tournament", "date": "2026-11-01",
+                   "photos": [{"src": "/u/1.jpg", "type": "image"}, {"src": "/u/2.jpg", "type": "image", "caption": "Win"}]}]
+        settings = [{"source": "upload", "heading": "Gym", "images": [{"src": "/u/g.jpg", "alt": "Gym"}, {"src": "javascript:x"}]},
+                    {"source": "album", "album": "a1"}, {"source": "albums", "heading": "Albums", "limit": "1"},
+                    {"source": "upload", "images": [], "layout_width": "narrow", "layout_position": "right"}]
+        # Image alignment: only the Image block has it (a class on the section).
+        aligned = [{"source": "upload", "images": [{"src": "/u/g.jpg"}], "image_align": "center"}, {"source": "album", "album": "a1", "image_align": "right"},
+                   {"source": "albums", "image_align": "left"}, {"src": "/u/a.png", "image_size": "small", "image_align": "right"},
+                   {"src": "/u/a.png", "image_align": "middle"}]
+        for props in aligned:
+            page = {"page_id": "p", "title": "P", "path": "", "blocks": [{"id": "b", "type": "image", "props": props}]}
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "albums": albums})
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": [{"id": "b", "type": "image", "props": aligned[0]}]}
+        self.assertIn('class="sb-block sb-gallery sb-imgal-center"',
+                      renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "albums": albums}))
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "albums": albums}
+        for props in settings:
+            for preview in (False, True):
+                image = {"page_id": "p", "title": "P", "path": "", "blocks": [{"id": "b", "type": "image", "props": props}]}
+                photos = {"page_id": "p", "title": "P", "path": "", "blocks": [{"id": "b", "type": "photos", "props": props}]}
+                self.assert_same(SITE, [image], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "albums": albums})
+                self.assertEqual(renderer.render_page(SITE, [image], image, dict(ctx, preview=preview)),
+                                 renderer.render_page(SITE, [photos], photos, dict(ctx, preview=preview)))
+
+    def test_video_preview_thumbnail(self):
+        # The editor preview (sandboxed, where YouTube won't play) shows the
+        # thumbnail; published pages get the player.
+        page = {"page_id": "v", "title": "V", "path": "", "blocks": [{"id": "v", "type": "video", "props": {"url": "https://youtu.be/dQw4w9WgXcQ?t=42"}}]}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        live = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        draft = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "preview": True})
+        self.assertIn('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42"', live)
+        self.assertNotIn("<iframe", draft)
+        self.assertIn('<img src="https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" alt="">', draft)
 
     def test_club_tags(self):
         info = {"email": "hello@club.example", "instagram": "https://instagram.com/club", "x": NASTY, "phone": 5}
@@ -1177,7 +1248,7 @@ class RendererSafetyTest(unittest.TestCase):
         # Title first, then the date (MM/DD/YYYY) and time, then the place.
         # One line: title, date, place.
         self.assertIn('<div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title"><a class="sb-post-link"', html)
-        self.assertIn('</span></span><span class="sb-post-at">12/02/2026</span><span class="sb-post-place"></span></div>', html)
+        self.assertIn('<span class="sb-post-at">12/02/2026</span></span><span class="sb-post-snippet">', html)
         self.assertEqual(order, sorted(order))
         self.assertNotIn('class="sb-post-group"', html)  # no "Upcoming events" / "News" headings
         self.assertIn('12/20/2026 – 12/22/2026 · 9:00 AM</p><p class="sb-post-where">Main Gym</p>', html)
@@ -1206,8 +1277,8 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Bad date", html)
         self.assertNotIn("Tiny year", html)
         self.assertIn("<h3 class=\"sb-month\">November 2026</h3>", html)
-        self.assertIn("<td>12/12/2026</td>", html)
-        self.assertIn("<thead><tr><th>Event</th><th>Date</th><th>Time</th>", html)
+        self.assertIn('<td class="sb-col-date">12/12/2026</td>', html)
+        self.assertIn('<thead><tr><th class="sb-col-event">Event</th><th class="sb-col-date">Date</th><th class="sb-col-time">Time</th>', html)
         self.assertIn("at Rivals", html)
         self.assertIn('<span class="sb-result sb-result-win">W 50–48</span>', html)
         self.assertIn('<span class="sb-result sb-result-loss">L 40–52</span>', html)
@@ -1219,7 +1290,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertLess(html.index('data-filter="t1"'), html.index('data-filter="t2"'))
         self.assertNotIn('data-filter="gone"', html)
         # Events: multi-day label, details, link, and club-wide rows match every team.
-        self.assertIn("<td>12/05/2026 – 12/12/2026</td>", html)
+        self.assertIn('<td class="sb-col-date">12/05/2026 – 12/12/2026</td>', html)
         self.assertIn('<tr class="sb-kind-event" data-team="*">', html)
         self.assertIn('<a class="sb-game-link" href="https://x.com/sign-up"', html)
         self.assertIn("<p>All welcome</p>", html)
@@ -1227,7 +1298,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Practices ignore titles", html)
         self.assertNotIn("notes are for games", html)
         # Practices show start – end; an end alone, or on a game, is ignored.
-        self.assertIn("<td>5:30 PM – 7:00 PM</td>", html)
+        self.assertIn('<td class="sb-col-time">5:30 PM – 7:00 PM</td>', html)
         self.assertNotIn("8:00 PM", html)
         self.assertNotIn("9 PM", html)
 
@@ -1243,9 +1314,9 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertIn('query=9%20Side%20St" target="_blank" rel="noopener">Home</a>', html)  # unnamed venue, home game
         self.assertIn("Fallback text", html)  # a deleted venue falls back
         self.assertIn('12/21/2026 · 9:00 AM – 3:30 PM</p><p class="sb-post-where">Bulldog Arena</p>', html)  # events on News blocks too
-        self.assertIn("<td>12:05 AM</td>", html)
-        self.assertIn("<td>12:00 PM – 1:30 PM</td>", html)
-        self.assertIn("<td>24:00</td>", html)  # not a time: shown as typed
+        self.assertIn('<td class="sb-col-time">12:05 AM</td>', html)
+        self.assertIn('<td class="sb-col-time">12:00 PM – 1:30 PM</td>', html)
+        self.assertIn('<td class="sb-col-time">24:00</td>', html)  # not a time: shown as typed
         self.assertIn('vs Tagged</span> <span class="sb-game-label">League</span> <span class="sb-game-label">Tom &amp;', html)
         self.assertNotIn("Old label", html)  # tags win over the old label
         self.assertIn('Tags not a list</span> <span class="sb-game-label">Kept</span>', html)

@@ -407,6 +407,20 @@ const SITE_SCRIPT = `(function () {
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 const IMAGE_WIDTHS = ["full", "wide", "narrow"];
 
+// An Image block's picture size: small or medium caps it (for headshots and
+// logos); unset (Large) fills the block's width.
+const IMAGE_SIZES = ["small", "medium"];
+// Image alignment: where the picture, or each row of photos, sits
+// (`sb-imgal-*`); unset keeps the original look.
+const IMAGE_ALIGNS = ["left", "center", "right"];
+
+// An Image block's own width (narrow / wide / full), from before it took the
+// standard Layout width like every other block; a Layout width replaces it.
+// Mirrors _image_own_width in renderer.py.
+function imageOwnWidth(p) {
+  return IMAGE_WIDTHS.includes(p.width) && !LAYOUT_WIDTH.includes(p.layout_width) ? p.width : "";
+}
+
 // Block props come from user-edited JSON, so anything that isn't the
 // expected type is treated as empty rather than stringified.
 function str(value) {
@@ -682,7 +696,7 @@ function roleTitle(m) {
 // The Staff block: people from the Staff table who chose to be on the site,
 // as photo cards, a compact list, or a table, with the fields the block
 // picks. Their email shows only with show_email, whatever the block says.
-const STAFF_LAYOUTS = ["cards", "list", "table"];
+const STAFF_LAYOUTS = ["cards", "list", "list2", "table"];
 const STAFF_FIELDS = ["photo", "title", "bio", "phone", "email"];
 
 function staffPeople(staff, which) {
@@ -1141,10 +1155,10 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
   // Table: one per month (by first day), like basketball-website's list.
   const hasResults = rows.some(({ g }) => gameResult(g));
   const head =
-    "<thead><tr><th>Event</th><th>Date</th><th>Time</th>" +
-    (showTeam ? "<th>Team</th>" : "") +
-    "<th>Location</th>" +
-    (hasResults ? "<th>Result</th>" : "") +
+    '<thead><tr><th class="sb-col-event">Event</th><th class="sb-col-date">Date</th><th class="sb-col-time">Time</th>' +
+    (showTeam ? '<th class="sb-col-team">Team</th>' : "") +
+    '<th class="sb-col-place">Location</th>' +
+    (hasResults ? '<th class="sb-col-result">Result</th>' : "") +
     "</tr></thead>";
   const months = [];
   rows.forEach((row, i) => {
@@ -1158,11 +1172,11 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
         .map(
           ({ g, date, i }) =>
             `<tr class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}>` +
-            `<td><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
-            `<td>${esc(numericWhen(g))}</td><td>${esc(timeLabel(g))}</td>` +
-            (showTeam ? `<td>${esc(teamLabel(g))}</td>` : "") +
-            `<td>${gameLocation(g, places)}</td>` +
-            (hasResults ? `<td>${gameResult(g)}</td>` : "") +
+            `<td class="sb-col-event"><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
+            `<td class="sb-col-date">${esc(numericWhen(g))}</td><td class="sb-col-time">${esc(timeLabel(g))}</td>` +
+            (showTeam ? `<td class="sb-col-team">${esc(teamLabel(g))}</td>` : "") +
+            `<td class="sb-col-place">${gameLocation(g, places)}</td>` +
+            (hasResults ? `<td class="sb-col-result">${gameResult(g)}</td>` : "") +
             "</tr>"
         )
         .join("");
@@ -1374,8 +1388,12 @@ function postId(post) {
 // The first paragraph; CSS clamps it to a few lines (rather than cutting
 // characters here, where JS and Python count emoji differently).
 function excerpt(post) {
-  const first = str(post.body).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
+  const first = firstParagraph(post);
   return first ? `<p class="sb-post-excerpt">${esc(first)}</p>` : "";
+}
+
+function firstParagraph(post) {
+  return str(post.body).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
 }
 
 // Cards and headlines link to the story's full version on the "Link to"
@@ -1417,7 +1435,10 @@ function postDialog(post, dialog, albums, basePath) {
   return (
     `<dialog class="sb-post-dialog" id="${esc(dialog)}" aria-labelledby="${esc(dialog)}-title"><div class="sb-dialog-inner">` +
     '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
-    `${postImage(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}${postWhen(post)}${postWhere(post)}` +
+    `${postImage(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
+    (str(post.team) ? `<p class="sb-post-where">${esc(post.team)}</p>` : "") +
+    postWhen(post) +
+    (typeof post.place_html === "string" ? (post.place_html ? `<p class="sb-post-where">${post.place_html}</p>` : "") : postWhere(post)) +
     `${paragraphs(post.body)}${more}${strip}</div></dialog>`
   );
 }
@@ -1437,7 +1458,7 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
       .map(
         (p) =>
           `<article class="sb-post sb-post-brief" id="${postId(p)}"${page(p)}>${postImage(p)}<div class="sb-post-text">` +
-          `<h3 class="sb-post-head">${postTitle(p, moreUrl, dialog(p))}${postTag(p)}</h3>${postExtra(p)}${postWhen(p, false)}${postWhere(p)}${photos(p)}</div></article>`
+          `<h3 class="sb-post-head">${postTitle(p, moreUrl, dialog(p))}${postTag(p)}</h3>${postExtra(p)}${postWhen(p, false)}${postWhere(p)}${excerpt(p)}${photos(p)}</div></article>`
       )
       .join("");
   }
@@ -1452,12 +1473,13 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
   }
   if (layout === "compact") {
     const rows = posts.map(
-      // One line: the title (cut short to fit) with its tag, then the date
-      // and time, then the place; the row opens the popup.
+      // One line: the title (cut short to fit), its tags, the date and time,
+      // and a snippet of its text in the space left (the place is in the
+      // popup); the row opens the popup.
       (p) =>
         `<li${page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}</span>` +
-        `${postTag(p)}${postExtra(p)}</span><span class="sb-post-at">${esc(postWhenText(p))}</span>` +
-        `<span class="sb-post-place">${esc(str(p.location))}</span>${photos(p)}</div></li>`
+        `${postTag(p)}${postExtra(p)}<span class="sb-post-at">${esc(postWhenText(p))}</span></span>` +
+        `<span class="sb-post-snippet">${esc(firstParagraph(p))}</span>${photos(p)}</div></li>`
     );
     return `<ul class="sb-post-compact">${rows.join("")}</ul>`;
   }
@@ -1616,6 +1638,7 @@ export function youtubeEmbed(value) {
 // layout exceptions like the Image's own width apply.
 function drawnAs(type, p) {
   if (type === "photos") return own(PHOTO_SOURCES, str(p.source)) ? PHOTO_SOURCES[str(p.source)] : "gallery";
+  if (type === "image" && own(PHOTO_SOURCES, str(p.source))) return PHOTO_SOURCES[str(p.source)];
   return type;
 }
 
@@ -1763,16 +1786,28 @@ const RENDERERS = {
     return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${markdown(p.body)}</div>`);
   },
 
+  // Image: one picture, or (`source`: upload / album / albums) the photos a
+  // Photos block shows, drawn exactly as it draws them.
   image(block, p, ctx) {
+    const aligned = IMAGE_ALIGNS.includes(p.image_align) ? [`sb-imgal-${p.image_align}`] : [];
+    if (own(PHOTO_SOURCES, str(p.source))) {
+      const kind = PHOTO_SOURCES[str(p.source)];
+      return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned] }, p, ctx);
+    }
     const src = safeUrl(p.src);
-    const width = IMAGE_WIDTHS.includes(p.width) ? p.width : "wide";
+    const ownWidth = imageOwnWidth(p);
+    const classes = [
+      ...(ownWidth ? [`sb-width-${ownWidth}`] : []),
+      ...(IMAGE_SIZES.includes(p.image_size) ? [`sb-img-${p.image_size}`] : []),
+      ...aligned,
+    ];
     if (!src) {
       const empty = placeholder(ctx, "Add an image");
-      return empty ? section(block, [`sb-width-${width}`], empty) : "";
+      return empty ? section(block, classes, empty) : "";
     }
     const caption = str(p.caption) ? `<figcaption>${esc(p.caption)}</figcaption>` : "";
     const figure = `<figure class="sb-figure"><img src="${esc(src)}" alt="${esc(p.alt)}" loading="lazy">${caption}</figure>`;
-    return section(block, [`sb-width-${width}`], figure);
+    return section(block, classes, figure);
   },
 
   features(block, p) {
@@ -1952,7 +1987,8 @@ const RENDERERS = {
     let body;
     if (layout === "cards") {
       body = staffCards(people, fields);
-    } else if (layout === "list") {
+    } else if (layout === "list" || layout === "list2") {
+      // The compact list, in one column or (list2) two, one on phones.
       const items = people.map((m) => {
         const image = fields.includes("photo") ? staffPhoto(m, "sb-staff-avatar") : "";
         const title = fields.includes("title") ? str(m.title) || roleTitle(m) : "";
@@ -1965,7 +2001,7 @@ const RENDERERS = {
           "</div></li>"
         );
       });
-      body = `<ul class="sb-staff-list">${items.join("")}</ul>`;
+      body = `<ul class="sb-staff-list${layout === "list2" ? " sb-staff-list-2" : ""}">${items.join("")}</ul>`;
     } else {
       const cols = [
         ["title", "Role"],
@@ -2154,6 +2190,10 @@ const RENDERERS = {
       image: "",
       album_id: g.album_id,
       extra: gameLabel(g) + gameResult(g),
+      // For the popup: the place with its map link (renderer-built markup),
+      // and the team when the title leaves it out (a one-team block).
+      place_html: gameLocation(g, places),
+      team: showTeam ? "" : teamLabel(g),
     });
     // The calendar: each item is its start time, team, and tag, and opens a
     // popup with everything (rendered after the calendar).
@@ -2283,9 +2323,15 @@ const RENDERERS = {
     }
     const title = str(p.heading) || "YouTube video";
     const caption = str(p.caption) ? `<p class="sb-video-caption">${esc(p.caption)}</p>` : "";
-    const player =
-      `<div class="sb-video"><iframe src="${esc(src)}" title="${esc(title)}" loading="lazy" allow="${VIDEO_ALLOW}" ` +
-      'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>';
+    // The editor's preview is a sandboxed frame with no origin, where
+    // YouTube's player won't load (it needs to know the site), so the
+    // preview shows the video's thumbnail instead. Published pages play it.
+    const id = src.slice(src.indexOf("/embed/") + 7, src.indexOf("/embed/") + 18);
+    const player = ctx.preview
+      ? `<div class="sb-video sb-video-preview"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="">` +
+        '<span class="sb-video-play" aria-hidden="true"></span><span class="sb-video-note">Plays on the published site</span></div>'
+      : `<div class="sb-video"><iframe src="${esc(src)}" title="${esc(title)}" loading="lazy" allow="${VIDEO_ALLOW}" ` +
+        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>';
     return section(block, [], blockHeading(p) + player + caption);
   },
   html(block, p, ctx) {
@@ -2491,7 +2537,7 @@ function layoutClasses(type, p, theme) {
   // always, without a class.
   const position = BLOCK_POSITIONS.includes(p.layout_position) ? p.layout_position : theme.block_position;
   if (position !== "center") classes.push(`sb-pos-${position}`);
-  if (type !== "image") {
+  if (type !== "image" || !imageOwnWidth(p)) {
     const width = LAYOUT_WIDTH.includes(p.layout_width) ? p.layout_width : theme.block_width;
     if (width !== "normal") classes.push(`sb-lay-w-${width}`);
   }

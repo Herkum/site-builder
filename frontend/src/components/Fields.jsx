@@ -75,7 +75,15 @@ export function ColorInput({ value, onChange, label, fallback = "#000000", typed
 }
 
 // An image: upload one, or paste a URL. With `crop` (the shape the site
-// shows it in, width / height), a picked file is cropped first.
+// shows it in, width / height), a picked file is cropped first; `crop: "any"`
+// lets the person pick the shape (IMAGE_SHAPES), the photo's own by default.
+const IMAGE_SHAPES = [
+  ["Original", null],
+  ["Landscape", 3 / 2],
+  ["Wide", 16 / 9],
+  ["Square", 1],
+  ["Portrait", 4 / 5],
+];
 function ImageField({ field = {}, value, onChange }) {
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -111,7 +119,8 @@ function ImageField({ field = {}, value, onChange }) {
       {cropping && (
         <CropDialog
           file={cropping}
-          aspect={field.crop}
+          aspect={field.crop === "any" ? 1 : field.crop}
+          shapes={field.crop === "any" ? IMAGE_SHAPES : null}
           onClose={() => setCropping(null)}
           onUse={(cropped) => {
             setCropping(null);
@@ -144,6 +153,94 @@ function ImageField({ field = {}, value, onChange }) {
         onChange={(e) => onChange(e.target.value)}
       />
       {error && <p className="error-text">{error}</p>}
+    </div>
+  );
+}
+
+// Several photos for a grid on the page (an Image block's "Several photos"):
+// pick many image files at once; they upload one at a time and appear as
+// they finish, each as {src, alt}. No videos: those need an album, whose
+// save converts them.
+function ImagesField({ value, onChange }) {
+  const inputRef = useRef(null);
+  const [progress, setProgress] = useState(null); // { done, total }
+  const [error, setError] = useState("");
+  const images = Array.isArray(value) ? value : [];
+  const latest = useRef({ images, onChange });
+  latest.current = { images, onChange };
+
+  async function upload(files) {
+    const failed = [];
+    const queue = [...files];
+    setError("");
+    setProgress({ done: 0, total: queue.length });
+    for (const [i, file] of queue.entries()) {
+      try {
+        const src = await api.uploadImage(file);
+        latest.current.onChange([...latest.current.images, { src, alt: "" }]);
+      } catch (e) {
+        failed.push(`${file.name}: ${e.message}`);
+      }
+      setProgress({ done: i + 1, total: queue.length });
+    }
+    if (failed.length) setError(failed.join(" "));
+    setProgress(null);
+    inputRef.current.value = "";
+  }
+
+  const update = (index, patch) => onChange(images.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  const move = (index, delta) => {
+    const next = [...images];
+    const [image] = next.splice(index, 1);
+    next.splice(index + delta, 0, image);
+    onChange(next);
+  };
+
+  return (
+    <div className="photos-field">
+      <div className="photos-field-actions">
+        <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={!!progress}>
+          {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
+        </button>
+        <span className="muted small">{images.length} photos. Pick several at once; each up to 10 MB.</span>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        multiple
+        hidden
+        onChange={(e) => e.target.files.length && upload(e.target.files)}
+      />
+      {error && <p className="error-text">{error}</p>}
+      {images.length > 0 && (
+        <ul className="photos-grid">
+          {images.map((image, index) => (
+            <li key={`${image.src}-${index}`} className="photo-tile">
+              <img src={image.src} alt="" />
+              <div className="photo-tile-actions">
+                <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
+                  ←
+                </button>
+                <button type="button" className="icon-btn" title="Move later" disabled={index === images.length - 1} onClick={() => move(index, 1)}>
+                  →
+                </button>
+                <button type="button" className="icon-btn" title="Remove" onClick={() => onChange(images.filter((_, i) => i !== index))}>
+                  ×
+                </button>
+              </div>
+              <input
+                className="photo-caption"
+                value={image.alt || ""}
+                placeholder="Description"
+                title="Read aloud by screen readers"
+                maxLength={200}
+                onChange={(e) => update(index, { alt: e.target.value })}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -464,6 +561,7 @@ const PICTURES = {
   cards: ["cards"],
   compact: ["line", "line", "line"],
   list: ["media", "media"],
+  list2: ["media2", "media2"],
   featured: ["featured"],
   inline: ["pills"],
   tiers: ["tier-big", "tier-small"],
@@ -482,6 +580,12 @@ function LayoutPicture({ kind }) {
           {part === "tier-small" && [0, 1, 2].map((n) => <i key={n} />)}
           {part === "featured" && [0, 1, 2, 3].map((n) => <i key={n} />)}
           {part === "media" && <i />}
+          {part === "media2" &&
+            [0, 1].map((n) => (
+              <span key={n} className="pic-media">
+                <i />
+              </span>
+            ))}
           {part === "line" && <i />}
           {part === "spot" && <i />}
           {part === "cal" && [0, 1, 2, 3, 4, 5, 6, 7].map((n) => <i key={n} />)}
@@ -574,6 +678,20 @@ export function ChoiceIcon({ kind }) {
     return (
       <svg {...box}>
         <rect x={10 - b / 2} y={8 - b / 2} width={b} height={b} rx="2" fill="currentColor" />
+      </svg>
+    );
+  }
+  // Image sizes: a picture (frame and mountain), bigger for each.
+  const pictures = { "img-small": 8, "img-medium": 12, "img-large": 16 };
+  if (pictures[kind]) {
+    const w = pictures[kind];
+    const h = Math.round(w * 0.8);
+    const x = 10 - w / 2;
+    const y = 8 - h / 2;
+    return (
+      <svg {...box}>
+        <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx="1.5" fill="none" stroke="currentColor" strokeWidth="1" />
+        <path d={`M${x + 1.5} ${y + h - 1.5} L${x + w * 0.4} ${y + h * 0.45} L${x + w * 0.6} ${y + h * 0.7} L${x + w * 0.72} ${y + h * 0.55} L${x + w - 1.5} ${y + h - 1.5} Z`} fill="currentColor" />
       </svg>
     );
   }
@@ -798,6 +916,8 @@ function Field({ field, value, onChange, visual }) {
       return <ListField field={field} value={value} onChange={onChange} />;
     case "photos":
       return <PhotosField field={field} value={value} onChange={onChange} />;
+    case "images":
+      return <ImagesField field={field} value={value} onChange={onChange} />;
     case "date":
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "color":
