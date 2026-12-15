@@ -179,9 +179,14 @@ export const EXTRA_COLORS = [
 // override (props layout_*; "" = the site default). A section gets a class
 // only when it differs from the original look, so existing pages render as
 // before. The Hero keeps its own alignment and the Image its own width.
-export const LAYOUT_DEFAULTS = { block_align: ["left", "center"], block_width: ["normal", "narrow", "wide"], block_spacing: ["normal", "compact", "roomy"] };
+export const LAYOUT_DEFAULTS = {
+  block_align: ["left", "center"],
+  block_width: ["normal", "narrow", "wide"],
+  block_spacing: ["normal", "compact", "roomy"],
+  block_position: ["center", "left", "right"],
+};
 const LAYOUT_ALIGN = ["left", "center", "right"];
-const BLOCK_POSITIONS = ["left", "right"];
+const BLOCK_POSITIONS = ["left", "center", "right"];
 const LAYOUT_WIDTH = ["narrow", "normal", "wide"];
 const LAYOUT_SPACING = ["compact", "normal", "roomy"];
 const LAYOUT_BACKGROUND = ["light", "accent"];
@@ -788,9 +793,22 @@ function parseDate(iso) {
 // rows, not months, so the months stay in step.
 const SCHEDULE_CALENDAR = ["list", "calendar"];
 
-function calendar(rows, teamLabel, showTeam, today) {
+// Rows ({g}) by date, then start time ("HH:MM" sorts as text; no time first).
+// Mirrors _by_date_time in renderer.py.
+function byDateTime(a, b) {
+  const x = str(a.g.date);
+  const y = str(b.g.date);
+  if (x !== y) return x < y ? -1 : 1;
+  const s = str(a.g.time);
+  const t = str(b.g.time);
+  return s < t ? -1 : s > t ? 1 : 0;
+}
+
+// `popup` (Schedule & News): {dialog(g), tag(g)}. Each item is then just its
+// start time, team, and tag, and opens its popup (rendered by the caller).
+function calendar(rows, teamLabel, showTeam, today, popup = null) {
   const byDay = new Map();
-  const sorted = [...rows].sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+  const sorted = [...rows].sort(byDateTime);
   for (const { g } of sorted) {
     if (!byDay.has(g.date)) byDay.set(g.date, []);
     byDay.get(g.date).push(g);
@@ -816,8 +834,14 @@ function calendar(rows, teamLabel, showTeam, today) {
             (g) =>
               `<li class="${kindClass(g)}"` +
               (showTeam ? ` data-team="${esc(str(g.team_id) || "*")}"` : "") +
-              `><span class="sb-cal-time">${esc(timeLabel(g))}</span> ` +
-              esc((showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g)) +
+              ">" +
+              (popup
+                ? `<a class="sb-cal-link" href="#${esc(popup.dialog(g))}" data-dialog="${esc(popup.dialog(g))}">` +
+                  (clock(g.time) ? `<span class="sb-cal-time">${esc(clock(g.time))}</span>` : "") +
+                  (teamLabel(g) ? `<span class="sb-cal-team">${esc(teamLabel(g))}</span>` : "") +
+                  popup.tag(g) +
+                  "</a>"
+                : `<span class="sb-cal-time">${esc(timeLabel(g))}</span> ` + esc((showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g))) +
               "</li>"
           )
           .join("");
@@ -943,6 +967,11 @@ function timeLabel(g) {
 
 function dayLabel(date) {
   return `${WEEKDAYS[date.weekday]}, ${MONTHS[date.mo - 1]} ${date.d}`;
+}
+
+// A row's date, MM/DD/YYYY, through a multi-day event's last day.
+function numericWhen(g) {
+  return eventEnd(g) ? `${numericDate(g.date)} – ${numericDate(g.end_date)}` : numericDate(g.date);
 }
 
 function whenLabel(g, date) {
@@ -1112,9 +1141,9 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
   // Table: one per month (by first day), like basketball-website's list.
   const hasResults = rows.some(({ g }) => gameResult(g));
   const head =
-    "<thead><tr><th>Date</th><th>Time</th>" +
+    "<thead><tr><th>Event</th><th>Date</th><th>Time</th>" +
     (showTeam ? "<th>Team</th>" : "") +
-    "<th>Event</th><th>Location</th>" +
+    "<th>Location</th>" +
     (hasResults ? "<th>Result</th>" : "") +
     "</tr></thead>";
   const months = [];
@@ -1128,9 +1157,10 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
       const body = month.rows
         .map(
           ({ g, date, i }) =>
-            `<tr class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}><td>${esc(whenLabel(g, date))}</td><td>${esc(timeLabel(g))}</td>` +
-            (showTeam ? `<td>${esc(teamLabel(g))}</td>` : "") +
+            `<tr class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}>` +
             `<td><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
+            `<td>${esc(numericWhen(g))}</td><td>${esc(timeLabel(g))}</td>` +
+            (showTeam ? `<td>${esc(teamLabel(g))}</td>` : "") +
             `<td>${gameLocation(g, places)}</td>` +
             (hasResults ? `<td>${gameResult(g)}</td>` : "") +
             "</tr>"
@@ -1260,23 +1290,23 @@ export const FEED_TYPES = ["games", "results", "practices", "events", "news"];
 export const FEED_DEFAULT_TYPES = ["games", "events", "news"];
 export const FEED_LAYOUTS = ["list", "cards", "featured", "compact", "table", "calendar"];
 
-// items ({date, upcoming}) closest to today first, on either side (an
-// upcoming item already under way counts as today); a tie puts upcoming
-// first, otherwise the input order stays.
-function closestFirst(items, today) {
+// items ({date, upcoming}): upcoming ones first, soonest first (one
+// already under way, like a multi-day event, comes before the rest), then
+// past ones, newest first; an item without a date goes last in its group,
+// and ties keep their input order. Mirrors upcoming_first in renderer.py.
+function upcomingFirst(items) {
   const day = (iso) => {
     const d = parseDate(iso);
     return d ? Date.UTC(d.y, d.mo - 1, d.d) / 86400000 : null;
   };
-  const now = day(today);
-  const away = (it) => {
+  const key = (it) => {
     const d = day(it.date);
-    if (now === null || d === null) return 1e9;
-    return Math.max(0, it.upcoming ? d - now : now - d);
+    if (d === null) return 1e9;
+    return it.upcoming ? d : -d;
   };
   return items
-    .map((it, i) => ({ it, i, away: away(it), later: it.upcoming ? 0 : 1 }))
-    .sort((a, b) => a.away - b.away || a.later - b.later || a.i - b.i)
+    .map((it, i) => ({ it, i, key: key(it), later: it.upcoming ? 0 : 1 }))
+    .sort((a, b) => a.later - b.later || a.key - b.key || a.i - b.i)
     .map((row) => row.it);
 }
 
@@ -1297,19 +1327,33 @@ function pageAttr(n) {
   return ` data-page="${n}"` + (n > 1 ? " data-page-hidden" : "");
 }
 
-function postMeta(post) {
-  let when = formatDate(post.date);
-  if (post.kind === "event" && str(post.end_date) && post.end_date !== post.date) when += ` – ${formatDate(post.end_date)}`;
-  const parts = [when, str(post.time), str(post.location)].filter((part) => part);
-  // Schedule & News posts made from games and practices carry their own tag.
-  // Each kind's pill has its own class (and color, Website Style's tag_*_color).
-  const tag =
-    post.kind === "event"
-      ? '<span class="sb-post-tag sb-tag-event">Event</span>'
-      : str(post.tag)
-        ? `<span class="sb-post-tag sb-tag-${esc(post.tag_kind)}">${esc(post.tag)}</span>`
-        : "";
-  return `<p class="sb-post-meta">${tag}${esc(parts.join(" · "))}</p>`;
+// MM/DD/YYYY: how Schedule & News shows every date.
+function numericDate(iso) {
+  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(str(iso));
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[2]}/${m[3]}/${m[1]}` : "";
+}
+
+// Each item reads title, then this line (its tag, the date through an
+// event's last day, and the time), then postWhere's location.
+function postWhen(post, withTag = true) {
+  return `<p class="sb-post-meta">${withTag ? postTag(post) : ""}${esc(postWhenText(post))}</p>`;
+}
+
+function postWhenText(post) {
+  let when = numericDate(post.date);
+  if (post.kind === "event" && str(post.end_date) && post.end_date !== post.date) when += ` – ${numericDate(post.end_date)}`;
+  return [when, str(post.time)].filter((part) => part).join(" · ");
+}
+
+// Schedule & News posts made from games and practices carry their own tag.
+// Each kind's pill has its own class (and color, Website Style's tag_*_color).
+function postTag(post) {
+  if (post.kind === "event") return '<span class="sb-post-tag sb-tag-event">Event</span>';
+  return str(post.tag) ? `<span class="sb-post-tag sb-tag-${esc(post.tag_kind)}">${esc(post.tag)}</span>` : "";
+}
+
+function postWhere(post) {
+  return str(post.location) ? `<p class="sb-post-where">${esc(post.location)}</p>` : "";
 }
 
 // A game's tags and score on a Schedule & News post (markup built by the
@@ -1373,31 +1417,47 @@ function postDialog(post, dialog, albums, basePath) {
   return (
     `<dialog class="sb-post-dialog" id="${esc(dialog)}" aria-labelledby="${esc(dialog)}-title"><div class="sb-dialog-inner">` +
     '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
-    `${postImage(post)}${postMeta(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
+    `${postImage(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}${postWhen(post)}${postWhere(post)}` +
     `${paragraphs(post.body)}${more}${strip}</div></dialog>`
   );
 }
 
 function postCard(post, moreUrl, photos, cls, dialog = "", page = "") {
   const title = str(post.title) ? `<h3>${postTitle(post, moreUrl, dialog)}</h3>` : "";
-  return `<div class="${cls}"${page}>${postImage(post)}<div class="sb-post-text">${postMeta(post)}${title}${postExtra(post)}${excerpt(post)}${photos(post)}</div></div>`;
+  return `<div class="${cls}"${page}>${postImage(post)}<div class="sb-post-text">${title}${postExtra(post)}${postWhen(post)}${postWhere(post)}${excerpt(post)}${photos(post)}</div></div>`;
 }
 
 // dialog(post): the id of the post's popup (cards, featured, compact);
 // page(post): its data-page attributes when the list is paged.
 function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
+  // A list whose items open popups (Schedule & News): the title with its tag,
+  // the date and time under it, and the place; the rest is in the popup.
+  if (layout === "list" && posts.length && dialog(posts[0])) {
+    return posts
+      .map(
+        (p) =>
+          `<article class="sb-post sb-post-brief" id="${postId(p)}"${page(p)}>${postImage(p)}<div class="sb-post-text">` +
+          `<h3 class="sb-post-head">${postTitle(p, moreUrl, dialog(p))}${postTag(p)}</h3>${postExtra(p)}${postWhen(p, false)}${postWhere(p)}${photos(p)}</div></article>`
+      )
+      .join("");
+  }
   if (layout === "list") {
     return posts
       .map(
         (p) =>
           `<article class="sb-post" id="${postId(p)}"${page(p)}>${postImage(p)}<div class="sb-post-text">` +
-          `${postMeta(p)}${heading("h3", p.title)}${postExtra(p)}${paragraphs(p.body)}${photos(p)}</div></article>`
+          `${heading("h3", p.title)}${postExtra(p)}${postWhen(p)}${postWhere(p)}${paragraphs(p.body)}${photos(p)}</div></article>`
       )
       .join("");
   }
   if (layout === "compact") {
     const rows = posts.map(
-      (p) => `<li${page(p)}><div class="sb-post-row">${postMeta(p)}<span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}${postExtra(p)}${photos(p)}</span></div></li>`
+      // One line: the title (cut short to fit) with its tag, then the date
+      // and time, then the place; the row opens the popup.
+      (p) =>
+        `<li${page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}</span>` +
+        `${postTag(p)}${postExtra(p)}</span><span class="sb-post-at">${esc(postWhenText(p))}</span>` +
+        `<span class="sb-post-place">${esc(str(p.location))}</span>${photos(p)}</div></li>`
     );
     return `<ul class="sb-post-compact">${rows.join("")}</ul>`;
   }
@@ -2055,7 +2115,7 @@ const RENDERERS = {
       .map((g) => ({ g, date: parseDate(g.date) }))
       .filter(({ g, date }) => date && (!team || str(g.team_id) === team || (g.kind === "event" && !str(g.team_id))))
       .filter(({ g }) => types.includes(kindOf(g)) && (!cutoff || kindOf(g) === "results" || g.date <= cutoff))
-      .sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+      .sort(byDateTime);
     const stories = types.includes("news") ? currentPosts(ctx.news, [], today, ctx.locations).news : [];
     const upcomingTypes = types.some((t) => t === "games" || t === "practices" || t === "events");
 
@@ -2076,44 +2136,55 @@ const RENDERERS = {
       ...stories
         .map((post) => ({ g: { kind: "news", game_id: post.post_id, title: post.title, date: post.date, details: post.body, album_id: post.album_id }, date: parseDate(post.date) }))
         .filter(({ date }) => date),
-    ].sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+    ].sort(byDateTime);
     if (!upcomingTypes) dated.reverse();
+    // Games, practices, and events as posts beside the stories.
+    const toPost = ({ g }) => ({
+      post_id: g.game_id,
+      kind: g.kind === "event" ? "event" : "",
+      tag: g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game",
+      tag_kind: g.kind === "event" ? "" : g.kind === "practice" ? "practice" : schedulePast(g, today) ? "result" : "game",
+      title: (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g),
+      date: g.date,
+      end_date: eventEnd(g) ? g.end_date : "",
+      time: timeLabel(g),
+      location: place(g, places).name,
+      body: g.kind === "event" ? g.details : g.notes,
+      link: g.kind === "event" ? g.link : "",
+      image: "",
+      album_id: g.album_id,
+      extra: gameLabel(g) + gameResult(g),
+    });
+    // The calendar: each item is its start time, team, and tag, and opens a
+    // popup with everything (rendered after the calendar).
+    const storyById = new Map(stories.map((post) => [str(post.post_id), post]));
+    const asPost = (g) => (g.kind === "news" ? { ...obj(storyById.get(str(g.game_id))), tag: "News", tag_kind: "news" } : toPost({ g }));
+    const calDialog = (g) => `sb-dlg-${block.id}-cal-${str(g.game_id)}`;
+    const calendarView = () =>
+      calendar(dated, teamLabel, showTeam, ctx.today, { dialog: calDialog, tag: (g) => postTag(asPost(g)) }) +
+      dated.map(({ g }) => postDialog(asPost(g), calDialog(g), albums, ctx.basePath)).join("");
     const empty = '<p class="sb-post-empty">Nothing to show right now.</p>';
     let body;
     if (layout === "calendar") {
-      body = dated.length ? calendar(dated, teamLabel, showTeam, ctx.today) : empty;
+      body = dated.length ? calendarView() : empty;
     } else if (layout === "table") {
+      // Upcoming rows first, soonest first, then past ones, newest first.
+      const ordered = upcomingFirst(
+        dated.map((row) => ({ row, date: row.g.date, upcoming: row.g.kind !== "news" && !schedulePast(row.g, today) }))
+      ).map((it) => it.row);
       const pageSize = limit || SCHEDULE_PAGE_SIZE;
-      const pages = Math.ceil(dated.length / pageSize);
-      const pageNo = pages > 1 ? dated.map((_, i) => Math.floor(i / pageSize) + 1) : null;
-      body = dated.length
-        ? renderSchedule(dated, "table", teamLabel, showTeam, places, (g) => photosLink(g, albums, ctx.basePath, "sb-game-link"), pageNo)
+      const pages = Math.ceil(ordered.length / pageSize);
+      const pageNo = pages > 1 ? ordered.map((_, i) => Math.floor(i / pageSize) + 1) : null;
+      body = ordered.length
+        ? renderSchedule(ordered, "table", teamLabel, showTeam, places, (g) => photosLink(g, albums, ctx.basePath, "sb-game-link"), pageNo)
         : empty;
-      if (pageNo) body = `<div class="sb-paged">${body}</div>` + pager(pages, pageSize, ...(upcomingTypes ? ["‹ Earlier", "Later ›"] : ["‹ Newer", "Older ›"]));
+      if (pageNo) body = `<div class="sb-paged">${body}</div>` + pager(pages, pageSize, "‹ Previous", "Next ›");
     } else {
-      // Games, practices, and events as posts beside the stories.
-      const toPost = ({ g }) => ({
-        post_id: g.game_id,
-        kind: g.kind === "event" ? "event" : "",
-        tag: g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game",
-        tag_kind: g.kind === "event" ? "" : g.kind === "practice" ? "practice" : schedulePast(g, today) ? "result" : "game",
-        title: (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g),
-        date: g.date,
-        end_date: eventEnd(g) ? g.end_date : "",
-        time: timeLabel(g),
-        location: place(g, places).name,
-        body: g.kind === "event" ? g.details : g.notes,
-        link: g.kind === "event" ? g.link : "",
-        image: "",
-        album_id: g.album_id,
-        extra: gameLabel(g) + gameResult(g),
-      });
-      const items = closestFirst(
+      const items = upcomingFirst(
         [
           ...rows.map((row) => ({ post: toPost(row), date: row.g.date, upcoming: kindOf(row.g) !== "results", team: str(row.g.team_id) || "*" })),
           ...stories.map((post) => ({ post: { ...post, tag: "News", tag_kind: "news" }, date: str(post.date), upcoming: false, team: "*" })),
-        ],
-        today
+        ]
       );
       const posts = items.map((it) => it.post);
       const pageSize = limit || NEWS_PAGE_SIZE;
@@ -2122,12 +2193,12 @@ const RENDERERS = {
         const i = posts.indexOf(post);
         return (filterOn ? ` data-team="${esc(items[i].team)}"` : "") + (pages > 1 ? pageAttr(Math.floor(i / pageSize) + 1) : "");
       };
-      const dialog = (post) => (layout === "list" ? "" : `sb-dlg-${block.id}-${str(post.post_id)}`);
+      const dialog = (post) => `sb-dlg-${block.id}-${str(post.post_id)}`;
       const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
       body = posts.length
         ? `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, attrs)}</div>` +
           pager(pages, pageSize, "‹ Previous", "Next ›") +
-          (layout === "list" ? "" : posts.map((post) => postDialog(post, dialog(post), albums, ctx.basePath)).join(""))
+          posts.map((post) => postDialog(post, dialog(post), albums, ctx.basePath)).join("")
         : empty;
     }
     // A List / Calendar switch beside the list layouts (`calendar`: which first).
@@ -2143,7 +2214,7 @@ const RENDERERS = {
           .map(([view, label]) => `<button type="button" data-view="${view}" aria-pressed="${first === view ? "true" : "false"}">${label}</button>`)
           .join("") +
         "</div>";
-      body = toggle + pane("list", body) + pane("calendar", calendar(dated, teamLabel, showTeam, ctx.today));
+      body = toggle + pane("list", body) + pane("calendar", calendarView());
     }
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], blockHeading(p) + filter + body + more);
@@ -2415,9 +2486,11 @@ function layoutClasses(type, p, theme) {
     const align = LAYOUT_ALIGN.includes(own) ? own : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
-  // Block alignment (Layout's layout_position): the block's column moves
-  // left or right; centered, as always, without a class.
-  if (BLOCK_POSITIONS.includes(p.layout_position)) classes.push(`sb-pos-${p.layout_position}`);
+  // Block alignment (Layout's layout_position, else the site's
+  // block_position): the block's column moves left or right; centered, as
+  // always, without a class.
+  const position = BLOCK_POSITIONS.includes(p.layout_position) ? p.layout_position : theme.block_position;
+  if (position !== "center") classes.push(`sb-pos-${position}`);
   if (type !== "image") {
     const width = LAYOUT_WIDTH.includes(p.layout_width) ? p.layout_width : theme.block_width;
     if (width !== "normal") classes.push(`sb-lay-w-${width}`);

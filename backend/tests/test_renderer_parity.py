@@ -554,8 +554,11 @@ class RendererParityTest(unittest.TestCase):
                                                                    "schedule": rows, "news": news,
                                                                    "teams": [{"team_id": "t1", "name": "Black", "division": "14U", "order": 1}]})
         compact = html[html.index('data-block-id="a"'):html.index('data-block-id="b"')]
-        # Closest to Dec 10 first: Dec 11 game, Dec 9 story, Dec 8 result, Dec 20 event.
-        order = [compact.index(t) for t in ("vs Eagles", "Tryout results", "vs Hawks", "Banquet")]
+        # Upcoming first, soonest first (Dec 11 game, Dec 20 event), then past
+        # ones, newest first (Dec 9 story, Dec 8 result).
+        order = [compact.index(t) for t in ("vs Eagles", "Banquet", "Tryout results", "vs Hawks")]
+        table = html[html.index('data-block-id="b"'):]
+        self.assertLess(table.index("vs Eagles"), table.index("Tryout results"))  # the table too
         self.assertIn("Black (14U): vs Eagles", compact)  # the team's name and division
         self.assertEqual(order, sorted(order))
         self.assertIn('<span class="sb-post-tag sb-tag-result">Result</span>', compact)
@@ -770,6 +773,40 @@ class RendererParityTest(unittest.TestCase):
         self.assertLess(html.count("sb-sponsored-label"), html.count('class="sb-sponsor-spotlight"'))
         self.assertEqual(html.count("<script"), 1)
 
+    def test_feed_calendar_list_and_compact_popups(self):
+        rows = [{"game_id": "g1", "kind": "game", "team_id": "t1", "date": "2026-12-16", "time": "18:00", "opponent": "Eagles", "location": "Main Gym"},
+                {"game_id": "p1", "kind": "practice", "team_id": "t1", "date": "2026-12-17", "time": "17:30", "end_time": "19:00", "notes": "Bring water"},
+                {"game_id": "e1", "kind": "event", "team_id": "", "date": "2026-12-20", "end_date": "2026-12-21", "title": "Banquet", "details": "Dinner"}]
+        news = [{"post_id": "n1", "title": "Tryouts", "date": "2026-12-09", "body": "Sign up"}]
+        teams = [{"team_id": "t1", "name": "Black", "division": "14U", "order": 1}]
+        blocks = [{"id": layout, "type": "feed", "props": {"types": ["games", "practices", "events", "news"], "layout": layout, **extra}}
+                  for layout, extra in (("calendar", {}), ("list", {}), ("compact", {}), ("cards", {"calendar": "list"}), ("list", {"team": "t1"}))]
+        blocks[-1]["id"] = "one"
+        page = {"page_id": "f", "title": "Feed", "path": "", "blocks": blocks}
+        for today in (TODAY, "2026-12-18", ""):
+            self.assert_same({"name": "S"}, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
+                                                    "schedule": rows, "news": news, "teams": teams})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY,
+                                                                   "schedule": rows, "news": news, "teams": teams})
+        cal = html[html.index('data-block-id="calendar"'):html.index('data-block-id="list"')]
+        # Calendar items: start time, team, tag; each opens its popup.
+        self.assertIn('<a class="sb-cal-link" href="#sb-dlg-calendar-cal-p1" data-dialog="sb-dlg-calendar-cal-p1"><span class="sb-cal-time">5:30 PM</span>'
+                      '<span class="sb-cal-team">Black (14U)</span><span class="sb-post-tag sb-tag-practice">Practice</span></a>', cal)
+        self.assertIn('id="sb-dlg-calendar-cal-p1"', cal)
+        self.assertIn('id="sb-dlg-calendar-cal-n1"', cal)
+        self.assertIn("<p>Bring water</p>", cal)  # the details are in the popup
+        self.assertNotIn("Eagles</li>", cal)
+        # List: the tag beside the title, the date and time under it; opens a popup.
+        lst = html[html.index('data-block-id="list"'):html.index('data-block-id="compact"')]
+        self.assertIn('<h3 class="sb-post-head"><a class="sb-post-link" href="#sb-dlg-list-g1" data-dialog="sb-dlg-list-g1">Black (14U): vs Eagles</a>'
+                      '<span class="sb-post-tag sb-tag-game">Game</span></h3>', lst)
+        self.assertIn('<p class="sb-post-meta">12/16/2026 · 6:00 PM</p><p class="sb-post-where">Main Gym</p>', lst)
+        self.assertIn('id="sb-dlg-list-g1"', lst)
+        # Calendar beside a list (the switch) gets its own popups.
+        both = html[html.index('data-block-id="cards"'):html.index('data-block-id="one"')]
+        self.assertIn('id="sb-dlg-cards-g1"', both)
+        self.assertIn('id="sb-dlg-cards-cal-g1"', both)
+
     def test_team_names_filter_dropdown_and_toc(self):
         teams = [{"team_id": f"t{i}", "name": f"Team {i}", "division": f" {10 + i}U " if i % 2 else "", "order": i} for i in range(8)]
         games = [{"game_id": f"g{i}", "kind": "game", "team_id": f"t{i}", "date": "2026-07-01", "opponent": "Eagles"} for i in range(8)]
@@ -924,9 +961,20 @@ class RendererParityTest(unittest.TestCase):
                 blocks.append({"id": f"{block_type}{i}", "type": block_type, "props": dict(base, **props)})
         page = {"page_id": "l", "title": "Layout", "path": "", "blocks": blocks}
         for theme in ({}, {"block_align": "center", "block_width": "wide", "block_spacing": "compact"},
-                      {"block_align": "right", "block_width": "full", "block_spacing": "huge"}):
+                      {"block_align": "right", "block_width": "full", "block_spacing": "huge"},
+                      {"block_position": "left"}, {"block_position": "right"}, {"block_position": "middle"}):
             for preview in (False, True):
                 self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        # The site's Block alignment applies unless a block picks its own,
+        # including Centered.
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026}
+        html = renderer.render_page(dict(SITE, theme={"block_position": "left"}), [page], page, ctx)
+        self.assertIn('data-block-id="text0"', html)
+        self.assertRegex(html, r'class="sb-block sb-text sb-pos-left[^"]*" data-block-id="text0"')
+        self.assertRegex(html, r'class="sb-block sb-text sb-pos-right[^"]*" data-block-id="text9"')
+        self.assertRegex(html, r'class="sb-block sb-text( sb-lay-[^"]*)?" data-block-id="text10"')
+        self.assertNotIn("sb-pos-", renderer.render_page(SITE, [{"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}],
+                                                         {"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}, ctx))
 
     def test_club_tags(self):
         info = {"email": "hello@club.example", "instagram": "https://instagram.com/club", "x": NASTY, "phone": 5}
@@ -1126,10 +1174,13 @@ class RendererSafetyTest(unittest.TestCase):
         titles = ("Ongoing", "Today", "No kind = news", "Tom &amp; Jerry", "Same day", "Tournament")
         # Each compact row's title opens its popup (the popups come after the rows).
         order = [re.search(f'data-dialog="[^"]*">{re.escape(t)}', html).start() for t in titles]
-        self.assertIn('<p class="sb-post-meta">Dec 2, 2026</p><span class="sb-post-title"><a class="sb-post-link"', html)
+        # Title first, then the date (MM/DD/YYYY) and time, then the place.
+        # One line: title, date, place.
+        self.assertIn('<div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title"><a class="sb-post-link"', html)
+        self.assertIn('</span></span><span class="sb-post-at">12/02/2026</span><span class="sb-post-place"></span></div>', html)
         self.assertEqual(order, sorted(order))
         self.assertNotIn('class="sb-post-group"', html)  # no "Upcoming events" / "News" headings
-        self.assertIn("Dec 20, 2026 – Dec 22, 2026 · 9:00 AM · Main Gym", html)
+        self.assertIn('12/20/2026 – 12/22/2026 · 9:00 AM</p><p class="sb-post-where">Main Gym</p>', html)
 
     def test_contact_staff_privacy(self):
         page = STAFF_PAGE
@@ -1155,7 +1206,8 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Bad date", html)
         self.assertNotIn("Tiny year", html)
         self.assertIn("<h3 class=\"sb-month\">November 2026</h3>", html)
-        self.assertIn("Sat, Dec 12", html)  # 2026-12-12 is a Saturday
+        self.assertIn("<td>12/12/2026</td>", html)
+        self.assertIn("<thead><tr><th>Event</th><th>Date</th><th>Time</th>", html)
         self.assertIn("at Rivals", html)
         self.assertIn('<span class="sb-result sb-result-win">W 50–48</span>', html)
         self.assertIn('<span class="sb-result sb-result-loss">L 40–52</span>', html)
@@ -1167,7 +1219,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertLess(html.index('data-filter="t1"'), html.index('data-filter="t2"'))
         self.assertNotIn('data-filter="gone"', html)
         # Events: multi-day label, details, link, and club-wide rows match every team.
-        self.assertIn("Sat, Dec 5 – Sat, Dec 12", html)
+        self.assertIn("<td>12/05/2026 – 12/12/2026</td>", html)
         self.assertIn('<tr class="sb-kind-event" data-team="*">', html)
         self.assertIn('<a class="sb-game-link" href="https://x.com/sign-up"', html)
         self.assertIn("<p>All welcome</p>", html)
@@ -1190,7 +1242,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Stale", html)  # the saved venue wins over old free text
         self.assertIn('query=9%20Side%20St" target="_blank" rel="noopener">Home</a>', html)  # unnamed venue, home game
         self.assertIn("Fallback text", html)  # a deleted venue falls back
-        self.assertIn("Dec 21, 2026 · 9:00 AM – 3:30 PM · Bulldog Arena", html)  # events on News blocks too
+        self.assertIn('12/21/2026 · 9:00 AM – 3:30 PM</p><p class="sb-post-where">Bulldog Arena</p>', html)  # events on News blocks too
         self.assertIn("<td>12:05 AM</td>", html)
         self.assertIn("<td>12:00 PM – 1:30 PM</td>", html)
         self.assertIn("<td>24:00</td>", html)  # not a time: shown as typed

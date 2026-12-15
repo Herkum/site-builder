@@ -1019,6 +1019,7 @@ export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed })
 }
 
 export const ALIGN_LABELS = { left: "Left", center: "Centered", right: "Right" };
+export const POSITION_LABELS = { left: "Left", center: "Centered", right: "Right" };
 export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide" };
 export const SPACING_LABELS = { compact: "Compact", normal: "Normal", roomy: "Roomy" };
 
@@ -1040,6 +1041,8 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
       <div className="field-grid visual">
         {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
           "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
+        {row("block_position", "Block alignment", POSITION_LABELS, ["left", "center", "right"], (v) => `block-${v}`,
+          "Where each block sits on the page when it's narrower than the page (Narrow or Normal width). A block can set its own in its Layout.")}
         {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`,
           "How wide each block's content runs on the page: Narrow, Normal, or Wide. A block can set its own in its Layout.")}
         {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`,
@@ -1073,12 +1076,8 @@ export function blockLayoutFields(type, theme) {
       label: "Block alignment",
       hint: "Where the block sits on the page when it's narrower than the page (Narrow or Normal width).",
       type: "select",
-      options: [
-        ["left", "Left"],
-        ["", "Centered"],
-        ["right", "Right"],
-      ],
-      icons: { left: "block-left", "": "block-center", right: "block-right" },
+      options: [...site(POSITION_LABELS, "block_position"), ...Object.entries(POSITION_LABELS)],
+      icons: { "": "default", left: "block-left", center: "block-center", right: "block-right" },
     },
     type !== "image" && {
       name: "layout_width",

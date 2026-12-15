@@ -82,8 +82,9 @@ sections get `sb-lay-*` classes only for non-default choices. **Text
 alignment** (`content_align`, set in the block's Content section; empty =
 the site's `block_align`) lines up the heading, text, and buttons as
 `sb-lay-<align>`; a block from before it keeps its older `layout_align`.
-**Block alignment** (`layout_position` left / right; empty = centered, the
-original) moves the block's column, background box included, against the
+**Block alignment** (the site's `block_position` center / left / right,
+centered by default; a block's `layout_position` left / center / right, empty
+= the site's) moves the block's column, background box included, against the
 page's standard 1080px column (`sb-pos-*`); it shows when the block is
 narrower than the page. Content width is narrow, normal, or wide (a block's old
 `full` falls back to the site default). The Hero keeps its own alignment
@@ -135,11 +136,22 @@ saved pages were converted by `backend/scripts/convert_feed_blocks.py`).
 `practices` and `events` (upcoming), and `news` (current stories); `team`
 one team or all (club-wide events and stories always show), with the team
 filter unless `team_filter` is "off". Layouts: `list`, `cards`, `featured`,
-`compact` (closest to today first, `closestFirst`/`closest_first`; games
+`compact` (upcoming items first, soonest first, then past results and
+stories, newest first: `upcomingFirst`/`upcoming_first`, which the table
+uses too; games
 become posts with a Game / Result / Practice tag and their tags and score
 as `extra`), `table` (by month), and `calendar` (stories as rows of kind
 `news`, which isn't a game); `calendar` "list"/"calendar" adds a List /
-Calendar switch. Every layout but the calendar pages (6, or 10 for the
+Calendar switch. Every item reads title first, then its tag, date (MM/DD/YYYY,
+`numericDate`/`_numeric_date`) and time (`postWhen`), then its location
+(`postWhere`, `sb-post-where`); the table's columns are Event, Date, Time,
+Team, Location. Items on the same day go by start time (`byDateTime`/
+`_by_date_time`). Every item opens a popup with all its details
+(`postDialog`): the **List** shows just the title with its tag, the date
+and time, and the place (`sb-post-brief`); **Compact** is one line per
+item, the title cut short to fit beside its tag, date and time, and place;
+the **Calendar** shows each item as its start time, team, and tag
+(`calendar(..., popup)`, `sb-cal-link`, popups `sb-dlg-<block>-cal-<id>`). Every layout but the calendar pages (6, or 10 for the
 table; an old block's `limit` sets the size). The fingerprint records the
 order (`feed_order`).
 Result and Practice pills are soft by default (a tint of the text color,

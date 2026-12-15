@@ -53,7 +53,7 @@ THEME_KEYS = (
     "tag_game_color", "tag_result_color", "tag_practice_color", "tag_event_color", "tag_news_color", "tag_text_color",
     "filter_color", "filter_text_color", "title_weight", "title_font", "title_case", "title_color",
     "h1_spacing", "h2_spacing", "h3_spacing", "title_spacing", "h1_scale", "h2_scale", "h3_scale",
-    "block_align", "block_width", "block_spacing",
+    "block_align", "block_width", "block_spacing", "block_position",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",
     "header_links", "header_signin", "header_signin_label", "header_fixed", "toc",

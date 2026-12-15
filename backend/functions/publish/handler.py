@@ -162,7 +162,7 @@ def _club_data(site):
 
 def _feed_order(schedule, news, today):
     """The order Schedule & News blocks show every item in on `today`
-    (renderer.closest_first over what a block can show), as [kind, id]."""
+    (renderer.upcoming_first over what a block can show), as [kind, id]."""
     rows = sorted(
         (g for g in schedule if renderer._parse_date(g.get("date"))),
         key=lambda g: g["date"],
@@ -174,7 +174,7 @@ def _feed_order(schedule, news, today):
             continue
         items.append({"id": ["row", str(g.get("game_id"))], "date": g["date"], "upcoming": not past})
     items += [{"id": ["news", str(p.get("post_id"))], "date": str(p.get("date") or ""), "upcoming": False} for p in news]
-    return [it["id"] for it in renderer.closest_first(items, today)]
+    return [it["id"] for it in renderer.upcoming_first(items)]
 
 
 def _fingerprint(data, today):

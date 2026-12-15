@@ -236,9 +236,9 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("
 # only when it differs from the original look, so existing pages render as
 # before. The Hero keeps its own alignment and the Image its own width.
 LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
-                   "block_spacing": ("normal", "compact", "roomy")}
+                   "block_spacing": ("normal", "compact", "roomy"), "block_position": ("center", "left", "right")}
 LAYOUT_ALIGN = ("left", "center", "right")
-BLOCK_POSITIONS = ("left", "right")
+BLOCK_POSITIONS = ("left", "center", "right")
 LAYOUT_WIDTH = ("narrow", "normal", "wide")
 LAYOUT_SPACING = ("compact", "normal", "roomy")
 LAYOUT_BACKGROUND = ("light", "accent")
@@ -956,18 +956,36 @@ def _page_attr(n):
     return f' data-page="{n}"' + (" data-page-hidden" if n > 1 else "")
 
 
-def _post_meta(post):
-    when = _format_date(post.get("date"))
+def _numeric_date(iso):
+    """MM/DD/YYYY: how Schedule & News shows every date."""
+    m = ISO_DATE.fullmatch(_str(iso))
+    return f"{m.group(2)}/{m.group(3)}/{m.group(1)}" if m and 1 <= int(m.group(2)) <= 12 else ""
+
+
+def _post_when(post, with_tag=True):
+    """Each item reads title, then this line (its tag, the date through an
+    event's last day, and the time), then _post_where's location."""
+    return f'<p class="sb-post-meta">{_post_tag(post) if with_tag else ""}{esc(_post_when_text(post))}</p>'
+
+
+def _post_when_text(post):
+    when = _numeric_date(post.get("date"))
     if post.get("kind") == "event" and _str(post.get("end_date")) and post.get("end_date") != post.get("date"):
-        when += f" – {_format_date(post.get('end_date'))}"
-    parts = [part for part in (when, _str(post.get("time")), _str(post.get("location"))) if part]
-    # Schedule & News posts made from games and practices carry their own tag.
-    # Each kind's pill has its own class (and color, Website Style's tag_*_color).
+        when += f" – {_numeric_date(post.get('end_date'))}"
+    return " · ".join(part for part in (when, _str(post.get("time"))) if part)
+
+
+def _post_tag(post):
+    """Schedule & News posts made from games and practices carry their own
+    tag. Each kind's pill has its own class (and color, Website Style's
+    tag_*_color)."""
     if post.get("kind") == "event":
-        tag = '<span class="sb-post-tag sb-tag-event">Event</span>'
-    else:
-        tag = f'<span class="sb-post-tag sb-tag-{esc(post.get("tag_kind"))}">{esc(post.get("tag"))}</span>' if _str(post.get("tag")) else ""
-    return f'<p class="sb-post-meta">{tag}{esc(" · ".join(parts))}</p>'
+        return '<span class="sb-post-tag sb-tag-event">Event</span>'
+    return f'<span class="sb-post-tag sb-tag-{esc(post.get("tag_kind"))}">{esc(post.get("tag"))}</span>' if _str(post.get("tag")) else ""
+
+
+def _post_where(post):
+    return f'<p class="sb-post-where">{esc(post.get("location"))}</p>' if _str(post.get("location")) else ""
 
 
 def _post_extra(post):
@@ -1027,7 +1045,7 @@ def _post_dialog(post, dialog, albums, base_path):
     return (
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
-        f'{_post_image(post)}{_post_meta(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}'
+        f'{_post_image(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{_post_when(post)}{_post_where(post)}'
         f"{_paragraphs(post.get('body'))}{more}{strip}</div></dialog>"
     )
 
@@ -1036,22 +1054,34 @@ def _post_card(post, more_url, photos, cls, dialog="", page=""):
     title = f"<h3>{_post_title(post, more_url, dialog)}</h3>" if _str(post.get("title")) else ""
     return (
         f'<div class="{cls}"{page}>{_post_image(post)}<div class="sb-post-text">'
-        f"{_post_meta(post)}{title}{_post_extra(post)}{_excerpt(post)}{photos(post)}</div></div>"
+        f"{title}{_post_extra(post)}{_post_when(post)}{_post_where(post)}{_excerpt(post)}{photos(post)}</div></div>"
     )
 
 
 def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: ""):
     """dialog(post): the id of the post's popup (cards, featured, compact);
     page(post): its data-page attributes when the list is paged."""
+    # A list whose items open popups (Schedule & News): the title with its
+    # tag, the date and time under it, and the place; the rest is in the popup.
+    if layout == "list" and posts and dialog(posts[0]):
+        return "".join(
+            f'<article class="sb-post sb-post-brief" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
+            f'<h3 class="sb-post-head">{_post_title(p, more_url, dialog(p))}{_post_tag(p)}</h3>{_post_extra(p)}{_post_when(p, False)}{_post_where(p)}{photos(p)}</div></article>'
+            for p in posts
+        )
     if layout == "list":
         return "".join(
             f'<article class="sb-post" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
-            f'{_post_meta(p)}{_heading("h3", p.get("title"))}{_post_extra(p)}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
+            f'{_heading("h3", p.get("title"))}{_post_extra(p)}{_post_when(p)}{_post_where(p)}{_paragraphs(p.get("body"))}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "compact":
+        # One line: the title (cut short to fit) with its tag, then the date
+        # and time, then the place; the row opens the popup.
         rows = "".join(
-            f'<li{page(p)}><div class="sb-post-row">{_post_meta(p)}<span class="sb-post-title">{_post_title(p, more_url, dialog(p))}{_post_extra(p)}{photos(p)}</span></div></li>'
+            f'<li{page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">{_post_title(p, more_url, dialog(p))}</span>'
+            f'{_post_tag(p)}{_post_extra(p)}</span><span class="sb-post-at">{esc(_post_when_text(p))}</span>'
+            f'<span class="sb-post-place">{esc(_str(p.get("location")))}</span>{photos(p)}</div></li>'
             for p in posts
         )
         return f'<ul class="sb-post-compact">{rows}</ul>'
@@ -1222,6 +1252,11 @@ def _time_label(g):
 
 def _day_label(date):
     return f'{WEEKDAYS[date["weekday"]]}, {MONTHS[date["mo"] - 1]} {date["d"]}'
+
+
+def _numeric_when(g):
+    """A row's date, MM/DD/YYYY, through a multi-day event's last day."""
+    return f"{_numeric_date(g.get('date'))} – {_numeric_date(g.get('end_date'))}" if _event_end(g) else _numeric_date(g.get("date"))
 
 
 def _when_label(g, date):
@@ -1434,9 +1469,9 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     # Table: one per month (by first day), like basketball-website's list.
     has_results = any(_game_result(g) for g, _ in rows)
     head = (
-        "<thead><tr><th>Date</th><th>Time</th>"
+        "<thead><tr><th>Event</th><th>Date</th><th>Time</th>"
         + ("<th>Team</th>" if show_team else "")
-        + "<th>Event</th><th>Location</th>"
+        + "<th>Location</th>"
         + ("<th>Result</th>" if has_results else "")
         + "</tr></thead>"
     )
@@ -1449,11 +1484,12 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     html = []
     for month in months:
         body = "".join(
-            f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}><td>{esc(_when_label(g, date))}</td><td>{esc(_time_label(g))}</td>'
-            + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
-            + f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
+            f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}>'
+            f'<td><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
             f"{_event_details(g, True)}{_event_link(g)}{photos(g)}</td>"
-            f"<td>{_game_location(g, places)}</td>"
+            f"<td>{esc(_numeric_when(g))}</td><td>{esc(_time_label(g))}</td>"
+            + (f"<td>{esc(team_label(g))}</td>" if show_team else "")
+            + f"<td>{_game_location(g, places)}</td>"
             + (f"<td>{_game_result(g)}</td>" if has_results else "")
             + "</tr>"
             for i, g, date in month["rows"]
@@ -1474,13 +1510,22 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
 SCHEDULE_CALENDAR = ("list", "calendar")
 
 
-def _calendar(rows, team_label, show_team, today):
+def _by_date_time(row):
+    """Rows ((g, date)) by date, then start time ("HH:MM" sorts as text; no
+    time first). Mirrors byDateTime in render.js."""
+    return (_str(row[0].get("date")), _str(row[0].get("time")))
+
+
+def _calendar(rows, team_label, show_team, today, popup=None):
+    """`popup` (Schedule & News): {"dialog": f(g), "tag": f(g)}. Each item is
+    then just its start time, team, and tag, and opens its popup (rendered by
+    the caller)."""
     """Schedule Calendar view: every month from the first row's to the
     last's, one showing at a time (today's, or the nearest end) with ‹ ›
     buttons and the arrow keys (SITE_SCRIPT). Mirrors calendar() in
     render.js (parity)."""
     by_day = {}
-    ordered = sorted(rows, key=lambda row: row[0]["date"])
+    ordered = sorted(rows, key=_by_date_time)
     for g, d in ordered:
         by_day.setdefault(g["date"], []).append(g)
     if not ordered:
@@ -1505,8 +1550,17 @@ def _calendar(rows, team_label, show_team, today):
             items = "".join(
                 f'<li class="{_kind_class(g).strip()}"'
                 + (f' data-team="{esc(_str(g.get("team_id")) or "*")}"' if show_team else "")
-                + f'><span class="sb-cal-time">{esc(_time_label(g))}</span> '
-                + esc((f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g))
+                + ">"
+                + (
+                    f'<a class="sb-cal-link" href="#{esc(popup["dialog"](g))}" data-dialog="{esc(popup["dialog"](g))}">'
+                    + (f'<span class="sb-cal-time">{esc(_clock(g.get("time")))}</span>' if _clock(g.get("time")) else "")
+                    + (f'<span class="sb-cal-team">{esc(team_label(g))}</span>' if team_label(g) else "")
+                    + popup["tag"](g)
+                    + "</a>"
+                    if popup
+                    else f'<span class="sb-cal-time">{esc(_time_label(g))}</span> '
+                    + esc((f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g))
+                )
                 + "</li>"
                 for g in by_day.get(iso, [])
             )
@@ -2299,24 +2353,20 @@ FEED_DEFAULT_TYPES = ["games", "events", "news"]
 FEED_LAYOUTS = ("list", "cards", "featured", "compact", "table", "calendar")
 
 
-def closest_first(items, today):
-    """items ({date, upcoming}) closest to today first, on either side (an
-    upcoming item already under way counts as today); a tie puts upcoming
-    first, otherwise the input order stays."""
+def upcoming_first(items):
+    """items ({date, upcoming}): upcoming ones first, soonest first (one
+    already under way, like a multi-day event, comes before the rest), then
+    past ones, newest first; an item without a date goes last in its group,
+    and ties keep their input order. Mirrors upcomingFirst in render.js."""
 
-    def day(iso):
-        d = _parse_date(iso)
-        return Date(d["y"], d["mo"], d["d"]).toordinal() if d else None
-
-    now = day(today)
-
-    def away(it):
-        d = day(it["date"])
-        if now is None or d is None:
+    def key(it):
+        d = _parse_date(it["date"])
+        if not d:
             return 10**9
-        return max(0, d - now if it["upcoming"] else now - d)
+        n = Date(d["y"], d["mo"], d["d"]).toordinal()
+        return n if it["upcoming"] else -n
 
-    keyed = sorted((away(it), 0 if it["upcoming"] else 1, i) for i, it in enumerate(items))
+    keyed = sorted((0 if it["upcoming"] else 1, key(it), i) for i, it in enumerate(items))
     return [items[k[2]] for k in keyed]
 
 
@@ -2358,7 +2408,7 @@ def _feed(block, p, ctx):
         if date and (not team or _str(g.get("team_id")) == team or (g.get("kind") == "event" and not _str(g.get("team_id"))))
     ]
     rows = [(g, date) for g, date in rows if kind_of(g) in types and (not cutoff or kind_of(g) == "results" or g["date"] <= cutoff)]
-    rows.sort(key=lambda row: row[0]["date"])
+    rows.sort(key=_by_date_time)
     stories = _current_posts(ctx.get("news"), [], today, ctx.get("locations"))[1] if "news" in types else []
     upcoming_types = any(t in ("games", "practices", "events") for t in types)
 
@@ -2380,58 +2430,80 @@ def _feed(block, p, ctx):
           "album_id": post.get("album_id")}, _parse_date(post.get("date")))
         for post in stories
     ]
-    dated = sorted(rows + [row for row in story_rows if row[1]], key=lambda row: row[0]["date"])
+    dated = sorted(rows + [row for row in story_rows if row[1]], key=_by_date_time)
     if not upcoming_types:
         dated.reverse()
+    # Games, practices, and events as posts beside the stories.
+    def to_post(g):
+        label = team_label(g)
+        if g.get("kind") == "event":
+            tag = ""
+        elif g.get("kind") == "practice":
+            tag = "Practice"
+        else:
+            tag = "Result" if schedule_past(g, today) else "Game"
+        return {
+            "tag_kind": tag.lower(),
+            "post_id": g.get("game_id"),
+            "kind": "event" if g.get("kind") == "event" else "",
+            "tag": tag,
+            "title": (f"{label}: " if show_team and label else "") + _matchup(g),
+            "date": g.get("date"),
+            "end_date": g.get("end_date") if _event_end(g) else "",
+            "time": _time_label(g),
+            "location": _place(g, places)[0],
+            "body": g.get("details") if g.get("kind") == "event" else g.get("notes"),
+            "link": g.get("link") if g.get("kind") == "event" else "",
+            "image": "",
+            "album_id": g.get("album_id"),
+            "extra": _game_label(g) + _game_result(g),
+        }
+
+    # The calendar: each item is its start time, team, and tag, and opens a
+    # popup with everything (rendered after the calendar).
+    story_by_id = {_str(post.get("post_id")): post for post in stories}
+
+    def as_post(g):
+        if g.get("kind") == "news":
+            return dict(_obj(story_by_id.get(_str(g.get("game_id")))), tag="News", tag_kind="news")
+        return to_post(g)
+
+    def cal_dialog(g):
+        return f"sb-dlg-{block['id']}-cal-{_str(g.get('game_id'))}"
+
+    def calendar_view():
+        return _calendar(dated, team_label, show_team, ctx.get("today"), {"dialog": cal_dialog, "tag": lambda g: _post_tag(as_post(g))}) + "".join(
+            _post_dialog(as_post(g), cal_dialog(g), albums, ctx.get("base_path")) for g, _ in dated
+        )
+
     empty = '<p class="sb-post-empty">Nothing to show right now.</p>'
     if layout == "calendar":
-        body = _calendar(dated, team_label, show_team, ctx.get("today")) if dated else empty
+        body = calendar_view() if dated else empty
     elif layout == "table":
+        # Upcoming rows first, soonest first, then past ones, newest first.
+        ordered = [
+            it["row"]
+            for it in upcoming_first(
+                [{"row": row, "date": row[0]["date"], "upcoming": row[0].get("kind") != "news" and not schedule_past(row[0], today)} for row in dated]
+            )
+        ]
         page_size = limit or SCHEDULE_PAGE_SIZE
-        pages = (len(dated) + page_size - 1) // page_size
-        page_no = [i // page_size + 1 for i in range(len(dated))] if pages > 1 else None
+        pages = (len(ordered) + page_size - 1) // page_size
+        page_no = [i // page_size + 1 for i in range(len(ordered))] if pages > 1 else None
         body = (
-            _render_schedule(dated, "table", team_label, show_team, places,
+            _render_schedule(ordered, "table", team_label, show_team, places,
                              lambda g: _photos_link(g, albums, ctx.get("base_path"), "sb-game-link"), page_no)
-            if dated
+            if ordered
             else empty
         )
         if page_no:
-            back, forward = ("‹ Earlier", "Later ›") if upcoming_types else ("‹ Newer", "Older ›")
-            body = f'<div class="sb-paged">{body}</div>' + _pager(pages, page_size, back, forward)
+            body = f'<div class="sb-paged">{body}</div>' + _pager(pages, page_size, "‹ Previous", "Next ›")
     else:
-        # Games, practices, and events as posts beside the stories.
-        def to_post(g):
-            label = team_label(g)
-            if g.get("kind") == "event":
-                tag = ""
-            elif g.get("kind") == "practice":
-                tag = "Practice"
-            else:
-                tag = "Result" if schedule_past(g, today) else "Game"
-            return {
-                "tag_kind": tag.lower(),
-                "post_id": g.get("game_id"),
-                "kind": "event" if g.get("kind") == "event" else "",
-                "tag": tag,
-                "title": (f"{label}: " if show_team and label else "") + _matchup(g),
-                "date": g.get("date"),
-                "end_date": g.get("end_date") if _event_end(g) else "",
-                "time": _time_label(g),
-                "location": _place(g, places)[0],
-                "body": g.get("details") if g.get("kind") == "event" else g.get("notes"),
-                "link": g.get("link") if g.get("kind") == "event" else "",
-                "image": "",
-                "album_id": g.get("album_id"),
-                "extra": _game_label(g) + _game_result(g),
-            }
-
-        items = closest_first(
+        items = upcoming_first(
             [{"post": to_post(g), "date": g["date"], "upcoming": kind_of(g) != "results", "team": _str(g.get("team_id")) or "*"}
              for g, _ in rows]
             + [{"post": dict(post, tag="News", tag_kind="news"), "date": _str(post.get("date")), "upcoming": False, "team": "*"}
-               for post in stories],
-            today,
+               for post in stories]
         )
         posts = [it["post"] for it in items]
         page_size = limit or NEWS_PAGE_SIZE
@@ -2443,7 +2515,7 @@ def _feed(block, p, ctx):
             return (f' data-team="{esc(items[i]["team"])}"' if filter_on else "") + (_page_attr(i // page_size + 1) if pages > 1 else "")
 
         def dialog(post):
-            return "" if layout == "list" else f"sb-dlg-{block['id']}-{_str(post.get('post_id'))}"
+            return f"sb-dlg-{block['id']}-{_str(post.get('post_id'))}"
 
         def photos(post):
             return _photos_link(post, albums, ctx.get("base_path"), "sb-post-photos")
@@ -2451,7 +2523,7 @@ def _feed(block, p, ctx):
         body = (
             f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, attrs)}</div>'
             + _pager(pages, page_size, "‹ Previous", "Next ›")
-            + ("" if layout == "list" else "".join(_post_dialog(post, dialog(post), albums, ctx.get("base_path")) for post in posts))
+            + "".join(_post_dialog(post, dialog(post), albums, ctx.get("base_path")) for post in posts)
             if posts
             else empty
         )
@@ -2469,7 +2541,7 @@ def _feed(block, p, ctx):
             )
             + "</div>"
         )
-        body = toggle + pane("list", body) + pane("calendar", _calendar(dated, team_label, show_team, ctx.get("today")))
+        body = toggle + pane("list", body) + pane("calendar", calendar_view())
     more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
     return _section(block, [], _block_heading(p) + filter_html + body + more)
 
@@ -2568,10 +2640,12 @@ def _layout_classes(block_type, p, theme):
         align = own if own in LAYOUT_ALIGN else theme["block_align"]
         if align != "left":
             classes.append(f"sb-lay-{align}")
-    # Block alignment (Layout's layout_position): the block's column moves
-    # left or right; centered, as always, without a class.
-    if p.get("layout_position") in BLOCK_POSITIONS:
-        classes.append(f"sb-pos-{p['layout_position']}")
+    # Block alignment (Layout's layout_position, else the site's
+    # block_position): the block's column moves left or right; centered, as
+    # always, without a class.
+    position = p.get("layout_position") if p.get("layout_position") in BLOCK_POSITIONS else theme["block_position"]
+    if position != "center":
+        classes.append(f"sb-pos-{position}")
     if block_type != "image":
         width = p.get("layout_width") if p.get("layout_width") in LAYOUT_WIDTH else theme["block_width"]
         if width != "normal":

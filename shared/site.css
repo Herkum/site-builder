@@ -2156,6 +2156,18 @@ p.sb-game-details {
   opacity: 0.85;
 }
 
+/* Featured: the cards under the lead go three to a row, and a short last
+   row stretches across, so the rows always fill the width. */
+.sb-posts-featured .sb-post-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.sb-posts-featured .sb-post-card:not(.sb-post-lead) {
+  flex: 1 1 calc((100% - 40px) / 3);
+  min-width: 200px;
+}
+
 .sb-post-lead {
   display: grid;
   grid-template-columns: 3fr 2fr;
@@ -2194,18 +2206,25 @@ p.sb-game-details {
 }
 
 .sb-post-row {
-  display: grid;
-  grid-template-columns: minmax(140px, 1fr) 2fr;
+  display: flex;
+  align-items: center;
   gap: 4px 20px;
-  align-items: baseline;
   padding: 12px 0;
   border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   color: inherit;
   text-decoration: none;
 }
 
-.sb-post-row .sb-post-meta {
+.sb-post-row .sb-post-meta,
+.sb-post-row .sb-post-where {
   margin: 0;
+}
+
+/* Under the date line: where it is, faded like the date. */
+.sb-post-where {
+  margin: 0 0 6px;
+  color: color-mix(in srgb, currentColor 70%, transparent);
+  font-size: 0.85rem;
 }
 
 .sb-post-title {
@@ -3131,4 +3150,107 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   background: var(--sb-bg);
   color: var(--sb-text);
   font: inherit;
+}
+
+/* Compact: one line per item, the title cut short to leave room for its
+   tag, the date and time, and the place; the whole row opens the popup. */
+.sb-post-head {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sb-post-row .sb-post-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-post-row .sb-post-tag,
+.sb-post-row .sb-post-extra {
+  flex: none;
+  margin: 0;
+}
+
+.sb-post-at,
+.sb-post-place {
+  flex: 0 0 auto;
+  color: color-mix(in srgb, currentColor 70%, transparent);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.sb-post-at,
+.sb-post-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-post-at {
+  width: 240px;
+}
+
+.sb-post-place {
+  width: 130px;
+}
+
+@media (max-width: 640px) {
+  .sb-post-row {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .sb-post-head {
+    flex-basis: 100%;
+  }
+
+  .sb-post-at,
+  .sb-post-place {
+    width: auto;
+  }
+}
+
+/* List with popups: the tag beside the title, the date and time under it. */
+.sb-post-brief {
+  position: relative;
+}
+
+.sb-post-brief .sb-post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+}
+
+.sb-post-brief .sb-post-tag {
+  margin: 0;
+}
+
+.sb-post-brief:has(.sb-post-link):hover h3 {
+  color: var(--sb-primary);
+}
+
+/* Calendar items that open a popup: start time, team, and tag. */
+.sb-cal-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sb-cal-link:hover .sb-cal-team,
+.sb-cal-link:focus-visible .sb-cal-team {
+  text-decoration: underline;
+}
+
+.sb-cal-link .sb-post-tag {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 0.7rem;
 }

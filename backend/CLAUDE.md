@@ -70,7 +70,7 @@ fingerprint.
 - **Nightly** (EventBridge rule, 00:10 UTC) invokes it with
   `{"nightly": true}`; it scans for published clubs and fans out one
   async refresh per club, so date windows roll over with no save.
-- Schedule & News blocks order items by closeness to today, so the
+- Schedule & News blocks show upcoming items first, then past ones, so the
   fingerprint includes that order (`_feed_order`).
 - Direct invokes have no `requestContext`, which is how the handler tells
   them from API calls; only IAM principals can send them. Clubs published

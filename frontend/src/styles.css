@@ -2756,7 +2756,6 @@ button.publish-status:disabled {
   background: #d5d9e0;
 }
 
-.pic-cards,
 .pic-pills,
 .pic-tier-big,
 .pic-tier-small {
@@ -2766,8 +2765,15 @@ button.publish-status:disabled {
   gap: 4px;
 }
 
+/* A 2 x 2 grid of cards, as the page lays them out at the usual width. */
+.pic-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
 .pic-cards i {
-  height: 26px;
+  height: 13px;
 }
 
 .pic-pills i {
@@ -2811,16 +2817,17 @@ button.publish-status:disabled {
   flex: none;
 }
 
+/* As the page draws it: one wide item, the rest in a row under it. */
 .pic-featured {
   display: grid;
-  grid-template-columns: 2fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 3fr 2fr;
   gap: 4px;
   height: 100%;
 }
 
 .pic-featured i:first-child {
-  grid-row: span 2;
+  grid-column: 1 / -1;
 }
 
 .pic-spot {

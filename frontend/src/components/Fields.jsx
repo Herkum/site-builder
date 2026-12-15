@@ -476,11 +476,11 @@ function LayoutPicture({ kind }) {
     <span className="pic" aria-hidden="true">
       {PICTURES[kind].map((part, i) => (
         <span key={i} className={`pic-${part}`}>
-          {part === "cards" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "cards" && [0, 1, 2, 3].map((n) => <i key={n} />)}
           {part === "pills" && [0, 1, 2].map((n) => <i key={n} />)}
           {part === "tier-big" && [0, 1].map((n) => <i key={n} />)}
           {part === "tier-small" && [0, 1, 2].map((n) => <i key={n} />)}
-          {part === "featured" && [0, 1, 2].map((n) => <i key={n} />)}
+          {part === "featured" && [0, 1, 2, 3].map((n) => <i key={n} />)}
           {part === "media" && <i />}
           {part === "line" && <i />}
           {part === "spot" && <i />}
