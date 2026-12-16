@@ -1,17 +1,11 @@
-"""Convert every Schedule and News & Events block to a Schedule & News block.
+"""Convert Schedule and News & Events blocks to Schedule & News (`feed`) in
+Pages and PublishedPages, then refresh clubs whose published pages changed.
+Mirrors feedFromOld in blockTypes.js; pages keep `updated_at` (no conflicts).
 
-The two older block types were merged into one (`feed`). This rewrites the
-blocks in both Pages (the drafts) and PublishedPages (what live sites render
-from), then asks the publish Lambda to refresh each club whose published
-pages changed. Dry run by default; --apply writes.
-
-    python3 backend/scripts/convert_feed_blocks.py            # what would change
+    python3 backend/scripts/convert_feed_blocks.py            # dry run
     python3 backend/scripts/convert_feed_blocks.py --apply    # convert
 
-Needs an AWS login (`aws sso login --profile basketball-website`). Pages keep
-their `updated_at`, so nobody editing one gets a conflict; an editor that
-still holds an old block converts it on its next edit anyway (feedFromOld in
-frontend/src/blockTypes.js, which this mirrors).
+Needs `aws sso login --profile basketball-website`.
 """
 
 import argparse

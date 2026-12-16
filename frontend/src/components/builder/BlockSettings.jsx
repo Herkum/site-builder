@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
 import { BLOCK_TYPES } from "../../blockTypes.js";
+import { drawnAs } from "../../render/render.js";
 import { FieldList } from "../Fields.jsx";
 import { blockLayoutFields } from "../WebsiteStyleSections.jsx";
 import { changedKeys } from "./useEditHistory.js";
 
-// The form a block edits with: its own, or for an older block that's now
-// part of another (hero/text/cta -> Content, gallery/album/albums ->
-// Photos: `becomes(props)` gives its new type and props) that block's.
-// Fields' `fallback` is what the renderers use when a block has no value
-// (e.g. Contact blocks from before "Show").
+// The form a block edits with: its own, or for a retired block the one
+// `becomes(props)` gives. A field's `fallback` is what the renderers use when
+// the prop is unset.
 export function blockForm(block) {
   const def = BLOCK_TYPES[block.type];
   const becomes = def.becomes ? def.becomes(block.props || {}) : null;
@@ -54,9 +53,8 @@ function choiceNote(fields, values) {
   return field ? shortChoice(field, values[field.name]) : "";
 }
 
-// The sections a block's settings can have, in this order (Layout, the
-// block's spacing and background, always comes last). A field's `group`
-// (in blockTypes.js) picks its section; no group means Content.
+// Settings sections in order (Layout last); a field's `group` picks one,
+// default Content.
 const SETTINGS_GROUPS = [
   { id: "content", title: "Content" },
   { id: "cards", title: "Cards", note: (v) => `${(v.items || []).length} cards` },
@@ -81,9 +79,8 @@ function allChoicesNote(fields, values) {
     .join(" · ");
 }
 
-// A box of settings with an on/off switch in its title (Background,
-// Border): its `toggle` field is the switch, the rest show below it while
-// their showIf allows. No switch shown (Border without a background), no box.
+// A box with an on/off switch in its title (Background, Border): `toggle` is
+// the switch, the rest show below while showIf allows. No switch, no box.
 function ToggleBox({ fields, props, onChange }) {
   const toggle = fields.find((f) => f.toggle);
   if (!toggle) return null;
@@ -122,10 +119,8 @@ export function Section({ id, title, note, open, onToggle, children }) {
   );
 }
 
-// The selected block's settings, in sections (Content, then what the block
-// shows, how it looks, its button, and Layout), one open at a time, so the
-// panel stays short. The first opens for each block. onChange(nextBlock,
-// undoKey).
+// The selected block's settings in sections, one open at a time (the first
+// for each block). onChange(nextBlock, undoKey).
 export default function BlockSettings({ block, theme, clubData, onChange }) {
   const { type, values } = blockForm(block);
   // [id, section] pairs in the block's own order (its `sectionOrder` in
@@ -149,10 +144,11 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   // Text alignment: a block from before it shows its older Layout
   // alignment, which the first change replaces.
   const alignView = { ...props, content_align: props.content_align || props.layout_align || "" };
-  // An Image block from before the standard Width shows its own width as
-  // the nearest one; the first Width change replaces it.
+  // An old Image block shows its own width as the nearest standard one until
+  // Width changes. With a photo source it draws as a grid, which takes the
+  // Layout width.
   const OLD_IMAGE_WIDTHS = { narrow: "narrow", wide: "normal", full: "wide" };
-  const oldImageWidth = type === "image" && !props.layout_width ? OLD_IMAGE_WIDTHS[props.width] : undefined;
+  const oldImageWidth = drawnAs(type, props) === "image" && !props.layout_width ? OLD_IMAGE_WIDTHS[props.width] : undefined;
   const layoutView = oldImageWidth ? { ...props, layout_width: oldImageWidth } : props;
   const editLayoutFields = (next) => {
     if (type === "image" && next.layout_width !== layoutView.layout_width) {

@@ -1,9 +1,7 @@
 import { newBlock } from "./blockTypes.js";
 
-// New page templates: a title, an address, and the blocks a page of that
-// kind usually needs, built from the ordinary blocks so everything stays
-// editable. Data blocks (schedule, news, staff) fill themselves from the
-// club's data. Like the club template new clubs get (sites Lambda).
+// New page templates: title, address, and ordinary blocks (data blocks fill
+// from club data). Like the sites Lambda's club template.
 
 function block(type, props = {}) {
   const created = newBlock(type);

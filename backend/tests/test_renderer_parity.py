@@ -1,9 +1,6 @@
-"""The editor preview (frontend/src/render/render.js) and the publish Lambda
-(backend/functions/publish/renderer.py) must produce byte-identical HTML,
-or what users see while editing won't be what goes live.
-
-Run from the repo root: python3 -m unittest discover backend/tests
-"""
+"""render.js and renderer.py must produce byte-identical HTML, so the preview
+is what goes live. Run from the repo root: python3 -m unittest discover
+backend/tests"""
 
 import json
 import re
@@ -607,6 +604,23 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<a class="sb-button" href="https://x.example/p">More info</a>', html)
         self.assertIn(f'href="/s/photos/{album_id}/">View the album', html)
         self.assertNotIn('id="sb-dlg-b3-', html)  # List shows the whole item; no popups
+
+    def test_story_fields_never_pass_as_markup(self):
+        # `extra` and `place_html` are renderer-built markup for games; a
+        # story row holding either is escaped like any text, in every news
+        # layout.
+        news = [{"post_id": "n1", "title": "Story", "date": "2026-12-01", "location": "Gym",
+                 "extra": "<script>alert(1)</script>", "place_html": "<img src=x onerror=alert(2)>"}]
+        blocks = [{"id": f"f{i}", "type": "feed", "props": {"types": ["news"], "layout": layout}}
+                  for i, layout in enumerate(["list", "cards", "featured", "compact", "calendar"])]
+        blocks += [{"id": f"n{i}", "type": "news", "props": {"layout": layout, "show": "news"}}
+                   for i, layout in enumerate(["list", "cards", "featured", "compact"])]
+        page = {"page_id": "n", "title": "News", "path": "", "blocks": blocks}
+        self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": news})
+        html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "news": news})
+        self.assertEqual(html.count("<script"), 1)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn('<p class="sb-post-where">Gym</p>', html)
 
     def test_background_panels(self):
         combos = [

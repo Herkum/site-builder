@@ -22,9 +22,8 @@ function FoldBox({ title, tip, open, onToggle, children }) {
   );
 }
 
-// The site's five colors, each a numbered row saying where it's used, beside
-// a small sample page with the same numbers on what each one colors.
-// Hovering or focusing a row lights up its parts of the sample.
+// The site colors as numbered rows beside a sample page with the same
+// numbers; hovering a row lights its parts.
 const SITE_COLORS = [
   ["primary", "Primary", "Buttons, links, the selected menu item, and filled headers."],
   ["background", "Background", "The page behind everything."],
@@ -138,12 +137,8 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
   );
 }
 
-// Website Style (Web Builder's second mode): the site's default look and
-// other site-wide settings, in a side panel beside the live preview, so each
-// change shows on the real pages. Drafts like page edits: they go live on
-// Publish.
-// The settings each tab shows, for its "Reset this tab" (the site title's
-// size, though stored with the header's, is set in Text).
+// The settings each tab's "Reset this tab" clears (the site title's size,
+// stored with the header's, belongs to Text).
 const TAB_KEYS = {
   colors: ["primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font"],
   header: [
@@ -168,6 +163,8 @@ const STYLE_GROUPS = [
   ["text", "Text", "Text styles"],
 ];
 
+// Website Style (Web Builder's second mode): site-wide look and settings
+// beside the live preview. Drafts until Publish.
 export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [group, setGroup] = useState("colors");

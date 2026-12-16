@@ -1,30 +1,23 @@
-import json
 import os
 import re
 import uuid
-from datetime import datetime
-from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from common import access_blocked, caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
+
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
-blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
-lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
-PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
-# Modelled on basketball-website's Schedule: one row per game, practice, or
-# event. Location is free text plus an optional address for a map link (no
-# Locations table yet). The kinds keep different fields (KIND_FIELDS):
-# games are matchups with scores; events are informational, may run
-# several days, and may be for every team (team_id ""); practices are a
-# time and place. Fields that don't apply to a kind are blanked on save.
+# One row per game, practice, or event (after basketball-website's Schedule).
+# Kinds keep different fields (KIND_FIELDS; the rest are blanked on save):
+# games have matchups and scores; events may run several days and be club-wide
+# (team_id ""); practices are a time and place.
 KINDS = ("game", "practice", "event")
 HOME_AWAY = ("home", "away", "neutral")
 TEXT_LIMITS = {
@@ -38,18 +31,15 @@ TEXT_LIMITS = {
     "details": 3000,
     "link": 500,
 }
-# location_id points at a saved venue (the locations Lambda); location and
-# address are free text from before saved venues, still rendered when a row
-# has no location_id.
+# location_id is a saved venue; free-text location/address (from before
+# venues) render only without it.
 COMMON_FIELDS = {"date", "time", "location_id", "location", "address"}
 KIND_FIELDS = {
-    # Games carry `tags` (e.g. League, Playoffs); `title` is the single label
-    # games had before tags, still shown when a game has no tags.
-    # Games and events can link a photo album (album_id, the albums Lambda).
+    # Games carry `tags` (the old single `title` shows when there are none).
+    # Games and events can link an album.
     "game": COMMON_FIELDS | {"opponent", "home_away", "title", "tags", "our_score", "opponent_score", "notes", "album_id"},
-    # Times are 24-hour "HH:MM" from a time picker (shown as "6:00 PM"); empty
-    # means not set yet. Practices and events have a start (`time`) and an
-    # end; games just a start.
+    # Times are 24-hour "HH:MM" ("" = not set). Practices and events have a
+    # start and end; games a start.
     "practice": COMMON_FIELDS | {"end_time", "notes"},
     "event": COMMON_FIELDS | {"title", "end_date", "end_time", "details", "link", "album_id"},
 }
@@ -58,60 +48,6 @@ LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 MAX_TAGS, TAG_LIMIT = 6, 30
 SCORE_RE = re.compile(r"[0-9]{1,3}")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
-
-
-class DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return int(o) if o % 1 == 0 else float(o)
-        return super().default(o)
-
-
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, cls=DecimalEncoder),
-    }
-
-
-def _caller_email(event):
-    # Club access is granted by email (see the Staff table), so only a
-    # verified email counts. HTTP API passes JWT claims as strings.
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
-    email = (claims.get("email") or "").strip().lower()
-    if not email or str(claims.get("email_verified")).lower() != "true":
-        return None
-    return email
-
-# Staff roles. A person can hold several in one club:
-#   admin          - everything
-#   site_builder   - pages, design (club settings), and publishing
-#   content_editor - schedule, events, and news for every team
-#   coach          - their own teams (coach_emails): roster, schedule, details
-ROLES = ("admin", "site_builder", "content_editor", "coach")
-
-
-def _roles(member):
-    """A staff row's roles. Rows written before people could hold several
-    roles have a single `role` instead of `roles`."""
-    if not member:
-        return set()
-    roles = member.get("roles")
-    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
-
-
-
-def _body(event):
-    return json.loads(event.get("body") or "{}", parse_float=Decimal)
-
-
-def _valid_date(value):
-    try:
-        datetime.strptime(value, "%Y-%m-%d")
-        return True
-    except (TypeError, ValueError):
-        return False
 
 
 def _apply_fields(game, body):
@@ -126,12 +62,12 @@ def _apply_fields(game, body):
             return "Choose home, away, or neutral."
         game["home_away"] = body["home_away"]
     if "date" in body:
-        if not _valid_date(body.get("date")):
+        if not valid_date(body.get("date")):
             return "Choose a date."
         game["date"] = body["date"]
     if "end_date" in body:
         value = body.get("end_date") or ""
-        if value and not _valid_date(value):
+        if value and not valid_date(value):
             return "Choose an end date."
         game["end_date"] = value
     for field, limit in TEXT_LIMITS.items():
@@ -191,46 +127,32 @@ def _apply_fields(game, body):
     return None
 
 
-def _refresh_site(site_id):
-    """Asks the publish Lambda to bring the club's live site up to date. It
-    runs async and republishes only if what the site shows has changed, so
-    calling it after every save is cheap. A failure must not fail the save:
-    the nightly check catches up."""
-    try:
-        lambda_client.invoke(FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site_id}))
-    except Exception as e:  # noqa: BLE001
-        print(f"refresh request failed for {site_id}: {e!r}")
-
-
 def _club_teams(site_id):
     return teams_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
 
 
 def handler(event, context):
-    email = _caller_email(event)
+    email = caller_email(event)
     if not email:
-        return _response(401, {"error": "unauthorized"})
+        return json_response(401, {"error": "unauthorized"})
 
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id, game_id = params.get("site_id"), params.get("game_id")
 
-    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
-    if member and member.get("disabled") is True:
-        member = None  # access disabled (Edit Access): as if not on the staff
+    member = staff_member(site_id, email)
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
     # Team Parents aren't staff: they get in through a team that lists them.
     if site is not None and member is None:
         if not any(email in (t.get("team_parent_emails") or []) for t in _club_teams(site_id)):
             site = None
-        elif blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
+        elif access_blocked(site_id, email):
             site = None  # access disabled (Edit Access)
     if site is None:
-        return _response(404, {"error": "not found"})
-    # Admins and content editors schedule every team (and club-wide
-    # events); coaches only the teams they coach; Team Parents only their
-    # teams' events.
-    is_admin = bool(_roles(member) & {"admin", "content_editor"})
+        return json_response(404, {"error": "not found"})
+    # Admins and content editors schedule every team and club-wide events;
+    # coaches their teams; Team Parents their teams' events.
+    is_admin = bool(staff_roles(member) & {"admin", "content_editor"})
 
     def may_use(team_id, kind):
         """Admins schedule any team and club-wide events (team_id ""); coaches
@@ -250,43 +172,43 @@ def handler(event, context):
         return "Choose a team." if is_admin else "Choose one of your teams. Only admins add events for every team."
 
     if method == "POST" and not game_id:
-        body = _body(event)
+        body = json_body(event)
         game = {"site_id": site_id, "game_id": str(uuid.uuid4()), "team_id": "", "kind": "game", **BLANKS}
         error = _apply_fields(game, body)
         if error:
-            return _response(400, {"error": error})
+            return json_response(400, {"error": error})
         team_id = str(body.get("team_id") or "")
         if not may_use(team_id, game["kind"]):
-            return _response(400 if is_admin else 403, {"error": team_error(game["kind"])})
+            return json_response(400 if is_admin else 403, {"error": team_error(game["kind"])})
         game["team_id"] = team_id
         schedule_table.put_item(Item=game)
-        _refresh_site(site_id)
-        return _response(201, game)
+        refresh_site(site_id)
+        return json_response(201, game)
 
     game = schedule_table.get_item(Key={"site_id": site_id, "game_id": game_id}).get("Item") if game_id else None
     if game is None:
-        return _response(404, {"error": "not found"})
+        return json_response(404, {"error": "not found"})
     if not is_admin and not may_use(game.get("team_id"), game.get("kind")):
-        return _response(403, {"error": "You can only change your own teams' schedules."})
+        return json_response(403, {"error": "You can only change your own teams' schedules."})
 
     if method == "PUT":
-        body = _body(event)
+        body = json_body(event)
         error = _apply_fields(game, body)
         if error:
-            return _response(400, {"error": error})
+            return json_response(400, {"error": error})
         team_id = str(body.get("team_id") or "") if "team_id" in body else game.get("team_id", "")
         # Re-checked even when unchanged: changing an event into a game
         # needs a team.
         if not may_use(team_id, game["kind"]):
-            return _response(400 if is_admin else 403, {"error": team_error(game["kind"])})
+            return json_response(400 if is_admin else 403, {"error": team_error(game["kind"])})
         game["team_id"] = team_id
         schedule_table.put_item(Item=game)
-        _refresh_site(site_id)
-        return _response(200, game)
+        refresh_site(site_id)
+        return json_response(200, game)
 
     if method == "DELETE":
         schedule_table.delete_item(Key={"site_id": site_id, "game_id": game_id})
-        _refresh_site(site_id)
-        return _response(204, {})
+        refresh_site(site_id)
+        return json_response(204, {})
 
-    return _response(400, {"error": "unsupported request"})
+    return json_response(400, {"error": "unsupported request"})

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
-// Undo/redo of page and style edits, and of deleting a page. Each step
-// holds the values to put back: page fields by page id, and site fields;
-// or a deleted page to bring back (`deletedPage`, the whole page) or a
-// brought-back page to delete again (`restoredPage`, its id). Deleting
-// and bringing back go to the server, so those steps finish later.
+// Undo/redo of page and style edits and page deletes. A step holds the values
+// to put back (page fields by id, site fields), or a page to restore
+// (`deletedPage`) or delete again (`restoredPage`); those go to the server
+// and finish later.
 
 // Quick edits to the same thing (typing in one field, dragging a color)
 // within this long count as one step; at most this many steps.
@@ -25,9 +24,8 @@ export function changedKeys(before, after) {
   return [...keys].filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k])).join();
 }
 
-// latest: a ref to { site, pages }. apply: { page(id, patch), site(patch),
-// restorePage(page) -> Promise<new page>, removePage(id) -> Promise<page> },
-// which change state without recording a step.
+// latest: ref to {site, pages}. apply: {page(id, patch), site(patch),
+// restorePage(page), removePage(id)}, changing state without recording.
 export function useEditHistory(latest, apply) {
   const history = useRef({ undo: [], redo: [], key: null, at: 0 });
   const [size, setSize] = useState({ undo: 0, redo: 0 });
@@ -41,9 +39,8 @@ export function useEditHistory(latest, apply) {
     setSize({ undo: undo.length, redo: redo.length });
   }
 
-  // Save a step before a change. `key` names what's changing: a second
-  // change with the same key soon after joins the same step; null always
-  // starts a new one.
+  // Record a step before a change. A repeat `key` soon after joins the step;
+  // null starts a new one.
   function remember(step, key) {
     const h = history.current;
     const now = Date.now();
@@ -60,9 +57,8 @@ export function useEditHistory(latest, apply) {
     sync();
   }
 
-  // Undo (from "undo" to "redo") or redo (the other way): put a step's
-  // values back, and keep what they replace for the opposite direction.
-  // Pages deleted since are skipped.
+  // Undo or redo: put a step's values back, keeping what they replace for the
+  // other direction. Pages deleted since are skipped.
   function step(from, to) {
     const h = history.current;
     if (busy.current) return;

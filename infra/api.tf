@@ -33,16 +33,9 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 }
 
 locals {
-  # There are no GET routes for staff/seasons/teams/news/schedule/players/locations/albums: GET /sites/{site_id}
-  # returns them along with the club's pages.
-  #
-  # Every route requires a signed-in user: the editor's data is private, and
-  # published sites are static files on the sites distribution, so nothing
-  # here needs to be public.
-  #
-  # Declared per real method, never ANY: HTTP API answers CORS preflight
-  # automatically only when no route swallows OPTIONS, and ANY would send
-  # preflight through the JWT authorizer and break CORS.
+  # No per-resource GETs: GET /sites/{site_id} returns everything. Every route
+  # needs a signed-in user (sites are static files). Declared per real method,
+  # never ANY: ANY would send CORS preflight through the JWT authorizer.
   routes = {
     "GET /sites"                                      = "sites"
     "POST /sites"                                     = "sites"

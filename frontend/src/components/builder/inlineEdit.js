@@ -1,9 +1,7 @@
-// Typing in the preview (double-click a heading, a Content block's text,
-// or its button): which block setting the text is, and the block's props
-// with the new text. The preview names the element by role ("heading",
-// "para", "button") and index; the editor checks, when editing starts, that
-// the element still shows exactly that setting (not one filled in from
-// Club Info tags, say), and refuses otherwise.
+// Typing in the preview: which setting an element's text is, and the props
+// with new text. The preview names the element by role ("heading", "para",
+// "button") and index; editing is refused unless the element shows exactly
+// that setting (not tag-filled text).
 
 // A Content block's text as the renderers split it into paragraphs.
 function paragraphsOf(text) {

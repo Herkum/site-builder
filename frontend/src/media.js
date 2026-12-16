@@ -1,9 +1,6 @@
-// Scaled-down previews made in the browser before upload: a JPEG thumbnail
-// of an image, or a still frame of a video. Pages show the preview in grids
-// and open the original, so an album of phone photos doesn't load hundreds
-// of megabytes. Every helper resolves to null rather than failing: an
-// upload without a preview still works (pages fall back to the original,
-// or a plain tile for a video).
+// Browser-made previews before upload (a JPEG thumbnail, or a video still) so
+// grids don't load full phone photos. Helpers resolve to null rather than
+// fail; pages fall back to the original.
 
 export const PREVIEW_SIZE = 800; // longest side, px: sharp on 2x screens at grid size
 const QUALITY = 0.8;
@@ -37,9 +34,8 @@ export async function imagePreview(file) {
   }
 }
 
-// A still frame from a video file (about a second in, so it isn't the black
-// first frame), or null if the browser can't decode the video (e.g. HEVC
-// .mov files outside Safari).
+// A still about a second in (skipping a black first frame), or null if the
+// browser can't decode it (HEVC outside Safari).
 export function videoStill(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);

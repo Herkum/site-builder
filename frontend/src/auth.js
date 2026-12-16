@@ -1,6 +1,5 @@
-// Cognito Hosted UI login via Authorization Code + PKCE (no client secret in
-// the browser). Same flow as basketball-website's admin, except the editor
-// handles the ?code= callback on its own root URL.
+// Cognito Hosted UI with Authorization Code + PKCE (no client secret), as
+// basketball-website's, with the ?code= callback on the root URL.
 
 const config = () => window.APP_CONFIG;
 
@@ -85,9 +84,8 @@ export async function exchangeCodeForTokens(code) {
   if (returnHash) window.location.hash = returnHash;
 }
 
-// Local-dev impersonation (dev/impersonation.js): the impersonator's own
-// token is kept aside while the session uses the other account's, and is
-// what the dev server checks on every switch.
+// Impersonation: the impersonator's own token is kept aside; the dev server
+// checks it on every switch.
 export function impersonatorToken() {
   return sessionStorage.getItem("impersonator_token") || getIdToken();
 }

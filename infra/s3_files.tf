@@ -1,10 +1,7 @@
-# Private player files: contracts, medical forms, and the like. Never on a
-# CloudFront distribution and never public: the files Lambda checks who's
-# asking, then hands out a presigned URL that expires in minutes.
-#
-# Layout: files/<site_id>/<player_id>/<file_id> (one key per file; replacing
-# it writes a new version). Versioning keeps every old copy, including
-# deleted files, for admins and the log.
+# Private player files: never public or on CloudFront; the files Lambda hands
+# out short-lived presigned URLs after checking access.
+# files/<site_id>/<player_id>/<file_id>; versioning keeps every old and
+# deleted copy.
 
 resource "aws_s3_bucket" "player_files" {
   bucket = "${var.project_name}-player-files-${local.account_id}"

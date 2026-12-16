@@ -55,9 +55,8 @@ resource "aws_dynamodb_table" "slugs" {
   }
 }
 
-# Club staff: who can manage each club, and their role (admin | coach).
-# Keyed by verified email rather than Cognito sub so someone can be added
-# before they have an account. by_email lists a person's clubs.
+# Club staff and their roles, keyed by verified email (so people can be added
+# before they have an account). by_email lists a person's clubs.
 resource "aws_dynamodb_table" "staff" {
   name         = "${var.project_name}-Staff"
   billing_mode = "PAY_PER_REQUEST"
@@ -170,9 +169,8 @@ resource "aws_dynamodb_table" "schedule" {
   }
 }
 
-# A copy of each club's pages as of its last manual Publish. Automatic
-# updates (club data saves, nightly) render from these, so draft page
-# edits never go live without Publish.
+# Each club's pages as of its last manual Publish; automatic updates render
+# from these, so drafts never go live without Publish.
 resource "aws_dynamodb_table" "published_pages" {
   name         = "${var.project_name}-PublishedPages"
   billing_mode = "PAY_PER_REQUEST"
@@ -257,12 +255,10 @@ resource "aws_dynamodb_table" "albums" {
   }
 }
 
-# Family access index: one row per (verified email, club, what it grants),
-# written by the players and teams Lambdas whenever a guardian, player, or
-# team parent email changes. `link` is "<site_id>#parent|player#<player_id>"
-# or "<site_id>#team_parent#<team_id>". It only finds a person's clubs: every
-# Lambda re-checks the player or team row before granting anything, so a
-# stale row grants nothing. by_site cleans up when a club is deleted.
+# Family access index: one row per (email, club, grant), written by the
+# players and teams Lambdas. `link` is "<site_id>#parent|player#<player_id>"
+# or "<site_id>#team_parent#<team_id>". It only finds clubs; Lambdas re-check
+# the player or team row. by_site cleans up deleted clubs.
 resource "aws_dynamodb_table" "family" {
   name         = "${var.project_name}-Family"
   billing_mode = "PAY_PER_REQUEST"
@@ -296,9 +292,8 @@ resource "aws_dynamodb_table" "family" {
   }
 }
 
-# Private player files (contracts, forms). The files themselves are in the
-# player-files bucket (s3_files.tf); this holds their names, current
-# version, and version history. by_player lists one player's files.
+# Player file records (names, current version, history); files are in
+# s3_files.tf. by_player lists a player's files.
 resource "aws_dynamodb_table" "player_files" {
   name         = "${var.project_name}-PlayerFiles"
   billing_mode = "PAY_PER_REQUEST"
@@ -332,10 +327,9 @@ resource "aws_dynamodb_table" "player_files" {
   }
 }
 
-# Every add, replace, delete, and download of a player file. Append-only:
-# the files Lambda can only add rows (no update or delete), so the log
-# can't be edited from the app. `log_id` is "<ISO time, microseconds>#<uuid>", so rows
-# sort by time. Only deleting the club removes them.
+# Player file log: append-only (the files Lambda can only add rows). `log_id`
+# is "<ISO time, microseconds>#<uuid>" so rows sort by time. Removed only with
+# the club.
 resource "aws_dynamodb_table" "file_log" {
   name         = "${var.project_name}-FileLog"
   billing_mode = "PAY_PER_REQUEST"
@@ -369,9 +363,8 @@ resource "aws_dynamodb_table" "file_log" {
   }
 }
 
-# Emails whose access to a club an admin disabled (Edit Access): checked by
-# the family, files, schedule, and sites Lambdas for family roles. Staff are
-# disabled on their Staff row (`disabled`), which every Lambda already reads.
+# Emails whose club access an admin disabled, checked before any family role.
+# Staff are disabled on their Staff row.
 resource "aws_dynamodb_table" "access_blocks" {
   name         = "${var.project_name}-AccessBlocks"
   billing_mode = "PAY_PER_REQUEST"

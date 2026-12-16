@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { currentEmail, impersonatorToken, isImpersonating, startImpersonating, stopImpersonating } from "../auth.js";
 import { WORKSPACES } from "../workspaces.js";
 
-// Local-dev impersonation (dev/impersonation.js). Only rendered under
-// `npm run dev` (import.meta.env.DEV), and the dev server only answers
-// DEV_IMPERSONATORS, so production builds have neither.
+// Local-dev impersonation (dev/impersonation.js): only under npm run dev, and
+// the server answers only DEV_IMPERSONATORS.
 
 async function devFetch(path, options = {}) {
   const response = await fetch(`/__dev${path}`, {
@@ -28,9 +27,8 @@ function rolesLabel(clubs) {
   return clubs.map((c) => `${c.club}: ${c.roles.map((r) => WORKSPACES[r]?.label || r).join(", ")}`).join("; ");
 }
 
-// Home page: pick an account to switch to. Hidden unless the dev server
-// says you're an impersonator. The last option makes an @example.com test
-// account (e.g. one of a club's made-up parents).
+// Home: pick an account to switch to (impersonators only). The last option
+// makes an @example.com test account.
 const NEW_TEST = "__new__";
 
 export function ImpersonationPanel() {

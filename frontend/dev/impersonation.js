@@ -1,22 +1,15 @@
-// Local-dev impersonation: a Vite dev-server plugin (never in the build).
-// Signed in as one of DEV_IMPERSONATORS, the Home page can switch to any
-// account in the user pool and back. The browser gets genuine Cognito
-// tokens, so the deployed API treats you exactly as that person.
+// Local-dev impersonation (Vite dev-server plugin, never built). One of
+// DEV_IMPERSONATORS can switch Home to any pool account and back, with
+// genuine Cognito tokens, via the custom auth flow (infra/cognito.tf) whose
+// secret this reads from SSM with your AWS login. No password changes.
 //
-// How: Cognito's custom auth flow (infra/cognito.tf), whose one challenge
-// is a secret in SSM. This server reads it with your local AWS login, so
-// impersonating takes AWS access, and nobody's password changes.
+// Config (.env.local): DEV_IMPERSONATORS (comma-separated; empty = off),
+// DEV_AWS_PROFILE (optional).
 //
-// Config (frontend/.env.local, gitignored):
-//   DEV_IMPERSONATORS=you@example.com   comma-separated; empty = off
-//   DEV_AWS_PROFILE=basketball-website  optional
-//
-// Endpoints, all requiring the impersonator's own id token (Bearer):
-//   GET  /__dev/accounts      the pool's accounts, each with its roles per
-//                             club (Staff rows, and Family index rows)
-//   POST /__dev/impersonate   {email} -> {id_token, expires_in}; creates
-//                             the account first for @example.com emails
-//                             (test personas; never real addresses)
+// Endpoints (Bearer: the impersonator's id token):
+// - GET /__dev/accounts: pool accounts with their roles per club
+// - POST /__dev/impersonate {email} -> {id_token, expires_in}; creates
+//   @example.com test accounts
 
 import { execFile } from "node:child_process";
 import { createPublicKey, verify } from "node:crypto";

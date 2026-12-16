@@ -91,9 +91,8 @@ locals {
     ".json"  = "application/json"
     ".woff2" = "font/woff2"
   }
-  # config.js in dist is the local-dev copy from frontend/public/ (it's
-  # gitignored) - the deployed one is rendered from config.js.tpl below and
-  # must never be clobbered by it.
+  # dist's config.js is the local-dev copy; the deployed one comes from
+  # config.js.tpl and must never be clobbered.
   app_files = [for f in fileset(local.dist_dir, "**/*") : f if f != "config.js"]
 }
 
@@ -104,9 +103,8 @@ resource "aws_s3_object" "app_files" {
   source       = "${local.dist_dir}/${each.value}"
   etag         = filemd5("${local.dist_dir}/${each.value}")
   content_type = lookup(local.content_types, try(regex("\\.[^.]+$", each.value), ""), "application/octet-stream")
-  # Vite fingerprints everything under assets/, so those can be cached
-  # forever; anything else (index.html) must revalidate on every load or
-  # browsers keep pointing at the previous build's bundle.
+  # assets/ are fingerprinted (cache forever); everything else revalidates so
+  # browsers get the new bundle.
   cache_control = startswith(each.value, "assets/") ? "public, max-age=31536000, immutable" : "no-cache"
 }
 

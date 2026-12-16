@@ -1,0 +1,7 @@
+# Python lint: .venv/bin/ruff check backend. Lambdas run 3.12. Long lines and
+# named lambdas are house style, so unchecked.
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W"]
+ignore = ["E501", "E731"]

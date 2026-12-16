@@ -1,11 +1,11 @@
-import json
 import os
 import re
 from datetime import datetime, timezone
-from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
+
+from common import access_blocked, caller_email, json_body, json_response, query_all
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -14,21 +14,15 @@ schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
-blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 
-# The family portal (TODO.md §0): what Parents, Players, and Team Parents
-# see of a club, and the family's own contact edits. None of them are
-# staff; access comes from verified email on club data:
-#   parent      - a guardian email on a player: that player's profile,
-#                 team schedule, and contacts (phones, the player's email,
-#                 and approving an under-13's sign-in)
-#   player      - the player's own email, if 13 or older or approved by a
-#                 parent: their profile and team schedule
-#   team_parent - listed on a team (team_parent_emails): its schedule and
-#                 contact list; events go through the schedule Lambda
+# The family portal. Access from verified email on club data, not Staff:
+# - parent: a player's guardian email: profile, team schedule, contacts,
+#   under-13 sign-in approval
+# - player: own email, if 13+ or approved: profile and team schedule
+# - team_parent: in team_parent_emails: schedule and contact list (events via
+#   the schedule Lambda)
 # The Family table only finds candidates; everything is re-checked against
-# the player and team rows here. Guardian emails stay admin-only: they
-# decide who can see a child's details and files.
+# player and team rows. Guardian emails are admin-only.
 SIGN_IN_AGE = 13
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 SITE_FIELDS = ("site_id", "name", "slug", "logo", "theme", "published_at")
@@ -37,45 +31,6 @@ TEAM_FIELDS = ("team_id", "name", "division", "season_id", "photo", "description
 OWN_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight",
               "photo", "bio", "birth_date", "birth_date_public", "email", "phone")
 CONTACT_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "guardians")
-
-
-class DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return int(o) if o % 1 == 0 else float(o)
-        return super().default(o)
-
-
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, cls=DecimalEncoder),
-    }
-
-
-def _caller_email(event):
-    # Access is granted by email, so only a verified email counts. HTTP API
-    # passes JWT claims as strings.
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
-    email = (claims.get("email") or "").strip().lower()
-    if not email or str(claims.get("email_verified")).lower() != "true":
-        return None
-    return email
-
-
-def _body(event):
-    return json.loads(event.get("body") or "{}", parse_float=Decimal)
-
-
-def _query_all(table, site_id):
-    items, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
-    while True:
-        result = table.query(**kwargs)
-        items.extend(result.get("Items", []))
-        if "LastEvaluatedKey" not in result:
-            return items
-        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
 def _today():
@@ -111,7 +66,7 @@ def _access(site_id, email):
     today = _today()
     access = {"parent": [], "player": [], "team_parent": []}
     # An admin disabled this person's access to the club (Edit Access).
-    if blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
+    if access_blocked(site_id, email):
         return access
     links = family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", [])
     for link in links:
@@ -154,16 +109,16 @@ def _get(site, access):
     today = _today()
     children, me, team_parent = access["parent"], access["player"], access["team_parent"]
     team_ids = {p.get("team_id") for p in children + me} | {t["team_id"] for t in team_parent}
-    teams = [t for t in _query_all(teams_table, site_id) if t["team_id"] in team_ids]
+    teams = [t for t in query_all(teams_table, site_id) if t["team_id"] in team_ids]
     # Their teams' schedule, plus club-wide events.
-    schedule = [g for g in _query_all(schedule_table, site_id) if g.get("team_id") in team_ids or g.get("team_id") == ""]
+    schedule = [g for g in query_all(schedule_table, site_id) if g.get("team_id") in team_ids or g.get("team_id") == ""]
     rosters = {}
     if team_parent:
         mine = {t["team_id"] for t in team_parent}
-        for p in _query_all(players_table, site_id):
+        for p in query_all(players_table, site_id):
             if p.get("team_id") in mine:
                 rosters.setdefault(p["team_id"], []).append({f: p.get(f, "") for f in CONTACT_FIELDS})
-    return _response(200, {
+    return json_response(200, {
         "site": {f: site.get(f) for f in SITE_FIELDS},
         "roles": [r for r in ("parent", "team_parent", "player") if access[r]],
         "children": [_child_view(p, today) for p in children],
@@ -171,22 +126,21 @@ def _get(site, access):
         "teams": [{f: t.get(f, "") for f in TEAM_FIELDS} | {"team_parent": t["team_id"] in {x["team_id"] for x in team_parent}}
                   for t in teams],
         "schedule": schedule,
-        "locations": _query_all(locations_table, site_id),
+        "locations": query_all(locations_table, site_id),
         "rosters": rosters,
     })
 
 
 def _update_child(site_id, player, body):
-    """A parent's edits: phones, the player's own email, and approving an
-    under-13's sign-in. Names, numbers, team, birth date, and guardian
-    emails stay with the club's admins and coaches."""
+    """A parent's edits: phones, the player's email, under-13 approval.
+    Everything else stays with admins and coaches."""
     before = _own_email(player)
     if "phone" in body:
         player["phone"] = str(body.get("phone") or "").strip()[:40]
     if "email" in body:
         value = str(body.get("email") or "").strip()[:254]
         if value and not EMAIL_RE.fullmatch(value):
-            return _response(400, {"error": "Check the player's email."})
+            return json_response(400, {"error": "Check the player's email."})
         player["email"] = value
         if value.lower() != before:
             player["sign_in_allowed"] = False  # an approval was for the old address
@@ -194,7 +148,7 @@ def _update_child(site_id, player, body):
         guardians = body.get("guardians")
         current = player.get("guardians") or []
         if not isinstance(guardians, list) or len(guardians) != len(current) or not all(isinstance(g, dict) for g in guardians):
-            return _response(400, {"error": "Invalid parent or guardian."})
+            return json_response(400, {"error": "Invalid parent or guardian."})
         for entry, change in zip(current, guardians):
             if "phone" in change:
                 entry["phone"] = str(change.get("phone") or "").strip()[:40]
@@ -202,13 +156,13 @@ def _update_child(site_id, player, body):
         player["sign_in_allowed"] = body.get("sign_in_allowed") is True
     players_table.put_item(Item=player)
     _sync_player_link(site_id, player["player_id"], before, _own_email(player))
-    return _response(200, _child_view(player, _today()))
+    return json_response(200, _child_view(player, _today()))
 
 
 def handler(event, context):
-    email = _caller_email(event)
+    email = caller_email(event)
     if not email:
-        return _response(401, {"error": "unauthorized"})
+        return json_response(401, {"error": "unauthorized"})
 
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
@@ -218,7 +172,7 @@ def handler(event, context):
     access = _access(site_id, email) if site else None
     # No family access looks the same as no such club.
     if not access or not any(access.values()):
-        return _response(404, {"error": "not found"})
+        return json_response(404, {"error": "not found"})
 
     if method == "GET" and not player_id:
         return _get(site, access)
@@ -226,7 +180,7 @@ def handler(event, context):
     if method == "PUT" and player_id:
         player = next((p for p in access["parent"] if p["player_id"] == player_id), None)
         if player is None:
-            return _response(404, {"error": "not found"})
-        return _update_child(site_id, player, _body(event))
+            return json_response(404, {"error": "not found"})
+        return _update_child(site_id, player, json_body(event))
 
-    return _response(400, {"error": "unsupported request"})
+    return json_response(400, {"error": "unsupported request"})

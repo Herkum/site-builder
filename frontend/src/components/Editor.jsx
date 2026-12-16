@@ -23,12 +23,10 @@ import PageSettings from "./builder/PageSettings.jsx";
 import PublishMenu from "./builder/PublishMenu.jsx";
 import WebsiteStyle from "./builder/WebsiteStyle.jsx";
 
-// One club, in one of the signed-in person's roles there: the role's
-// actions (sections). "pages" is Web Builder: the page outline or Website
-// Style beside a live preview, with autosave, undo, and publishing; the
-// others are the club data sections (ClubSections.jsx, ClubInfo.jsx).
-// Menu dividers are page records (divider: true) that are only a line or
-// label in the menu: never opened, previewed, or given blocks.
+// One club in one of the person's roles: that role's sections. "pages" is Web
+// Builder (outline or Website Style beside a live preview, autosave, undo,
+// publishing); the rest are club data sections. Divider pages are only menu
+// lines or labels: never opened or given blocks.
 const isPage = (p) => p?.divider !== true;
 
 export default function Editor({ siteId, workspace, action }) {
@@ -41,9 +39,8 @@ export default function Editor({ siteId, workspace, action }) {
   // Web Builder's two modes: "build" (pages and blocks) or "style" (the
   // website's default style and other site-wide settings).
   const [mode, setMode] = useState("build");
-  // The side panel is the page/block outline; a selected block's settings
-  // open under it there, and a page's settings under the page when this is
-  // on (its ⋯ button).
+  // The side panel is the outline; a block's settings open under it, a page's
+  // under the page when this is on (its ⋯ button).
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
   // Anything saved since this editor opened, for the "not live" status
   // when the changes list isn't available.
@@ -85,9 +82,8 @@ export default function Editor({ siteId, workspace, action }) {
 
   const latest = useRef({ site, pages, pageId });
   latest.current = { site, pages, pageId };
-  // A save's new version (the server's updated_at) goes back on the page or
-  // the site, without counting as an edit, so the next save is checked
-  // against it (see useAutosave).
+  // A save's new updated_at goes back on the page or site, without counting
+  // as an edit, so the next save is checked against it.
   const autosave = useAutosave(siteId, latest, (kind, id, saved) => {
     if (kind === "page" && saved?.updated_at !== undefined) {
       setPages((all) => all.map((p) => (p.page_id === id ? { ...p, updated_at: saved.updated_at } : p)));
@@ -221,9 +217,8 @@ export default function Editor({ siteId, workspace, action }) {
     moveBlockTo(index, delta > 0 ? index + delta + 1 : index + delta);
   }
 
-  // A block dragged onto another page's row in the Outline moves to the end
-  // of that page: one undo step puts both pages back. (Duplicate first to
-  // copy it to another page.)
+  // A block dropped on another page's row moves to the end of that page (one
+  // undo step).
   function moveBlockToPage(index, targetId) {
     const from = latest.current.pages.find((p) => p.page_id === pageId);
     const target = latest.current.pages.find((p) => p.page_id === targetId);
@@ -300,10 +295,8 @@ export default function Editor({ siteId, workspace, action }) {
     setPageSettingsOpen(false);
   }, []);
 
-  // A menu link clicked in the preview. The preview swallows clicks (and,
-  // sandboxed, can't open tabs), so for a page that links to another
-  // website the editor opens it in a new tab, as the published menu does,
-  // and selects the page for editing.
+  // A menu link clicked in the preview (which swallows clicks): link pages
+  // open in a new tab, as published; the page is selected.
   const selectPageFromPreview = useCallback((id) => {
     const target = latest.current.pages.find((p) => p.page_id === id);
     const link = externalLink(target);
@@ -330,9 +323,9 @@ export default function Editor({ siteId, workspace, action }) {
   };
   const insertBlockAfter = useCallback((afterId) => fromPreview.current.insert(afterId), []);
 
-  // Typing in the preview (see inlineEdit.js and Preview.jsx): "start"
-  // checks the element and opens the block's settings, "edit" saves the
-  // text (one undo step per edit), "end" finishes. Returns false to refuse.
+  // Typing in the preview (inlineEdit.js): "start" checks the element and
+  // opens the settings, "edit" saves (one undo step), "end" finishes. False
+  // refuses.
   const inlineSession = useRef(null);
   fromPreview.current.text = (message) => {
     if (message.sb === "edit-start") {
@@ -484,7 +477,7 @@ export default function Editor({ siteId, workspace, action }) {
   async function unpublish() {
     await api.unpublish(siteId);
     setSite((s) => {
-      const { published_at, ...rest } = s;
+      const { published_at, ...rest } = s; // eslint-disable-line no-unused-vars
       return rest;
     });
     refreshChanges();

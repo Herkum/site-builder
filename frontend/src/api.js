@@ -143,9 +143,8 @@ export const api = {
     return url;
   },
 
-  // A photo or video for an album, with the scaled-down preview the editor
-  // made (media.js), stored beside it. Resolves to an album item. A preview
-  // that fails to upload is dropped: pages fall back to the original.
+  // An album photo or video with its preview stored beside it; resolves to an
+  // album item. A failed preview upload is dropped.
   async uploadMedia(file, preview) {
     if (tooLarge(file)) throw new Error(tooLarge(file));
     const video = file.type.startsWith("video/");

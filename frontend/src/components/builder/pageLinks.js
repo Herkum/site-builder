@@ -1,10 +1,9 @@
 import { blockSummary, BLOCK_TYPES } from "../../blockTypes.js";
 import { sortPages } from "../../render/render.js";
 
-// Links to a page are written with the club's address in front
-// ("/my-club/about/", or a full https://.../my-club/about/), so a page's
-// address can't change while a block still links to it. Mirrors
-// _links_to in the pages Lambda, which refuses such a change too.
+// Links to a page start with the club's address ("/my-club/about/" or a full
+// URL), so a page's address can't change while one exists. Mirrors _links_to
+// in the pages Lambda.
 
 function mentions(value, pattern) {
   if (typeof value === "string") return pattern.test(value);

@@ -6,13 +6,11 @@ import siteCss from "../../../shared/site.css?raw";
 // as a full URL since the preview frame has no address of its own.
 const DEV_PLAYER_PHOTO = import.meta.env.DEV ? `${window.location.origin}/dev/player.svg` : "";
 
-// Injected into the preview's <head> only (never published): reports clicks
-// on blocks, nav links, and "+ Add block here" to the editor, swallows link
-// navigation, restores the scroll position after a reload, and swaps in new
-// page content the editor sends (so typing doesn't reload the frame).
-// Messages are only taken from the editor (the parent window). The "+"
-// points sit between the blocks in <main>, each naming the block it follows
-// ("" for the top); selectionCss shows or hides them.
+// Preview-only script (never published): reports clicks on blocks, nav links,
+// and "+ Add block here" points to the editor, swallows navigation, keeps the
+// scroll position, and swaps in new content the editor sends (so typing
+// doesn't reload). Takes messages only from the parent. Each "+" names the
+// block it follows ("" = top).
 function previewScript(scrollY, selectedId) {
   return `<script>
 (function () {
@@ -78,11 +76,10 @@ function previewScript(scrollY, selectedId) {
   addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); tools(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
   addEventListener("load", restore);
   addEventListener("scroll", function () { parent.postMessage({ sb: "scroll", y: scrollY }, "*"); }, { passive: true });
-  // Typing in the preview: a double-click on a block's heading, a Content
-  // block's paragraph, or its button makes that text editable. Each change
-  // goes to the editor, which can refuse at the start (edit-refused); new
-  // content from the editor waits until the typing ends, so the text being
-  // typed in isn't replaced under the cursor.
+  // Typing in the preview: double-clicking a heading, Content paragraph, or
+  // button makes it editable. Changes go to the editor (which may refuse at
+  // the start, edit-refused); new content waits until typing ends so the text
+  // isn't replaced under the cursor.
   var shown = null, pending = null, editing = null, lastClick = null;
   function applyUpdate(data) {
     var top = window.scrollY;
@@ -189,9 +186,7 @@ function localIsoDate() {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
 
-// The outline on the selected block, and the "+ Add block here" points
-// (shown when hovering between blocks, or hidden), updated in place like the
-// content.
+// The selected block's outline and the "+" points, updated in place.
 const INSERT_CSS =
   ".sb-insert{position:relative;height:0;z-index:5}" +
   '.sb-insert::before{content:"";position:absolute;left:0;right:0;top:-12px;height:24px}' +
@@ -269,9 +264,8 @@ export default function Preview({
   const scrollRef = useRef({ pageId: page?.page_id, y: 0 });
   const [html, setHtml] = useState("");
 
-  // In development (npm run dev) players without a photo get a generic one,
-  // so roster cards look filled in. Only in the preview, and never in a
-  // build: real players and published sites are unchanged.
+  // Dev server only: players without a photo get a generic one in the
+  // preview.
   const previewPlayers = useMemo(
     () => (DEV_PLAYER_PHOTO && Array.isArray(players) ? players.map((x) => (x && !x.photo ? { ...x, photo: DEV_PLAYER_PHOTO } : x)) : players),
     [players]
@@ -302,10 +296,9 @@ export default function Preview({
     [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers]
   );
 
-  // What the frame has loaded: its <head> (theme, fonts, styles) and page.
-  // While those stay the same, edits are sent as new body content and
-  // swapped in place (no reload, no jump); a change to either reloads the
-  // frame (srcdoc). Updates sent before the frame is ready wait for it.
+  // While the frame's <head> and page stay the same, edits are swapped in as
+  // new body content; otherwise it reloads (srcdoc). Updates wait for a ready
+  // frame.
   const loaded = useRef({ key: null, ready: false, pending: null });
   const send = (message) => iframeRef.current?.contentWindow?.postMessage(message, "*");
 
@@ -360,9 +353,8 @@ export default function Preview({
     return () => window.removeEventListener("message", onMessage);
   }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction]);
 
-  // Desktop: draw the page at a real desktop width and scale it to fit, so
-  // layout widths look as they will on a laptop (the column is narrower
-  // than the site's content width). Phone: actual size.
+  // Desktop draws at a real desktop width scaled to fit; Phone is actual
+  // size.
   const stageRef = useRef(null);
   const [stage, setStage] = useState({ width: 0, height: 0 });
   useEffect(() => {

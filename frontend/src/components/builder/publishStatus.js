@@ -1,8 +1,7 @@
-// Pages mode's one status, for the pill in the top bar: saving first, then
-// whether visitors see the latest pages and style. `changes` is the publish
-// Lambda's "what's changed" (null until it answers, "unavailable" if it
-// can't); without it, save and publish times decide (Club Info saves also
-// move updated_at, so that fallback can say "not live" after one).
+// Pages mode's status pill: saving first, then whether visitors see the
+// latest pages and style. `changes` is the publish Lambda's diff (null until
+// it answers, "unavailable" if it can't); without it, save and publish times
+// decide.
 export function publishStatus({ saveState, site, changes, editedSinceLoad }) {
   if (saveState === "error") return ["error", "Couldn't save"];
   if (saveState === "conflict") return ["error", "Changed somewhere else"];

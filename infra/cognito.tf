@@ -63,9 +63,8 @@ resource "aws_cognito_identity_provider" "google" {
   provider_name = "Google"
   provider_type = "Google"
 
-  # Everything below authorize_scopes is a value Cognito fills in on its
-  # own for a Google IdP. Declared explicitly (matching what AWS returns)
-  # so every plan doesn't show a perpetual diff trying to null them out.
+  # Values Cognito fills in for a Google IdP, declared to match AWS so plans
+  # don't show a perpetual diff.
   provider_details = {
     client_id                     = var.google_client_id
     client_secret                 = var.google_client_secret
@@ -108,10 +107,9 @@ resource "aws_cognito_user_pool_client" "editor" {
 
   supported_identity_providers = concat(["COGNITO"], local.google_idp_enabled ? ["Google"] : [])
 
-  # USER_SRP_AUTH is the Hosted UI's email + password sign-in: setting this
-  # list replaces Cognito's default, so leaving it out breaks sign-in.
-  # CUSTOM_AUTH is local-dev impersonation: it only issues tokens to someone
-  # who answers with the impersonation secret (readable only with AWS access).
+  # USER_SRP_AUTH is the Hosted UI's password sign-in (this list replaces the
+  # default, so it must stay). CUSTOM_AUTH is local-dev impersonation, which
+  # needs the secret.
   explicit_auth_flows = ["ALLOW_USER_SRP_AUTH", "ALLOW_CUSTOM_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 
   # The editor handles the ?code= callback on its own root URL.
@@ -134,11 +132,9 @@ output "google_idp_redirect_uri_to_register_in_google_console" {
   value       = "https://${aws_cognito_user_pool_domain.users.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
 }
 
-# Local-dev impersonation: the Vite dev server (frontend/vite.config.js)
-# signs in as an existing account through the custom auth flow, answering
-# its one challenge with this secret, which it reads with the developer's
-# AWS login. So impersonating takes AWS access, which can read every table
-# anyway, and nobody's password changes. The value is in local state.
+# Local-dev impersonation secret: the dev server answers the custom auth
+# challenge with it, read with the developer's AWS login (which can read every
+# table anyway). No password changes. The value is in local state.
 resource "random_password" "impersonation_secret" {
   length  = 48
   special = false

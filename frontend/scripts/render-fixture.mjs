@@ -1,6 +1,5 @@
-// Reads {site, pages, ctx} JSON on stdin and prints a JSON array of every
-// page rendered by the editor's renderer. Used by
-// backend/tests/test_renderer_parity.py to diff against the Python port.
+// Reads {site, pages, ctx} JSON on stdin and prints every page rendered by
+// render.js, for test_renderer_parity.py.
 import { renderPage } from "../src/render/render.js";
 
 let input = "";

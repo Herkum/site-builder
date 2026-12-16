@@ -6,9 +6,8 @@ import { FilesList } from "./PlayerFiles.jsx";
 import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
-// The family portal: Parents, Players, and Team Parents (workspaces.js),
-// served by the family Lambda. Same shell as the Editor (Home, "Club ·
-// Action", the role), one screen per action.
+// The family portal (Parents, Players, Team Parents), served by the family
+// Lambda, in the Editor's shell.
 
 const fullName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 

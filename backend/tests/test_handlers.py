@@ -1,8 +1,5 @@
-"""Handler logic tests against in-memory fakes of the DynamoDB/S3 calls the
-Lambdas make, so they run without AWS credentials or boto3 installed.
-
-Run from the repo root: python3 -m unittest discover backend/tests
-"""
+"""Handler tests against in-memory fakes of the DynamoDB/S3 calls (no AWS or
+boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
 import importlib.util
 import json
@@ -13,6 +10,9 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FUNCTIONS = os.path.join(ROOT, "backend", "functions")
+# Shared helpers, packed into every function's zip beside its handler.py
+# (infra/lambda.tf).
+COMMON = os.path.join(ROOT, "backend", "common")
 
 
 # --- fakes --------------------------------------------------------------------
@@ -48,9 +48,9 @@ class FakeTable:
 
     @staticmethod
     def _check(item, condition, names, values):
-        """The condition forms the Lambdas use: terms joined by AND (or OR),
-        each attribute_exists(f), attribute_not_exists(f) or f = :v, where
-        f may be a #name. Raises as DynamoDB does when it doesn't hold."""
+        """The condition forms the Lambdas use: AND/OR of attribute_exists(f),
+        attribute_not_exists(f), f = :v (f may be #name). Raises as
+        DynamoDB does."""
         if not condition:
             return
         item = item or {}
@@ -167,8 +167,8 @@ class FakeMediaConvert:
 
 class FakeS3:
     """The sites bucket (objects) and the versioned player-files bucket
-    (versions: key -> [{VersionId, ContentLength, ContentType} or a
-    delete marker])."""
+    (versions: key -> [{VersionId, ContentLength, ContentType} or a delete
+    marker])."""
 
     def __init__(self):
         self.objects = {}
@@ -299,14 +299,17 @@ def install_fakes():
 
 
 def load_handler(name):
-    sys.path.insert(0, os.path.join(FUNCTIONS, name))
+    sys.path[:0] = [os.path.join(FUNCTIONS, name), COMMON]
+    # A fresh `common` for each handler, made against this test's fakes (it
+    # keeps its tables once made), as each Lambda has its own.
+    sys.modules.pop("common", None)
     try:
         spec = importlib.util.spec_from_file_location(f"{name}_handler", os.path.join(FUNCTIONS, name, "handler.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
     finally:
-        sys.path.pop(0)
+        del sys.path[:2]
 
 
 ALICE, BOB, CAROL = "alice@example.com", "bob@example.com", "carol@example.com"
@@ -388,9 +391,9 @@ class HandlerTest(unittest.TestCase):
         return result["statusCode"], json.loads(result["body"])
 
     def family_club(self):
-        """A club with a team (coach BOB, team parent ERIN, who is also Jo's
-        parent) and a player, Sam, whose guardians are DAN and FRAN and whose
-        own email is KID's."""
+        """A club with a team (coach BOB, team parent ERIN, also Jo's parent)
+        and Sam, whose guardians are DAN and FRAN and whose own email is
+        KID's."""
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "coach")
         team = call(self.teams, "POST", body={"name": "U12", "coach_emails": [BOB]}, site_id=sid)[1]
@@ -574,9 +577,9 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, saved["theme"]["primary"]), (200, "#222222"))
 
     def test_saves_landing_together_cannot_both_win(self):
-        """The version check is part of the write itself: a save that read
-        the page (or club) just before someone else's save landed is refused,
-        and a club save writes only its own fields."""
+        """The version check is part of the write: a save that read just
+        before another landed is refused, and a club save writes only its
+        own fields."""
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "admin")
         home = self.home_page(sid)

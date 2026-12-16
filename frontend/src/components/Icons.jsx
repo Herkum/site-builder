@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
-// Small stroke icons (Lucide-style, 24px grid) for compact controls like
-// the games grid. Decorative: the button around each one carries the
-// accessible label.
+// Small stroke icons (Lucide-style, 24px). Decorative: the button carries the
+// label.
 
 const PATHS = {
   trophy: (
@@ -114,9 +113,8 @@ export function Icon({ name, size = 16 }) {
   );
 }
 
-// Hover/focus tooltip, shown at once (the browser's `title` tooltip waits
-// about a second and never shows on keyboard focus). Rendered into <body>
-// with fixed positioning so scrolling table frames can't clip it.
+// Instant hover/focus tooltip (title waits a second and ignores focus),
+// rendered fixed in <body> so scrolling frames can't clip it.
 function useTooltip() {
   const [tip, setTip] = useState(null);
   const show = (e) => {

@@ -5,10 +5,11 @@ import uuid
 import boto3
 from botocore.client import Config
 
-# Explicit region_name + SigV4 are required: without them boto3 signs
-# against S3's global endpoint, which redirects buckets outside us-east-1 to
-# their regional endpoint - a redirect a browser can't follow on a signed
-# upload (the signature doesn't match the new host).
+from common import json_response
+
+# Explicit region and SigV4: otherwise boto3 signs for S3's global endpoint,
+# whose redirect to the regional one a browser can't follow on a signed
+# upload.
 s3 = boto3.client(
     "s3",
     region_name=os.environ["AWS_REGION"],
@@ -30,19 +31,11 @@ MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body),
-    }
-
-
 def handler(event, context):
     claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
     owner_id = claims.get("sub")
     if not owner_id or str(claims.get("email_verified")).lower() != "true":
-        return _response(401, {"error": "unauthorized"})
+        return json_response(401, {"error": "unauthorized"})
 
     body = json.loads(event.get("body") or "{}")
     content_type = body.get("content_type")
@@ -52,7 +45,7 @@ def handler(event, context):
         extension, max_bytes = VIDEO_TYPES[content_type], MAX_VIDEO_BYTES
     else:
         allowed = "a JPEG, PNG, WebP, or GIF image, or an MP4, MOV, or WebM video" if body.get("video") is True else "a JPEG, PNG, WebP, or GIF image"
-        return _response(400, {"error": f"Upload {allowed}."})
+        return json_response(400, {"error": f"Upload {allowed}."})
 
     # Every key is a fresh uuid, so the object never changes and can be
     # cached forever.
@@ -63,7 +56,7 @@ def handler(event, context):
         preview_key = f"{name}.preview.jpg"
         result["preview_upload"] = _presign(preview_key, "image/jpeg", MAX_PREVIEW_BYTES)
         result["preview_url"] = f"{SITES_ORIGIN}/{preview_key}"
-    return _response(200, result)
+    return json_response(200, result)
 
 
 def _presign(key, content_type, max_bytes):

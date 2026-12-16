@@ -1,10 +1,6 @@
-"""Turns a site's pages into static HTML.
-
-This module and frontend/src/render/render.js are ports of each other: the
-editor preview renders with the JS one, publishing renders with this one,
-and backend/tests/test_renderer_parity.py fails if their output for the same
-input ever differs. Change both together.
-"""
+"""Renders a site's pages to static HTML. A port of
+frontend/src/render/render.js: test_renderer_parity.py requires identical
+output, so change both together."""
 
 import re
 from datetime import date as Date
@@ -39,10 +35,9 @@ FONT_PAIRS = {
     },
 }
 
-# Website Style's Heading font and Body font: Google Fonts the club can
-# pick one by one (each has the 400/600/700 weights pages request, or
-# Google refuses the whole stylesheet). Unset, the FONT_PAIRS pair applies,
-# exactly as before. Mirrors render.js (parity).
+# Heading and Body fonts, picked one by one (each has the 400/600/700 weights
+# pages request, or Google refuses the stylesheet). Unset: the FONT_PAIRS
+# pair.
 FONTS = {
     "inter": {"label": "Inter", "family": "Inter", "stack": "'Inter', system-ui, sans-serif"},
     "roboto": {"label": "Roboto", "family": "Roboto", "stack": "'Roboto', system-ui, sans-serif"},
@@ -112,26 +107,19 @@ DEFAULT_THEME = {
     "nav": "top",
 }
 
-# Where the site's page links go: a header bar across the top, or a
-# sidebar down the left (which falls back to the top bar on phones).
-# "split": the header across the top (bar or banner) and the page links
-# down a left sidebar under it.
+# Where the page links go: a top bar, a left sidebar (top bar on phones), or
+# "split": the header on top and the links in a sidebar under it.
 NAV_LAYOUTS = {"top": "Top header", "side": "Left sidebar", "split": "Header and left sidebar"}
 
-# Header & footer (Website Style). The defaults - the "bar" header and no
-# footer extras - render exactly the original header and footer. The banner
-# (a large logo, the name, and a tagline above the page links) applies with
-# the top header only; the sidebar layout keeps its own. The footer can add
-# the club's email and phone and its social links, from Club Info.
+# Header & footer. Defaults (the "bar" header, no footer extras) render the
+# original. The banner (logo, name, tagline) is top-header only. The footer
+# can add Club Info's contacts and social links.
 HEADER_STYLES = ("bar", "banner")
 LOGO_SIZES = ("m", "s", "l")
 FOOTER_OPTIONS = ("footer_contact", "footer_socials")
-# Header settings, one by one (Website Style > Header). They take over once
-# a club edits its header there (header_custom "on"); until then the bar or
-# banner above renders exactly as it always has. Each list's first value is
-# its default. The Sign-in link's place ("" = in the page links; "header" /
-# "both" put it in the top band of "Header + side menu") and words apply
-# either way.
+# Header settings (Website Style > Header), used once header_custom is "on";
+# until then the bar or banner renders as always. Each list's first value is
+# its default. The Sign-in link's place and words apply either way.
 HEADER_SETTINGS = {
     "header_title_size": ("s", "m", "l", "xl"),
     "header_title_align": ("left", "center"),
@@ -148,9 +136,8 @@ HEADER_SETTINGS = {
     "toc": ("", "off"),
 }
 SIGNIN_LABELS = {"in": "Sign in", "up": "Sign up", "both": "Sign in / Sign up"}
-# The header's background and text color: a site color or a hex color.
-# "page" is no fill (the original look); "auto" text is the site's text
-# color on the page or light fill, white on any other.
+# Header background and text: a site color or hex. "page" = no fill; "auto"
+# text = the text color on page/light, white otherwise.
 HEADER_BGS = {
     "page": "",
     "light": "var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))",
@@ -159,11 +146,9 @@ HEADER_BGS = {
 }
 HEADER_TEXTS = {"auto": "", "text": "var(--sb-text)", "white": "#fff", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))"}
 
-# Website Style's text styles: (theme key, CSS variable, choices, default).
-# Choices map to CSS values (or "color": text/accent/a hex color). The
-# default writes nothing, and site.css falls back to the original look, so
-# sites that never set these render exactly as before. Only these values
-# can reach the page, never what was typed. Mirrors render.js (parity).
+# Text styles: (theme key, CSS variable, choices, default). The default writes
+# nothing (site.css falls back to the original look), and only listed values
+# reach the page.
 STYLE_VARS = [
     ("body_size", "--sb-body-size", {"s": "1rem", "m": "", "l": "1.125rem", "xl": "1.25rem"}, "m"),
     ("h1_size", "--sb-h1-size", {"s": "clamp(1.9rem, 5vw, 3rem)", "m": "", "l": "clamp(2.6rem, 7vw, 4.5rem)", "xl": "clamp(3rem, 8.5vw, 5.5rem)"}, "m"),
@@ -179,12 +164,10 @@ STYLE_VARS = [
     ("h2_case", "--sb-h2-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("h3_case", "--sb-h3-case", {"normal": "", "upper": "uppercase"}, "normal"),
     ("heading_spacing", "--sb-heading-spacing", {"tight": "-0.02em", "normal": "", "wide": "0.06em"}, "normal"),
-    # Each heading's own letter spacing (unset: heading_spacing above, the
-    # older one setting for all of them), and the site title's.
-    # One size scale for every heading (and the site title): the same choice
-    # is the same size on each. Defaults are each heading's original size on
-    # it (H1 xl, H2 l, H3 m). The older h*_size above still applies where it
-    # was set, until one of these is.
+    # Per-heading letter spacing (unset: heading_spacing) and one size scale
+    # shared by headings and the site title. Defaults are each heading's
+    # original size (H1 xl, H2 l, H3 m); an older h*_size applies until a
+    # scale is set.
     ("h1_scale", "--sb-h1-scale", HEADING_SCALE, "xl"),
     ("h2_scale", "--sb-h2-scale", HEADING_SCALE, "l"),
     ("h3_scale", "--sb-h3-scale", HEADING_SCALE, "m"),
@@ -224,17 +207,14 @@ STYLE_VARS = [
 # buttons' text color until it's changed).
 STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "secondary": "var(--sb-secondary, var(--sb-primary))", "white": "#fff"}
 
-# Two optional site colors beside the accent, background, and text:
-# secondary (card details) and surface, the card color. Unset (""), site.css
-# falls back to the accent and a light tint. Mirrors render.js.
-# on_primary: the text on primary- and secondary-colored things (buttons,
-# tags, date tiles, the selected filter); unset, white.
+# Optional colors: secondary (card details) and surface (cards); unset,
+# site.css uses the accent and a light tint. on_primary: text on
+# primary/secondary things; unset, white.
 EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("on_primary", "--sb-on-primary"))
 
-# Block layout: site defaults (Website Style) and each block's own Layout
-# override (props layout_*; "" = the site default). A section gets a class
-# only when it differs from the original look, so existing pages render as
-# before. The Hero keeps its own alignment and the Image its own width.
+# Block layout: site defaults and each block's layout_* override ("" =
+# default). Classes only for non-default choices. The Hero keeps its own
+# alignment, the Image its own width.
 LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
                    "block_spacing": ("normal", "compact", "roomy"), "block_position": ("center", "left", "right")}
 LAYOUT_ALIGN = ("left", "center", "right")
@@ -243,23 +223,17 @@ LAYOUT_WIDTH = ("narrow", "normal", "wide")
 LAYOUT_SPACING = ("compact", "normal", "roomy")
 LAYOUT_BACKGROUND = ("light", "accent")
 
-# The one script on every published page. It runs in <head> and listens on
-# document, so it needs no DOM yet, and it tags <html> with sb-js so things
-# only hide when the script can bring them back.
-# - Phone-width menu (below 720px): the page links hide behind a Menu
-#   button, as basketball-website's initNavToggle does.
-# - Schedule team filter: shows one team's rows (data-team) and hides
-#   months left empty.
-# - News & Events popups: [data-dialog] opens that <dialog>; its close
-#   button or a click outside it closes it (Esc is the browser's).
-# - Schedule List / Calendar switch: shows that block's pane
-#   ([data-view-pane]); the other is hidden only once this has run.
-# - News and Schedule paging: the pager's buttons show one page of the
-#   list before it ([data-page], counting only rows the team filter
-#   left; it re-pages from 1 when the filter changes). Without this
-#   every row shows.
-# - Sponsor Spotlight: shows one random sponsor per visit
-#   ([data-spotlight]); without this, the first.
+# The one script on every published page. It runs in <head>, listens on
+# document, and adds sb-js to <html>, so things hide only when it can show
+# them again:
+# - phone menu (below 720px), as basketball-website's initNavToggle
+# - team filter: one team's rows (data-team), hiding emptied months
+# - popups: [data-dialog] opens that <dialog>; close button or outside click
+#   closes
+# - List / Calendar switch ([data-view-pane])
+# - paging ([data-page]), counting only rows the team filter left, back to
+#   page 1 when it changes
+# - Sponsor Spotlight: one random sponsor per visit ([data-spotlight])
 SITE_SCRIPT = """(function () {
   var root = document.documentElement;
   root.classList.add("sb-js");
@@ -413,9 +387,8 @@ IMAGE_ALIGNS = ("left", "center", "right")
 
 
 def _image_own_width(p):
-    """An Image block's own width (narrow / wide / full), from before it took
-    the standard Layout width like every other block; a Layout width
-    replaces it. Mirrors imageOwnWidth in render.js."""
+    """An old Image block's own width (narrow / wide / full), until a Layout
+    width replaces it. Mirrors imageOwnWidth."""
     return p.get("width") if p.get("width") in IMAGE_WIDTHS and p.get("layout_width") not in LAYOUT_WIDTH else ""
 
 
@@ -459,9 +432,8 @@ def safe_url(value):
     return "#"
 
 
-# For url('...') inside a style attribute. HTML-escaping alone isn't enough
-# there: the parser decodes &#39; back to ' before CSS sees it, so the
-# characters that could end the url() are percent-encoded instead.
+# For url('...') in a style attribute: the HTML parser decodes &#39; before
+# CSS runs, so characters that could end url() are percent-encoded.
 def _css_url(value):
     return CSS_URL_UNSAFE.sub(lambda m: "%" + format(ord(m.group(0)), "02X"), safe_url(value))
 
@@ -471,15 +443,12 @@ def _paragraphs(value):
     return "".join("<p>" + esc(p).replace("\n", "<br>") + "</p>" for p in parts if p)
 
 
-# Markdown in block text (the Content block, Features cards, and the older
-# Text and Call to action blocks; not the Custom HTML block, and not club
-# data like news): a small, safe subset, the same in both renderers.
-# Blocks: paragraphs (a single line break stays a <br>, as before), # to
-# ### headings (h2 to h4, under the block's own heading), - * + and 1.
-# lists, > quotes, ``` code, and --- rules. Inline: **bold**, *italic* or
-# _italic_, ~~strike~~, `code`, [text](url) links (through safe_url), and
-# backslash escapes. No raw HTML: everything else is escaped. ASCII-only
-# character classes, so Python and JS agree.
+# Markdown for block text (Content, Features cards, old Text/CTA; not Custom
+# HTML or club data): paragraphs (single newline = <br>), # to ### as h2-h4, -
+# * + and 1. lists, > quotes, ``` code, --- rules; **bold**,
+# *italic*/_italic_, ~~strike~~, `code`, [text](url) via safe_url, backslash
+# escapes. Everything else is escaped. ASCII-only classes so Python and JS
+# agree.
 MD_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*)$")
 MD_RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 MD_BULLET = re.compile(r"^ {0,3}[-*+][ \t]+(.*)$")
@@ -502,9 +471,9 @@ def _md_word(ch):
 
 
 def _md_close(s, start, delim):
-    """Where an emphasis run opened just before `start` closes, or -1: not
-    after a space or a backslash, a single * or _ not part of a double, and
-    _ not inside a word."""
+    """Where an emphasis run opened before `start` closes, or -1: not after a
+    space or backslash, a lone * or _ not part of a double, and no _ inside
+    a word."""
     j = s.find(delim, start)
     while j != -1:
         before, after = s[j - 1 : j], s[j + len(delim) : j + len(delim) + 1]
@@ -671,8 +640,8 @@ def _image(block, p, ctx):
     """One picture, or (`source`: upload / album / albums) the photos a Photos
     block shows, drawn exactly as it draws them."""
     aligned = [f"sb-imgal-{p['image_align']}"] if p.get("image_align") in IMAGE_ALIGNS else []
-    if _str(p.get("source")) in PHOTO_SOURCES:
-        kind = PHOTO_SOURCES[_str(p.get("source"))]
+    kind = _drawn_as("image", p)
+    if kind != "image":
         return RENDERERS[kind](dict(block, type=kind, layout=list(block.get("layout") or []) + aligned), p, ctx)
     src = safe_url(p.get("src"))
     own = _image_own_width(p)
@@ -717,12 +686,10 @@ def _cta(block, p, ctx):
     )
 
 
-# Contact block: the club's email, phone, street address (a Google Maps
-# link), mailing address, and social links, all from Club Info
-# (ctx["info"]). `show` (a list) picks which; blocks from before it show
-# email, phone, and the mailing address as they always did. Older blocks'
-# own email, phone, and address, and a "map" choice, are ignored. Staff now
-# have their own block; a Contact block's old `staff` list still renders.
+# Contact block: Club Info's email, phone, street address (Maps link), mailing
+# address, and social links (ctx["info"]). `show` picks which; blocks from
+# before it show email, phone, and mailing address. A block's own old contact
+# fields are ignored; its old `staff` list still renders.
 CONTACT_SHOW = ("email", "phone", "street", "address", "socials")
 CONTACT_LAYOUTS = ("list", "cards", "inline")
 SOCIAL_LINKS = (("website", "Website"), ("instagram", "Instagram"), ("x", "X"), ("facebook", "Facebook"), ("tiktok", "TikTok"),
@@ -776,9 +743,8 @@ def _contact(block, p, ctx):
     return _section(block, [], f'<div class="sb-narrow">{_block_heading(p)}{details}{socials}</div>{people}')
 
 
-# Staff on the Contact block. ctx["staff"] is the club's Staff rows; only
-# people marked show_on_site (with a name) appear, and their sign-in email
-# only with show_email.
+# Staff on a Contact block: only show_on_site people with a name; email only
+# with show_email.
 
 STAFF_FILTERS = ("all", "coaches", "admins")
 
@@ -796,9 +762,8 @@ def _role_title(m):
     return "Coach" if "coach" in roles else "Club admin" if "admin" in roles else ""
 
 
-# The Staff block: people from the Staff table who chose to be on the site,
-# as photo cards, a compact list, or a table, with the fields the block
-# picks. Their email shows only with show_email, whatever the block says.
+# Staff block: show_on_site people as cards, a list, or a table. Email only
+# with show_email, whatever the block says.
 STAFF_LAYOUTS = ("cards", "list", "list2", "table")
 STAFF_FIELDS = ("photo", "title", "bio", "phone", "email")
 
@@ -887,13 +852,9 @@ def _staff(block, p, ctx):
     return _section(block, [], _block_heading(p) + body)
 
 
-# News & Events. Stories are club data (the News table, ctx["news"]);
-# events come from the schedule (ctx["schedule"] entries of kind "event"),
-# so an event is entered once and shows on both blocks. ctx["today"]
-# (YYYY-MM-DD) decides what's current, the same way basketball-website's
-# isNewsActive does: a story shows from its date until its optional end
-# date, an event until its last day. Because published pages are static,
-# "today" is the day of the last publish.
+# News & Events: stories (ctx["news"]) and schedule events, current by
+# ctx["today"] (on published pages, the last publish day): a story from its
+# date to its optional end date, an event until its last day.
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 NEWS_LAYOUTS = ["list", "cards", "featured", "compact"]
@@ -933,10 +894,11 @@ def _current_posts(posts, schedule, today, locations=None):
         ),
         key=lambda p: _str(p.get("date")),
     )
-    # Stories are never tagged as events, whatever an old row says.
+    # Stories are never events, and never carry the renderer-built markup game
+    # posts have (`extra`, `place_html`), whatever a row holds.
     news = sorted(
         (
-            dict(p, kind="news")
+            dict(p, kind="news", extra="", place_html=None)
             for p in _list(posts)
             if _str(p.get("date"))
             and _str(p.get("date")) <= today
@@ -999,16 +961,19 @@ def _post_when_text(post):
 
 
 def _post_tag(post):
-    """Schedule & News posts made from games and practices carry their own
-    tag. Each kind's pill has its own class (and color, Website Style's
-    tag_*_color)."""
+    """Game and practice posts carry their own tag; each kind's pill has its
+    own class and color (tag_*_color)."""
     if post.get("kind") == "event":
         return '<span class="sb-post-tag sb-tag-event">Event</span>'
     return f'<span class="sb-post-tag sb-tag-{esc(post.get("tag_kind"))}">{esc(post.get("tag"))}</span>' if _str(post.get("tag")) else ""
 
 
+def _where(html):
+    return f'<p class="sb-post-where">{html}</p>' if html else ""
+
+
 def _post_where(post):
-    return f'<p class="sb-post-where">{esc(post.get("location"))}</p>' if _str(post.get("location")) else ""
+    return _where(esc(post.get("location")))
 
 
 def _post_extra(post):
@@ -1038,11 +1003,9 @@ def _first_paragraph(post):
 
 
 def _post_title(post, more_url, dialog=""):
-    """Cards and rows open the item's popup (dialog: its id; SITE_SCRIPT
-    opens it). Without JavaScript the link goes to the story on the "Link
-    to" page (a List block there gives each story an id), or nowhere. The
-    link is on the title and CSS stretches it over the whole card, so a
-    Photos link can sit in the card too (links can't nest)."""
+    """The title opens the item's popup (SITE_SCRIPT). Without JS it links to
+    the story on the "Link to" page, or nowhere. CSS stretches the link
+    over the card, so a Photos link can sit inside (links can't nest)."""
     base = safe_url(more_url)
     href = f"{esc(base)}#{_post_id(post)}" if base and base != "#" else ""
     if dialog:
@@ -1069,12 +1032,10 @@ def _post_dialog(post, dialog, albums, base_path):
             + (f'<div class="sb-dialog-thumbs">{thumbs}</div>' if thumbs else "")
             + f'<a href="{esc(_album_href(base_path, album["album_id"]))}">View the album ({_media_count(items)})</a></div>'
         )
-    place_html = post.get("place_html")
-    if isinstance(place_html, str):
-        where = f'<p class="sb-post-where">{place_html}</p>' if place_html else ""
-    else:
-        where = _post_where(post)
-    team = f'<p class="sb-post-where">{esc(post.get("team"))}</p>' if _str(post.get("team")) else ""
+    # Schedule & News posts bring their place with a map link (place_html,
+    # renderer-built); others show their location as text.
+    where = _where(post["place_html"]) if isinstance(post.get("place_html"), str) else _post_where(post)
+    team = _where(esc(post.get("team")))
     return (
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
@@ -1109,9 +1070,8 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
             for p in posts
         )
     if layout == "compact":
-        # One line: the title (cut short to fit), its tags, the date and time,
-        # and a snippet of its text in the space left (the place is in the
-        # popup); the row opens the popup.
+        # One line: title (cut to fit), tags, date and time, and a text
+        # snippet in the space left; the row opens the popup.
         rows = "".join(
             f'<li{page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">{_post_title(p, more_url, dialog(p))}</span>'
             f'{_post_tag(p)}{_post_extra(p)}<span class="sb-post-at">{esc(_post_when_text(p))}</span></span>'
@@ -1136,10 +1096,8 @@ def _news(block, p, ctx):
     show = p.get("show") if p.get("show") in ("news", "events") else "both"
     limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
     events, news = _current_posts(ctx.get("news"), ctx.get("schedule"), _str(ctx.get("today")), ctx.get("locations"))
-    # News always pages, never one endless list: "How many" per page for
-    # blocks that still have one, else NEWS_PAGE_SIZE. Only current stories
-    # show (from "Goes up" to "Comes down"); past ones never do. Events go
-    # by themselves once their day has passed.
+    # News always pages (an old "How many", else NEWS_PAGE_SIZE) and shows
+    # only current stories; events drop off after their day.
     page_size = limit or NEWS_PAGE_SIZE
     albums = _albums_by_id(ctx.get("albums"))
 
@@ -1184,16 +1142,11 @@ def _news(block, p, ctx):
     return _section(block, [], _block_heading(p) + body + more)
 
 
-# Schedule. Games, practices, and events are club data (the Schedule
-# table), passed in as ctx["schedule"], with ctx["teams"] for team names.
-# Like News, what's "upcoming" is decided by ctx["today"]. Modelled on
-# basketball-website's schedule page: a month-grouped table with a team
-# filter (wired up by SITE_SCRIPT), vs/at matchups, and W/L results.
-#
-# The kinds render differently: games are matchups with scores; events
-# are informational (a name, optional end date for multi-day events,
-# details, a "More info" link) and may be for every team (no team_id);
-# practices are just a time and place.
+# Schedule (ctx["schedule"], ctx["teams"]), upcoming by ctx["today"], after
+# basketball-website's schedule: a month-grouped table with a team filter,
+# vs/at matchups, W/L results. Games are matchups with scores; events have a
+# name, optional end date, details, and link, and may be club-wide (no
+# team_id); practices are a time and place.
 
 WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 LONG_MONTHS = [
@@ -1206,9 +1159,8 @@ SCORE = re.compile(r"[0-9]{1,3}")
 
 
 def _parse_date(iso):
-    """A real calendar date as {y, mo, d, weekday (Sunday 0)}, or None.
-    Years below 1000 are refused to match the JS port (Date.UTC maps 0-99
-    to 1900-1999)."""
+    """A real date as {y, mo, d, weekday (Sunday 0)}, or None. Years below
+    1000 are refused, matching JS (Date.UTC maps 0-99 to 1900s)."""
     m = ISO_DATE.fullmatch(_str(iso))
     if not m:
         return None
@@ -1223,9 +1175,9 @@ def _parse_date(iso):
 
 
 def by_today(events, news, today):
-    """"Events & news" as one list: closest to today first, on either side
-    (an event already under way counts as today). A tie puts the event
-    first; otherwise each list keeps its own order. Mirrors render.js."""
+    """"Events & news" as one list: closest to today first on either side (an
+    event under way counts as today); ties put the event first. Mirrors
+    byToday."""
 
     def day(iso):
         d = _parse_date(iso)
@@ -1341,9 +1293,9 @@ def _place(g, places):
     return _str(g.get("location")), _str(g.get("address"))
 
 
-# Photo albums (ctx["albums"]). Each album with photos gets its own
-# published page at <base_path>photos/<album_id>/ (album_pages below), and
-# news stories, games, and events link to one by album_id.
+# Photo albums (ctx["albums"]): each with photos gets a page at
+# <base_path>photos/<album_id>/; stories, games, and events link one by
+# album_id.
 ALBUM_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
@@ -1358,9 +1310,8 @@ def _album_photos(album):
 
 
 def _media_thumb(photo):
-    """What a grid shows for an album item: its preview (the scaled-down copy
-    the editor made: a thumbnail, or a video's still frame), else the image
-    itself. A video without a still frame has nothing to show."""
+    """What a grid shows for an album item: its preview, else the image; a
+    video without a still has nothing."""
     preview = safe_url(photo.get("preview"))
     if preview and preview != "#":
         return preview
@@ -1398,9 +1349,8 @@ def _photos_link(row, albums, base_path, cls):
 
 
 def album_pages(albums):
-    """The page each album with photos gets: an album block on its own,
-    at photos/<album_id>/ (page paths are one segment, so no club page can
-    collide). Not in the nav."""
+    """Each album with photos gets a page at photos/<album_id>/ (one-segment
+    page paths can't collide). Not in the nav."""
     return [
         {
             "page_id": f"album-{album_id}",
@@ -1537,10 +1487,9 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     return "".join(html)
 
 
-# Schedule Calendar view: month grids (Sunday first) of the same rows the
-# list shows, one per month that has any, beside the list with a List /
-# Calendar switch (SITE_SCRIPT). Each month is a .sb-month-group, so the
-# team filter hides months it empties, as in the table.
+# Calendar view: Sunday-first month grids of the list's rows, one per month
+# with any, behind a List / Calendar switch. Each month is a .sb-month-group
+# so the team filter hides empty ones.
 SCHEDULE_CALENDAR = ("list", "calendar")
 
 
@@ -1551,9 +1500,8 @@ def _by_date_time(row):
 
 
 def _calendar(rows, team_label, show_team, today, popup=None):
-    """`popup` (Schedule & News): {"dialog": f(g), "tag": f(g)}. Each item is
-    then just its start time, team, and tag, and opens its popup (rendered by
-    the caller)."""
+    """`popup` (Schedule & News): {"dialog": f(g), "tag": f(g)}; items are
+    then start time, team, and tag, opening popups the caller renders."""
     """Schedule Calendar view: every month from the first row's to the
     last's, one showing at a time (today's, or the nearest end) with ‹ ›
     buttons and the arrow keys (SITE_SCRIPT). Mirrors calendar() in
@@ -1729,10 +1677,8 @@ def _schedule(block, p, ctx):
     return _section(block, [], _block_heading(p) + filter_html + body + more)
 
 
-# Roster. Players are club data (ctx["players"]). Only the public fields
-# below are ever read, so contact details can't reach a page, and a birth
-# date only when marked public; height and weight show only when the
-# block opts in.
+# Roster (ctx["players"]): only the public fields below are read, a birth date
+# only when marked public, height and weight only when the block opts in.
 
 ROSTER_LAYOUTS = ["table", "cards"]
 JERSEY = re.compile(r"[0-9]{1,3}")
@@ -1799,9 +1745,8 @@ def _player_parts(x, show_size):
 
 
 def _roster_body(players, layout, show_size, ids):
-    """One team's players, as a table or cards. In the table each name opens
-    a popup with the player's photo, details, and bio (dialog ids start with
-    `ids`). Mirrors rosterBody in render.js."""
+    """One team's players as a table or cards; in the table each name opens a
+    popup (dialog ids start with `ids`). Mirrors rosterBody."""
     if not players:
         return '<p class="sb-post-empty">Roster coming soon.</p>'
     if layout == "cards":
@@ -1928,13 +1873,10 @@ def _album(block, p, ctx):
     )
 
 
-# Custom HTML block: the club's own HTML, filtered to safe markup. Kept:
-# the tags in HTML_TAGS with only the attributes in HTML_ATTRS (links and
-# images through safe_url, numbers as digits); unknown tags are dropped but
-# their text kept; HTML_DROP tags go with everything inside them. No
-# class/style/id/on* attributes, so nothing can run or restyle the page.
-# Stray end tags are dropped and open ones closed, so a mistake can't break
-# the page around it. Mirrors sanitizeHtml in render.js exactly (parity).
+# Custom HTML, filtered to safe markup: HTML_TAGS with only HTML_ATTRS (URLs
+# via safe_url, numbers as digits); unknown tags dropped but their text kept;
+# HTML_DROP tags dropped with their contents; stray end tags dropped, open
+# ones closed. Mirrors sanitizeHtml exactly.
 HTML_MAX = 20000
 HTML_TAGS = {"p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup", "blockquote",
              "ul", "ol", "li", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "span", "div",
@@ -2053,10 +1995,9 @@ def _html(block, p, ctx):
     return _section(block, [], f'<div class="sb-rich">{content}</div>')
 
 
-# Video block: a YouTube video. Only the 11-character video ID is taken
-# from the link (watch, youtu.be, shorts, live, embed), plus a start time;
-# the player URL is built here on YouTube's privacy-enhanced domain, so a
-# link can never embed anything else. Mirrors render.js (parity).
+# Video block: only the 11-character YouTube ID (from watch, youtu.be, shorts,
+# live, embed links) and a start time are taken; the player URL is built here
+# on youtube-nocookie.com, so a link can't embed anything else.
 YOUTUBE_URL = re.compile(
     r"[ \t\n\r\f]*https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|embed/|shorts/|live/)"
     r"|youtube-nocookie\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&#][^ \t\n\r\f]*)?[ \t\n\r\f]*"
@@ -2065,28 +2006,25 @@ YOUTUBE_START = re.compile(r"[?&#](?:t|start)=([0-9]{1,6})")
 VIDEO_ALLOW = "accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
 
 
-def youtube_embed(url):
-    """The privacy-enhanced embed URL for a YouTube link, or ""."""
+def youtube_video(url):
+    """(video ID, privacy-enhanced embed URL) for a YouTube link, or ("", "")."""
     url = _str(url)
     m = YOUTUBE_URL.fullmatch(url)
     if not m:
-        return ""
+        return "", ""
     start = YOUTUBE_START.search(url)
-    return f"https://www.youtube-nocookie.com/embed/{m.group(1)}" + (f"?start={int(start.group(1))}" if start else "")
+    return m.group(1), f"https://www.youtube-nocookie.com/embed/{m.group(1)}" + (f"?start={int(start.group(1))}" if start else "")
 
 
 def _video(block, p, ctx):
-    src = youtube_embed(p.get("url"))
+    video_id, src = youtube_video(p.get("url"))
     if not src:
         empty = _placeholder(ctx, "Paste a YouTube link.")
         return _section(block, [], _block_heading(p) + empty) if empty else ""
     title = _str(p.get("heading")) or "YouTube video"
     caption = f'<p class="sb-video-caption">{esc(p.get("caption"))}</p>' if _str(p.get("caption")) else ""
-    # The editor's preview is a sandboxed frame with no origin, where
-    # YouTube's player won't load (it needs to know the site), so the
-    # preview shows the video's thumbnail instead. Published pages play it.
-    at = src.index("/embed/") + 7
-    video_id = src[at:at + 11]
+    # YouTube won't play in the origin-less preview frame, so the preview
+    # shows the thumbnail.
     if ctx.get("preview"):
         player = (
             f'<div class="sb-video sb-video-preview"><img src="https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" alt="">'
@@ -2100,17 +2038,13 @@ def _video(block, p, ctx):
     return _section(block, [], _block_heading(p) + player + caption)
 
 
-# Content block: a heading (small h3, medium h2, large and extra large
-# the page title, h1), Markdown text,
-# an optional button, and an optional background photo, every part
-# optional. Alignment, spacing, and a background tint come from the
-# block's Layout. It replaces the older hero / text / cta blocks, which
-# still render for pages that have them.
+# Content block: heading (small h3, medium h2, large/xlarge h1), Markdown
+# text, button, and old background photo, all optional. Replaces hero / text /
+# cta, which still render.
 CONTENT_HEADING_SIZES = ("small", "large", "xlarge")
-# The Content block's sponsor (`sponsor_on`): a random current sponsor from
-# one level (`sponsor_level`, empty = any), on the left or right of the
-# content (`sponsor_side`), taking 1/4, 1/3, 2/5, or 1/2 of the width
-# (`sponsor_width`). Phones stack it under the content.
+# The Content block's sponsor (`sponsor_on`): a random current one from
+# `sponsor_level` ("" = any), on `sponsor_side`, taking `sponsor_width` of the
+# row. Phones stack it.
 SPONSOR_SIDES = ("left", "right")
 SPONSOR_WIDTHS = ("25", "33", "40", "50")
 
@@ -2160,31 +2094,26 @@ def _content(block, p, ctx):
 
 
 def _drawn_as(block_type, p):
-    """The block type a block is drawn as (Photos draws as an older block),
-    so layout exceptions like the Image's own width apply."""
-    if block_type == "photos":
-        return PHOTO_SOURCES.get(_str(p.get("source")), "gallery")
-    if block_type == "image" and _str(p.get("source")) in PHOTO_SOURCES:
-        return PHOTO_SOURCES[_str(p.get("source"))]
-    return block_type
+    """The type a block is drawn as (Photos, and an Image with a photo
+    `source`, draw as an older block), so layout exceptions apply. Mirrors
+    drawnAs."""
+    if block_type not in ("photos", "image"):
+        return block_type
+    return PHOTO_SOURCES.get(_str(p.get("source")), "gallery" if block_type == "photos" else block_type)
 
 
-# Photos block: one block for photos uploaded into it (the Gallery), one
-# album's photos, or all albums as cards. It renders exactly as the older
-# gallery / album / albums blocks do (same classes, same HTML), so pages
-# using those keep their look and editing one turns it into this block.
+# Photo sources, drawn exactly as the older gallery / album / albums blocks.
 PHOTO_SOURCES = {"upload": "gallery", "album": "album", "albums": "albums"}
 
 
 def _photos(block, p, ctx):
-    kind = PHOTO_SOURCES.get(_str(p.get("source")), "gallery")
+    kind = _drawn_as("photos", p)
     return RENDERERS[kind](dict(block, type=kind), p, ctx)
 
 
-# Sponsors (ctx["sponsors"], ctx["sponsor_tiers"]), as basketball-website
-# shows them: by the club's tiers in order (unknown tiers last, under
-# "Other sponsors"), or one Spotlight sponsor, picked at random by
-# SITE_SCRIPT on each visit (without it, the first).
+# Sponsors (ctx["sponsors"], ctx["sponsor_tiers"]): by tier in order (unknown
+# tiers last, "Other sponsors"), one grid, or a Spotlight (random per visit
+# via SITE_SCRIPT; the first without it).
 SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
 SPONSOR_LAYOUTS = ("tiers", "cards", "spotlight")
 
@@ -2242,10 +2171,9 @@ def _sponsor_card(s, cls, tier="", hidden=False, marked=False):
     )
 
 
-# Payments block: the ways to pay the club from Club Info's payment methods
-# (ctx["info"]["payments"], checked and normalized by the sites Lambda),
-# all of them or those for one purpose. The platform takes no money; each
-# card says where to send it and links to the service when it has a link.
+# Payments block: Club Info's payment methods (normalized by the sites
+# Lambda), all or one purpose. No money goes through us; each card says where
+# to pay.
 PAYMENT_KINDS = {"venmo": "Venmo", "paypal": "PayPal", "zelle": "Zelle", "cashapp": "Cash App", "check": "Check", "link": "Pay online"}
 PAYMENT_PURPOSES = ("support", "donation")
 PAYMENT_LAYOUTS = ("cards", "list")
@@ -2256,9 +2184,8 @@ PAYMENT_EXAMPLES = [
     {"kind": "check", "account": "Your Club Inc."},
     {"kind": "link", "label": "Donate by card", "url": "/"},
 ]
-# Services with a standard payment link: only the name is saved (the sites
-# Lambda checks it), and the link is built here from it, so a name can't
-# point anywhere else. (Zelle has none: payments start in the payer's bank.)
+# Services with a standard link: only the name is stored and the link is built
+# here, so it can't point elsewhere. (Zelle has none.)
 PAYMENT_NAMES = {
     "venmo": (re.compile(r"@?([A-Za-z0-9_-]{5,30})"), "https://account.venmo.com/pay?recipients={}", "@{}"),
     "cashapp": (re.compile(r"[$]?([A-Za-z][A-Za-z0-9_]{0,19})"), "https://cash.app/${}", "${}"),
@@ -2357,9 +2284,8 @@ def _sponsors(block, p, ctx):
     return _section(block, [], _block_heading(p) + body)
 
 
-# Schedule & News block (`feed`): games, results, practices, and events
-# from ctx["schedule"] and current stories from ctx["news"], picked by
-# `types`, in one of six layouts. Mirrors render.js (parity).
+# Schedule & News (`feed`): games, results, practices, events, and current
+# stories, picked by `types`, in six layouts.
 FEED_TYPES = ("games", "results", "practices", "events", "news")
 # Leading and trailing ASCII whitespace (JS's trim() would take more).
 TRIM = re.compile(r"^[ \t\n\r\f]+|[ \t\n\r\f]+\Z")
@@ -2373,9 +2299,8 @@ def _team_name(t):
     return f'{_str(t.get("name"))} ({division})' if division else _str(t.get("name"))
 
 
-# The team filter: a button per team, or a drop-down once there are more
-# than TEAM_BUTTONS_MAX teams. SITE_SCRIPT runs both; without it they stay
-# hidden and every row shows.
+# Team filter: buttons, or a drop-down past TEAM_BUTTONS_MAX teams. Hidden
+# without SITE_SCRIPT (every row shows).
 TEAM_BUTTONS_MAX = 3
 
 
@@ -2401,10 +2326,9 @@ FEED_LAYOUTS = ("list", "cards", "featured", "compact", "table", "calendar")
 
 
 def upcoming_first(items):
-    """items ({date, upcoming}): upcoming ones first, soonest first (one
-    already under way, like a multi-day event, comes before the rest), then
-    past ones, newest first; an item without a date goes last in its group,
-    and ties keep their input order. Mirrors upcomingFirst in render.js."""
+    """items ({date, upcoming}): upcoming first, soonest first (one under way
+    first), then past, newest first; undated last in their group; ties keep
+    input order. Mirrors upcomingFirst."""
 
     def key(it):
         d = _parse_date(it["date"])
@@ -2418,11 +2342,9 @@ def upcoming_first(items):
 
 
 def _feed(block, p, ctx):
-    """Schedule & News: the club's games, results, practices, events, and
-    stories (`types`), for one team or all (club-wide events and stories
-    always show). Table and Calendar go by date (newest first when only past
-    items show); the other layouts closest to today first. Every layout
-    pages except the calendar."""
+    """Schedule & News for one team or all (club-wide events and stories
+    always show). Table and Calendar go by date (newest first when only
+    past items show); all but the calendar page."""
     layout = p.get("layout") if p.get("layout") in FEED_LAYOUTS else "cards"
     types = [t for t in FEED_TYPES if t in p["types"]] if isinstance(p.get("types"), list) else FEED_DEFAULT_TYPES
     today = _str(ctx.get("today"))
@@ -2504,11 +2426,10 @@ def _feed(block, p, ctx):
             "image": "",
             "album_id": g.get("album_id"),
             "extra": _game_label(g) + _game_result(g),
-            # For the popup: the place with its map link (renderer-built
-            # markup), and the team when the title leaves it out (a one-team
-            # block).
+            # For the popup: the place with its map link, and the team when
+            # the title omits it (one-team block).
             "place_html": _game_location(g, places),
-            "team": "" if show_team else team_label(g),
+            "team": "" if show_team else label,
         }
 
     # The calendar: each item is its start time, team, and tag, and opens a
@@ -2622,15 +2543,12 @@ RENDERERS = {
 }
 
 
-# Club info tags: {{club.email}}, {{club.instagram}}, ... in any block text
-# or link, filled from the club's Club Info (ctx["info"], live club data) and
-# its name. Filled before escaping and URL checks, so a tag can't get round
-# either. Unknown tags stay as typed, so a typo shows on the page.
+# {{club.*}} tags: filled from Club Info and the name before escaping and URL
+# checks, so they can't bypass either. Unknown tags stay as typed.
 CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
 CLUB_INFO_KEYS = ("email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
-# The club's privacy policy and terms: Markdown text in Club Info, each
-# published as its own page (legal_pages) and linked from every page's
-# footer when set. Not tags: they're whole documents.
+# Privacy policy and terms: Markdown in Club Info, each published as a page
+# (legal_pages) and linked from the footer. Not tags.
 LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"))
 LEGAL_KEYS = tuple(key for key, _label in LEGAL_LINKS)
 NOT_BLANK = re.compile(r"[^ \t\n\r\f]")
@@ -2692,9 +2610,8 @@ def _layout_classes(block_type, p, theme):
         align = own if own in LAYOUT_ALIGN else theme["block_align"]
         if align != "left":
             classes.append(f"sb-lay-{align}")
-    # Block alignment (Layout's layout_position, else the site's
-    # block_position): the block's column moves left or right; centered, as
-    # always, without a class.
+    # Block alignment (layout_position, else block_position); centered needs
+    # no class.
     position = p.get("layout_position") if p.get("layout_position") in BLOCK_POSITIONS else theme["block_position"]
     if position != "center":
         classes.append(f"sb-pos-{position}")
@@ -2711,9 +2628,9 @@ def _layout_classes(block_type, p, theme):
 
 
 def _panel(p):
-    """(classes, style) for a block's Background panel (Layout): a colored
-    or photo box around the content, with an optional border and rounded
-    corners. Only listed values, a hex color, or a safe photo URL get in."""
+    """(classes, style) for a block's Background panel: a color or photo box,
+    optional border and rounded corners. Only listed values, a hex color,
+    or a safe URL get in."""
     if p.get("layout_bg_on") is not True:
         return [], ""
     classes, style = ["sb-lay-panel"], ""
@@ -2755,16 +2672,14 @@ def sort_pages(pages):
     return sorted(_list(pages), key=lambda p: (_num(p.get("order")), _str(p.get("path"))))
 
 
-# A page can be a link to another website (`link`: an https URL, like an
-# outside store): only a menu item, which opens that website in a new tab.
-# It isn't a page: publishing writes nothing for it.
+# A page with `link` (https) is only a menu item opening that site in a new
+# tab; nothing is published for it.
 EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 
 
-# Table of contents (Website Style's `toc`, on unless "off"): links to each
-# block with a heading, once a page has TOC_MIN of them. With the top header
-# it's a column on the left of wide screens; otherwise (and on phones) a bar
-# along the top of the content. Mirrors toc* in render.js.
+# Table of contents (`toc`, on unless "off"): links to headed blocks once a
+# page has TOC_MIN. A left column on wide screens with the top header, else a
+# bar above the content.
 TOC_MIN = 3
 
 
@@ -2799,12 +2714,9 @@ def external_link(page):
 
 
 def nav_items(pages, page, base_path):
-    """The menu: each shown page's link, in order. A divider page is a line
-    (or its title as a small label); a child page goes in a sub-menu under
-    the page before it (a drop-down in the top header, indented in a
-    sidebar), or stays on its own when there's no page before it. Without
-    dividers or children it's the original list of links. Mirrors navItems
-    in render.js (parity)."""
+    """The menu: shown pages in order. A divider is a line or label; a child
+    page goes in a sub-menu under the page before it (or stands alone
+    without one). Mirrors navItems."""
     out = []
     group = None  # {"parent", "children", "active"}
 

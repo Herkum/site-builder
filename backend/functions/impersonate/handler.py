@@ -6,15 +6,10 @@ import boto3
 ssm = boto3.client("ssm", region_name=os.environ["AWS_REGION"])
 SECRET_PARAM = os.environ["IMPERSONATION_SECRET_PARAM"]
 
-# Local-dev impersonation (frontend/CLAUDE.md, "Impersonation"): Cognito's custom auth
-# flow, used only by the Vite dev server's /__dev/ helper. It signs in as an
-# existing account without its password, so the one challenge is a secret
-# that only holders of the AWS account can read (an SSM SecureString; the
-# dev server reads it with the developer's AWS login). One wrong answer
-# fails the sign-in. The Hosted UI never uses this flow.
-#
-# This one function is the user pool's Define, Create, and Verify auth
-# challenge trigger; triggerSource says which.
+# Local-dev impersonation (frontend/CLAUDE.md): the pool's
+# Define/Create/Verify auth challenge trigger (triggerSource says which), used
+# only by the dev server. Its one challenge is an SSM secret only AWS account
+# holders can read; one wrong answer fails. The Hosted UI never uses it.
 
 _secret = None
 

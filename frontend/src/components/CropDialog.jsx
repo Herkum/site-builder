@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal.jsx";
 
-// Crop a picked image before it uploads (after basketball-website's crop
-// dialog): the whole image shows behind a bright window of the shape the
-// site uses (`aspect`, width / height); drag to move it, scroll or slide
-// to zoom, and "Use this crop" draws exactly the window onto a new image.
-// The window is always filled: the image can't zoom out or move past it.
-// Keyboard: arrow keys move, + and - zoom. With `shapes` ([label, width /
-// height], null for the photo's own shape) the person picks the shape too.
+// Crop a picked image before upload (after basketball-website's): a window of
+// the site's shape (`aspect`) over the image; drag, scroll or slide to zoom,
+// arrows and +/- too. The window is always filled. "Use this crop" draws
+// exactly the window. `shapes` ([label, aspect or null]) lets the person pick
+// the shape.
 const FRAME = 440; // the square the image is shown in, in px
 const WINDOW = 0.82; // the crop window's longer side, as a share of FRAME
 const OUT = 1200; // the cropped image's longer side, in px
@@ -30,9 +28,8 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
   const fx = (FRAME - FW) / 2;
   const fy = (FRAME - FH) / 2;
 
-  // Load the file. A load this effect has cleaned up (React runs effects
-  // twice in development) is ignored, so revoking its URL can't report the
-  // file as unreadable.
+  // Ignore a load this effect already cleaned up (React runs effects twice in
+  // dev), so revoking its URL isn't reported as unreadable.
   useEffect(() => {
     const url = URL.createObjectURL(file);
     let live = true;

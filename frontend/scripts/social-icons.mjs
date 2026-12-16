@@ -1,9 +1,7 @@
-// Writes the social-link icons into shared/site.css (between the
-// "social-icons" markers): one CSS mask per site, so each icon takes the
-// link's color. The brand marks come from the simple-icons package (CC0,
-// made for links like these); the Website globe is our own. Run after
-// changing SOCIAL_LINKS (render.js / renderer.py) or updating simple-icons:
-//   npm install && node scripts/social-icons.mjs
+// Writes the social icons into shared/site.css (between the "social-icons"
+// markers) as CSS masks so each takes the link's color. Marks from
+// simple-icons (CC0); the globe is ours. Run after changing SOCIAL_LINKS or
+// simple-icons: npm install && node scripts/social-icons.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { siFacebook, siInstagram, siThreads, siTiktok, siX, siYoutube } from "simple-icons";
 

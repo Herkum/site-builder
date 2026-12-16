@@ -222,11 +222,9 @@ const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
 const lower = (email) => String(email || "").trim().toLowerCase();
 const childName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
-// A parent or guardian, as Edit Access shows them: their entry on each of
-// their children's player records (matched by email). Name, email, and
-// phone are the same person, so editing them updates every child's
-// record; relationship can differ per child. A changed email moves their
-// team-parent assignments and any disabled-access block with them.
+// A parent or guardian across their children's records (matched by email):
+// name, email, and phone update every child; relationship is per child. A new
+// email moves their team-parent assignments and access block.
 function ParentModal({ club, setClub, email, disabled, onClose }) {
   const { site, players, teams } = club;
   const children = players.filter((p) => (p.guardians || []).some((g) => lower(g.email) === email));
@@ -421,11 +419,9 @@ function PlayerInfoModal({ club, email, onClose }) {
   );
 }
 
-// Edit Access: everyone who can sign in to the club. Staff come from the
-// Staff table and are edited here; family (parents and guardians, players
-// with their own email, team parents) come from club data and are managed
-// in Edit Players and Edit Teams. Anyone's access can be disabled (and
-// re-enabled) without losing their roles or links.
+// Edit Access: everyone who can sign in. Staff are edited here; family come
+// from club data (Edit Players, Edit Teams). Anyone's access can be disabled
+// and re-enabled without losing roles or links.
 export function StaffSection({ club, setClub, myEmail }) {
   const { site, staff, teams, players = [], blocks = [] } = club;
   const [search, setSearch] = useState("");
@@ -855,9 +851,8 @@ export function gameResult(g) {
   return `${us > them ? "W" : us < them ? "L" : "T"} ${us}–${them}`;
 }
 
-// Shared by the Games and Events lists: the club's teams, which of them
-// the user may schedule (coaches: the teams they coach; the schedule
-// Lambda enforces it), and saving/deleting Schedule rows.
+// Shared by Games and Events: the teams, which ones the user may schedule
+// (the Lambda enforces it), and saving/deleting rows.
 function useScheduleData({ club, setClub, isAdmin, myEmail }) {
   const { site, teams } = club;
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -926,9 +921,8 @@ function sameGame(a, b) {
   return JSON.stringify(pickGame(a)) === JSON.stringify(pickGame(b));
 }
 
-// Only the fields that differ from `original`: an edit saves just what was
-// changed, so a stale copy of a row (another tab, or data changed since the
-// page loaded) can't overwrite the rest. New rows send everything.
+// Only fields that differ from `original`, so a stale copy can't overwrite
+// the rest. New rows send everything.
 function changedFields(values, original, pick) {
   const next = pick(values);
   if (!original) return next;
@@ -950,9 +944,8 @@ export function timeRange(g) {
   return start && end ? `${start} – ${end}` : start;
 }
 
-// A game's tags: chips with ×, plus a box where Enter or comma adds one.
-// Suggestions are the tags already used in the club. Enter in an empty box
-// falls through to `onKeyDown` (the grid saves the row).
+// Game tags: chips with ×; Enter or comma adds; suggestions are the club's
+// tags. Enter in an empty box falls through to `onKeyDown` (saves the row).
 function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
   const [text, setText] = useState("");
   const tags = Array.isArray(value) ? value : [];
@@ -1000,10 +993,8 @@ function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
   );
 }
 
-// Games and practices as an editable grid: change cells in place, then
-// Save the row (or Enter, or Save all). Location is a saved venue (the
-// Locations list); Label and Notes are inline. Rows for teams a coach
-// doesn't coach are read-only; the schedule Lambda enforces it.
+// Games and practices as an editable grid (Save, Enter, or Save all). Teams a
+// coach doesn't coach are read-only (the Lambda enforces it).
 function GamesGrid(props) {
   const { club, isAdmin } = props;
   const { sortedTeams, myTeams, myTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
@@ -1479,10 +1470,8 @@ function EventsList(props) {
   );
 }
 
-// Schedule (games and practices), Events, News, Photos, and Locations in
-// one section with a button for each. Coaches get Schedule and Events for
-// their teams; News, Photos, and Locations are for admins and content
-// editors.
+// Schedule, Events, News, Photos, and Locations, a button each. Coaches get
+// Schedule and Events for their teams.
 function LocationsList({ club, setClub }) {
   const { site, locations, schedule } = club;
   const sorted = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -1589,9 +1578,7 @@ function AlbumsList({ club, setClub }) {
   );
 }
 
-// Sponsors (as basketball-website's): the club's own tiers, in order, and
-// its sponsors (name, kind, website, tier, logo). Sponsors blocks show them
-// by tier or as a random Spotlight; saves update the live site.
+// Tiers until a club names its own.
 const DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
 
 function SponsorTiers({ club, setClub }) {
@@ -1653,10 +1640,8 @@ function SponsorTiers({ club, setClub }) {
   );
 }
 
-// The Sponsors action (admins and content editors), as basketball-website's
-// Sponsors admin: a searchable table (Sponsor, Level, Business, Website),
-// listed by tier then their own order; click a row to edit, drag ☰ to
-// reorder within a tier (which is the order Sponsors blocks show them in).
+// The Sponsors action: a searchable table by tier then order; click to edit,
+// drag ☰ to reorder within a tier.
 export function SponsorsSection({ club, setClub }) {
   const tiers = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
   const [query, setQuery] = useState("");
@@ -1672,9 +1657,9 @@ export function SponsorsSection({ club, setClub }) {
     setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
   };
 
-  // Dropped on `target`: takes its place in the tier (the others shift).
-  // Only the moved sponsor's order changes, to between its new neighbours,
-  // unless they're too close, when the tier is renumbered.
+  // Dropped on `target`: takes its place. Only the moved sponsor's order
+  // changes (between its neighbours), unless they're too close and the tier
+  // is renumbered.
   async function move(dragged, target) {
     const tier = sorted.filter((s) => rank(s) === rank(dragged) && s !== dragged);
     const at = tier.indexOf(target) + (sorted.indexOf(dragged) < sorted.indexOf(target) ? 1 : 0);
@@ -1860,11 +1845,9 @@ function numberOrder(p) {
   return /^[0-9]{1,3}$/.test(p.number || "") ? Number(p.number) : 1000;
 }
 
-// One team's roster as an editable grid, like the Schedule grid: change
-// cells, then Save the row (or Enter, or Save all). Photo, bio, and the
-// private details (birth date, contacts, parents/guardians) are behind
-// "More". Coaches can view every roster but edit only their teams', and
-// only get private details for those (the sites Lambda strips the rest).
+// One team's roster as an editable grid like Schedule; photo, bio, and
+// private details behind "More". Coaches see every roster but edit, and get
+// private details for, only theirs (the sites Lambda strips the rest).
 export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
   const { site, teams, players } = club;
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));

@@ -1,14 +1,9 @@
-# Published sites and user uploads, on a separate distribution (a separate
-# origin) from the editor. That separation is a security boundary, not
-# tidiness: every published page is user-authored, and the editor keeps its
-# Cognito token in sessionStorage, which any page on the same origin could
-# read. Never serve published content from the app distribution.
+# Published sites and uploads, on a separate distribution from the editor: a
+# security boundary, since published pages are user-authored and the editor's
+# token sits in sessionStorage. Never serve them from the app distribution.
 #
-# Layout:
-#   _assets/site.css, _assets/404.html   platform files (below)
-#   uploads/<owner sub>/<uuid>.<ext>     images, via the uploads Lambda
-#   <slug>/index.html                    a site's home page
-#   <slug>/<page path>/index.html        its other pages
+# Layout: _assets/site.css and _assets/404.html, uploads/<owner
+# sub>/<uuid>.<ext>, <slug>/index.html, <slug>/<page path>/index.html.
 
 resource "aws_s3_bucket" "sites" {
   bucket = "${var.project_name}-sites-${local.account_id}"
@@ -41,9 +36,8 @@ resource "aws_cloudfront_origin_access_control" "sites" {
   signing_protocol                  = "sigv4"
 }
 
-# S3 behind OAC has no directory indexes, so /<slug>/about/ is rewritten to
-# /<slug>/about/index.html here, and /<slug>/about redirects to the slash
-# form so relative URLs in pages resolve against the right folder.
+# S3 behind OAC has no directory indexes: /x/ is rewritten to /x/index.html,
+# and /x redirects to /x/ so relative URLs resolve.
 resource "aws_cloudfront_function" "sites_index" {
   name    = "${var.project_name}-sites-index"
   runtime = "cloudfront-js-2.0"

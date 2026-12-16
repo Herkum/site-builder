@@ -2,22 +2,18 @@ import { useState } from "react";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 
-// The shared list + form used by every club data screen (teams, seasons,
-// staff): a table of records, an Add button, and an edit/delete dialog.
-//
-// fields(record | null, values) -> field definitions for the form (null =
-//   adding); values are the form's current values, so a form can change
-//   with them (e.g. by type)
-// onSave(values, record | null) -> resolves when saved; throw to show an error
-// toolbar: optional controls (e.g. a filter) shown above the table
-// rowActions(record) -> optional extra buttons for a row (after Edit and
-//   Delete, so a risky one like Disable access can come last)
-// rowClass(record) -> optional class for a row
-// sort / onSort: sortable headers. Columns with a `sortKey` become buttons;
-//   sort is { key, dir: "asc" | "desc" } and onSort(key) is called on a
-//   click. The caller sorts `items` (so it can page after sorting).
-// footer: optional content under the table (e.g. paging)
-// buttonClass: class for the row's Edit and Delete buttons
+// List + form for club data screens: a table, an Add button, an edit/delete
+// dialog.
+// - fields(record | null, values): form fields (null = adding)
+// - onSave(values, record | null): resolves when saved; throw to show an
+//   error
+// - toolbar: controls above the table
+// - rowActions(record): extra buttons after Edit and Delete
+// - rowClass(record): a row's class
+// - sort {key, dir} / onSort(key): columns with `sortKey` become sort
+//   buttons; the caller sorts `items`
+// - footer: under the table (paging)
+// - buttonClass: the Edit and Delete buttons' class
 export default function RecordSection({
   title,
   intro,
@@ -41,9 +37,8 @@ export default function RecordSection({
   deleteMessage,
   onSave,
   onDelete,
-  // Optional, as basketball-website's lists: a click anywhere on a row
-  // edits it, and rows can be dragged by their ☰ handle onto another row
-  // (canMove(dragged, target) says where; onMove saves the new place).
+  // Optional: click a row to edit; drag by ☰ onto another row
+  // (canMove(dragged, target); onMove saves).
   rowOpens = false,
   canMove,
   onMove,

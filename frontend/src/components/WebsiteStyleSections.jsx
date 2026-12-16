@@ -3,9 +3,8 @@ import { FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js"
 import { ChoiceIcon, ColorInput, ColorSelect } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
-// Website Style sections for text styles and block layout. Every choice is
-// one of the renderers' listed values (STYLE_VARS / LAYOUT_DEFAULTS in
-// render.js), so what's saved here can only become those CSS values.
+// Website Style sections. Every choice is one of the renderers' listed values
+// (STYLE_VARS / LAYOUT_DEFAULTS), so nothing typed reaches the CSS.
 
 const SIZES = [
   ["s", "Small"],
@@ -217,12 +216,10 @@ function cssValue(key, value, theme) {
   return choices[value];
 }
 
-// Every color drop-down's choices, in one order: the setting's own default
-// when it has one ("Default (same as buttons)"), then the site's colors and
-// white; ColorChoice adds Custom. [value, label, swatch].
-// `defaultText` replaces the default's whole label ("Header color");
-// `pageText` renames the site's text color where "Text color" is already
-// the default's name (a button's or tag's words).
+// Every color drop-down's choices, in one order: the setting's default (if
+// any), the site colors, white; ColorChoice adds Custom. [value, label,
+// swatch]. `defaultText` replaces the default's label; `pageText` renames the
+// text color where "Text color" is the default's name.
 export function colorOptions(theme, defaultLabel = "", defaultSwatch = "", defaultText = "", pageText = "Text color") {
   const text = defaultText || (defaultLabel ? `Default (${defaultLabel})` : "Default");
   return [
@@ -473,9 +470,8 @@ function fontKey(family) {
   return Object.keys(FONTS).find((k) => FONTS[k].family === family) || "inter";
 }
 
-// The editor doesn't load the site's fonts, so the pickers load every
-// choice from Google Fonts (one <link>). Google's CSS uses unicode-range,
-// so the browser only downloads the font files it actually draws.
+// The editor doesn't load the site's fonts, so the pickers load every choice
+// in one Google Fonts <link> (unicode-range keeps downloads to what's drawn).
 const ALL_FONTS_CSS =
   "https://fonts.googleapis.com/css2?" +
   Object.values(FONTS)
@@ -498,12 +494,10 @@ function useFontPreviewCss() {
   }, []);
 }
 
-// A font drop-down whose button and options are drawn in their own fonts
-// (a native <select> can't style options on Macs and phones). A listbox:
-// arrows, Home/End, Enter/Space, Esc, and type-to-jump.
-// A font drop-down that shows each font in itself. `extra`: choices before
-// the fonts, as [key, label, css font stack] (a text style's "Heading font"
-// and "Body font", which follow the site's).
+// A font drop-down drawn in its own fonts (native <select> can't style
+// options on Macs and phones): a listbox with arrows, Home/End, Enter/Space,
+// Esc, type-to-jump. `extra`: choices before the fonts as [key, label, stack]
+// ("Heading font", "Body font").
 function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
   const info = Object.fromEntries([
     ...extra.map(([key, text, stack]) => [key, { label: text, stack }]),
@@ -621,10 +615,9 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
   );
 }
 
-// The site's two fonts as numbered rows, beside a sample page tagged with
-// the same numbers on what each font draws (like the Colors box). A part
-// whose text style picked another font shows in it, untagged. Hovering or
-// focusing a row lights up its parts.
+// The site's two fonts as numbered rows beside a sample page tagged with the
+// same numbers; hovering a row lights its parts. Parts with their own font
+// show it, untagged.
 export function FontPickers({ theme, setTheme }) {
   const stacks = fontStacks(theme);
   const heading = theme.heading_font || fontKey(stacks.families[0]);
@@ -712,9 +705,8 @@ function contrastRatio(a, b) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-// The contrast "Your club colors" aims for when it builds a look (WCAG's
-// level for large text and short bold labels). There's no warning for
-// colors a club picks itself.
+// The contrast "Your club colors" aims for (WCAG large text). Colors a club
+// picks itself get no warning.
 const CONTRAST_LABEL = 3;
 const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
 
@@ -755,9 +747,8 @@ export function defaultSurface(theme) {
   return "#" + b.map((v, i) => Math.round(v + (t[i] - v) * 0.04).toString(16).padStart(2, "0")).join("");
 }
 
-// Ready-made looks: common youth-sports club colors, three each, and a
-// font pair. A look only fills in "Your club colors"; the builder
-// (clubPalette) makes the readable look from them.
+// Ready-made looks: three club colors and a font pair each; they only fill in
+// "Your club colors" (clubPalette builds the look).
 export const COLOR_SCHEMES = [
   { name: "Navy & Gold", colors: ["#0b1f4b", "#f2b705", "#ffffff"], heading_font: "oswald", body_font: "inter" },
   { name: "Red & Black", colors: ["#c8102e", "#111111", "#ffffff"], heading_font: "barlow", body_font: "barlow" },
@@ -779,14 +770,8 @@ export function lighten(hex, amount) {
   );
 }
 
-// "Your club colors": most people know their club's two or three colors but
-// not how to build a readable site from them, so this does it. Near-white
-// and near-black colors become the background and text; the colorful ones
-// the primary, secondary, and (a third) the Event tag. Colors may be
-// tweaked (darkened) so words on them stay readable.
-// Darker or lighter in the same hue (HSL lightness), so a tweaked color
-// keeps its character instead of turning muddy (yellow mixed with black is
-// olive).
+// Darker or lighter in the same hue (HSL lightness), so a tweaked color keeps
+// its character (yellow mixed with black turns olive).
 function shade(hex, delta) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b);
@@ -809,16 +794,14 @@ function shade(hex, delta) {
   };
   return "#" + [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 }
-const darken = (hex, pct) => shade(hex, -pct / 100);
 function chroma(hex) {
   const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return (Math.max(...v) - Math.min(...v)) / 255;
 }
 
-// page: "light" (a white or near-white page, dark text) or "dark" (a dark
-// page, light text). A near-white color entered becomes the light page or
-// the dark page's text; a dark grey or near-black the dark page or the
-// light page's text.
+// "Your club colors": two or three colors in, a readable look out. Near-white
+// and near-black become page and text, colorful ones primary, secondary, and
+// the Event tag, darkened where words wouldn't read. page: "light" or "dark".
 export function clubPalette(colors, page = "light") {
   const all = colors.filter(isHex).map((hex) => hex.toLowerCase());
   const neutral = (hex) => chroma(hex) < 0.15;
@@ -845,10 +828,9 @@ export function clubPalette(colors, page = "light") {
   const darkWords = page === "dark" ? background : text;
   const onPrimary = readable("#ffffff", primary) ? "#ffffff" : readable(darkWords, primary) ? darkWords : "#ffffff";
   primary = fit(primary, onPrimary);
-  // The secondary: the second colorful color, else the primary in a softer
-  // shade the same words read on (paler under dark words, deeper under white).
-  // A club's black (or near-black) makes a good secondary when the words
-  // read on it (Red & Black), unless it's already the primary.
+  // Secondary: the second colorful color, else the primary in a shade the
+  // same words read on. A club's black works when words read on it, unless
+  // it's the primary.
   const clubDark = dark && dark !== primary && readable(onPrimary, dark) ? dark : "";
   const secondary = fit(colorful[1] || clubDark || greys[0] || shade(primary, onPrimary === "#ffffff" ? -0.12 : 0.18), onPrimary);
   const look = {
@@ -861,10 +843,8 @@ export function clubPalette(colors, page = "light") {
     // Each look sets its own link color; "" goes back to the primary.
     link_color: readable(primary, background) ? "" : fit(primary, background),
   };
-  // Tags carry the same words as buttons: each kind's color, nudged where
-  // the words wouldn't read on it (as site.css draws them otherwise).
-  // (Result and Practice are soft tints in the text color: readable as they
-  // are, so they go back to their default.)
+  // Tag colors, nudged where their words wouldn't read. Result and Practice
+  // go back to their default soft tints.
   const tags = {
     tag_game_color: primary,
     tag_event_color: colorful[2] || secondary,
@@ -879,9 +859,8 @@ export function clubPalette(colors, page = "light") {
   return look;
 }
 
-// The colors, page, and (from a picked look) its page and text colors and
-// fonts live in ColorSchemes, which a look click fills in; nothing changes
-// on the site until "Use these colors".
+// Colors, page, and a picked look's colors and fonts live in ColorSchemes;
+// nothing changes until "Use these colors".
 function ClubColors({ draft, setDraft, setTheme, onUsed }) {
   const { colors, third, page, scheme } = draft;
   const setThird = (v) => setDraft((d) => ({ ...d, third: v }));
@@ -947,9 +926,8 @@ function ClubColors({ draft, setDraft, setTheme, onUsed }) {
   );
 }
 
-// Start from a look: one click sets the colors and fonts (one undo step).
-// Folds to its title (open: the looks and club colors); "Use these colors"
-// folds it again (onUsed). Where it sits is WebsiteStyle's choice.
+// Start from a look: one click sets colors and fonts (one undo step). Folds
+// to its title; "Use these colors" folds it (onUsed).
 export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed }) {
   useFontPreviewCss();
   // The club colors being worked on (see ClubColors); a look fills them in.
@@ -1052,17 +1030,14 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
   );
 }
 
-// A block's own Layout fields (props layout_*), each starting at the site
-// default. Alignment, width, and spacing are icon buttons (Fields.jsx
-// ChoiceIcon), with the label as each one's tooltip.
+// A block's own Layout fields (layout_*), defaulting to the site's.
+// Alignment, width, and spacing are icon buttons with the label as tooltip.
 export function blockLayoutFields(type, theme) {
   const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
   return [
-    // Text alignment shows in the block's Content section (`content`); it
-    // replaces the older Layout alignment (layout_align), which BlockSettings
-    // shows here and clears on the first change.
-    // Not on the Image: its picture fills its width and its caption is always
-    // centered (Block alignment moves the picture).
+    // Text alignment shows in the Content section and replaces the older
+    // layout_align (BlockSettings clears it on first change). Not on the
+    // Image, whose caption is always centered.
     type !== "hero" && type !== "image" && {
       content: true,
       name: "content_align",
@@ -1095,9 +1070,9 @@ export function blockLayoutFields(type, theme) {
       options: [...site(SPACING_LABELS, "block_spacing"), ...Object.entries(SPACING_LABELS)],
       icons: { "": "default", compact: "spacing-compact", normal: "spacing-normal", roomy: "spacing-roomy" },
     },
-    // Background: a panel around the block's content (see _panel/panel()).
-    // These `background` fields show in the block's Content section, in a
-    // Background box and a Border box, each switched on by its `toggle`.
+    // Background panel (_panel/panel()): these `background` fields show in
+    // the Content section as a Background box and a Border box, each switched
+    // by its `toggle`.
     { background: "background", toggle: true, name: "layout_bg_on", label: "Background", type: "checkbox", text: "Background" },
     {
       background: "background",
@@ -1184,9 +1159,8 @@ export function blockLayoutFields(type, theme) {
   ].filter(Boolean);
 }
 
-// Header & footer: where the page links go (the theme's nav: a top header,
-// a side menu, or both), the header's look one setting at a time, the
-// Sign-in link, and what the footer adds from Club Info.
+// Header & footer: menu layout (nav), the header's settings, the Sign-in
+// link, and the footer's Club Info extras.
 const MENU_LAYOUTS = [
   ["top", "Top header", "Club name and page links across the top"],
   ["side", "Side menu", "Page links down the left on wider screens"],
@@ -1203,9 +1177,7 @@ const headerBgs = (theme) => [
   ["accent", "Primary", theme.primary],
   ["secondary", "Secondary", theme.secondary || theme.primary],
 ];
-// The default: the text color on the page or light fill, the site's Text on
-// primary on others. The same list as every other color (colorOptions).
-// Named as on the Colors tab too.
+// Default: the text color on page/light, Text on primary otherwise.
 const headerTexts = (theme, bg) => [
   ["auto", "Default", bg === "page" || bg === "light" ? theme.text : onPrimaryOf(theme)],
   ["text", "Text", theme.text],
@@ -1313,9 +1285,7 @@ export function HeaderFooter({ site, theme, setTheme }) {
       {control}
     </div>
   );
-  // Three boxes that fold to their titles: the header itself, the menu (its
-  // layout, where the page links sit, and the Sign-in link), and the footer.
-  // The header's starts open.
+  // Three folding boxes: header (open), menu, footer.
   const box = (id, title, children) => {
     const isOpen = openBoxes.has(id);
     return (

@@ -82,10 +82,8 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
-// Every action from all of the person's roles in the club, as one set of
-// tiles. An action several roles share opens through the first of them in
-// clubRoles order (staff before family, Admin first), which has the most
-// access; the Lambdas decide what each role may really do.
+// Every action from the person's roles in the club, once. A shared action
+// opens through the first role in clubRoles order (staff first, Admin first).
 function ClubActions({ site }) {
   const seen = new Set();
   const tiles = [];

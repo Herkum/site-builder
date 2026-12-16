@@ -4,11 +4,11 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Attr
 
+from common import DecimalEncoder, club_for_role, json_response, query_all
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
@@ -31,10 +31,8 @@ SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 APP_ORIGIN = os.environ.get("APP_ORIGIN", "")
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
-# What Publish freezes from the club settings: the Website Style. Like
-# pages, edits to it stay drafts until the next manual Publish; automatic
-# updates reuse the frozen copy. The club's identity (name, description,
-# icon) is Club Info, which is live: refreshes render the current one.
+# What Publish freezes: the Website Style. Club Info is live; refreshes render
+# the current one.
 SITE_SNAPSHOT_FIELDS = ("theme",)
 IDENTITY_FIELDS = ("name", "description", "logo")
 # A staff member's fields that a Contact block can show (email only with
@@ -52,75 +50,6 @@ def _public_player(p):
     if p.get("birth_date_public") is True:
         player.update(birth_date=p.get("birth_date", ""), birth_date_public=True)
     return player
-
-
-class DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return int(o) if o % 1 == 0 else float(o)
-        return super().default(o)
-
-
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, cls=DecimalEncoder),
-    }
-
-
-def _caller_email(event):
-    # Club access is granted by email (see the Staff table), so only a
-    # verified email counts. HTTP API passes JWT claims as strings.
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
-    email = (claims.get("email") or "").strip().lower()
-    if not email or str(claims.get("email_verified")).lower() != "true":
-        return None
-    return email
-
-# Staff roles. A person can hold several in one club:
-#   admin          - everything
-#   site_builder   - pages, design (club settings), and publishing
-#   content_editor - schedule, events, and news for every team
-#   coach          - their own teams (coach_emails): roster, schedule, details
-ROLES = ("admin", "site_builder", "content_editor", "coach")
-
-
-def _roles(member):
-    """A staff row's roles. Rows written before people could hold several
-    roles have a single `role` instead of `roles`."""
-    if not member:
-        return set()
-    roles = member.get("roles")
-    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
-
-
-
-def _club_for_admin(event, site_id, allowed=()):
-    """(site, error_response): the club, if the caller holds one of the
-    `allowed` roles there (admins always do)."""
-    email = _caller_email(event)
-    if not email:
-        return None, _response(401, {"error": "unauthorized"})
-    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
-    if member and member.get("disabled") is True:
-        member = None  # access disabled (Edit Access): as if not on the staff
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if site is None:
-        return None, _response(404, {"error": "not found"})
-    if not _roles(member) & ({"admin"} | set(allowed)):
-        return None, _response(403, {"error": "Your role in this club can't do that."})
-    return site, None
-
-
-def _query_all(table, site_id):
-    items, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
-    while True:
-        result = table.query(**kwargs)
-        items.extend(result.get("Items", []))
-        if "LastEvaluatedKey" not in result:
-            return items
-        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
 def _existing_keys(prefix):
@@ -146,16 +75,16 @@ def _club_data(site):
     return {
         "identity": {f: site.get(f, "") for f in IDENTITY_FIELDS},
         "info": site.get("info") or {},
-        "news": _query_all(news_table, site_id),
+        "news": query_all(news_table, site_id),
         # Staff whose access is disabled don't appear on the site either.
-        "staff": [m for m in _query_all(staff_table, site_id) if m.get("disabled") is not True],
-        "schedule": _query_all(schedule_table, site_id),
-        "teams": _query_all(teams_table, site_id),
-        "players": [_public_player(p) for p in _query_all(players_table, site_id)],
-        "locations": _query_all(locations_table, site_id),
-        "albums": _query_all(albums_table, site_id),
+        "staff": [m for m in query_all(staff_table, site_id) if m.get("disabled") is not True],
+        "schedule": query_all(schedule_table, site_id),
+        "teams": query_all(teams_table, site_id),
+        "players": [_public_player(p) for p in query_all(players_table, site_id)],
+        "locations": query_all(locations_table, site_id),
+        "albums": query_all(albums_table, site_id),
         # Sponsors and the club's tier names (live, like the rest).
-        "sponsors": _query_all(sponsors_table, site_id),
+        "sponsors": query_all(sponsors_table, site_id),
         "sponsor_tiers": site.get("sponsor_tiers"),
     }
 
@@ -178,15 +107,11 @@ def _feed_order(schedule, news, today):
 
 
 def _fingerprint(data, today):
-    """A hash of the club data as the site shows it on `today`: which news
-    posts and events are current, each game and whether it's upcoming or a
-    result yet, public staff profiles, and the names and order of teams
-    with games or players (where team names show), public player fields, and photo
-    albums (each has a page). If this
-    matches the
-    last publish, republishing would produce the same pages, so automatic
-    updates skip it. Dates matter only through those windows, so a story
-    scheduled for next month doesn't count until its day comes."""
+    """A hash of the club data as the site shows it on `today`: current news
+    and events, games and whether each is a result, public staff, teams
+    with games or players, public player fields, and albums. Unchanged
+    since the last publish = same pages, so refreshes skip. Dates count
+    only through those windows."""
     events, news = renderer._current_posts(data["news"], data["schedule"], today, data["locations"])
     # News blocks paging "Older news" show every past story.
     older = sorted(renderer.older_news(data["news"], today), key=lambda post: str(post.get("post_id")))
@@ -269,17 +194,14 @@ def _write_site(site, pages, data, now):
         css_href="/_assets/site.css",
         preview=False,
         year=now.year,
-        # Which news/events are current and which games are upcoming. UTC,
-        # so late-evening US publishes count as the next day; a club time
-        # zone setting would fix that.
+        # UTC, so late US evenings count as tomorrow (a club time zone would
+        # fix it).
         today=now.date().isoformat(),
         sign_in_url=f"{APP_ORIGIN}/#/club/{site['site_id']}" if APP_ORIGIN else "",
     )
     written = set()
-    # Club pages, a page per photo album (photos/<album_id>/), and the
-    # privacy policy and terms (legal/<key>/) when Club Info has them.
-    # A page that links to another website, or a divider, is only a menu
-    # item: nothing to write.
+    # Club pages, album pages (photos/<album_id>/), and legal pages
+    # (legal/<key>/). Link and divider pages write nothing.
     own = [p for p in pages if not renderer.external_link(p) and p.get("divider") is not True]
     for page in own + renderer.album_pages(data.get("albums")) + renderer.legal_pages(data.get("info")):
         path = page.get("path") or ""
@@ -302,7 +224,7 @@ def _publish(site):
     """Manual Publish: puts the current pages and club settings live, and
     keeps a copy of both for automatic updates to render from."""
     site_id = site["site_id"]
-    pages = _query_all(pages_table, site_id)
+    pages = query_all(pages_table, site_id)
     data = _club_data(site)
     now = datetime.now(timezone.utc)
     _write_site(site, pages, data, now)
@@ -311,7 +233,7 @@ def _publish(site):
     with published_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-        for old in _query_all(published_table, site_id):
+        for old in query_all(published_table, site_id):
             if old["page_id"] not in live_ids:
                 batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
 
@@ -325,13 +247,13 @@ def _publish(site):
             ":fp": _fingerprint(data, now.date().isoformat()),
         },
     )
-    return _response(200, {"url": f"{SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
+    return json_response(200, {"url": f"{SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
 
 
 def _refresh(site_id):
-    """Automatic update: re-renders a published site from its last-published
-    pages and settings with today's club data, but only if what the site
-    shows has changed (see _fingerprint). Returns what it did."""
+    """Automatic update: re-render from the last-published pages and settings
+    with today's data, only if the fingerprint changed. Returns what it
+    did."""
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
     if not site or "published_at" not in site:
         return "not published"
@@ -343,7 +265,7 @@ def _refresh(site_id):
     if fingerprint == site.get("published_fingerprint"):
         return "unchanged"
     frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"], **{f: site.get(f, "") for f in IDENTITY_FIELDS})
-    _write_site(frozen, _query_all(published_table, site_id), data, now)
+    _write_site(frozen, query_all(published_table, site_id), data, now)
     sites_table.update_item(
         Key={"site_id": site_id},
         UpdateExpression="SET published_fingerprint = :fp, refreshed_at = :now",
@@ -353,9 +275,8 @@ def _refresh(site_id):
 
 
 def _refresh_all():
-    """Nightly: date windows roll over at midnight (UTC) without anyone
-    saving anything, so check every published site. Each check runs as its
-    own async invocation so one slow club can't time out the rest."""
+    """Nightly: date windows roll over with no save, so check every published
+    site, each as its own async invoke."""
     count, kwargs = 0, {"FilterExpression": Attr("published_at").exists(), "ProjectionExpression": "site_id, published_at"}
     while True:
         result = sites_table.scan(**kwargs)
@@ -374,20 +295,18 @@ def _unpublish(site):
     site_id = site["site_id"]
     _delete_keys(_existing_keys(f"{site['slug']}/"))
     with published_table.batch_writer() as batch:
-        for old in _query_all(published_table, site_id):
+        for old in query_all(published_table, site_id):
             batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
     sites_table.update_item(
         Key={"site_id": site_id},
         UpdateExpression="REMOVE published_at, published_site, published_fingerprint",
     )
-    return _response(204, {})
+    return json_response(204, {})
 
 
-# What's changed since the last Publish (GET /sites/{site_id}/publish), for
-# the editor's status and its review before publishing: the draft pages and
-# Website Style against the copies Publish keeps (published_table and
-# published_site). Only what Publish puts live: club data, Club Info, and
-# date roll-overs go live by themselves, so they never count.
+# What's changed since the last Publish (GET .../publish): draft pages and
+# Website Style against published_table and published_site. Live data never
+# counts.
 PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order", "link", "child")
 
 
@@ -451,10 +370,10 @@ def _style_group(key):
 
 def _changes(site):
     site_id = site["site_id"]
-    drafts = renderer.sort_pages(_query_all(pages_table, site_id))
+    drafts = renderer.sort_pages(query_all(pages_table, site_id))
     if "published_at" not in site:
         return {"published": False, "page_count": len(drafts), "pages": [], "style": [], "count": 0}
-    live = {p["page_id"]: p for p in _query_all(published_table, site_id)}
+    live = {p["page_id"]: p for p in query_all(published_table, site_id)}
     pages, count = [], 0
     for draft in drafts:
         entry = {"page_id": draft["page_id"], "title": draft.get("title", ""), "path": draft.get("path", "")}
@@ -484,10 +403,8 @@ def _changes(site):
 
 
 def handler(event, context):
-    # Direct invocations (no API Gateway requestContext) come from our own
-    # Lambdas after a club data save ({"site_id"}) and from the nightly
-    # EventBridge rule ({"nightly": true}). Only IAM principals with
-    # lambda:InvokeFunction can send these; API requests can't.
+    # Direct invokes (no requestContext): {"site_id"} after a club data save,
+    # {"nightly": true} from EventBridge. Only IAM principals can send them.
     if "requestContext" not in event:
         if event.get("nightly"):
             return {"checked": _refresh_all()}
@@ -499,14 +416,14 @@ def handler(event, context):
 
     method = event["requestContext"]["http"]["method"]
     site_id = (event.get("pathParameters") or {}).get("site_id")
-    site, error = _club_for_admin(event, site_id, allowed=("site_builder",))
+    site, error = club_for_role(event, site_id, allowed=("site_builder",))
     if error:
         return error
 
     if method == "GET":
-        return _response(200, _changes(site))
+        return json_response(200, _changes(site))
     if method == "POST":
         return _publish(site)
     if method == "DELETE":
         return _unpublish(site)
-    return _response(400, {"error": "unsupported request"})
+    return json_response(400, {"error": "unsupported request"})

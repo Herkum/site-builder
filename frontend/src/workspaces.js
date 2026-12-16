@@ -1,14 +1,13 @@
-// After sign-in: pick a club, then one of your roles there, then one of the
-// actions that role allows. Each action is an editor section; the Lambdas
-// enforce what each role may really do, these decide what each role sees.
-// URLs are #/sites/<site_id>/<role slug>/<action>.
+// Home: a club's actions from each of the person's roles. These decide what
+// each role sees; the Lambdas enforce what it may do. URLs:
+// #/sites/<site_id>/<role slug>/<action>.
 //
-// Flags passed to the club sections:
-//   scheduleAll - every team's schedule, club-wide events, and News
-//   playersAll  - every team's roster (coaches edit their own)
-//   teamsAll    - add, rename, and assign coaches to teams
-//   pages       - the page editor and club settings (design)
-//   publish     - the Publish button
+// Flags for the club sections:
+// - scheduleAll: every team's schedule, club-wide events, News
+// - playersAll: every roster (coaches edit their own)
+// - teamsAll: add, rename, assign coaches
+// - pages: page editor and design
+// - publish: the Publish button
 
 // What each action is called and does. A role can describe an action
 // differently (a coach's Edit Content is just their teams' schedule).
@@ -25,9 +24,8 @@ export const ACTIONS = {
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
   me: { label: "My Profile", description: "Your profile and your team's schedule." },
-  // Planned (TODO.md §1 Player Registration, §3/§4, and §2b): listed so
-  // each role shows its full set of actions, but they don't open anything
-  // yet.
+  // Planned (TODO.md): listed so each role shows its full set, but they don't
+  // open yet.
   registration: {
     label: "Registration",
     description: "Register your children for the club's programs and seasons, and pay.",
@@ -87,10 +85,9 @@ export const WORKSPACES = {
     },
   },
 
-  // Family roles (TODO.md §0), granted by verified email on club data
-  // rather than a Staff row: Parent from a player's guardian email, Player
-  // from the player's own email (13+ or approved by a parent), Team Parent
-  // from a team's team_parent_emails. Served by the family Lambda.
+  // Family roles, from verified email on club data (family Lambda): Parent
+  // (guardian email), Player (own email, 13+ or approved), Team Parent
+  // (team_parent_emails).
   parent: {
     slug: "parent",
     label: "Parent",

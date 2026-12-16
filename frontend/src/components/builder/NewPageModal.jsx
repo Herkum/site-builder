@@ -13,9 +13,8 @@ function slugify(text) {
     .replace(/-+$/, "");
 }
 
-// New page: a title, an address, and a template to start from (see
-// pageTemplates.js). Picking a template fills in its title and address
-// unless they've been typed.
+// New page: title, address, template (pageTemplates.js). A template fills
+// title and address unless typed.
 export default function NewPageModal({ siteId, onClose, onCreated }) {
   const [title, setTitle] = useState("");
   const [path, setPath] = useState("");

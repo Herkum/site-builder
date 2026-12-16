@@ -3,10 +3,9 @@ import { FILE_TYPES, api } from "../api.js";
 import { IconButton } from "./Icons.jsx";
 import { Modal } from "./Modal.jsx";
 
-// Private player files (contracts, forms): see the files Lambda. Admins
-// add, replace, rename, and delete, and see old versions, deleted files,
-// and the log. Coaches of the player's team and the player's guardians
-// only download the current version. Every download is logged.
+// Private player files (files Lambda). Admins add, replace, rename, delete,
+// and see old versions, deleted files, and the log; the team's coaches and
+// guardians download the current version. Every download is logged.
 
 const ACCEPT = Object.keys(FILE_TYPES).join(",");
 const ACTION_LABELS = { created: "Added", replaced: "Replaced", deleted: "Deleted", downloaded: "Downloaded" };

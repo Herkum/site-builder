@@ -1,4 +1,3 @@
-import json
 import os
 import re
 import time
@@ -9,10 +8,11 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from common import caller_email, club_for_role, json_body, json_response
+
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
-staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
 
 # A page's path becomes a folder under the site's slug; the home page is
 # the only one with an empty path.
@@ -22,70 +22,6 @@ PATH_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$")
 EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 MAX_PAGES = 50
 MAX_BLOCKS = 200
-
-
-class DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return int(o) if o % 1 == 0 else float(o)
-        return super().default(o)
-
-
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, cls=DecimalEncoder),
-    }
-
-
-def _caller_email(event):
-    # Club access is granted by email (see the Staff table), so only a
-    # verified email counts. HTTP API passes JWT claims as strings.
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
-    email = (claims.get("email") or "").strip().lower()
-    if not email or str(claims.get("email_verified")).lower() != "true":
-        return None
-    return email
-
-# Staff roles. A person can hold several in one club:
-#   admin          - everything
-#   site_builder   - pages, design (club settings), and publishing
-#   content_editor - schedule, events, and news for every team
-#   coach          - their own teams (coach_emails): roster, schedule, details
-ROLES = ("admin", "site_builder", "content_editor", "coach")
-
-
-def _roles(member):
-    """A staff row's roles. Rows written before people could hold several
-    roles have a single `role` instead of `roles`."""
-    if not member:
-        return set()
-    roles = member.get("roles")
-    return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
-
-
-
-def _club_for_admin(event, site_id, allowed=()):
-    """(site, error_response): the club, if the caller holds one of the
-    `allowed` roles there (admins always do)."""
-    email = _caller_email(event)
-    if not email:
-        return None, _response(401, {"error": "unauthorized"})
-    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
-    if member and member.get("disabled") is True:
-        member = None  # access disabled (Edit Access): as if not on the staff
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if site is None:
-        return None, _response(404, {"error": "not found"})
-    if not _roles(member) & ({"admin"} | set(allowed)):
-        return None, _response(403, {"error": "Your role in this club can't do that."})
-    return site, None
-
-
-def _body(event):
-    # parse_float=Decimal: DynamoDB rejects Python floats.
-    return json.loads(event.get("body") or "{}", parse_float=Decimal)
 
 
 def _site_pages(site_id):
@@ -158,11 +94,8 @@ def _apply_fields(page, body, siblings):
     return None
 
 
-# Links to a page are written with the club's address in front
-# ("/my-club/about/", or a full https://.../my-club/about/), so a page's
-# address can't change while any block still links to it: those links
-# would break. Every text in every block counts (buttons, "more" links,
-# custom HTML, ...).
+# Links to a page start with the club's address ("/my-club/about/" or a full
+# URL), so its address can't change while any block text links to it.
 def _block_name(block):
     props = block.get("props") if isinstance(block.get("props"), dict) else {}
     for key in ("heading", "caption", "alt", "buttonText"):
@@ -200,11 +133,9 @@ def _address_in_use(slug, path, links):
     )
 
 
-# Two people editing one page: each save names the version it was based on
-# (base_updated_at, the updated_at it last saw). If the page was saved since
-# by someone else, the save is refused with a conflict instead of silently
-# overwriting their work; the editor then offers to reload or to save over
-# it (a save without base_updated_at).
+# Two people editing one page: saves name the version they're based on
+# (base_updated_at); if someone saved since, it's a conflict, and the editor
+# offers reload or save over (no base).
 def _conflict(page, body):
     if "base_updated_at" not in body:
         return None
@@ -212,7 +143,7 @@ def _conflict(page, body):
         return None
     by = str(page.get("updated_by") or "")
     who = f"by {by}" if by else "somewhere else"
-    return _response(409, {
+    return json_response(409, {
         "error": f"This page was changed {who} since you opened it.",
         "conflict": True,
         "updated_by": by,
@@ -224,10 +155,8 @@ _NEW = object()
 
 
 def _save(site, page, prev=_NEW):
-    """Writes the page. The write itself checks that the stored page is
-    still the version this request read (prev, its updated_at; _NEW for a
-    page being created), so two saves landing at the same moment can't both
-    win: the later one gets the same conflict _conflict gives."""
+    """Writes the page, conditioned on the version this request read (_NEW
+    when creating), so simultaneous saves can't both win."""
     if prev is _NEW:
         condition = {"ConditionExpression": "attribute_not_exists(page_id)"}
     elif prev is None:
@@ -239,12 +168,12 @@ def _save(site, page, prev=_NEW):
     except ClientError as e:
         # DynamoDB's 400KB item limit is the effective page size limit.
         if e.response["Error"]["Code"] == "ValidationException":
-            return _response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
+            return json_response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
             stored = pages_table.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
             if stored is None:
-                return _response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
-            return _conflict(stored, {"base_updated_at": prev}) or _response(
+                return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+            return _conflict(stored, {"base_updated_at": prev}) or json_response(
                 409, {"error": "This page was changed somewhere else since you opened it.", "conflict": True, "updated_by": ""}
             )
         raise
@@ -261,7 +190,7 @@ def handler(event, context):
     params = event.get("pathParameters") or {}
     site_id, page_id = params.get("site_id"), params.get("page_id")
 
-    site, error = _club_for_admin(event, site_id, allowed=("site_builder",))
+    site, error = club_for_role(event, site_id, allowed=("site_builder",))
     if error:
         return error
 
@@ -269,8 +198,8 @@ def handler(event, context):
 
     if method == "POST" and not page_id:
         if len(pages) >= MAX_PAGES:
-            return _response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
-        body = _body(event)
+            return json_response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
+        body = json_body(event)
         page = {
             "site_id": site_id,
             "page_id": str(uuid.uuid4()),
@@ -289,20 +218,20 @@ def handler(event, context):
         except ValueError as e:
             error = str(e)
         if error:
-            return _response(400, {"error": error})
+            return json_response(400, {"error": error})
         page["updated_at"] = int(time.time() * 1000)
-        page["updated_by"] = _caller_email(event)
-        return _save(site, page) or _response(201, page)
+        page["updated_by"] = caller_email(event)
+        return _save(site, page) or json_response(201, page)
 
     page = next((p for p in pages if p["page_id"] == page_id), None)
     if page is None:
-        return _response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+        return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
     read_version = page.get("updated_at")
 
     if method == "PUT":
         siblings = [p for p in pages if p["page_id"] != page_id]
         old_path = page.get("path")
-        body = _body(event)
+        body = json_body(event)
         clash = _conflict(page, body)
         if clash:
             return clash
@@ -311,20 +240,20 @@ def handler(event, context):
         except ValueError as e:
             error = str(e)
         if error:
-            return _response(400, {"error": error})
+            return json_response(400, {"error": error})
         if page.get("path") != old_path:
             # This page's own blocks as they're being saved, too.
             links = _links_to(site["slug"], old_path, siblings + [page])
             if links:
-                return _response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
+                return json_response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
         page["updated_at"] = int(time.time() * 1000)
-        page["updated_by"] = _caller_email(event)
-        return _save(site, page, read_version) or _response(200, page)
+        page["updated_by"] = caller_email(event)
+        return _save(site, page, read_version) or json_response(200, page)
 
     if method == "DELETE":
         if page.get("path") == "":
-            return _response(400, {"error": "The home page can't be deleted."})
+            return json_response(400, {"error": "The home page can't be deleted."})
         pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id})
-        return _response(204, {})
+        return json_response(204, {})
 
-    return _response(400, {"error": "unsupported request"})
+    return json_response(400, {"error": "unsupported request"})

@@ -1054,9 +1054,8 @@ textarea {
   background: var(--accent-soft);
 }
 
-/* Admin screens use most of a desktop window (up to 1600px), but never
-   squeeze below 960px: narrower windows scroll sideways instead, so the
-   editable grids keep usable columns. */
+/* Admin screens: up to 1600px wide, never below 960px (narrower windows
+   scroll) so grids keep usable columns. */
 .club-section {
   flex: 1;
   overflow: auto;

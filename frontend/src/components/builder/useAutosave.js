@@ -10,10 +10,8 @@ export const SAVE_LABELS = {
   conflict: "Changed elsewhere",
 };
 
-// What a page save sends. base_updated_at is the version this editor last
-// saw: if someone else saved the page since, the server refuses with a
-// conflict instead of overwriting their work (pages Lambda). Left out when
-// the user chose to keep their own version.
+// A page save. base_updated_at is the version this editor saw, so the server
+// refuses rather than overwrite a newer save; omitted for "keep mine".
 function pageFields(page, force, version) {
   const { title, path, description, showInNav, order, blocks } = page;
   // A sub-menu page (under the page above it in the menu).
@@ -33,25 +31,19 @@ function siteFields(site, force, version) {
   return { theme, ...(force ? {} : { base_theme_updated_at: version ?? null }) };
 }
 
-// Edits apply to local state immediately (so the preview is live) and are
-// written back in the background: anything changed is marked dirty and
-// flushed SAVE_DELAY_MS after the last edit, one save at a time. flush()
-// resolves to the last save error, or "" when everything is saved.
+// Edits apply locally at once and are saved in the background: dirty items
+// flush SAVE_DELAY_MS after the last edit, one save at a time. flush()
+// resolves to the last error, or "".
 //
-// Two people editing at once: a save someone else's newer save would
-// overwrite comes back as a conflict. That page (or the style) stops
-// saving and `conflict` says who and what; keepMine() saves this version
-// over theirs, and the editor offers reloading to get theirs instead. A
-// page deleted somewhere else is a conflict too (kind "deleted"): keepMine()
-// saves this version as a new page.
-// onSaved(kind, id, saved) passes the server's new version back; kind
-// "recreated" passes the new page that replaced a deleted one.
+// A save that would overwrite someone's newer one comes back as a conflict:
+// that page (or the style) stops saving and `conflict` says who; keepMine()
+// saves over theirs. A page deleted elsewhere is a conflict of kind
+// "deleted"; keepMine() saves it as a new page. onSaved(kind, id, saved)
+// returns the server's new version ("recreated" for a replaced page).
 //
-// The versions a save is checked against come from `versions` (each save's
-// result) before the editor's state: a save queued behind another starts
-// as soon as that one ends, before React has re-rendered with its new
-// version, and sending the old one would be refused as a clash with
-// ourselves.
+// Versions come from `versions` (each save's result) before React state,
+// since a queued save starts before React re-renders and the old version
+// would clash with our own save.
 export function useAutosave(siteId, latest, onSaved) {
   const dirty = useRef({ site: false, pages: new Set() });
   const force = useRef(new Set()); // "site" or page ids: save without the version check

@@ -7,12 +7,9 @@ import Editor from "./components/Editor.jsx";
 import FamilyPortal from "./components/FamilyPortal.jsx";
 import { WORKSPACES, clubRoles, workspaceBySlug, workspaceHref } from "./workspaces.js";
 
-// Hash routes: #/ (home: your clubs, roles, and their actions),
-// #/sites/<site_id>/<role>/<action> (one role's screens for a club, opened
-// at an action; see workspaces.js; family roles open the family portal),
-// and #/club/<site_id> (a club website's "Sign in" link: opens your role
-// there). Hash routing means CloudFront never needs an SPA fallback
-// to index.html.
+// Hash routes: #/ (Home), #/sites/<site_id>/<role>/<action> (workspaces.js;
+// family roles open the family portal), #/club/<site_id> (a site's Sign-in
+// link). Hash routing needs no CloudFront SPA fallback.
 function useHashRoute() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {

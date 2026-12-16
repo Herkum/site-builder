@@ -3,15 +3,8 @@ import { BLOCK_TYPES, blockSummary } from "../../blockTypes.js";
 import { sortPages } from "../../render/render.js";
 import { Icon } from "../Icons.jsx";
 
-// The side panel's outline: pages, with the open page's blocks nested under
-// it (blocks belong to their page). Blocks move by dragging or with ↑ ↓,
-// and to another page by dropping them on that page's row (its end).
-// Menu dividers (a line, or a label) sit among the pages and move the same
-// way; ⇥ makes a page a sub-page of the one above (a sub-menu on the site).
-// Settings open in place: the selected block's under it (click it again to
-// close), and the page's under the page row (its ⋯ button).
-// A block's type name; an older block that's now part of another
-// (Schedule -> Schedule & News) shows the new name, as its settings do.
+// A block's type name; a retired block shows the name of the block it
+// becomes.
 function typeLabel(b) {
   const def = BLOCK_TYPES[b.type];
   if (!def) return b.type;
@@ -19,6 +12,10 @@ function typeLabel(b) {
   return now?.label || def.label;
 }
 
+// The side panel's outline: pages with the open page's blocks nested. Blocks
+// move by drag or ↑ ↓, or to another page by dropping on its row. Dividers
+// move the same way; ⇥ makes a page a sub-page of the one above. Settings
+// open in place (a block's under it, a page's via ⋯).
 export default function PageOutline({
   pages,
   pageId,

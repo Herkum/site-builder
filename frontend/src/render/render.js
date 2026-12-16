@@ -1,9 +1,6 @@
-// Turns a site's pages into static HTML.
-//
-// This file and backend/functions/publish/renderer.py are ports of each
-// other: the editor preview renders with this one, publishing renders with
-// the Python one, and backend/tests/test_renderer_parity.py fails if their
-// output for the same input ever differs. Change both together.
+// Renders a site's pages to static HTML. A port of
+// backend/functions/publish/renderer.py: test_renderer_parity.py requires
+// identical output, so change both together.
 
 export const FONT_PAIRS = {
   modern: {
@@ -40,27 +37,19 @@ export const DEFAULT_THEME = {
   nav: "top",
 };
 
-// Where the site's page links go: a header bar across the top, or a
-// sidebar down the left (which falls back to the top bar on phones).
-// "split": the header across the top (bar or banner) and the page links
-// down a left sidebar under it.
+// Where the page links go: a top bar, a left sidebar (top bar on phones), or
+// "split": the header on top and the links in a sidebar under it.
 export const NAV_LAYOUTS = { top: "Top header", side: "Left sidebar", split: "Header and left sidebar" };
 
-// Header & footer (Website Style). The defaults - the "bar" header and no
-// footer extras - render exactly the original header and footer. The banner
-// (a large logo, the name, and a tagline above the page links) applies with
-// the top header only; the sidebar layout keeps its own. The footer can add
-// the club's email and phone and its social links, from Club Info. Mirrors
-// renderer.py (parity).
+// Header & footer. Defaults (the "bar" header, no footer extras) render the
+// original. The banner (logo, name, tagline) is top-header only. The footer
+// can add Club Info's contacts and social links.
 export const HEADER_STYLES = ["bar", "banner"];
 export const LOGO_SIZES = ["m", "s", "l"];
 const FOOTER_OPTIONS = ["footer_contact", "footer_socials"];
-// Header settings, one by one (Website Style > Header). They take over once
-// a club edits its header there (header_custom "on"); until then the bar or
-// banner above renders exactly as it always has. Each list's first value is
-// its default. The Sign-in link's place ("" = in the page links; "header" /
-// "both" put it in the top band of "Header + side menu") and words apply
-// either way. Mirrors renderer.py (parity).
+// Header settings (Website Style > Header), used once header_custom is "on";
+// until then the bar or banner renders as always. Each list's first value is
+// its default. The Sign-in link's place and words apply either way.
 export const HEADER_SETTINGS = {
   header_title_size: ["s", "m", "l", "xl"],
   header_title_align: ["left", "center"],
@@ -77,9 +66,8 @@ export const HEADER_SETTINGS = {
   toc: ["", "off"],
 };
 export const SIGNIN_LABELS = { in: "Sign in", up: "Sign up", both: "Sign in / Sign up" };
-// The header's background and text color: a site color or a hex color.
-// "page" is no fill (the original look); "auto" text is the site's text
-// color on the page or light fill, white on any other.
+// Header background and text: a site color or hex. "page" = no fill; "auto"
+// text = the text color on page/light, white otherwise.
 export const HEADER_BGS = {
   page: "",
   light: "var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))",
@@ -88,13 +76,10 @@ export const HEADER_BGS = {
 };
 export const HEADER_TEXTS = { auto: "", text: "var(--sb-text)", white: "#fff", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))" };
 
-// Website Style's text styles: [theme key, CSS variable, choices, default].
-// Choices map to CSS values (or "color": text/accent/a hex color). The
-// default writes nothing, and site.css falls back to the original look, so
-// sites that never set these render exactly as before. Only these values
-// can reach the page, never what was typed. Mirrors renderer.py (parity).
-// A text style's font: the site's heading font (unset), its body font, or
-// any one of FONTS (filled in below, once FONTS exists). Mirrors renderer.py.
+// Text styles: [theme key, CSS variable, choices, default]. The default
+// writes nothing (site.css falls back to the original look), and only listed
+// values reach the page. A text style's font: the heading font (unset), the
+// body font, or any of FONTS (added below).
 const FONT_CHOICES = { heading: "", body: "var(--sb-body-font)" };
 // The one heading size scale (headings and the site title; site.css's
 // .sb-hdr-title-* use the same sizes).
@@ -117,12 +102,10 @@ export const STYLE_VARS = [
   ["h2_case", "--sb-h2-case", { normal: "", upper: "uppercase" }, "normal"],
   ["h3_case", "--sb-h3-case", { normal: "", upper: "uppercase" }, "normal"],
   ["heading_spacing", "--sb-heading-spacing", { tight: "-0.02em", normal: "", wide: "0.06em" }, "normal"],
-  // Each heading's own letter spacing (unset: heading_spacing above, the
-  // older one setting for all of them), and the site title's.
-  // One size scale for every heading (and the site title): the same choice
-  // is the same size on each. Defaults are each heading's original size on
-  // it (H1 xl, H2 l, H3 m). The older h*_size above still applies where it
-  // was set, until one of these is.
+  // Per-heading letter spacing (unset: heading_spacing) and one size scale
+  // shared by headings and the site title. Defaults are each heading's
+  // original size (H1 xl, H2 l, H3 m); an older h*_size applies until a scale
+  // is set.
   ["h1_scale", "--sb-h1-scale", HEADING_SCALE, "xl"],
   ["h2_scale", "--sb-h2-scale", HEADING_SCALE, "l"],
   ["h3_scale", "--sb-h3-scale", HEADING_SCALE, "m"],
@@ -162,23 +145,18 @@ export const STYLE_VARS = [
 // buttons' text color until it's changed).
 const STYLE_COLORS = { text: "var(--sb-text)", accent: "var(--sb-primary)", secondary: "var(--sb-secondary, var(--sb-primary))", white: "#fff" };
 
-// Two optional site colors beside the accent, background, and text:
-// secondary (card details: titles, numbers, tags, date tiles, calendar
-// marks, social icons) and surface, the card color (cards and light
-// panels). Unset (""), site.css falls back to the accent and a light tint,
-// so sites without them look as they always have.
-// on_primary: the text on primary- and secondary-colored things (buttons,
-// tags, date tiles, the selected filter); unset, white.
+// Optional colors: secondary (card details) and surface (cards); unset,
+// site.css uses the accent and a light tint. on_primary: text on
+// primary/secondary things; unset, white.
 export const EXTRA_COLORS = [
   ["secondary", "--sb-secondary"],
   ["surface", "--sb-surface"],
   ["on_primary", "--sb-on-primary"],
 ];
 
-// Block layout: site defaults (Website Style) and each block's own Layout
-// override (props layout_*; "" = the site default). A section gets a class
-// only when it differs from the original look, so existing pages render as
-// before. The Hero keeps its own alignment and the Image its own width.
+// Block layout: site defaults and each block's layout_* override ("" =
+// default). Classes only for non-default choices. The Hero keeps its own
+// alignment, the Image its own width.
 export const LAYOUT_DEFAULTS = {
   block_align: ["left", "center"],
   block_width: ["normal", "narrow", "wide"],
@@ -192,10 +170,9 @@ const LAYOUT_SPACING = ["compact", "normal", "roomy"];
 const LAYOUT_BACKGROUND = ["light", "accent"];
 const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
 
-// Website Style's Heading font and Body font: Google Fonts the club can
-// pick one by one (each has the 400/600/700 weights pages request, or
-// Google refuses the whole stylesheet). Unset, the FONT_PAIRS pair applies,
-// exactly as before. Mirrors renderer.py (parity).
+// Heading and Body fonts, picked one by one (each has the 400/600/700 weights
+// pages request, or Google refuses the stylesheet). Unset: the FONT_PAIRS
+// pair.
 export const FONTS = {
   "inter": { label: "Inter", family: "Inter", stack: "'Inter', system-ui, sans-serif" },
   "roboto": { label: "Roboto", family: "Roboto", stack: "'Roboto', system-ui, sans-serif" },
@@ -249,25 +226,18 @@ export function fontStacks(theme) {
 }
 
 
-// The one script on every published page. It runs in <head> and listens on
-// document, so it needs no DOM yet, and it tags <html> with sb-js so things
-// only hide when the script can bring them back.
-// - Phone-width menu (below 720px): the page links hide behind a Menu
-//   button, as basketball-website's initNavToggle does.
-// - Schedule team filter: shows one team's rows (data-team) and hides
-//   months left empty.
-// - News & Events popups: [data-dialog] opens that <dialog>; its close
-//   button or a click outside it closes it (Esc is the browser's).
-// - Schedule List / Calendar switch: shows that block's pane
-//   ([data-view-pane]); the other is hidden only once this has run.
-// - News and Schedule paging: the pager's buttons show one page of the
-//   list before it ([data-page], counting only rows the team filter
-//   left; it re-pages from 1 when the filter changes). Without this
-//   every row shows.
-// - Schedule calendar: one month at a time, with ‹ › and the arrow keys
-//   ([data-cal-hidden]); without this every month shows.
-// - Sponsor Spotlight: shows one random sponsor per visit
-//   ([data-spotlight]); without this, the first.
+// The one script on every published page. It runs in <head>, listens on
+// document, and adds sb-js to <html>, so things hide only when it can show
+// them again:
+// - phone menu (below 720px), as basketball-website's initNavToggle
+// - team filter: one team's rows (data-team), hiding emptied months
+// - popups: [data-dialog] opens that <dialog>; close button or outside click
+//   closes
+// - List / Calendar switch ([data-view-pane])
+// - paging ([data-page]), counting only rows the team filter left, back to
+//   page 1 when it changes
+// - calendar: one month at a time with ‹ › and arrow keys ([data-cal-hidden])
+// - Sponsor Spotlight: one random sponsor per visit ([data-spotlight])
 const SITE_SCRIPT = `(function () {
   var root = document.documentElement;
   root.classList.add("sb-js");
@@ -414,9 +384,8 @@ const IMAGE_SIZES = ["small", "medium"];
 // (`sb-imgal-*`); unset keeps the original look.
 const IMAGE_ALIGNS = ["left", "center", "right"];
 
-// An Image block's own width (narrow / wide / full), from before it took the
-// standard Layout width like every other block; a Layout width replaces it.
-// Mirrors _image_own_width in renderer.py.
+// An old Image block's own width (narrow / wide / full), until a Layout width
+// replaces it. Mirrors _image_own_width.
 function imageOwnWidth(p) {
   return IMAGE_WIDTHS.includes(p.width) && !LAYOUT_WIDTH.includes(p.layout_width) ? p.width : "";
 }
@@ -477,15 +446,12 @@ function paragraphs(value) {
     .join("");
 }
 
-// Markdown in block text (the Content block, Features cards, and the older
-// Text and Call to action blocks; not the Custom HTML block, and not club
-// data like news): a small, safe subset, the same in both renderers.
-// Blocks: paragraphs (a single line break stays a <br>, as before), # to
-// ### headings (h2 to h4, under the block's own heading), - * + and 1.
-// lists, > quotes, ``` code, and --- rules. Inline: **bold**, *italic* or
-// _italic_, ~~strike~~, `code`, [text](url) links (through safeUrl), and
-// backslash escapes. No raw HTML: everything else is escaped. ASCII-only
-// character classes, so Python and JS agree.
+// Markdown for block text (Content, Features cards, old Text/CTA; not Custom
+// HTML or club data): paragraphs (single newline = <br>), # to ### as h2-h4,
+// - * + and 1. lists, > quotes, ``` code, --- rules; **bold**,
+// *italic*/_italic_, ~~strike~~, `code`, [text](url) via safeUrl, backslash
+// escapes. Everything else is escaped. ASCII-only classes so Python and JS
+// agree.
 const MD_HEADING = /^(#{1,6})[ \t]+(.*)$/;
 const MD_RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const MD_BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
@@ -744,12 +710,10 @@ function staffCards(people, fields) {
   return cards.length ? `<div class="sb-people">${cards.join("")}</div>` : "";
 }
 
-// Contact block: the club's email, phone, street address (a Google Maps
-// link), mailing address, and social links, all from Club Info (ctx.info).
-// `show` (a list) picks which; blocks from before it show email, phone,
-// and the mailing address as they always did. Older blocks' own email,
-// phone, and address, and a "map" choice, are ignored. Staff now have their
-// own block; a Contact block's old `staff` list still renders.
+// Contact block: Club Info's email, phone, street address (Maps link),
+// mailing address, and social links (ctx.info). `show` picks which; blocks
+// from before it show email, phone, and mailing address. A block's own old
+// contact fields are ignored; its old `staff` list still renders.
 const CONTACT_SHOW = ["email", "phone", "street", "address", "socials"];
 const CONTACT_LAYOUTS = ["list", "cards", "inline"];
 const SOCIAL_LINKS = [
@@ -768,16 +732,11 @@ function socialLink([url, label, key]) {
   return `<a class="sb-social sb-social-${key}" href="${esc(url)}" title="${label}" aria-label="${label}"></a>`;
 }
 
-// Schedule. Games, practices, and events are club data (the Schedule
-// table), passed in as ctx.schedule, with ctx.teams for team names. Like
-// News, what's "upcoming" is decided by ctx.today. Modelled on
-// basketball-website's schedule page: a month-grouped table with a team
-// filter (wired up by SITE_SCRIPT), vs/at matchups, and W/L results.
-//
-// The kinds render differently: games are matchups with scores; events
-// are informational (a name, optional end date for multi-day events,
-// details, a "More info" link) and may be for every team (no team_id);
-// practices are just a time and place.
+// Schedule (ctx.schedule, ctx.teams), upcoming by ctx.today, after
+// basketball-website's schedule: a month-grouped table with a team filter,
+// vs/at matchups, W/L results. Games are matchups with scores; events have a
+// name, optional end date, details, and link, and may be club-wide (no
+// team_id); practices are a time and place.
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LONG_MONTHS = [
@@ -799,12 +758,10 @@ function parseDate(iso) {
   return { y, mo, d, weekday: t.getUTCDay() };
 }
 
-// Schedule Calendar view: month grids (Sunday first) of the same rows the
-// list shows, every month from the first row's to the last's, beside the
-// list with a List / Calendar switch (SITE_SCRIPT). One month shows at a
-// time - today's, or the nearest end - with ‹ › buttons and the arrow keys
-// (SITE_SCRIPT); without the script they all show. The team filter hides
-// rows, not months, so the months stay in step.
+// Calendar view: Sunday-first month grids of the list's rows, every month
+// from the first row's to the last's, behind a List / Calendar switch. One
+// month shows at a time (today's or the nearest end) with ‹ › and arrow keys;
+// without the script all show. The team filter hides rows, not months.
 const SCHEDULE_CALENDAR = ["list", "calendar"];
 
 // Rows ({g}) by date, then start time ("HH:MM" sorts as text; no time first).
@@ -888,10 +845,9 @@ const SCHEDULE_DAYS = [7, 14, 30, 60, 90];
 
 // Content block heading sizes besides the default (medium, h2).
 const CONTENT_HEADING_SIZES = ["small", "large", "xlarge"];
-// The Content block's sponsor (`sponsor_on`): a random current sponsor from
-// one level (`sponsor_level`, empty = any), on the left or right of the
-// content (`sponsor_side`), taking 1/4, 1/3, 2/5, or 1/2 of the width
-// (`sponsor_width`). Phones stack it under the content.
+// The Content block's sponsor (`sponsor_on`): a random current one from
+// `sponsor_level` ("" = any), on `sponsor_side`, taking `sponsor_width` of
+// the row. Phones stack it.
 const SPONSOR_SIDES = ["left", "right"];
 const SPONSOR_WIDTHS = ["25", "33", "40", "50"];
 
@@ -1029,9 +985,9 @@ function place(g, places) {
   return saved ? { name: str(saved.name), address: str(saved.address) } : { name: str(g.location), address: str(g.address) };
 }
 
-// Photo albums (ctx.albums). Each album with photos gets its own published
-// page at <basePath>photos/<album_id>/ (written by the publish Lambda), and
-// news stories, games, and events link to one by album_id.
+// Photo albums (ctx.albums): each with photos gets a page at
+// <basePath>photos/<album_id>/ (written by the publish Lambda); stories,
+// games, and events link one by album_id.
 const ALBUM_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 // An album's items that can show: a usable src, and not a video that's
@@ -1040,9 +996,8 @@ function albumPhotos(album) {
   return list(album.photos).filter((photo) => !str(photo.status) && safeUrl(photo.src) && safeUrl(photo.src) !== "#");
 }
 
-// What a grid shows for an album item: its preview (the scaled-down copy
-// the editor made: a thumbnail, or a video's still frame), else the image
-// itself. A video without a still frame has nothing to show.
+// What a grid shows for an album item: its preview, else the image; a video
+// without a still has nothing.
 function mediaThumb(photo) {
   const preview = safeUrl(photo.preview);
   if (preview && preview !== "#") return preview;
@@ -1170,7 +1125,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
     .map((month) => {
       const body = month.rows
         .map(
-          ({ g, date, i }) =>
+          ({ g, i }) =>
             `<tr class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}>` +
             `<td class="sb-col-event"><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
             `<td class="sb-col-date">${esc(numericWhen(g))}</td><td class="sb-col-time">${esc(timeLabel(g))}</td>` +
@@ -1190,10 +1145,8 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
     .join("");
 }
 
-// Roster. Players are club data (ctx.players). Only the public fields
-// below are ever read, so contact details can't reach a page, and a birth
-// date only when marked public; height and weight show only when the
-// block opts in.
+// Roster (ctx.players): only the public fields below are read, a birth date
+// only when marked public, height and weight only when the block opts in.
 
 const ROSTER_LAYOUTS = ["table", "cards"];
 
@@ -1230,13 +1183,9 @@ function sortRoster(players) {
   });
 }
 
-// News & Events. Stories are club data (the News table, ctx.news);
-// events come from the schedule (ctx.schedule entries of kind "event"),
-// so an event is entered once and shows on both blocks. ctx.today
-// (YYYY-MM-DD) decides what's current, the same way basketball-website's
-// isNewsActive does: a story shows from its date until its optional end
-// date, an event until its last day. Because published pages are static,
-// "today" is the day of the last publish.
+// News & Events: stories (ctx.news) and schedule events, current by ctx.today
+// (on published pages, the last publish day): a story from its date to its
+// optional end date, an event until its last day.
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const NEWS_LAYOUTS = ["list", "cards", "featured", "compact"];
@@ -1267,17 +1216,18 @@ function currentPosts(posts, schedule, today, locations) {
       album_id: g.album_id,
     }))
     .sort((a, b) => (str(a.date) < str(b.date) ? -1 : str(a.date) > str(b.date) ? 1 : 0));
-  // Stories are never tagged as events, whatever an old row says.
+  // Stories are never events, and never carry the renderer-built markup game
+  // posts have (`extra`, `place_html`), whatever a row holds.
   const news = list(posts)
     .filter((p) => str(p.date) && str(p.date) <= today && (!str(p.end_date) || str(p.end_date) >= today))
-    .map((p) => ({ ...p, kind: "news" }))
+    .map((p) => ({ ...p, kind: "news", extra: "", place_html: undefined }))
     .sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
   return { events, news };
 }
 
-// "Events & news" as one list: closest to today first, on either side (an
-// event already under way counts as today). A tie puts the event first;
-// otherwise each list keeps its own order. Mirrors renderer.py.
+// "Events & news" as one list: closest to today first on either side (an
+// event under way counts as today); ties put the event first. Mirrors
+// by_today.
 export function byToday(events, news, today) {
   const day = (iso) => {
     const d = parseDate(iso);
@@ -1297,17 +1247,15 @@ export function byToday(events, news, today) {
 
 const NEWS_PAGE_SIZE = 6;
 
-// Schedule & News block (`feed`): games, results, practices, and events
-// from ctx.schedule and current stories from ctx.news, picked by `types`,
-// in one of six layouts. Mirrors renderer.py (parity).
+// Schedule & News (`feed`): games, results, practices, events, and current
+// stories, picked by `types`, in six layouts.
 export const FEED_TYPES = ["games", "results", "practices", "events", "news"];
 export const FEED_DEFAULT_TYPES = ["games", "events", "news"];
 export const FEED_LAYOUTS = ["list", "cards", "featured", "compact", "table", "calendar"];
 
-// items ({date, upcoming}): upcoming ones first, soonest first (one
-// already under way, like a multi-day event, comes before the rest), then
-// past ones, newest first; an item without a date goes last in its group,
-// and ties keep their input order. Mirrors upcoming_first in renderer.py.
+// items ({date, upcoming}): upcoming first, soonest first (one under way
+// first), then past, newest first; undated last in their group; ties keep
+// input order. Mirrors upcoming_first.
 function upcomingFirst(items) {
   const day = (iso) => {
     const d = parseDate(iso);
@@ -1366,8 +1314,12 @@ function postTag(post) {
   return str(post.tag) ? `<span class="sb-post-tag sb-tag-${esc(post.tag_kind)}">${esc(post.tag)}</span>` : "";
 }
 
+function where(html) {
+  return html ? `<p class="sb-post-where">${html}</p>` : "";
+}
+
 function postWhere(post) {
-  return str(post.location) ? `<p class="sb-post-where">${esc(post.location)}</p>` : "";
+  return where(esc(post.location));
 }
 
 // A game's tags and score on a Schedule & News post (markup built by the
@@ -1396,15 +1348,9 @@ function firstParagraph(post) {
   return str(post.body).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
 }
 
-// Cards and headlines link to the story's full version on the "Link to"
-// page (a List block there gives each story an id). The link is on the
-// title and CSS stretches it over the whole card, so a Photos link can sit
-// in the card too (links can't nest).
-// Cards and rows open the item's popup (dialog: its id; SITE_SCRIPT opens
-// it). Without JavaScript the link goes to the story on the "Link to" page
-// (a List block there gives each story an id), or nowhere. The link is on
-// the title and CSS stretches it over the whole card, so a Photos link can
-// sit in the card too (links can't nest).
+// The title opens the item's popup (SITE_SCRIPT). Without JS it links to the
+// story on the "Link to" page, or nowhere. CSS stretches the link over the
+// card, so a Photos link can sit inside (links can't nest).
 function postTitle(post, moreUrl, dialog = "") {
   const base = safeUrl(moreUrl);
   const href = base && base !== "#" ? `${esc(base)}#${postId(post)}` : "";
@@ -1436,9 +1382,11 @@ function postDialog(post, dialog, albums, basePath) {
     `<dialog class="sb-post-dialog" id="${esc(dialog)}" aria-labelledby="${esc(dialog)}-title"><div class="sb-dialog-inner">` +
     '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
     `${postImage(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
-    (str(post.team) ? `<p class="sb-post-where">${esc(post.team)}</p>` : "") +
+    where(esc(post.team)) +
     postWhen(post) +
-    (typeof post.place_html === "string" ? (post.place_html ? `<p class="sb-post-where">${post.place_html}</p>` : "") : postWhere(post)) +
+    // Schedule & News posts bring their place with a map link (place_html,
+    // renderer-built); others show their location as text.
+    (typeof post.place_html === "string" ? where(post.place_html) : postWhere(post)) +
     `${paragraphs(post.body)}${more}${strip}</div></dialog>`
   );
 }
@@ -1473,9 +1421,8 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
   }
   if (layout === "compact") {
     const rows = posts.map(
-      // One line: the title (cut short to fit), its tags, the date and time,
-      // and a snippet of its text in the space left (the place is in the
-      // popup); the row opens the popup.
+      // One line: title (cut to fit), tags, date and time, and a text snippet
+      // in the space left; the row opens the popup.
       (p) =>
         `<li${page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}</span>` +
         `${postTag(p)}${postExtra(p)}<span class="sb-post-at">${esc(postWhenText(p))}</span></span>` +
@@ -1493,13 +1440,10 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
   return lead + grid;
 }
 
-// Custom HTML block: the club's own HTML, filtered to safe markup. Kept:
-// the tags in HTML_TAGS with only the attributes in HTML_ATTRS (links and
-// images through safeUrl, numbers as digits); unknown tags are dropped but
-// their text kept; HTML_DROP tags go with everything inside them. No
-// class/style/id/on* attributes, so nothing can run or restyle the page.
-// Stray end tags are dropped and open ones closed, so a mistake can't break
-// the page around it. Mirrors sanitize_html in renderer.py exactly (parity).
+// Custom HTML, filtered to safe markup: HTML_TAGS with only HTML_ATTRS (URLs
+// via safeUrl, numbers as digits); unknown tags dropped but their text kept;
+// HTML_DROP tags dropped with their contents; stray end tags dropped, open
+// ones closed. Mirrors sanitize_html exactly.
 const HTML_MAX = 20000;
 const HTML_TAGS = new Set(["p", "br", "hr", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "small", "sub", "sup", "blockquote",
   "ul", "ol", "li", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "span", "div", "code", "pre", "figure",
@@ -1617,47 +1561,43 @@ export function sanitizeHtml(value) {
   return out.join("");
 }
 
-// Video block: a YouTube video. Only the 11-character video ID is taken
-// from the link (watch, youtu.be, shorts, live, embed), plus a start time;
-// the player URL is built here on YouTube's privacy-enhanced domain, so a
-// link can never embed anything else. Mirrors renderer.py (parity).
+// Video block: only the 11-character YouTube ID (from watch, youtu.be,
+// shorts, live, embed links) and a start time are taken; the player URL is
+// built here on youtube-nocookie.com, so a link can't embed anything else.
 const YOUTUBE_URL =
   /^[ \t\n\r\f]*https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtube-nocookie\.com\/embed\/|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&#][^ \t\n\r\f]*)?[ \t\n\r\f]*$/;
 const YOUTUBE_START = /[?&#](?:t|start)=([0-9]{1,6})/;
 const VIDEO_ALLOW = "accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
 
-export function youtubeEmbed(value) {
+// { id, src }: the video ID and the privacy-enhanced embed URL for a YouTube
+// link, or empty strings. Mirrors youtube_video in renderer.py.
+function youtubeVideo(value) {
   const url = str(value);
   const m = YOUTUBE_URL.exec(url);
-  if (!m) return "";
+  if (!m) return { id: "", src: "" };
   const start = YOUTUBE_START.exec(url);
-  return `https://www.youtube-nocookie.com/embed/${m[1]}` + (start ? `?start=${Number(start[1])}` : "");
+  return { id: m[1], src: `https://www.youtube-nocookie.com/embed/${m[1]}` + (start ? `?start=${Number(start[1])}` : "") };
 }
 
-// The block type a block is drawn as (Photos draws as an older block), so
-// layout exceptions like the Image's own width apply.
-function drawnAs(type, p) {
-  if (type === "photos") return own(PHOTO_SOURCES, str(p.source)) ? PHOTO_SOURCES[str(p.source)] : "gallery";
-  if (type === "image" && own(PHOTO_SOURCES, str(p.source))) return PHOTO_SOURCES[str(p.source)];
-  return type;
+// The type a block is drawn as (Photos, and an Image with a photo `source`,
+// draw as an older block), so layout exceptions apply. Mirrors _drawn_as.
+export function drawnAs(type, p) {
+  if (type !== "photos" && type !== "image") return type;
+  if (own(PHOTO_SOURCES, str(p.source))) return PHOTO_SOURCES[str(p.source)];
+  return type === "photos" ? "gallery" : type;
 }
 
-// Photos block: one block for photos uploaded into it (the Gallery), one
-// album's photos, or all albums as cards. It renders exactly as the older
-// gallery / album / albums blocks do (same classes, same HTML), so pages
-// using those keep their look and editing one turns it into this block.
+// Photo sources, drawn exactly as the older gallery / album / albums blocks.
 const PHOTO_SOURCES = { upload: "gallery", album: "album", albums: "albums" };
 
-// Sponsors (ctx.sponsors, ctx.sponsor_tiers), as basketball-website shows
-// them: by the club's tiers in order (unknown tiers last, under "Other
-// sponsors"), or one Spotlight sponsor, picked at random by SITE_SCRIPT on
-// each visit (without it, the first).
+// Sponsors (ctx.sponsors, ctx.sponsor_tiers): by tier in order (unknown tiers
+// last, "Other sponsors"), one grid, or a Spotlight (random per visit via
+// SITE_SCRIPT; the first without it).
 const SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
 
-// Payments block: the ways to pay the club from Club Info's payment methods
-// (ctx.info.payments, checked and normalized by the sites Lambda), all of
-// them or those for one purpose. The platform takes no money; each card
-// says where to send it and links to the service when it has a link.
+// Payments block: Club Info's payment methods (normalized by the sites
+// Lambda), all or one purpose. No money goes through us; each card says where
+// to pay.
 const PAYMENT_KINDS = { venmo: "Venmo", paypal: "PayPal", zelle: "Zelle", cashapp: "Cash App", check: "Check", link: "Pay online" };
 const PAYMENT_PURPOSES = ["support", "donation"];
 const PAYMENT_LAYOUTS = ["cards", "list"];
@@ -1668,9 +1608,8 @@ const PAYMENT_EXAMPLES = [
   { kind: "check", account: "Your Club Inc." },
   { kind: "link", label: "Donate by card", url: "/" },
 ];
-// Services with a standard payment link: only the name is saved (the sites
-// Lambda checks it), and the link is built here from it, so a name can't
-// point anywhere else. (Zelle has none: payments start in the payer's bank.)
+// Services with a standard link: only the name is stored and the link is
+// built here, so it can't point elsewhere. (Zelle has none.)
 const PAYMENT_NAMES = {
   venmo: [/^@?([A-Za-z0-9_-]{5,30})$/, "https://account.venmo.com/pay?recipients={}", "@{}"],
   cashapp: [/^[$]?([A-Za-z][A-Za-z0-9_]{0,19})$/, "https://cash.app/${}", "${}"],
@@ -1790,10 +1729,8 @@ const RENDERERS = {
   // Photos block shows, drawn exactly as it draws them.
   image(block, p, ctx) {
     const aligned = IMAGE_ALIGNS.includes(p.image_align) ? [`sb-imgal-${p.image_align}`] : [];
-    if (own(PHOTO_SOURCES, str(p.source))) {
-      const kind = PHOTO_SOURCES[str(p.source)];
-      return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned] }, p, ctx);
-    }
+    const kind = drawnAs("image", p);
+    if (kind !== "image") return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned] }, p, ctx);
     const src = safeUrl(p.src);
     const ownWidth = imageOwnWidth(p);
     const classes = [
@@ -1876,11 +1813,9 @@ const RENDERERS = {
     if (which && !people) people = placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.");
     return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${details}${socials}</div>${people}`);
   },
-  // Content block: a heading (large = the page title, h1; else h2), text,
-  // an optional button, and an optional background photo, every part
-  // optional. Alignment, spacing, and a background tint come from the
-  // block's Layout. It replaces the older hero / text / cta blocks, which
-  // still render for pages that have them.
+  // Content block: heading (small h3, medium h2, large/xlarge h1), Markdown
+  // text, button, and old background photo, all optional. Replaces hero /
+  // text / cta, which still render.
   content(block, p, ctx) {
     const image = cssUrl(p.image);
     const size = CONTENT_HEADING_SIZES.includes(p.heading_size) ? p.heading_size : "";
@@ -1972,7 +1907,7 @@ const RENDERERS = {
     return section(block, [], blockHeading(p) + body);
   },
   photos(block, p, ctx) {
-    const kind = own(PHOTO_SOURCES, str(p.source)) ? PHOTO_SOURCES[str(p.source)] : "gallery";
+    const kind = drawnAs("photos", p);
     return RENDERERS[kind]({ ...block, type: kind }, p, ctx);
   },
   staff(block, p, ctx) {
@@ -2026,10 +1961,8 @@ const RENDERERS = {
     const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
     const current = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
     const events = current.events;
-    // News always pages, never one endless list: "How many" per page for
-    // blocks that still have one, else NEWS_PAGE_SIZE. Only current stories
-    // show (from "Goes up" to "Comes down"); past ones never do. Events go
-    // by themselves once their day has passed.
+    // News always pages (an old "How many", else NEWS_PAGE_SIZE) and shows
+    // only current stories; events drop off after their day.
     const news = current.news;
     const pageSize = limit || NEWS_PAGE_SIZE;
     const albums = albumsById(ctx.albums);
@@ -2126,11 +2059,9 @@ const RENDERERS = {
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], blockHeading(p) + filter + body + more);
   },
-  // Schedule & News: the club's games, results, practices, events, and
-  // stories (`types`), for one team or all (club-wide events and stories
-  // always show). Table and Calendar go by date (newest first when only
-  // past items show); the other layouts closest to today first. Every
-  // layout pages except the calendar.
+  // Schedule & News for one team or all (club-wide events and stories always
+  // show). Table and Calendar go by date (newest first when only past items
+  // show); all but the calendar page.
   feed(block, p, ctx) {
     const layout = FEED_LAYOUTS.includes(p.layout) ? p.layout : "cards";
     const types = Array.isArray(p.types) ? FEED_TYPES.filter((t) => p.types.includes(t)) : FEED_DEFAULT_TYPES;
@@ -2175,26 +2106,30 @@ const RENDERERS = {
     ].sort(byDateTime);
     if (!upcomingTypes) dated.reverse();
     // Games, practices, and events as posts beside the stories.
-    const toPost = ({ g }) => ({
-      post_id: g.game_id,
-      kind: g.kind === "event" ? "event" : "",
-      tag: g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game",
-      tag_kind: g.kind === "event" ? "" : g.kind === "practice" ? "practice" : schedulePast(g, today) ? "result" : "game",
-      title: (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g),
-      date: g.date,
-      end_date: eventEnd(g) ? g.end_date : "",
-      time: timeLabel(g),
-      location: place(g, places).name,
-      body: g.kind === "event" ? g.details : g.notes,
-      link: g.kind === "event" ? g.link : "",
-      image: "",
-      album_id: g.album_id,
-      extra: gameLabel(g) + gameResult(g),
-      // For the popup: the place with its map link (renderer-built markup),
-      // and the team when the title leaves it out (a one-team block).
-      place_html: gameLocation(g, places),
-      team: showTeam ? "" : teamLabel(g),
-    });
+    const toPost = ({ g }) => {
+      const label = teamLabel(g);
+      const tag = g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game";
+      return {
+        post_id: g.game_id,
+        kind: g.kind === "event" ? "event" : "",
+        tag,
+        tag_kind: tag.toLowerCase(),
+        title: (showTeam && label ? `${label}: ` : "") + matchup(g),
+        date: g.date,
+        end_date: eventEnd(g) ? g.end_date : "",
+        time: timeLabel(g),
+        location: place(g, places).name,
+        body: g.kind === "event" ? g.details : g.notes,
+        link: g.kind === "event" ? g.link : "",
+        image: "",
+        album_id: g.album_id,
+        extra: gameLabel(g) + gameResult(g),
+        // For the popup: the place with its map link (renderer-built markup),
+        // and the team when the title leaves it out (a one-team block).
+        place_html: gameLocation(g, places),
+        team: showTeam ? "" : label,
+      };
+    };
     // The calendar: each item is its start time, team, and tag, and opens a
     // popup with everything (rendered after the calendar).
     const storyById = new Map(stories.map((post) => [str(post.post_id), post]));
@@ -2316,17 +2251,15 @@ const RENDERERS = {
     );
   },
   video(block, p, ctx) {
-    const src = youtubeEmbed(p.url);
+    const { id, src } = youtubeVideo(p.url);
     if (!src) {
       const empty = placeholder(ctx, "Paste a YouTube link.");
       return empty ? section(block, [], blockHeading(p) + empty) : "";
     }
     const title = str(p.heading) || "YouTube video";
     const caption = str(p.caption) ? `<p class="sb-video-caption">${esc(p.caption)}</p>` : "";
-    // The editor's preview is a sandboxed frame with no origin, where
-    // YouTube's player won't load (it needs to know the site), so the
-    // preview shows the video's thumbnail instead. Published pages play it.
-    const id = src.slice(src.indexOf("/embed/") + 7, src.indexOf("/embed/") + 18);
+    // YouTube won't play in the origin-less preview frame, so the preview
+    // shows the thumbnail.
     const player = ctx.preview
       ? `<div class="sb-video sb-video-preview"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="">` +
         '<span class="sb-video-play" aria-hidden="true"></span><span class="sb-video-note">Plays on the published site</span></div>'
@@ -2342,9 +2275,8 @@ const RENDERERS = {
     }
     return section(block, [], `<div class="sb-rich">${content}</div>`);
   },
-  // One or more teams' rosters, in the order picked (props.teams; older
-  // blocks have one props.team). With two or more, each team's roster has
-  // its name above it.
+  // Teams' rosters in the order picked (props.teams; older blocks have
+  // props.team), each under its name when there are two or more.
   roster(block, p, ctx) {
     const layout = ROSTER_LAYOUTS.includes(p.layout) ? p.layout : "table";
     const showSize = p.size === "show";
@@ -2403,9 +2335,8 @@ function playerParts(x, showSize) {
   };
 }
 
-// One team's players, as a table or cards. In the table each name opens a
-// popup with the player's photo, details, and bio (dialog ids start with
-// `ids`; SITE_SCRIPT opens them, as News & Events popups).
+// One team's players as a table or cards; in the table each name opens a
+// popup (dialog ids start with `ids`). Mirrors _roster_body.
 function rosterBody(players, layout, showSize, ids) {
   let body;
   if (!players.length) {
@@ -2448,15 +2379,12 @@ function rosterBody(players, layout, showSize, ids) {
   return body;
 }
 
-// Club info tags: {{club.email}}, {{club.instagram}}, ... in any block text
-// or link, filled from the club's Club Info (ctx.info, live club data) and
-// its name. Filled before escaping and URL checks, so a tag can't get round
-// either. Unknown tags stay as typed, so a typo shows on the page.
+// {{club.*}} tags: filled from Club Info and the name before escaping and URL
+// checks, so they can't bypass either. Unknown tags stay as typed.
 const CLUB_TAG = /\{\{\s*club\.([a-z_]+)\s*\}\}/g;
 export const CLUB_INFO_KEYS = ["email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms"];
-// The club's privacy policy and terms: Markdown text in Club Info, each
-// published as its own page (legalPages) and linked from every page's
-// footer when set. Not tags: they're whole documents.
+// Privacy policy and terms: Markdown in Club Info, each published as a page
+// (legalPages) and linked from the footer. Not tags.
 const LEGAL_LINKS = [
   ["privacy", "Privacy policy"],
   ["terms", "Terms"],
@@ -2494,9 +2422,9 @@ function fillTags(value, tags) {
   return value;
 }
 
-// [classes, style] for a block's Background panel (Layout): a colored or
-// photo box around the content, with an optional border and rounded
-// corners. Only listed values, a hex color, or a safe photo URL get in.
+// [classes, style] for a block's Background panel: a color or photo box,
+// optional border and rounded corners. Only listed values, a hex color, or a
+// safe URL get in.
 function panel(p) {
   if (p.layout_bg_on !== true) return [[], ""];
   const classes = ["sb-lay-panel"];
@@ -2532,9 +2460,8 @@ function layoutClasses(type, p, theme) {
     const align = LAYOUT_ALIGN.includes(own) ? own : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
-  // Block alignment (Layout's layout_position, else the site's
-  // block_position): the block's column moves left or right; centered, as
-  // always, without a class.
+  // Block alignment (layout_position, else block_position); centered needs no
+  // class.
   const position = BLOCK_POSITIONS.includes(p.layout_position) ? p.layout_position : theme.block_position;
   if (position !== "center") classes.push(`sb-pos-${position}`);
   if (type !== "image" || !imageOwnWidth(p)) {
@@ -2567,15 +2494,9 @@ export function sortPages(pages) {
   });
 }
 
-// A page can be a link to another website (`link`: an https URL, like an
-// outside store): only a menu item, which opens that website in a new tab.
-// It isn't a page: publishing writes nothing for it.
-// The menu: each shown page's link, in order. A divider page is a line (or
-// its title as a small label); a child page goes in a sub-menu under the
-// page before it (a drop-down in the top header, indented in a sidebar), or
-// stays on its own when there's no page before it. Without dividers or
-// children it's the original list of links. Mirrors nav_items in
-// renderer.py (parity).
+// The menu: shown pages in order. A divider is a line or label; a child page
+// goes in a sub-menu under the page before it (or stands alone without one).
+// Mirrors nav_items.
 function navItems(pages, page, basePath) {
   const out = [];
   let group = null; // { parent, children, active }
@@ -2612,12 +2533,9 @@ function navItems(pages, page, basePath) {
   return out;
 }
 
-// Whether the header stays put while the page scrolls (site.css
-// .sb-header-fixed). The side menu's sidebar always does.
-// Table of contents (Website Style's `toc`, on unless "off"): links to each
-// block with a heading, once a page has TOC_MIN of them. With the top header
-// it's a column on the left of wide screens; otherwise (and on phones) a bar
-// along the top of the content. Mirrors toc_* in renderer.py.
+// Table of contents (`toc`, on unless "off"): links to headed blocks once a
+// page has TOC_MIN. A left column on wide screens with the top header, else a
+// bar above the content.
 const TOC_MIN = 3;
 function tocText(block, tags) {
   const props = tags ? fillTags(obj(block.props), tags) : obj(block.props);
@@ -2634,11 +2552,15 @@ function tocNav(blocks, tags) {
   );
 }
 
+// Whether the header stays put while the page scrolls (.sb-header-fixed);
+// the side menu's sidebar always does.
 export function headerFixed(theme) {
   if (theme.nav === "side") return false;
   return theme.header_fixed === "on" || (theme.header_fixed === "" && theme.nav === "split");
 }
 
+// A page with `link` (https) is only a menu item opening that site in a new
+// tab; nothing is published for it.
 export function externalLink(page) {
   const link = str(obj(page).link).replace(/^[ \t]+|[ \t]+$/g, "");
   return /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? link : "";

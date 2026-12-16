@@ -1,7 +1,5 @@
-/* Styles for every published site (served at /_assets/site.css on the sites
-   distribution) and inlined into the editor's preview iframe. Per-site theme
-   values arrive as the --sb-* custom properties the renderer writes into
-   each page's <head>. */
+/* Every published site's styles (/_assets/site.css), also inlined in the
+   preview. Theme values arrive as --sb-* properties in each page's <head>. */
 
 *,
 *::before,
@@ -315,9 +313,8 @@ pre.sb-md code {
   color: var(--sb-link-color, var(--sb-primary));
 }
 
-/* Sub-menus (a child page under the page before it) and dividers. In the
-   top header a group's children drop down on hover or keyboard focus (no
-   script); in a sidebar and the phone menu they're always shown, indented. */
+/* Sub-menus and dividers: a CSS drop-down on hover or focus in the top
+   header; always open and indented in sidebars and the phone menu. */
 .sb-nav-group {
   position: relative;
   display: inline-flex;
@@ -402,9 +399,8 @@ pre.sb-md code {
   opacity: 0.7;
 }
 
-/* Banner header (theme header_style "banner", top header only): the
-   accent color behind a large logo, the club name, and a tagline, with
-   the page links on their own row below. */
+/* Banner header (top header only): accent behind a large logo, name, and
+   tagline; page links on their own row. */
 .sb-header-banner {
   border-bottom: 0;
   background: var(--sb-primary);
@@ -501,10 +497,8 @@ pre.sb-md code {
   }
 }
 
-/* A club's own header settings (theme header_custom; HEADER_SETTINGS in
-   the renderers): background, title size and alignment, icon size, and the
-   page links beside or below the title. Clubs that haven't changed their
-   header keep the bar or banner above. */
+/* Header settings (header_custom; HEADER_SETTINGS): background, title size
+   and alignment, icon size, links beside or below. */
 .sb-hdr .sb-brand {
   gap: 12px;
 }
@@ -618,10 +612,8 @@ pre.sb-md code {
   justify-content: center;
 }
 
-/* Icon in the left corner (header_icon_place "corner") with a centered
-   title: the title row takes the full width, the icon sits at its left
-   edge, and the row is at least as tall as the icon. Phones keep the icon
-   beside the name. */
+/* Corner icon with a centered title: the title row spans the width, the icon
+   at its left edge. Phones keep it beside the name. */
 @media (min-width: 720px) {
   .sb-hdr-center.sb-hdr-corner .sb-brand {
     position: relative;
@@ -757,10 +749,8 @@ pre.sb-md code {
   height: 16px;
 }
 
-/* Phone-width menu. Below 720px the page links (top header or sidebar
-   alike) hide behind the header's Menu button and open as a full-width
-   list under it. Only when the menu script has run (html.sb-js), so the
-   links never disappear for a visitor without JavaScript. */
+/* Phone menu (below 720px): links hide behind the Menu button and open as a
+   full-width list, only once the script ran (html.sb-js). */
 
 .sb-menu-button {
   display: none;
@@ -836,10 +826,8 @@ pre.sb-md code {
   }
 }
 
-/* Left sidebar navigation (theme nav "side"). Same markup as the top
-   header; below 720px it stays a top header, since a sidebar would leave
-   no room on a phone. 720px rather than wider so it still shows in the
-   editor's preview pane on a laptop screen. */
+/* Left sidebar (nav "side"): same markup as the top header, which it becomes
+   below 720px (still a sidebar in the editor's laptop preview). */
 
 @media (min-width: 720px) {
   body.sb-nav-side {
@@ -989,11 +977,9 @@ pre.sb-md code {
   }
 }
 
-/* Header and left sidebar (theme nav "split"): the header across the top
-   (bar or banner), the page links down the left under it. Same markup as
-   the top header: the header and its row step aside (display: contents)
-   so the brand, links, page, and footer sit in the body's grid. Below
-   720px it's the usual top header. */
+/* Header and left sidebar (nav "split"): header on top, links down the left.
+   The header steps aside (display: contents) so its parts sit in the body's
+   grid. Top header below 720px. */
 
 @media (min-width: 720px) {
   body.sb-nav-split {
@@ -1003,9 +989,8 @@ pre.sb-md code {
     min-height: 100vh;
   }
 
-  /* Header kept in place (.sb-header-fixed, the default here): the page
-     fills the window, and only the page (with its footer, .sb-page) and a
-     long sidebar scroll. */
+  /* Header kept in place (the default here): only .sb-page and a long sidebar
+     scroll. */
   body.sb-nav-split.sb-header-fixed {
     grid-template-rows: auto minmax(0, 1fr);
     height: 100vh;
@@ -1434,9 +1419,8 @@ div.sb-gallery img {
   margin-right: auto;
 }
 
-/* The block's <section> is .sb-contact too, so these name the list
-   (ul.sb-contact): on the section they'd shrink it to its content and
-   Content width would do nothing. */
+/* The section is .sb-contact too, so these target ul.sb-contact (on the
+   section they'd defeat Content width). */
 ul.sb-contact {
   list-style: none;
   margin: 24px 0 0;
@@ -1456,9 +1440,8 @@ ul.sb-contact span {
   opacity: 0.6;
 }
 
-/* Contact layouts: cards side by side, or everything on one line. */
-/* Contact details use the block's full width (its Content width), not
-   the 720px text column other blocks keep. */
+/* Contact layouts (cards, one line) use the block's full width, not the 720px
+   text column. */
 section.sb-contact .sb-narrow {
   max-width: none;
 }
@@ -1501,11 +1484,9 @@ ul.sb-contact-inline li {
   margin-top: 24px;
 }
 
-/* Social links: round icon buttons, filled with the secondary color (the
-   accent until one is set), the icon in the text color. The site's name is
-   the tooltip (title) and what screen readers say (aria-label). On an
-   Accent, Secondary, or photo panel the icon turns white, like the panel's
-   other links. */
+/* Social links: round icons in the secondary color (else the accent), icon in
+   the text color, the site's name as title and aria-label. White on accent,
+   secondary, or photo panels. */
 .sb-social {
   display: inline-grid;
   place-items: center;
@@ -2129,9 +2110,8 @@ table.sb-roster {
   background: var(--sb-tag-game, var(--sb-primary));
 }
 
-/* Result and Practice: soft by default (a tint of the text color, words in
-   the text color), readable on any page; given a color, their words are the
-   tags' own (--sb-tag-*-text, written by the renderers only then). */
+/* Result and Practice: soft by default (a tint and the text color); given a
+   color, their words use --sb-tag-*-text. */
 .sb-tag-result {
   background: var(--sb-tag-result, color-mix(in srgb, var(--sb-text) 22%, var(--sb-bg)));
   color: var(--sb-tag-result-text, var(--sb-text));
@@ -2359,9 +2339,7 @@ table.sb-roster {
   }
 }
 
-/* Block layout (Website Style defaults, or a block's own Layout). Classes
-   appear only for non-default choices, so pages without them look as they
-   always have. */
+/* Block layout: classes appear only for non-default choices. */
 .sb-lay-center .sb-inner {
   text-align: center;
 }
@@ -2387,9 +2365,8 @@ table.sb-roster {
   margin-left: auto;
 }
 
-/* Block alignment (layout_position): a block narrower than the page sits
-   at the left or right of the page's standard column (1080px), so its edge
-   lines up with the other blocks'. Centered (no class) is the original. */
+/* Block alignment: a narrower block sits at the left or right of the standard
+   1080px column. Centered (no class) is the original. */
 .sb-pos-left > .sb-inner {
   margin-right: auto;
   margin-left: max(0px, calc((100% - 1080px) / 2));
@@ -2400,9 +2377,8 @@ table.sb-roster {
   margin-left: auto;
 }
 
-/* At any width, Block alignment also moves the block's text column (the
-   narrower box its heading and text sit in) to that side; Text alignment
-   then only lines the text up inside it. */
+/* Block alignment also moves the text column to that side at any width; Text
+   alignment aligns within it. */
 .sb-block.sb-pos-left .sb-narrow,
 .sb-block.sb-pos-left .sb-content-body,
 .sb-block.sb-pos-left .sb-rich,
@@ -2552,10 +2528,8 @@ table.sb-roster {
   }
 }
 
-/* Block Background panel (Layout): a box around the block's content.
-   Site colors: --sb-secondary (card details, social icons) and
-   --sb-surface (cards, light panels) are optional; every use falls back
-   to the accent or a light tint. */
+/* Background panel. --sb-secondary and --sb-surface are optional; every use
+   falls back to the accent or a light tint. */
 .sb-lay-panel > .sb-inner {
   padding-top: 32px;
   padding-bottom: 32px;
@@ -3047,9 +3021,8 @@ table.sb-roster {
   gap: 16px;
 }
 
-/* Every sponsor card (Sponsors block cards, levels, and Spotlight, and the
-   Content block's sponsor): logo and words centered, the website link at
-   the bottom so a row of cards lines up. */
+/* Every sponsor card (Sponsors block and Content sponsor): centered, with the
+   website link at the bottom so rows line up. */
 .sb-sponsor,
 .sb-sponsor-spotlight {
   display: flex;
@@ -3152,9 +3125,8 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   background: var(--sb-bg);
 }
 
-/* Table of contents (theme `toc`): links to each block with a heading. A
-   bar along the top of the content (sticky beside a sidebar), or with the
-   top header a column on the left of wide screens. */
+/* Table of contents: a bar above the content (sticky beside a sidebar), or a
+   left column on wide screens with the top header. */
 .sb-toc {
   border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   background: var(--sb-bg);
@@ -3302,10 +3274,6 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   white-space: nowrap;
 }
 
-.sb-post-row .sb-post-at {
-  flex: none;
-}
-
 /* What's left of the line: the start of the item's text. */
 .sb-post-snippet {
   flex: 1 1 0;
@@ -3374,11 +3342,9 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   font-size: 0.7rem;
 }
 
-/* Image alignment (Image & photos): one picture and its caption to the
-   left, center, or right; and photos (several, an album, all albums) as
-   fixed-size tiles in rows, each row, the last too, to that side. Unset,
-   the picture is centered and photo grids fill the width. Later than Block
-   alignment's rules, so it decides where the picture sits in the block. */
+/* Image alignment: one picture and caption, or photos as fixed-size tiles
+   (every row), to that side. Unset: centered picture, grids fill the width.
+   After Block alignment, so it wins inside the block. */
 .sb-block.sb-imgal-left .sb-figure {
   margin-right: auto;
   margin-left: 0;

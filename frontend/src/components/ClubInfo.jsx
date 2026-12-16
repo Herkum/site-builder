@@ -3,11 +3,9 @@ import { api } from "../api.js";
 import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
 import { FieldList } from "./Fields.jsx";
 
-// Club Info: the club's identity (name, description, icon: the header and
-// browser-tab icon of every page) and how to reach it, usable on the
-// website through {{club.*}} tags (both renderers fill them
-// in). Live data, not a draft: saving refreshes the published site. The
-// sites Lambda checks each social link is on that network's own site.
+// Club Info: identity (name, description, icon) and contacts, used on the
+// site via {{club.*}} tags. Live data: saving refreshes the site. The sites
+// Lambda checks social links.
 
 export const INFO_FIELDS = [
   { name: "email", label: "Contact email", type: "text", placeholder: "e.g. info@yourclub.org", half: true },
@@ -44,10 +42,9 @@ export const LEGAL_FIELDS = [
   { name: "privacy", label: "Privacy policy", type: "textarea", rows: 10, hint: LEGAL_HINT },
   { name: "terms", label: "Terms", type: "textarea", rows: 10, hint: LEGAL_HINT },
 ];
-// How people can pay the club, and what each method is for. The platform
-// takes no money. Venmo, Cash App, and PayPal have standard payment links,
-// so only the name is saved and the Payments block links to it; a check
-// shows the mailing address above. The sites Lambda checks each.
+// Ways to pay the club. No money goes through us. Venmo, Cash App, PayPal
+// store only the name; a check shows the mailing address. The sites Lambda
+// checks each.
 const ACCOUNT_LABELS = {
   venmo: "Venmo username",
   cashapp: "$Cashtag",
@@ -188,9 +185,8 @@ export function ClubInfoSection({ site, onSaved }) {
     JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []) ||
     IDENTITY_KEYS.some((k) => (identity[k] || "") !== (site[k] || ""));
 
-  // Saves on top of the version this screen loaded (info_updated_at): if
-  // someone else saved since, the server refuses instead of overwriting.
-  // `anyway` saves over theirs.
+  // Saves on the loaded version (info_updated_at); if someone saved since,
+  // the server refuses. `anyway` overwrites.
   async function save(anyway = false) {
     setBusy(true);
     setError("");

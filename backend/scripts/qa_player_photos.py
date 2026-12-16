@@ -1,15 +1,7 @@
-"""QA: give players a generic photo, so Roster cards and the Players grid
-can be tested with pictures.
-
-Uploads scripts/qa/player-generic.jpg (a plain silhouette, 960 x 1200; Roster
-cards show it cropped square) to the sites bucket once, then sets it as the
-photo of players who have none. Only the `photo` field changes; a player's
-real photo is never replaced unless you pass --overwrite. Afterwards each
-changed club's site is asked to republish (as saving in the editor does).
-
-Shows what it would do unless you pass --apply. Uses the AWS profile
-Terraform deploys with (infra/variables.tf aws_profile: basketball-website);
-pass --profile to use another. Needs boto3:
+"""QA: give photo-less players a generic photo (scripts/qa/player-generic.jpg,
+uploaded once) so Roster cards can be tested with pictures. Only `photo`
+changes (real photos only with --overwrite); changed clubs republish. Dry run
+unless --apply; --profile overrides basketball-website. Needs boto3:
 
     python3 -m venv .venv && .venv/bin/pip install boto3
     .venv/bin/python backend/scripts/qa_player_photos.py ...

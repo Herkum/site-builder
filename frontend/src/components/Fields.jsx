@@ -4,9 +4,8 @@ import { imagePreview, videoStill } from "../media.js";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
 
-// A typed color as #rrggbb: a hex code (#fc0, #ffcc00, with or without
-// the #) or any CSS color name ("navy", "gold"), read by the browser's own
-// parser (a canvas normalizes what it understands); "" if it isn't one.
+// A typed color (hex with or without #, or a CSS name) as #rrggbb, via the
+// browser's parser; "" if it isn't one.
 export function parseColor(text) {
   let t = String(text || "").trim();
   if (!t) return "";
@@ -25,11 +24,8 @@ export function parseColor(text) {
   return a === b && /^#[0-9a-f]{6}$/i.test(a) ? a.toLowerCase() : "";
 }
 
-// A color: the picker, and a box to type a name or hex code (applied on
-// Enter or leaving the box; something that isn't a color is shown in red
-// and left alone).
-// `typed: false` leaves out the typing box (beside a drop-down that already
-// shows the color: just the picker).
+// A color picker plus a box for a name or hex (applied on Enter or blur;
+// invalid shows red). `typed: false` leaves out the box.
 export function ColorInput({ value, onChange, label, fallback = "#000000", typed = true }) {
   const hex = /^#[0-9a-f]{6}$/i.test(value || "") ? value.toLowerCase() : "";
   const [draft, setDraft] = useState(null); // what's being typed
@@ -74,9 +70,8 @@ export function ColorInput({ value, onChange, label, fallback = "#000000", typed
   );
 }
 
-// An image: upload one, or paste a URL. With `crop` (the shape the site
-// shows it in, width / height), a picked file is cropped first; `crop: "any"`
-// lets the person pick the shape (IMAGE_SHAPES), the photo's own by default.
+// An image: upload or paste a URL. With `crop` (width / height) a picked file
+// is cropped first; `crop: "any"` offers IMAGE_SHAPES.
 const IMAGE_SHAPES = [
   ["Original", null],
   ["Landscape", 3 / 2],
@@ -157,27 +152,31 @@ function ImageField({ field = {}, value, onChange }) {
   );
 }
 
-// Several photos for a grid on the page (an Image block's "Several photos"):
-// pick many image files at once; they upload one at a time and appear as
-// they finish, each as {src, alt}. No videos: those need an album, whose
-// save converts them.
-function ImagesField({ value, onChange }) {
+// A grid of uploaded photos: many files at once, uploaded one at a time.
+// Too-large files and any past `max` are turned away first. `uploadOne(file)`
+// resolves to the item, `picture(item, index)` draws its tile, `caption`
+// names its text field.
+function UploadGrid({ items, onChange, max = Infinity, overMax, accept, note, uploadOne, picture, caption }) {
   const inputRef = useRef(null);
   const [progress, setProgress] = useState(null); // { done, total }
   const [error, setError] = useState("");
-  const images = Array.isArray(value) ? value : [];
-  const latest = useRef({ images, onChange });
-  latest.current = { images, onChange };
+  // Uploads finish after re-renders, so they add to the latest list and
+  // onChange.
+  const latest = useRef({ items, onChange });
+  latest.current = { items, onChange };
 
   async function upload(files) {
-    const failed = [];
-    const queue = [...files];
-    setError("");
+    const failed = [...files].map(tooLarge).filter(Boolean);
+    const fits = [...files].filter((file) => !tooLarge(file));
+    const room = max - latest.current.items.length;
+    const queue = fits.slice(0, Math.max(room, 0));
+    if (fits.length > queue.length) failed.push(overMax(fits.length - queue.length));
+    setError(failed.join(" ")); // shown right away, while the rest upload
     setProgress({ done: 0, total: queue.length });
     for (const [i, file] of queue.entries()) {
       try {
-        const src = await api.uploadImage(file);
-        latest.current.onChange([...latest.current.images, { src, alt: "" }]);
+        const item = await uploadOne(file);
+        latest.current.onChange([...latest.current.items, item]);
       } catch (e) {
         failed.push(`${file.name}: ${e.message}`);
       }
@@ -188,54 +187,47 @@ function ImagesField({ value, onChange }) {
     inputRef.current.value = "";
   }
 
-  const update = (index, patch) => onChange(images.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  const update = (index, patch) => onChange(items.map((p, i) => (i === index ? { ...p, ...patch } : p)));
   const move = (index, delta) => {
-    const next = [...images];
-    const [image] = next.splice(index, 1);
-    next.splice(index + delta, 0, image);
+    const next = [...items];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item);
     onChange(next);
   };
 
   return (
     <div className="photos-field">
       <div className="photos-field-actions">
-        <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={!!progress}>
+        <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={!!progress || items.length >= max}>
           {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
         </button>
-        <span className="muted small">{images.length} photos. Pick several at once; each up to 10 MB.</span>
+        <span className="muted small">{note}</span>
       </div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        multiple
-        hidden
-        onChange={(e) => e.target.files.length && upload(e.target.files)}
-      />
+      <input ref={inputRef} type="file" accept={accept} multiple hidden onChange={(e) => e.target.files.length && upload(e.target.files)} />
       {error && <p className="error-text">{error}</p>}
-      {images.length > 0 && (
+      {items.length > 0 && (
         <ul className="photos-grid">
-          {images.map((image, index) => (
-            <li key={`${image.src}-${index}`} className="photo-tile">
-              <img src={image.src} alt="" />
+          {items.map((item, index) => (
+            <li key={`${item.src}-${index}`} className="photo-tile">
+              {picture(item, index)}
               <div className="photo-tile-actions">
                 <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
                   ←
                 </button>
-                <button type="button" className="icon-btn" title="Move later" disabled={index === images.length - 1} onClick={() => move(index, 1)}>
+                <button type="button" className="icon-btn" title="Move later" disabled={index === items.length - 1} onClick={() => move(index, 1)}>
                   →
                 </button>
-                <button type="button" className="icon-btn" title="Remove" onClick={() => onChange(images.filter((_, i) => i !== index))}>
+                <button type="button" className="icon-btn" title="Remove" onClick={() => onChange(items.filter((_, i) => i !== index))}>
                   ×
                 </button>
               </div>
               <input
                 className="photo-caption"
-                value={image.alt || ""}
-                placeholder="Description"
-                title="Read aloud by screen readers"
+                value={item[caption.key] || ""}
+                placeholder={caption.placeholder}
+                title={caption.title}
                 maxLength={200}
-                onChange={(e) => update(index, { alt: e.target.value })}
+                onChange={(e) => update(index, { [caption.key]: e.target.value })}
               />
             </li>
           ))}
@@ -245,118 +237,59 @@ function ImagesField({ value, onChange }) {
   );
 }
 
-// A photo album's photos and videos: pick many files at once; they upload
-// one at a time and appear as they finish. Each gets a scaled-down preview
-// made here in the browser (a thumbnail, or a video's still frame) that
-// pages show in grids. The first item with a picture is the album's cover.
-function PhotosField({ field, value, onChange }) {
-  const inputRef = useRef(null);
-  const [progress, setProgress] = useState(null); // { done, total }
-  const [error, setError] = useState("");
-  const photos = Array.isArray(value) ? value : [];
-  // Uploads finish after re-renders, so they add to the latest list (and
-  // the latest onChange, whose form values are current) rather than the
-  // ones captured when they started.
-  const latest = useRef({ photos, onChange });
-  latest.current = { photos, onChange };
-  const max = field.max || 200;
-
-  async function upload(files) {
-    // Too-large files are turned away before anything uploads.
-    const failed = [...files].map(tooLarge).filter(Boolean);
-    const fits = [...files].filter((file) => !tooLarge(file));
-    const room = max - latest.current.photos.length;
-    const queue = fits.slice(0, Math.max(room, 0));
-    if (fits.length > queue.length) failed.push(`An album holds up to ${max} photos and videos; ${fits.length - queue.length} weren't added.`);
-    setError(failed.join(" ")); // shown right away, while the rest upload
-    setProgress({ done: 0, total: queue.length });
-    for (const [i, file] of queue.entries()) {
-      try {
-        const video = file.type.startsWith("video/");
-        const preview = video ? await videoStill(file) : await imagePreview(file);
-        const item = await api.uploadMedia(file, preview);
-        latest.current.onChange([...latest.current.photos, item]);
-      } catch (e) {
-        failed.push(`${file.name}: ${e.message}`);
-      }
-      setProgress({ done: i + 1, total: queue.length });
-    }
-    if (failed.length) setError(failed.join(" "));
-    setProgress(null);
-    inputRef.current.value = "";
-  }
-
-  const update = (index, patch) => onChange(photos.map((p, i) => (i === index ? { ...p, ...patch } : p)));
-  const move = (index, delta) => {
-    const next = [...photos];
-    const [photo] = next.splice(index, 1);
-    next.splice(index + delta, 0, photo);
-    onChange(next);
-  };
-
+// An Image block's "Several photos", as {src, alt}. No videos (only album
+// saves convert them).
+function ImagesField({ value, onChange }) {
+  const images = Array.isArray(value) ? value : [];
   return (
-    <div className="photos-field">
-      <div className="photos-field-actions">
-        <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={!!progress || photos.length >= max}>
-          {progress ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : "+ Add photos"}
-        </button>
-        <span className="muted small">
-          {photos.length} of {max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 30 MB; videos are converted to MP4 after you
-          save, and show on the site when that's done (usually a minute). The first one is the cover.
-        </span>
-      </div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-        multiple
-        hidden
-        onChange={(e) => e.target.files.length && upload(e.target.files)}
-      />
-      {error && <p className="error-text">{error}</p>}
-      {photos.length > 0 && (
-        <ul className="photos-grid">
-          {photos.map((photo, index) => (
-            <li key={`${photo.src}-${index}`} className="photo-tile">
-              {photo.preview || photo.type !== "video" ? (
-                <img src={photo.preview || photo.src} alt="" />
-              ) : (
-                <div className="photo-novideo-still">No still frame</div>
-              )}
-              {index === 0 && <span className="photo-cover">Cover</span>}
-              {photo.type === "video" && <span className="photo-video">▶ Video</span>}
-              {/* Set by the server: videos are converted to MP4 after the album is saved. */}
-              {photo.status === "processing" && <span className="photo-status">Converting… (reload to check)</span>}
-              {photo.status === "failed" && <span className="photo-status failed">Couldn't convert. Remove it and try another file.</span>}
-              <div className="photo-tile-actions">
-                <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
-                  ←
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="Move later"
-                  disabled={index === photos.length - 1}
-                  onClick={() => move(index, 1)}
-                >
-                  →
-                </button>
-                <button type="button" className="icon-btn" title="Remove" onClick={() => onChange(photos.filter((_, i) => i !== index))}>
-                  ×
-                </button>
-              </div>
-              <input
-                className="photo-caption"
-                value={photo.caption || ""}
-                placeholder="Caption"
-                maxLength={200}
-                onChange={(e) => update(index, { caption: e.target.value })}
-              />
-            </li>
-          ))}
-        </ul>
+    <UploadGrid
+      items={images}
+      onChange={onChange}
+      accept="image/jpeg,image/png,image/webp,image/gif"
+      note={`${images.length} photos. Pick several at once; each up to 10 MB.`}
+      uploadOne={async (file) => ({ src: await api.uploadImage(file), alt: "" })}
+      picture={(image) => <img src={image.src} alt="" />}
+      caption={{ key: "alt", placeholder: "Description", title: "Read aloud by screen readers" }}
+    />
+  );
+}
+
+// An album's photos and videos, each with a browser-made preview. The first
+// item with a picture is the cover.
+function PhotosField({ field, value, onChange }) {
+  const photos = Array.isArray(value) ? value : [];
+  const max = field.max || 200;
+  return (
+    <UploadGrid
+      items={photos}
+      onChange={onChange}
+      max={max}
+      overMax={(n) => `An album holds up to ${max} photos and videos; ${n} weren't added.`}
+      accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+      note={
+        `${photos.length} of ${max}. Photos up to 10 MB, videos (MP4, MOV, WebM) up to 30 MB; videos are converted to MP4 after you ` +
+        "save, and show on the site when that's done (usually a minute). The first one is the cover."
+      }
+      uploadOne={async (file) => {
+        const preview = file.type.startsWith("video/") ? await videoStill(file) : await imagePreview(file);
+        return api.uploadMedia(file, preview);
+      }}
+      picture={(photo, index) => (
+        <>
+          {photo.preview || photo.type !== "video" ? (
+            <img src={photo.preview || photo.src} alt="" />
+          ) : (
+            <div className="photo-novideo-still">No still frame</div>
+          )}
+          {index === 0 && <span className="photo-cover">Cover</span>}
+          {photo.type === "video" && <span className="photo-video">▶ Video</span>}
+          {/* Set by the server: videos are converted to MP4 after the album is saved. */}
+          {photo.status === "processing" && <span className="photo-status">Converting… (reload to check)</span>}
+          {photo.status === "failed" && <span className="photo-status failed">Couldn't convert. Remove it and try another file.</span>}
+        </>
       )}
-    </div>
+      caption={{ key: "caption", placeholder: "Caption" }}
+    />
   );
 }
 
@@ -442,12 +375,9 @@ function ListField({ field, value, onChange }) {
   );
 }
 
-// A drop-down of colors, each with a swatch of the color it is on this site
-// (options are [value, label, css color]; no color draws a rainbow, for
-// Custom). Unset is the first option.
-// The standard color picker: Website Style's text colors use it too.
-// With `onCustom`, choosing "custom" opens the system color picker (from
-// `customColor`) and reports the color picked; nothing else is shown.
+// The standard color drop-down: each option ([value, label, css color]) with
+// a swatch (none = rainbow, for Custom); unset is the first. With `onCustom`,
+// "custom" opens the system picker (from `customColor`) and reports the pick.
 export function ColorSelect({ field, value, onChange, onCustom, customColor = "#000000" }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -505,9 +435,8 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
   );
 }
 
-// Several picks from a list: chips (× removes) and a drop-down of the rest.
-// A value no longer among the options (e.g. a coach who lost the Coach
-// role) still shows, flagged by `staleLabel`, so it can be removed.
+// Several picks: chips (× removes) and a drop-down of the rest. Values no
+// longer offered still show (`staleLabel`) so they can be removed.
 function MultiSelectField({ field, value, onChange }) {
   const selected = Array.isArray(value) ? value : [];
   const labels = Object.fromEntries(field.options);
@@ -544,9 +473,8 @@ function MultiSelectField({ field, value, onChange }) {
   );
 }
 
-// --- Visual controls (block settings: FieldList with `visual`) -------------
-// The same values as the drop-downs they replace, so saved blocks and the
-// published site don't change; only how the choice is shown.
+// --- Visual controls (FieldList `visual`): same values as the drop-downs
+// they replace; only the look differs.
 
 // "Table: number, name, ..." -> "Table" and "number, name, ...";
 // "Normal (a section heading)" -> "Normal" and "a section heading".
@@ -810,11 +738,9 @@ function ToggleChips({ field, value, onChange }) {
   );
 }
 
-// Which visual control a field gets, or null for the plain one. Long lists
-// (teams, albums) stay drop-downs.
-// Pick some of the options and put them in order: the picked ones as a
-// list with ↑ ↓ and ×, and a menu (or "Add all") for the rest. Picked values
-// that are no longer options (a deleted team) show so they can be removed.
+// Pick and order options: picked ones listed with ↑ ↓ ×, a menu (or "Add
+// all") for the rest. Picked values no longer offered show so they can be
+// removed.
 function OrderedField({ field, value, onChange }) {
   const options = field.options || [];
   const labels = new Map(options);
@@ -873,6 +799,8 @@ function OrderedField({ field, value, onChange }) {
   );
 }
 
+// Which visual control a field gets, or null for the plain one (long lists
+// stay drop-downs).
 function visualKind(field) {
   const options = Array.isArray(field.options) ? field.options : null;
   if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
@@ -931,9 +859,8 @@ function Field({ field, value, onChange, visual }) {
       return <OrderedField field={field} value={value} onChange={onChange} />;
     case "checklist": {
       const selected = Array.isArray(value) ? value : [];
-      // Ticked values that are no longer options (e.g. a coach who lost the
-      // Coach role) still show, so they can be unticked; saving with them
-      // would be refused.
+      // Ticked values no longer offered still show so they can be unticked
+      // (saving with them is refused).
       const known = new Set(field.options.map(([v]) => v));
       const stale = selected.filter((v) => !known.has(v)).map((v) => [v, field.staleLabel ? field.staleLabel(v) : `${v} (no longer available)`]);
       if (field.options.length === 0 && stale.length === 0) return <p className="muted small">{field.emptyText}</p>;
@@ -972,13 +899,9 @@ function Field({ field, value, onChange, visual }) {
   }
 }
 
-// Fields sit in a two-column grid: `half: true` takes one column (pair two
-// short fields, like date and time), anything else the full width. With
-// `visual` (block settings), choices show as pictures, buttons, cards,
-// steppers, and chips instead of drop-downs where they fit.
-// A field's label, hint, and placeholder may be functions of the values
-// (a payment method's "Registered to" changes with its type), and showIf
-// hides a field the values don't need.
+// Fields sit in two columns (`half: true` takes one). `visual` swaps
+// drop-downs for pictures, buttons, steppers, and chips. Label, hint, and
+// placeholder may be functions of the values; showIf hides fields.
 function resolveField(field, values) {
   const at = (v) => (typeof v === "function" ? v(values || {}) : v);
   return { ...field, label: at(field.label), hint: at(field.hint), placeholder: at(field.placeholder) };

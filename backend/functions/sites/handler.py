@@ -1,14 +1,14 @@
-import json
 import os
 import re
 import time
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
+
+from common import ROLES, access_blocked, caller_email, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -35,16 +35,13 @@ FILES_BUCKET = os.environ["FILES_BUCKET"]
 PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
-lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
-PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
 
 # A slug is the club's top-level folder on the sites distribution, so it
 # can't collide with the folders the platform itself serves from.
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
-# Website Style. Stored as short strings; the renderers accept only their
-# listed choices or a hex color for each (STYLE_VARS, LAYOUT_DEFAULTS), so
-# nothing stored here reaches a page as raw CSS.
+# Website Style, stored as short strings; the renderers accept only listed
+# values or hex, so nothing here reaches a page as raw CSS.
 THEME_KEYS = (
     "primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "nav", "heading_font", "body_font",
     "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
@@ -62,12 +59,9 @@ THEME_KEYS = (
 # texts, which the renderers escape.
 THEME_TEXT_LIMITS = {"header_tagline": 120}
 
-# Club Info (admins): how to reach the club, for members in the app and for
-# the website's {{club.*}} tags. Live data, not a draft setting: saving it
-# refreshes the published site. Socials must be on the network's own site.
-# "mailing_address" is the mailing address; "street_address" where the club is.
-# privacy and terms are the club's own policy texts (Markdown), each
-# published as a page linked from the footer.
+# Club Info (admins): contacts for members and {{club.*}} tags. Live: saving
+# refreshes the site. Socials must be on the network's own domain. privacy and
+# terms are Markdown, each published as a page.
 INFO_TEXT = {"phone": 40, "street_address": 300, "mailing_address": 300, "privacy": 30000, "terms": 30000}
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 INFO_LINKS = {
@@ -83,13 +77,10 @@ INFO_LABELS = {"website": "website", "instagram": "Instagram", "x": "X", "facebo
                "youtube": "YouTube", "threads": "Threads"}
 LINK_RE = re.compile(r"https?://([^/\s?#:]+)(:\d+)?([/?#]\S*)?", re.IGNORECASE)
 
-# Club Info "Payment methods": how people can pay the club, and what each
-# is for. The platform takes no money. Venmo, Cash App, and PayPal have
-# standard payment links, so only the name is saved (no @, $, or
-# paypal.me/) and the renderers build the link from it; Zelle saves the
-# email or phone registered with it (it has no link), a check who it's
-# payable to (mailed to Club Info's mailing address), and a payment link
-# (Stripe, Square, a donation site) its own https URL and a name.
+# Payment methods (no money goes through us). Venmo, Cash App, PayPal store
+# only the name (no @, $, paypal.me/) and the renderers build the link; Zelle
+# the email or phone; a check the payee (mailed to the mailing address); a
+# link a name and https URL.
 PAYMENT_KINDS = ("venmo", "paypal", "zelle", "cashapp", "check", "link")
 # The apps' own QR codes, uploaded as images; Zelle's link is the one its
 # QR code opens (enroll.zellepay.com/qr-codes?data=...).
@@ -177,16 +168,6 @@ def _clean_payments(value):
     return methods, None
 
 
-def _refresh_site(site_id):
-    """Asks the publish Lambda to bring the club's live site up to date (it
-    republishes only if what the site shows changed). A failure must not
-    fail the save: the nightly check catches up."""
-    try:
-        lambda_client.invoke(FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site_id}))
-    except Exception as e:  # noqa: BLE001
-        print(f"refresh request failed for {site_id}: {e!r}")
-
-
 def _clean_info(body):
     """Club Info from a request: (info, error)."""
     if not isinstance(body, dict):
@@ -214,65 +195,14 @@ def _clean_info(body):
     return info, None
 
 
-class DecimalEncoder(json.JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Decimal):
-            return int(o) if o % 1 == 0 else float(o)
-        return super().default(o)
-
-
-def _response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(body, cls=DecimalEncoder),
-    }
-
-
-def _caller_email(event):
-    # Club access is granted by email (see the Staff table), so only a
-    # verified email counts. HTTP API passes JWT claims as strings.
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
-    email = (claims.get("email") or "").strip().lower()
-    if not email or str(claims.get("email_verified")).lower() != "true":
-        return None
-    return email
-
-# Staff roles. A person can hold several in one club:
-#   admin          - everything
-#   site_builder   - pages, design (club settings), and publishing
-#   content_editor - schedule, events, and news for every team
-#   coach          - their own teams (coach_emails): roster, schedule, details
-ROLES = ("admin", "site_builder", "content_editor", "coach")
-
-
 def _roles(member):
-    """A staff row's roles, in ROLES order. Rows written before people could
-    hold several roles have a single `role` instead of `roles`."""
-    if not member:
-        return []
-    roles = member.get("roles") if isinstance(member.get("roles"), list) else [member.get("role")]
+    """A staff row's roles, in ROLES order (as the club list returns them)."""
+    roles = staff_roles(member)
     return [r for r in ROLES if r in roles]
-
-
-
-def _body(event):
-    # parse_float=Decimal: DynamoDB rejects Python floats.
-    return json.loads(event.get("body") or "{}", parse_float=Decimal)
 
 
 def _now():
     return int(time.time() * 1000)
-
-
-def _query_all(table, site_id, **extra):
-    items, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id), **extra}
-    while True:
-        result = table.query(**kwargs)
-        items.extend(result.get("Items", []))
-        if "LastEvaluatedKey" not in result:
-            return items
-        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
 def _clean_theme(theme):
@@ -395,7 +325,7 @@ def _family_roles(email):
         if holds:
             found.setdefault(site_id, set()).add(kind)
     # Clubs where an admin disabled this person's access (Edit Access).
-    blocked = {s for s in found if blocks_table.get_item(Key={"site_id": s, "email": email}).get("Item")}
+    blocked = {s for s in found if access_blocked(s, email)}
     return {site_id: [r for r in FAMILY_ROLES if r in kinds] for site_id, kinds in found.items() if site_id not in blocked}
 
 
@@ -416,23 +346,23 @@ def _list_clubs(email):
             public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
             clubs.append({**public, "roles": [], "family_roles": roles})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
-    return _response(200, clubs)
+    return json_response(200, clubs)
 
 
 def _create_club(email, body):
     name = str(body.get("name") or "").strip()[:100]
     slug = str(body.get("slug") or "").strip().lower()
     if not name:
-        return _response(400, {"error": "Give your club a name."})
+        return json_response(400, {"error": "Give your club a name."})
     if not SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
-        return _response(400, {"error": "Addresses use 1-40 lowercase letters, numbers, and dashes."})
+        return json_response(400, {"error": "Addresses use 1-40 lowercase letters, numbers, and dashes."})
 
     site_id = str(uuid.uuid4())
     try:
         slugs_table.put_item(Item={"slug": slug, "site_id": site_id}, ConditionExpression="attribute_not_exists(slug)")
     except ClientError as e:
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return _response(409, {"error": f"The address '{slug}' is already taken."})
+            return json_response(409, {"error": f"The address '{slug}' is already taken."})
         raise
 
     now = _now()
@@ -454,17 +384,13 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
-    return _response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
+    return json_response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
 
 
-# Two people saving the club at once: Website Style (theme) and Club Info
-# (name, description, icon, and info) each carry a version, as pages do
-# (see _conflict in the pages Lambda). A save based on an older version
-# (base_theme_updated_at / base_info_updated_at) is refused with a conflict
-# instead of silently overwriting; the write itself re-checks the version
-# this request read, so two saves at the same moment can't both win. Only
-# the fields a save changes are written, so a Website Style save can't undo
-# a Club Info save (or a publish) that landed in between.
+# Concurrent saves: Website Style and Club Info each carry a version, as pages
+# do. A save based on an older one (base_theme_updated_at /
+# base_info_updated_at) is a conflict; the write re-checks the version, and
+# only changed fields are written, so one save can't undo another.
 CLUB_INFO_FIELDS = ("name", "description", "logo", "info")
 VERSIONS = {
     "theme": ("theme_updated_at", "theme_updated_by", "base_theme_updated_at", "The Website Style"),
@@ -475,7 +401,7 @@ VERSIONS = {
 def _version_conflict(site, group):
     at, by_field, _base, what = VERSIONS[group]
     by = str(site.get(by_field) or "")
-    return _response(409, {
+    return json_response(409, {
         "error": f"{what} was changed {'by ' + by if by else 'somewhere else'} since you opened it.",
         "conflict": True,
         "updated_by": by,
@@ -494,7 +420,7 @@ def _update_club(site, body, email=""):
     if "name" in body:
         name = str(body.get("name") or "").strip()[:100]
         if not name:
-            return _response(400, {"error": "Give your club a name."})
+            return json_response(400, {"error": "Give your club a name."})
         changes["name"] = name
     if "description" in body:
         changes["description"] = str(body.get("description") or "")[:300]
@@ -505,7 +431,7 @@ def _update_club(site, body, email=""):
     if "info" in body:
         info, error = _clean_info(body.get("info"))
         if error:
-            return _response(400, {"error": error})
+            return json_response(400, {"error": error})
         changes["info"] = info
     now = _now()
     conditions, values = [], {}
@@ -540,8 +466,8 @@ def _update_club(site, body, email=""):
     site.update(changes)
     # Club Info is live: the published site follows it (the look waits for Publish).
     if set(CLUB_INFO_FIELDS) & set(body):
-        _refresh_site(site["site_id"])
-    return _response(200, site)
+        refresh_site(site["site_id"])
+    return json_response(200, site)
 
 
 def _delete_prefix(prefix):
@@ -582,21 +508,21 @@ def _delete_club(site):
     )
     for table, sort_key in tables:
         with table.batch_writer() as batch:
-            for item in _query_all(table, site_id):
+            for item in query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
     with family_table.batch_writer() as batch:
-        for link in _query_all(family_table, site_id, IndexName="by_site"):
+        for link in query_all(family_table, site_id, IndexName="by_site"):
             batch.delete_item(Key={"email": link["email"], "link": link["link"]})
     _delete_versions(f"files/{site_id}/")
     slugs_table.delete_item(Key={"slug": site["slug"]})
     sites_table.delete_item(Key={"site_id": site_id})
-    return _response(204, {})
+    return json_response(204, {})
 
 
 def handler(event, context):
-    email = _caller_email(event)
+    email = caller_email(event)
     if not email:
-        return _response(401, {"error": "unauthorized"})
+        return json_response(401, {"error": "unauthorized"})
 
     method = event["requestContext"]["http"]["method"]
     site_id = (event.get("pathParameters") or {}).get("site_id")
@@ -605,56 +531,54 @@ def handler(event, context):
         if method == "GET":
             return _list_clubs(email)
         if method == "POST":
-            return _create_club(email, _body(event))
-        return _response(400, {"error": "unsupported request"})
+            return _create_club(email, json_body(event))
+        return json_response(400, {"error": "unsupported request"})
 
     # Not on the club's staff looks the same as no such club.
-    member = staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
-    if member and member.get("disabled") is True:
-        member = None  # access disabled (Edit Access): as if not on the staff
+    member = staff_member(site_id, email)
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
-        return _response(404, {"error": "not found"})
+        return json_response(404, {"error": "not found"})
 
     if method == "GET":
-        teams = _query_all(teams_table, site_id)
-        players = _query_all(players_table, site_id)
+        teams = query_all(teams_table, site_id)
+        players = query_all(players_table, site_id)
         if "admin" not in _roles(member):
             mine = {t["team_id"] for t in teams if member["email"] in (t.get("coach_emails") or [])}
             players = [
                 p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
                 for p in players
             ]
-        return _response(200, {
+        return json_response(200, {
             "site": site,
             "roles": _roles(member),
-            "pages": _query_all(pages_table, site_id),
-            "seasons": _query_all(seasons_table, site_id),
+            "pages": query_all(pages_table, site_id),
+            "seasons": query_all(seasons_table, site_id),
             "teams": teams,
-            "news": _query_all(news_table, site_id),
-            "schedule": _query_all(schedule_table, site_id),
+            "news": query_all(news_table, site_id),
+            "schedule": query_all(schedule_table, site_id),
             "players": players,
-            "locations": _query_all(locations_table, site_id),
-            "albums": _query_all(albums_table, site_id),
-            "sponsors": _query_all(sponsors_table, site_id),
-            "staff": _query_all(staff_table, site_id),
+            "locations": query_all(locations_table, site_id),
+            "albums": query_all(albums_table, site_id),
+            "sponsors": query_all(sponsors_table, site_id),
+            "staff": query_all(staff_table, site_id),
             # Emails whose access an admin disabled (Edit Access).
-            "blocks": _query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
+            "blocks": query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
         })
 
     # Club settings (name, description, icon, theme) are design: admins and
     # site builders. Deleting the club is admins only.
     roles = _roles(member)
     if method == "PUT" and not {"admin", "site_builder"} & set(roles):
-        return _response(403, {"error": "Only admins and web builders can change club settings."})
-    body = _body(event) if method == "PUT" else {}
+        return json_response(403, {"error": "Only admins and web builders can change club settings."})
+    body = json_body(event) if method == "PUT" else {}
     # Club Info (identity and contacts) is admins'; the look is Site Builders' too.
     if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and "admin" not in roles:
-        return _response(403, {"error": "Only club admins can change the club's info."})
+        return json_response(403, {"error": "Only club admins can change the club's info."})
     if method == "DELETE" and "admin" not in roles:
-        return _response(403, {"error": "Only club admins can delete the club."})
+        return json_response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":
         return _update_club(site, body, email)
     if method == "DELETE":
         return _delete_club(site)
-    return _response(400, {"error": "unsupported request"})
+    return json_response(400, {"error": "unsupported request"})

@@ -3,9 +3,8 @@ import { InfoTip } from "../InfoTip.jsx";
 import { Section } from "./BlockSettings.jsx";
 import { PATH_RE, linksTo } from "./pageLinks.js";
 
-// A page's address: typed, then changed with a button (not on every key,
-// since links elsewhere name it). Refused while blocks still link to the
-// current address, as the server refuses it (pages Lambda).
+// A page's address: changed with a button, not per key. Refused while blocks
+// link to it (as the pages Lambda refuses).
 function AddressField({ page, pages, slug, onChange }) {
   const [draft, setDraft] = useState(page.path);
   const [problem, setProblem] = useState(null); // { message, links }
@@ -83,9 +82,8 @@ function AddressField({ page, pages, slug, onChange }) {
   );
 }
 
-// The page's <meta name="description">: the summary Google and other search
-// engines show under the page's title in their results. Empty, the club
-// description stands in (as the renderers do).
+// The page's meta description (the search-result summary); empty, the club
+// description stands in.
 function SearchSummary({ page, site, onChange }) {
   return (
     <div className="field">
@@ -108,10 +106,9 @@ function SearchSummary({ page, site, onChange }) {
   );
 }
 
-// Makes the page a link to another website (an outside store, say): the
-// menu item goes straight there, and the page's own address forwards
-// there. Such a page has no blocks (the pages Lambda refuses both), so
-// the field is locked until its blocks are removed.
+// Makes the page a link to another website: the menu item and the page's
+// address go there. It can't have blocks (the Lambda refuses both), so the
+// field is locked until they're removed.
 function ExternalLinkField({ page, onChange }) {
   const link = page.link || "";
   const bad = link && !/^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link.trim());
@@ -144,10 +141,8 @@ function ExternalLinkField({ page, onChange }) {
   );
 }
 
-// An ⓘ that shows a note on hover or keyboard focus (read out with the
-// field it describes).
-// The selected page's own settings, in sections like a block's: Content
-// (title, address, menu) and Search result, one open at a time.
+// The selected page's settings in sections like a block's (Content, Search
+// result), one open at a time.
 export default function PageSettings({ page, pages, site, updatePage }) {
   const slug = site.slug;
   const [openSection, setOpenSection] = useState("content");

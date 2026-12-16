@@ -5,19 +5,15 @@ locals {
     Resource = "arn:aws:logs:${var.aws_region}:${local.account_id}:*"
   }
 
-  # One function per resource, each packaged independently from
-  # backend/functions/<key>/. `statements` are added to the function's role
-  # on top of CloudWatch Logs.
-  # Every function checks the caller's row in Staff before touching a club.
+  # Every function checks the caller's Staff row before touching a club.
   staff_read_statement = {
     Effect   = "Allow"
     Action   = ["dynamodb:GetItem", "dynamodb:Query"]
     Resource = [aws_dynamodb_table.staff.arn, "${aws_dynamodb_table.staff.arn}/index/*"]
   }
 
-  # Built from the name rather than aws_lambda_function.function["publish"]
-  # because the functions that invoke it are in the same for_each (a
-  # reference would be a cycle).
+  # Built from the name: referencing aws_lambda_function.function["publish"]
+  # from the same for_each would be a cycle.
   publish_function_name = "${var.project_name}-publish"
   publish_function_arn  = "arn:aws:lambda:${var.aws_region}:${local.account_id}:function:${local.publish_function_name}"
 
@@ -62,9 +58,8 @@ locals {
     Resource = aws_dynamodb_table.family.arn
   }
 
-  # One function per resource, each packaged independently from
-  # backend/functions/<key>/. `statements` are added to the function's role
-  # on top of CloudWatch Logs and the Staff read above.
+  # One function per resource (backend/functions/<key>/). `statements` add to
+  # its role beyond Logs and the Staff read.
   functions = {
     sites = {
       env = merge(local.club_tables_env, {
@@ -499,9 +494,7 @@ locals {
       ]
     }
 
-    # Not an API function: the media_converted EventBridge rule invokes it
-    # when a MediaConvert job ends (it gets an unused API integration like
-    # every function here, but no routes).
+    # No routes: the media_converted EventBridge rule invokes it.
     media = {
       env = merge(local.club_tables_env, {
         SITES_BUCKET = aws_s3_bucket.sites.id
@@ -539,12 +532,24 @@ locals {
   }
 }
 
+# Each zip holds the function's .py files plus backend/common's, side by side
+# (handlers import `common`). Names in backend/common must not be reused in a
+# function's folder.
 data "archive_file" "function_zip" {
   for_each    = local.functions
   type        = "zip"
-  source_dir  = "${path.module}/../backend/functions/${each.key}"
   output_path = "${path.module}/build/${each.key}.zip"
-  excludes    = ["__pycache__"]
+
+  dynamic "source" {
+    for_each = merge(
+      { for f in fileset("${path.module}/../backend/common", "*.py") : f => "${path.module}/../backend/common/${f}" },
+      { for f in fileset("${path.module}/../backend/functions/${each.key}", "*.py") : f => "${path.module}/../backend/functions/${each.key}/${f}" },
+    )
+    content {
+      content  = file(source.value)
+      filename = source.key
+    }
+  }
 }
 
 resource "aws_iam_role" "function_role" {
@@ -589,10 +594,8 @@ resource "aws_lambda_function" "function" {
   }
 }
 
-# Nightly check: news and event windows and upcoming games roll over with
-# the date, not with a save. 00:10 UTC, just after the publish Lambda's
-# "today" (UTC) changes. The Lambda republishes only clubs whose shown
-# data changed.
+# Nightly check at 00:10 UTC, just after "today" changes: date windows roll
+# over with no save. Only changed clubs republish.
 resource "aws_cloudwatch_event_rule" "nightly_refresh" {
   name                = "${var.project_name}-nightly-refresh"
   schedule_expression = "cron(10 0 * * ? *)"
@@ -612,9 +615,8 @@ resource "aws_lambda_permission" "nightly_refresh" {
   source_arn    = aws_cloudwatch_event_rule.nightly_refresh.arn
 }
 
-# Video conversion (album videos to H.264 MP4; see the albums Lambda).
-# MediaConvert runs jobs as this role: it reads the uploaded original and
-# writes the MP4 and still frame beside it.
+# MediaConvert's role: reads the original video, writes the MP4 and still
+# beside it.
 resource "aws_iam_role" "mediaconvert" {
   name = "${var.project_name}-mediaconvert"
   assume_role_policy = jsonencode({
