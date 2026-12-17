@@ -35,6 +35,7 @@ deploy, but `shared/site.css` changes reach every live site on apply.
 python3 -m unittest discover backend/tests
 .venv/bin/ruff check backend          # ruff.toml; pip install ruff
 cd frontend && npm run lint           # eslint.config.js
+cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
 ```
 
 Handler tests use in-memory fakes (no boto3 or AWS); the parity test needs

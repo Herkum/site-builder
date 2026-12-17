@@ -2,7 +2,7 @@
 
 Loads under `frontend/`. `src/render/render.js` must match `renderer.py`
 byte for byte (docs/rendering.md). React 19 + Vite, plain JS. Lint:
-`npm run lint`.
+`npm run lint`, `npm run lint:css`.
 
 ## Routes, workspaces, and actions
 
@@ -120,4 +120,7 @@ editing `.env.local`.
 - **No `alert()`/`confirm()`/`prompt()`**: use `Modal`/`ConfirmModal`.
 - **Limits match the Lambdas**: `UPLOAD_LIMITS` (api.js) = uploads Lambda;
   `FILE_TYPES` = files Lambda's `TYPES`.
+- **Use the `:root` tokens in styles.css**: colors (`--danger-soft`,
+  `--ok-text`, ...), font sizes (`--fs-*`), radii (`--radius-*`).
+  `npm run lint:css` rejects literal sizes and radii.
 - **Keep the preview sandboxed**: `sandbox="allow-scripts"` only.

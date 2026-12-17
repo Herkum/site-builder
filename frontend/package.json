@@ -6,7 +6,8 @@
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5173 --strictPort",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "lint:css": "stylelint src/styles.css ../shared/site.css"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -20,6 +21,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "simple-icons": "^16.0.0",
+    "stylelint": "^17.16.0",
     "vite": "^8.4.2"
   }
 }

@@ -32,5 +32,8 @@ are in their CLAUDE.md files.
   (`local.publish_function_name`): referencing
   `aws_lambda_function.function["publish"]` from the same `for_each` is a
   cycle.
+- **One phone breakpoint in `site.css`**: `max-width: 719px` for phones,
+  `min-width: 720px` for wider. Whole pixels only (no `719.98px`), and no
+  range syntax (`width < 720px`): iOS before 16.4 ignores it.
 - **Staff emails in URLs are encoded**: `encodeURIComponent` in `api.js`,
   `unquote` in the staff Lambda.

@@ -8,6 +8,9 @@ only `http(s)`/`mailto`/`tel`/relative URLs, and treat unexpected prop types
 as empty. Every theme or prop value is from a fixed list or a hex color,
 never typed CSS.
 
+`site.css` sizes and corners come from its `:root` scale (`--sb-fs-*`,
+`--sb-radius-*`; `npm run lint:css` enforces it, whole pixels only).
+
 A block that renders new club data must also be added to the publish
 Lambda's `_club_data` and `_fingerprint`, or saves won't refresh live sites.
 
