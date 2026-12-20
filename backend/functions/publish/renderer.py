@@ -397,34 +397,80 @@ SITE_SCRIPT = """(function () {
     });
   });
   // Carousels with data-carousel move on one item every that many ms, the
-  // clock starting over while hovered or focused. One timer looks them up
-  // each tick, so carousels put in later (the editor's preview) move too.
+  // clock starting over while hovered or focused; their dots follow along.
+  // One timer looks them up each tick, so carousels put in later (the
+  // editor's preview) work too.
   setInterval(function () {
     var now = Date.now();
-    document.querySelectorAll("[data-carousel]").forEach(function (box) {
-      var ms = Number(box.getAttribute("data-carousel")) || 15000;
-      if (!box.sbNext || box.matches(":hover, :focus-within")) box.sbNext = now + ms;
-      else if (now >= box.sbNext) {
-        box.sbNext = now + ms;
-        carouselStep(box.querySelector(".sb-carousel-track"), 1);
+    document.querySelectorAll(".sb-carousel").forEach(function (box) {
+      var ms = Number(box.getAttribute("data-carousel"));
+      if (ms) {
+        if (!box.sbNext || box.matches(":hover, :focus-within")) box.sbNext = now + ms;
+        else if (now >= box.sbNext) {
+          box.sbNext = now + ms;
+          carouselStep(box.querySelector(".sb-carousel-track"), 1);
+        }
       }
+      carouselDots(box);
     });
   }, 250);
-  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
-  function carouselStep(track, dir) {
-    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
-    var step = track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
-    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
-    var atStart = track.scrollLeft <= 2;
-    var left = dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step;
+  // How far one item moves a carousel's track.
+  function carouselWidth(track) {
+    return track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
+  }
+  function carouselGo(track, left) {
     var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     track.scrollTo({ left: left, behavior: still ? "auto" : "smooth" });
   }
-  // Its ‹ › buttons.
+  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
+  function carouselStep(track, dir) {
+    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
+    var step = carouselWidth(track);
+    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+    var atStart = track.scrollLeft <= 2;
+    carouselGo(track, dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step);
+  }
+  // A carousel's dots (.sb-carousel-dots): one per place the row can stop
+  // (fewer than the items when several show at once), the current one
+  // marked; hidden when everything fits.
+  function carouselDots(box) {
+    var dots = box.querySelector(".sb-carousel-dots");
+    var track = box.querySelector(".sb-carousel-track");
+    if (!dots || !track || !track.firstElementChild) return;
+    var step = carouselWidth(track);
+    var stops = track.scrollWidth > track.clientWidth + 2 ? Math.round((track.scrollWidth - track.clientWidth) / step) + 1 : 1;
+    if (dots.children.length !== stops) {
+      dots.textContent = "";
+      for (var i = 0; i < stops; i++) {
+        var dot = document.createElement("button");
+        dot.type = "button";
+        dot.setAttribute("data-carousel-dot", String(i));
+        dot.setAttribute("aria-label", "Show " + (i + 1) + " of " + stops);
+        dots.appendChild(dot);
+      }
+    }
+    dots.hidden = stops < 2;
+    var at = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2 ? stops - 1 : Math.round(track.scrollLeft / step);
+    for (var j = 0; j < stops; j++) {
+      if (j === at) dots.children[j].setAttribute("aria-current", "true");
+      else dots.children[j].removeAttribute("aria-current");
+    }
+  }
+  // Its ‹ › buttons and dots.
   document.addEventListener("click", function (e) {
     var go = e.target.closest(".sb-carousel [data-carousel-go]");
     if (go) carouselStep(go.closest(".sb-carousel").querySelector(".sb-carousel-track"), Number(go.getAttribute("data-carousel-go")));
+    var dot = e.target.closest(".sb-carousel [data-carousel-dot]");
+    if (dot) {
+      var track = dot.closest(".sb-carousel").querySelector(".sb-carousel-track");
+      carouselGo(track, Number(dot.getAttribute("data-carousel-dot")) * carouselWidth(track));
+    }
   });
+  // Dots keep up while the row is swiped or scrolled by hand.
+  document.addEventListener("scroll", function (e) {
+    var box = e.target.closest && e.target.closest(".sb-carousel");
+    if (box) carouselDots(box);
+  }, true);
 })();"""
 
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -723,8 +769,7 @@ def _image(block, p, ctx):
         display = p.get("display") if p.get("display") in IMAGE_DISPLAYS else ""
         items = _photo_items(kind, p, ctx) if display else []
         if items:
-            # The carousels' ‹ › show unless `arrows` is "off".
-            return _section(dict(block, type=kind), aligned, _photo_head(kind, p, ctx) + _photo_display(display, items, p.get("arrows") != "off"))
+            return _section(dict(block, type=kind), aligned, _photo_head(kind, p, ctx) + _photo_display(display, items, p))
         tiles = [f"sb-tiles-{p['tile_size']}"] if not display and p.get("tile_size") in TILE_SIZES else []
         return RENDERERS[kind](dict(block, type=kind, layout=list(block.get("layout") or []) + aligned + tiles), p, ctx)
     single = _single_upload(p)
@@ -2115,8 +2160,8 @@ def _drawn_as(block_type, p):
 PHOTO_SOURCES = {"upload": "gallery", "album": "album", "albums": "albums"}
 
 # Images & Photos `display`: unset = show all (the grid, `tile_size` s/l), `fit`
-# (a square grid whose rows come out even), `carousel` (‹ › only), `auto`
-# (also moves on every 5 seconds). Mirrors IMAGE_DISPLAYS.
+# (a square grid whose rows come out even), `carousel` (moved by hand), `auto`
+# (also moves on every 5 seconds, or `seconds`). Mirrors IMAGE_DISPLAYS.
 IMAGE_DISPLAYS = ("fit", "carousel", "auto")
 TILE_SIZES = ("s", "l")
 IMAGE_CAROUSEL_MS = 5000
@@ -2216,24 +2261,42 @@ def _photo_head(kind, p, ctx):
     )
 
 
-def _photo_display(display, items, arrows):
-    """A `fit` grid or a carousel. Mirrors photoDisplay."""
+def _photo_display(display, items, p):
+    """A `fit` grid or a carousel (`auto` every `seconds`) with the `arrows`
+    (Scrolling) controls. Mirrors photoDisplay."""
     if display == "fit":
         return f'<div class="sb-photo-fit sb-fit-{_fit_columns(len(items), 6)} sb-fit-p{_fit_columns(len(items), 3)}">{"".join(items)}</div>'
-    return _carousel("sb-photo-carousel", "".join(items), IMAGE_CAROUSEL_MS if display == "auto" else 0, arrows)
+    arrows = p.get("arrows") if isinstance(p.get("arrows"), str) else ""
+    controls = CAROUSEL_CONTROLS.get(arrows, CAROUSEL_CONTROLS[""])
+    return _carousel("sb-photo-carousel", "".join(items), _carousel_ms(p.get("seconds")) if display == "auto" else 0, *controls)
 
 
-def _carousel(cls, items, ms, arrows):
+# Images & Photos Scrolling (`arrows`): (‹ ›, dots). Mirrors CAROUSEL_CONTROLS.
+CAROUSEL_CONTROLS = {"": (True, False), "off": (False, False), "dots": (False, True), "both": (True, True)}
+CAROUSEL_SECONDS = (2, 60)
+
+
+def _carousel_ms(seconds):
+    """An auto-scrolling carousel's `seconds` per move, else
+    IMAGE_CAROUSEL_MS. Mirrors carouselMs."""
+    s = seconds if isinstance(seconds, str) else ""
+    n = int(s) if re.fullmatch(r"[0-9]{1,2}", s) else 0
+    return n * 1000 if CAROUSEL_SECONDS[0] <= n <= CAROUSEL_SECONDS[1] else IMAGE_CAROUSEL_MS
+
+
+def _carousel(cls, items, ms, arrows, dots=False):
     """One row SITE_SCRIPT moves on every `ms` (0 = only by hand), with ‹ ›
-    buttons when `arrows`. Mirrors carousel."""
+    buttons when `arrows` and dots when `dots`. Mirrors carousel."""
     def go(direction, side, label, mark):
         if not arrows:
             return ""
         return f'<button type="button" class="sb-carousel-go sb-carousel-{side}" data-carousel-go="{direction}" aria-label="{label}">{mark}</button>'
 
     auto = f' data-carousel="{ms}"' if ms else ""
-    return (f'<div class="sb-carousel {cls}"{auto}>' + go(-1, "prev", "Previous", "‹")
-            + f'<div class="sb-carousel-track">{items}</div>' + go(1, "next", "Next", "›") + "</div>")
+    dotted = " sb-carousel-dotted" if dots else ""
+    return (f'<div class="sb-carousel {cls}{dotted}"{auto}>' + go(-1, "prev", "Previous", "‹")
+            + f'<div class="sb-carousel-track">{items}</div>' + go(1, "next", "Next", "›")
+            + ('<div class="sb-carousel-dots"></div>' if dots else "") + "</div>")
 
 
 def _photos(block, p, ctx):

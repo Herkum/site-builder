@@ -1259,6 +1259,9 @@ class RendererParityTest(unittest.TestCase):
             {"source": "album", "album": "a1", "tile_size": "l"}, {"source": "album", "album": "nope", "display": "carousel"},
             {"source": "albums", "heading": "Albums", "display": "carousel"}, {"source": "albums", "display": "fit", "limit": "1"},
             {"source": "upload", "images": five, "display": "auto", "arrows": "off"}, {"source": "upload", "images": five, "display": "carousel", "arrows": False},
+            {"source": "upload", "images": five, "display": "carousel", "arrows": "dots"}, {"source": "upload", "images": five, "display": "auto", "arrows": "both", "seconds": "12"},
+            {"source": "upload", "images": five, "display": "auto", "seconds": "1"}, {"source": "upload", "images": five, "display": "auto", "seconds": "61"},
+            {"source": "upload", "images": five, "display": "auto", "seconds": 8}, {"source": "upload", "images": five, "display": "carousel", "seconds": "9", "arrows": "x"},
         ]
         blocks = [{"id": f"i{n}", "type": "image", "props": props} for n, props in enumerate(cases)]
         page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
@@ -1286,6 +1289,14 @@ class RendererParityTest(unittest.TestCase):
         # Arrows hide only with "off".
         self.assertIn('data-block-id="i16"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel" data-carousel="5000"><div class="sb-carousel-track">', html)
         self.assertIn('data-block-id="i17"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel"><button', html)
+        # Scrolling: indicators add the dots' box (SITE_SCRIPT fills it);
+        # `seconds` (2 to 60, a string) sets the auto-scroll, else 5.
+        self.assertIn('data-block-id="i18"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel sb-carousel-dotted"><div class="sb-carousel-track">', html)
+        self.assertIn('</div><div class="sb-carousel-dots"></div></div></div></section>', html)
+        self.assertIn('data-block-id="i19"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel sb-carousel-dotted" data-carousel="12000"><button', html)
+        for n in (20, 21, 22):
+            self.assertIn(f'data-block-id="i{n}"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel" data-carousel="5000"><button', html)
+        self.assertIn('data-block-id="i23"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel"><button', html)  # unknown = arrows, no timer
         self.assertEqual(html.count("<script"), 1)
         # Columns for n squares: as even as can be, not too narrow.
         self.assertEqual([renderer._fit_columns(n, 6) for n in range(1, 14)], [1, 2, 3, 4, 5, 6, 4, 4, 3, 5, 6, 6, 5])

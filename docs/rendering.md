@@ -210,10 +210,14 @@ site default); classes appear only for non-default choices.
   - `fit`: equal squares in `sb-fit-<n>` columns, `sb-fit-p<n>` on phones
     (`fitColumns`/`_fit_columns`: at most 6 / 3, at least about the square
     root, fewest empty spots in the last row).
-  - `carousel` (‹ › `data-carousel-go`, shown once SITE_SCRIPT runs;
-    `arrows: "off"` hides them) and `auto` (also `data-carousel="5000"`):
-    one row of 4:3 tiles, 1 to 4 by the block's width (`carousel`/
-    `_carousel`, `sb-carousel`, a container query).
+  - `carousel` and `auto` (also `data-carousel`, every `seconds` 2-60,
+    else 5; `carouselMs`/`_carousel_ms`): one row of 4:3 tiles, 1 to 4 by
+    the block's width (`carousel`/`_carousel`, `sb-carousel`, a container
+    query). Scrolling (`arrows`, `CAROUSEL_CONTROLS`): unset ‹ ›
+    (`data-carousel-go`), `off` none, `dots` indicators, `both`. Indicators
+    are an empty `sb-carousel-dots` (and `sb-carousel-dotted`) that
+    SITE_SCRIPT fills with one dot per stop. Controls show once it runs; its
+    one timer finds carousels each tick, so ones the preview swaps in work.
   - Album photos open in full; videos play in place; album cards link to
     each album's page (`albumItem`, `albumCards`, shared with the grids).
 

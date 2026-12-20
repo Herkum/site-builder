@@ -1510,6 +1510,42 @@ div.sb-gallery,
   right: 8px;
 }
 
+/* A carousel's dots (Scrolling: indicators), made by SITE_SCRIPT: one per
+   place the row stops, the current one filled. While they show, the ‹ ›
+   stay centered on the pictures, above the dots' 24px. */
+.sb-carousel-dots {
+  display: none;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sb-js .sb-carousel-dots:not([hidden]) {
+  display: flex;
+}
+
+.sb-carousel-dots button {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.sb-carousel-dots button[aria-current] {
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.sb-js .sb-carousel-dotted:has(> .sb-carousel-dots:not([hidden])) .sb-carousel-go {
+  top: calc(50% - 12px);
+}
+
 .sb-album-photo figcaption {
   margin-top: 6px;
   font-size: var(--sb-fs-sm);

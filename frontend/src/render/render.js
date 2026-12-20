@@ -396,34 +396,80 @@ const SITE_SCRIPT = `(function () {
     });
   });
   // Carousels with data-carousel move on one item every that many ms, the
-  // clock starting over while hovered or focused. One timer looks them up
-  // each tick, so carousels put in later (the editor's preview) move too.
+  // clock starting over while hovered or focused; their dots follow along.
+  // One timer looks them up each tick, so carousels put in later (the
+  // editor's preview) work too.
   setInterval(function () {
     var now = Date.now();
-    document.querySelectorAll("[data-carousel]").forEach(function (box) {
-      var ms = Number(box.getAttribute("data-carousel")) || 15000;
-      if (!box.sbNext || box.matches(":hover, :focus-within")) box.sbNext = now + ms;
-      else if (now >= box.sbNext) {
-        box.sbNext = now + ms;
-        carouselStep(box.querySelector(".sb-carousel-track"), 1);
+    document.querySelectorAll(".sb-carousel").forEach(function (box) {
+      var ms = Number(box.getAttribute("data-carousel"));
+      if (ms) {
+        if (!box.sbNext || box.matches(":hover, :focus-within")) box.sbNext = now + ms;
+        else if (now >= box.sbNext) {
+          box.sbNext = now + ms;
+          carouselStep(box.querySelector(".sb-carousel-track"), 1);
+        }
       }
+      carouselDots(box);
     });
   }, 250);
-  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
-  function carouselStep(track, dir) {
-    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
-    var step = track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
-    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
-    var atStart = track.scrollLeft <= 2;
-    var left = dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step;
+  // How far one item moves a carousel's track.
+  function carouselWidth(track) {
+    return track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
+  }
+  function carouselGo(track, left) {
     var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     track.scrollTo({ left: left, behavior: still ? "auto" : "smooth" });
   }
-  // Its ‹ › buttons.
+  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
+  function carouselStep(track, dir) {
+    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
+    var step = carouselWidth(track);
+    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+    var atStart = track.scrollLeft <= 2;
+    carouselGo(track, dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step);
+  }
+  // A carousel's dots (.sb-carousel-dots): one per place the row can stop
+  // (fewer than the items when several show at once), the current one
+  // marked; hidden when everything fits.
+  function carouselDots(box) {
+    var dots = box.querySelector(".sb-carousel-dots");
+    var track = box.querySelector(".sb-carousel-track");
+    if (!dots || !track || !track.firstElementChild) return;
+    var step = carouselWidth(track);
+    var stops = track.scrollWidth > track.clientWidth + 2 ? Math.round((track.scrollWidth - track.clientWidth) / step) + 1 : 1;
+    if (dots.children.length !== stops) {
+      dots.textContent = "";
+      for (var i = 0; i < stops; i++) {
+        var dot = document.createElement("button");
+        dot.type = "button";
+        dot.setAttribute("data-carousel-dot", String(i));
+        dot.setAttribute("aria-label", "Show " + (i + 1) + " of " + stops);
+        dots.appendChild(dot);
+      }
+    }
+    dots.hidden = stops < 2;
+    var at = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2 ? stops - 1 : Math.round(track.scrollLeft / step);
+    for (var j = 0; j < stops; j++) {
+      if (j === at) dots.children[j].setAttribute("aria-current", "true");
+      else dots.children[j].removeAttribute("aria-current");
+    }
+  }
+  // Its ‹ › buttons and dots.
   document.addEventListener("click", function (e) {
     var go = e.target.closest(".sb-carousel [data-carousel-go]");
     if (go) carouselStep(go.closest(".sb-carousel").querySelector(".sb-carousel-track"), Number(go.getAttribute("data-carousel-go")));
+    var dot = e.target.closest(".sb-carousel [data-carousel-dot]");
+    if (dot) {
+      var track = dot.closest(".sb-carousel").querySelector(".sb-carousel-track");
+      carouselGo(track, Number(dot.getAttribute("data-carousel-dot")) * carouselWidth(track));
+    }
   });
+  // Dots keep up while the row is swiped or scrolled by hand.
+  document.addEventListener("scroll", function (e) {
+    var box = e.target.closest && e.target.closest(".sb-carousel");
+    if (box) carouselDots(box);
+  }, true);
 })();`;
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -1694,25 +1740,41 @@ function photoHead(kind, p, ctx) {
 }
 
 // The pictures as a `fit` grid (columns for wide screens and phones) or a
-// carousel (`auto` moves on too).
-function photoDisplay(display, items, arrows) {
+// carousel (`auto` moves on too, every `seconds`), with the `arrows`
+// (Scrolling) controls. Mirrors _photo_display.
+function photoDisplay(display, items, p) {
   if (display === "fit") {
     return `<div class="sb-photo-fit sb-fit-${fitColumns(items.length, 6)} sb-fit-p${fitColumns(items.length, 3)}">${items.join("")}</div>`;
   }
-  return carousel("sb-photo-carousel", items.join(""), display === "auto" ? IMAGE_CAROUSEL_MS : 0, arrows);
+  const controls = own(CAROUSEL_CONTROLS, str(p.arrows)) ? CAROUSEL_CONTROLS[str(p.arrows)] : CAROUSEL_CONTROLS[""];
+  return carousel("sb-photo-carousel", items.join(""), display === "auto" ? carouselMs(p.seconds) : 0, ...controls);
+}
+
+// Images & Photos Scrolling (`arrows`): [‹ ›, dots]. Unset = ‹ › (blocks
+// from before it); "off" = swiping or scrolling only.
+const CAROUSEL_CONTROLS = { "": [true, false], off: [false, false], dots: [false, true], both: [true, true] };
+
+// An auto-scrolling carousel's `seconds` per move (whole seconds,
+// CAROUSEL_SECONDS), else IMAGE_CAROUSEL_MS. Mirrors _carousel_ms.
+const CAROUSEL_SECONDS = [2, 60];
+function carouselMs(seconds) {
+  const s = str(seconds);
+  const n = /^[0-9]{1,2}$/.test(s) ? Number(s) : 0;
+  return n >= CAROUSEL_SECONDS[0] && n <= CAROUSEL_SECONDS[1] ? n * 1000 : IMAGE_CAROUSEL_MS;
 }
 
 // A carousel: one row SITE_SCRIPT moves on every `ms` (0 = only by hand),
-// with ‹ › buttons when `arrows` (shown once SITE_SCRIPT runs). Mirrors
-// _carousel.
-function carousel(cls, items, ms, arrows) {
+// with ‹ › buttons when `arrows` and dots under it when `dots` (both shown
+// once SITE_SCRIPT runs; it makes the dots). Mirrors _carousel.
+function carousel(cls, items, ms, arrows, dots = false) {
   const go = (dir, side, label, mark) =>
     arrows ? `<button type="button" class="sb-carousel-go sb-carousel-${side}" data-carousel-go="${dir}" aria-label="${label}">${mark}</button>` : "";
   return (
-    `<div class="sb-carousel ${cls}"${ms ? ` data-carousel="${ms}"` : ""}>` +
+    `<div class="sb-carousel ${cls}${dots ? " sb-carousel-dotted" : ""}"${ms ? ` data-carousel="${ms}"` : ""}>` +
     go(-1, "prev", "Previous", "‹") +
     `<div class="sb-carousel-track">${items}</div>` +
     go(1, "next", "Next", "›") +
+    (dots ? '<div class="sb-carousel-dots"></div>' : "") +
     "</div>"
   );
 }
@@ -1731,7 +1793,8 @@ const PHOTO_SOURCES = { upload: "gallery", album: "album", albums: "albums" };
 
 // Images & Photos `display`: unset = show all (the grid, `tile_size` s/l
 // for smaller or bigger tiles), `fit` (a square grid whose rows come out
-// even), `carousel` (‹ › only), `auto` (also moves on every 5 seconds).
+// even), `carousel` (moved by hand), `auto` (also moves on every 5 seconds,
+// or `seconds`).
 const IMAGE_DISPLAYS = ["fit", "carousel", "auto"];
 const TILE_SIZES = ["s", "l"];
 const IMAGE_CAROUSEL_MS = 5000;
@@ -1907,8 +1970,7 @@ const RENDERERS = {
     if (kind !== "image") {
       const display = IMAGE_DISPLAYS.includes(p.display) ? p.display : "";
       const items = display ? photoItems(kind, p, ctx) : [];
-      // The carousels' ‹ › show unless `arrows` is "off".
-      if (items.length) return section({ ...block, type: kind }, aligned, photoHead(kind, p, ctx) + photoDisplay(display, items, p.arrows !== "off"));
+      if (items.length) return section({ ...block, type: kind }, aligned, photoHead(kind, p, ctx) + photoDisplay(display, items, p));
       const tiles = !display && TILE_SIZES.includes(p.tile_size) ? [`sb-tiles-${p.tile_size}`] : [];
       return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned, ...tiles] }, p, ctx);
     }

@@ -650,6 +650,24 @@ export function ChoiceIcon({ kind }) {
       </svg>
     );
   }
+  // Images & photos Scrolling: a picture, with ‹ › beside it and/or dots
+  // under it.
+  const scrolls = { "scroll-off": [0, 0], "scroll-arrows": [1, 0], "scroll-dots": [0, 1], "scroll-both": [1, 1] };
+  if (scrolls[kind]) {
+    const [arrows, dots] = scrolls[kind];
+    const h = dots ? 8 : 11;
+    return (
+      <svg {...box}>
+        <rect x="5" y="1.5" width="10" height={h} rx="1" fill="currentColor" />
+        {arrows ? (
+          <path d={`M3 ${1.5 + h / 2 - 2} L1 ${1.5 + h / 2} L3 ${1.5 + h / 2 + 2} M17 ${1.5 + h / 2 - 2} L19 ${1.5 + h / 2} L17 ${1.5 + h / 2 + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+        ) : null}
+        {dots
+          ? [7, 10, 13].map((cx) => <circle key={cx} cx={cx} cy="13.5" r="1.25" fill="currentColor" opacity={cx === 10 ? 1 : 0.45} />)
+          : null}
+      </svg>
+    );
+  }
   // The site default: a blank square.
   if (kind === "default") {
     return (
@@ -870,6 +888,20 @@ function Field({ field, value, onChange, visual }) {
       return <ColorInput value={value} fallback="#eef1f6" label={field.label} typed={false} onChange={onChange} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+    case "number":
+      // Kept as typed text (props are strings); the renderers check the range.
+      return (
+        <input
+          type="number"
+          inputMode="numeric"
+          min={field.min}
+          max={field.max}
+          step="1"
+          value={value || ""}
+          placeholder={field.placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
     case "multiselect":
       return <MultiSelectField field={field} value={value} onChange={onChange} />;
     case "ordered":
