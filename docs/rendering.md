@@ -135,8 +135,10 @@ site default); classes appear only for non-default choices.
 - **Sponsors** (`sponsors`; `levels` limits tiers): `cards` (one grid),
   `tiers` (by tier; "Other sponsors" for unknown tiers), `spotlight`
   (one at random per visit via SITE_SCRIPT; the first without it), or
-  `carousel` (one row that SITE_SCRIPT moves on one card every 15 s;
-  ‹ › only with `arrows: "on"`;
+  `carousel` (one row that SITE_SCRIPT moves on one card every `seconds`,
+  2-60, else 15;
+  Scrolling `arrows` as the Image block's (`SPONSOR_CONTROLS`), but unset
+  = none and `on` = ‹ ›;
   `data-carousel`, paused on hover or focus; a row to scroll by hand
   without it; 1 to 4 whole cards by the block's own width, a container
   query on `.sb-carousel`). `show`

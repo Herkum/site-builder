@@ -2268,20 +2268,22 @@ def _photo_display(display, items, p):
         return f'<div class="sb-photo-fit sb-fit-{_fit_columns(len(items), 6)} sb-fit-p{_fit_columns(len(items), 3)}">{"".join(items)}</div>'
     arrows = p.get("arrows") if isinstance(p.get("arrows"), str) else ""
     controls = CAROUSEL_CONTROLS.get(arrows, CAROUSEL_CONTROLS[""])
-    return _carousel("sb-photo-carousel", "".join(items), _carousel_ms(p.get("seconds")) if display == "auto" else 0, *controls)
+    return _carousel("sb-photo-carousel", "".join(items), _carousel_ms(p.get("seconds"), IMAGE_CAROUSEL_MS) if display == "auto" else 0, *controls)
 
 
 # Images & Photos Scrolling (`arrows`): (‹ ›, dots). Mirrors CAROUSEL_CONTROLS.
 CAROUSEL_CONTROLS = {"": (True, False), "off": (False, False), "dots": (False, True), "both": (True, True)}
+# The Sponsors carousel's: unset = none, "on" = ‹ ›. Mirrors SPONSOR_CONTROLS.
+SPONSOR_CONTROLS = {"": (False, False), "on": (True, False), "dots": (False, True), "both": (True, True)}
 CAROUSEL_SECONDS = (2, 60)
 
 
-def _carousel_ms(seconds):
-    """An auto-scrolling carousel's `seconds` per move, else
-    IMAGE_CAROUSEL_MS. Mirrors carouselMs."""
+def _carousel_ms(seconds, fallback):
+    """A moving carousel's `seconds` per move, else `fallback` ms. Mirrors
+    carouselMs."""
     s = seconds if isinstance(seconds, str) else ""
     n = int(s) if re.fullmatch(r"[0-9]{1,2}", s) else 0
-    return n * 1000 if CAROUSEL_SECONDS[0] <= n <= CAROUSEL_SECONDS[1] else IMAGE_CAROUSEL_MS
+    return n * 1000 if CAROUSEL_SECONDS[0] <= n <= CAROUSEL_SECONDS[1] else fallback
 
 
 def _carousel(cls, items, ms, arrows, dots=False):
@@ -2482,10 +2484,11 @@ def _sponsors(block, p, ctx):
         more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
         body = f"{_spotlight(sponsors, show)}{thanks}</div>{more}"
     elif layout == "carousel":
-        # One row of cards that SITE_SCRIPT moves along; ‹ › only with
-        # `arrows: "on"`. Mirrors sponsors.
+        # One row of cards that SITE_SCRIPT moves along, with the Scrolling
+        # (`arrows`) controls. Mirrors sponsors.
         cards = "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier")), False, show) for s in sponsors)
-        body = _carousel("sb-sponsor-carousel", cards, SPONSOR_CAROUSEL_MS, p.get("arrows") == "on") + thanks
+        controls = SPONSOR_CONTROLS.get(_str(p.get("arrows")), SPONSOR_CONTROLS[""])
+        body = _carousel("sb-sponsor-carousel", cards, _carousel_ms(p.get("seconds"), SPONSOR_CAROUSEL_MS), *controls) + thanks
     elif layout == "cards":
         # One grid of cards, each with its level; no level headings.
         body = '<div class="sb-sponsor-grid">' + "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier")), False, show) for s in sponsors) + "</div>" + thanks

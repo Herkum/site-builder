@@ -1747,20 +1747,22 @@ function photoDisplay(display, items, p) {
     return `<div class="sb-photo-fit sb-fit-${fitColumns(items.length, 6)} sb-fit-p${fitColumns(items.length, 3)}">${items.join("")}</div>`;
   }
   const controls = own(CAROUSEL_CONTROLS, str(p.arrows)) ? CAROUSEL_CONTROLS[str(p.arrows)] : CAROUSEL_CONTROLS[""];
-  return carousel("sb-photo-carousel", items.join(""), display === "auto" ? carouselMs(p.seconds) : 0, ...controls);
+  return carousel("sb-photo-carousel", items.join(""), display === "auto" ? carouselMs(p.seconds, IMAGE_CAROUSEL_MS) : 0, ...controls);
 }
 
 // Images & Photos Scrolling (`arrows`): [‹ ›, dots]. Unset = ‹ › (blocks
 // from before it); "off" = swiping or scrolling only.
 const CAROUSEL_CONTROLS = { "": [true, false], off: [false, false], dots: [false, true], both: [true, true] };
+// The Sponsors carousel's: unset = none (blocks from before it), "on" = ‹ ›.
+const SPONSOR_CONTROLS = { "": [false, false], on: [true, false], dots: [false, true], both: [true, true] };
 
-// An auto-scrolling carousel's `seconds` per move (whole seconds,
-// CAROUSEL_SECONDS), else IMAGE_CAROUSEL_MS. Mirrors _carousel_ms.
+// A moving carousel's `seconds` per move (whole seconds, CAROUSEL_SECONDS),
+// else `fallback` ms. Mirrors _carousel_ms.
 const CAROUSEL_SECONDS = [2, 60];
-function carouselMs(seconds) {
+function carouselMs(seconds, fallback) {
   const s = str(seconds);
   const n = /^[0-9]{1,2}$/.test(s) ? Number(s) : 0;
-  return n >= CAROUSEL_SECONDS[0] && n <= CAROUSEL_SECONDS[1] ? n * 1000 : IMAGE_CAROUSEL_MS;
+  return n >= CAROUSEL_SECONDS[0] && n <= CAROUSEL_SECONDS[1] ? n * 1000 : fallback;
 }
 
 // A carousel: one row SITE_SCRIPT moves on every `ms` (0 = only by hand),
@@ -2120,9 +2122,10 @@ const RENDERERS = {
       body = `${spotlight(sponsors, show)}${thanks}</div>${more}`;
     } else if (layout === "carousel") {
       // One row of cards that SITE_SCRIPT moves along (without it, a row to
-      // scroll by hand); ‹ › only with `arrows: "on"`.
+      // scroll by hand), with the Scrolling (`arrows`) controls.
       const cards = sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("");
-      body = carousel("sb-sponsor-carousel", cards, SPONSOR_CAROUSEL_MS, p.arrows === "on") + thanks;
+      const controls = own(SPONSOR_CONTROLS, str(p.arrows)) ? SPONSOR_CONTROLS[str(p.arrows)] : SPONSOR_CONTROLS[""];
+      body = carousel("sb-sponsor-carousel", cards, carouselMs(p.seconds, SPONSOR_CAROUSEL_MS), ...controls) + thanks;
     } else if (layout === "cards") {
       // One grid of cards, each with its level; no level headings.
       body = '<div class="sb-sponsor-grid">' + sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("") + "</div>" + thanks;

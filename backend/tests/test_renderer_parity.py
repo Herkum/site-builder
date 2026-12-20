@@ -802,6 +802,8 @@ class RendererParityTest(unittest.TestCase):
             # The carousel: one row of cards.
             {"layout": "carousel", "logo_size": "m", "thanks": "Thanks!"}, {"layout": "carousel", "levels": ["Nobody"]},
             {"layout": "carousel", "arrows": "on"}, {"layout": "carousel", "arrows": True},
+            {"layout": "carousel", "arrows": "dots"}, {"layout": "carousel", "arrows": "both", "seconds": "8"},
+            {"layout": "carousel", "seconds": "99"},
         ])]
         # The Content block's sponsor was removed: old blocks' settings are ignored.
         blocks += [{"id": f"c{i}", "type": "content", "props": dict({"heading": "H", "text": "Body"}, **props)} for i, props in enumerate([
@@ -829,7 +831,12 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('data-block-id="s15"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000"><button type="button" '
                       'class="sb-carousel-go sb-carousel-prev" data-carousel-go="-1" aria-label="Previous">‹</button>', html)
         self.assertNotIn('data-block-id="s16"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000"><button', html)
-        self.assertEqual(html.count("sb-carousel-go"), 2)
+        # Scrolling: indicators alone, then arrows and indicators.
+        self.assertIn('data-block-id="s17"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel sb-carousel-dotted" data-carousel="15000"><div class="sb-carousel-track">', html)
+        self.assertIn('data-block-id="s18"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel sb-carousel-dotted" data-carousel="8000"><button', html)
+        self.assertIn('data-block-id="s19"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000">', html)  # out of range: 15
+        self.assertEqual(html.count("sb-carousel-go"), 4)
+        self.assertEqual(html.count('<div class="sb-carousel-dots"></div>'), 2)
         # No logo: the name links instead. No "Visit website" text any more.
         self.assertIn('<h3><a href="https://gold.example" rel="noopener">Gold Now</a></h3>', html)
         self.assertNotIn("Visit website", html)
