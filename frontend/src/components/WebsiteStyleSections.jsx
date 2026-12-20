@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
-import { ChoiceIcon, ColorInput, ColorSelect } from "./Fields.jsx";
+import { ChoiceIcon, ColorInput, ColorSelect, FieldList } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
 // Website Style sections. Every choice is one of the renderers' listed values
@@ -146,6 +146,16 @@ const TEXT_ROWS = [
         ],
       ],
       ["button_case", "Case", CASES],
+      [
+        "button_effect",
+        "Effect",
+        [
+          ["none", "None"],
+          ["groove", "Groove"],
+          ["outset", "Outset"],
+          ["shadow", "Outset Shadow"],
+        ],
+      ],
     ],
   },
   // The Schedule & News block's kind pills, each its own color
@@ -341,6 +351,7 @@ function Sample({ row, theme }) {
       color: textOn("button_text_color", theme),
       fontWeight: 600,
       textTransform: css("button_case", "none"),
+      boxShadow: css("button_effect", "none"),
     };
   }
   return (
@@ -997,12 +1008,19 @@ export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed })
 }
 
 export const ALIGN_LABELS = { left: "Left", center: "Centered", right: "Right" };
-export const POSITION_LABELS = { left: "Left", center: "Centered", right: "Right" };
-export const WIDTH_LABELS = { narrow: "Narrow", normal: "Normal", wide: "Wide" };
 export const SPACING_LABELS = { compact: "Compact", normal: "Normal", roomy: "Roomy" };
+// Block width (layout_span): the block's share of a row; "" = Full width.
+export const SPAN_LABELS = { "": "Full width", "2-3": "2/3", "1-2": "1/2", "1-3": "1/3" };
 
 // The same icon rows as a block's own Layout (blockLayoutFields): label on
 // the left, icons on the right, each one's name as its tooltip.
+const BLOCK_GAPS = [
+  ["", "None"],
+  ["s", "Small"],
+  ["m", "Medium"],
+  ["l", "Large"],
+];
+
 export function BlockLayoutDefaults({ theme, setTheme }) {
   const row = (key, label, labels, values, icon, hint) => (
     <div className="field">
@@ -1019,19 +1037,19 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
       <div className="field-grid visual">
         {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
           "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
-        {row("block_position", "Block alignment", POSITION_LABELS, ["left", "center", "right"], (v) => `block-${v}`,
-          "Where each block sits on the page: left, centered, or right. At Normal or Wide width a block that fills the page can't move, but its text column still does. A block can set its own in its Layout.")}
-        {row("block_width", "Width", WIDTH_LABELS, ["narrow", "normal", "wide"], (v) => `width-${v}`,
-          "How wide each block's content runs on the page: Narrow, Normal, or Wide. A block can set its own in its Layout.")}
         {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`,
           "The space above and below each block. A block can set its own in its Layout.")}
+      </div>
+      <div className="field">
+        <TipLabel hint="The space between blocks that share a row (Block width 1/3, 1/2, 2/3).">Gap between side-by-side blocks</TipLabel>
+        <Segmented label="Gap between side-by-side blocks" options={BLOCK_GAPS} value={theme.block_gap || ""} onChange={(v) => setTheme({ block_gap: v })} />
       </div>
     </section>
   );
 }
 
 // A block's own Layout fields (layout_*), defaulting to the site's.
-// Alignment, width, and spacing are icon buttons with the label as tooltip.
+// Block width and spacing are icon buttons with the label as tooltip.
 export function blockLayoutFields(type, theme) {
   const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
   return [
@@ -1047,21 +1065,15 @@ export function blockLayoutFields(type, theme) {
       options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
       icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
     },
-    // Where the block itself sits: it moves when it's narrower than the page.
+    // The block's share of a row: blocks with one sit side by side, left to
+    // right (renderers' rows). Only per block, no site default.
     {
-      name: "layout_position",
-      label: "Block alignment",
-      hint: "Where the block sits on the page: left, centered, or right. At Normal or Wide width a block that fills the page can't move, but its text column still does.",
+      name: "layout_span",
+      label: "Block width",
+      hint: "How much of a row the block takes. Blocks next to each other share a row, left to right, and the next one starts a new row when it doesn't fit. Phones show one block per row.",
       type: "select",
-      options: [...site(POSITION_LABELS, "block_position"), ...Object.entries(POSITION_LABELS)],
-      icons: { "": "default", left: "block-left", center: "block-center", right: "block-right" },
-    },
-    {
-      name: "layout_width",
-      label: "Width",
-      type: "select",
-      options: [...site(WIDTH_LABELS, "block_width"), ...Object.entries(WIDTH_LABELS)],
-      icons: { "": "default", narrow: "width-narrow", normal: "width-normal", wide: "width-wide" },
+      options: Object.entries(SPAN_LABELS),
+      icons: { "": "span-full", "2-3": "span-2-3", "1-2": "span-1-2", "1-3": "span-1-3" },
     },
     {
       name: "layout_spacing",
@@ -1117,6 +1129,31 @@ export function blockLayoutFields(type, theme) {
       hint: "Darkened a little so white text stays readable.",
       showIf: (p) => p.layout_bg_on === true && p.layout_bg_kind === "photo",
     },
+    // The block's heading in a colored strip across the panel's top: a
+    // color picker like the background's (Custom adds its own color).
+    {
+      background: "background",
+      name: "layout_bar",
+      label: "Title bar",
+      type: "colorselect",
+      options: [
+        ["", "None", "none"],
+        ["black", "Black", "#141414"],
+        ["accent", "Primary color", theme.primary],
+        ["secondary", "Secondary color", theme.secondary || theme.primary],
+        ["custom", "Custom", null],
+      ],
+      hint: "Puts the block's heading in a strip across the top of the background.",
+      showIf: (p) => p.layout_bg_on === true,
+    },
+    {
+      background: "background",
+      name: "layout_bar_hex",
+      label: "Title bar color",
+      type: "color",
+      inline: true,
+      showIf: (p) => p.layout_bg_on === true && p.layout_bar === "custom",
+    },
     { background: "border", toggle: true, name: "layout_border", label: "Border", type: "checkbox", text: "Border", showIf: (p) => p.layout_bg_on === true },
     // Rounded is part of the border; a block rounded before that rule keeps
     // the toggle so it can be turned off.
@@ -1142,19 +1179,6 @@ export function blockLayoutFields(type, theme) {
       ],
       icons: { small: "radius-small", "": "radius-medium", large: "radius-large" },
       showIf: (p) => p.layout_bg_on === true && p.layout_rounded === true,
-    },
-    // The older full-width background, only on blocks that use it.
-    {
-      background: "background",
-      name: "layout_background",
-      label: "Full-width background (old)",
-      type: "select",
-      options: [
-        ["", "None"],
-        ["light", "Light"],
-        ["accent", "Primary color"],
-      ],
-      onlyIfSet: true,
     },
   ].filter(Boolean);
 }
@@ -1245,6 +1269,60 @@ function Segmented({ label, options, value, onChange }) {
   );
 }
 
+// The page title band (page_title): off, or a band in one of the six site
+// colors (Colors tab), each with a swatch.
+const pageTitleBands = (theme) => [
+  ["", "None", "none"],
+  ["accent", "Primary", theme.primary],
+  ["page", "Background", theme.background],
+  ["text", "Text", theme.text],
+  ["secondary", "Secondary", theme.secondary || theme.primary],
+  ["light", "Card color", lightTint(theme)],
+  ["on_primary", "Text on primary", onPrimaryOf(theme)],
+];
+
+// Page background (PAGE_BG_SETTINGS + bg_image), on the Colors tab: a
+// gradient and a picture behind every page.
+const PAGE_BG_FIELDS = [
+  {
+    name: "bg_gradient",
+    label: "Color",
+    type: "select",
+    options: [
+      ["", "Flat: the Background color"],
+      ["on", "Gradient: darker toward the bottom"],
+    ],
+  },
+  { name: "bg_image", label: "Picture", type: "image", hint: "Shows behind every page, under the blocks, e.g. your logo large at the left." },
+  {
+    name: "bg_image_place",
+    label: "Place",
+    type: "select",
+    options: [
+      ["cover", "Fill the page"],
+      ["left", "Large at the left (hidden on phones)"],
+    ],
+    half: true,
+    showIf: (t) => !!t.bg_image,
+  },
+  {
+    name: "bg_image_fade",
+    label: "Strength",
+    type: "select",
+    options: [
+      ["", "Full"],
+      ["soft", "Faded"],
+    ],
+    half: true,
+    showIf: (t) => !!t.bg_image,
+  },
+];
+
+export function PageBackground({ theme, setTheme }) {
+  const values = { bg_gradient: "", bg_image: "", bg_image_place: "cover", bg_image_fade: "", ...theme };
+  return <FieldList fields={PAGE_BG_FIELDS} values={values} onChange={(next) => setTheme(Object.fromEntries(PAGE_BG_FIELDS.map((f) => [f.name, next[f.name] || ""])))} />;
+}
+
 export function HeaderFooter({ site, theme, setTheme }) {
   // Until a club changes its header here, its settings show (and start
   // from) its old bar or banner; the first change saves them all.
@@ -1326,6 +1404,15 @@ export function HeaderFooter({ site, theme, setTheme }) {
           <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />,
           "Where the club name sits in the header: on the left, or centered.",
         )}
+        {row(
+          "Page title band",
+          <ColorSelect
+            field={{ label: "Page title band", options: pageTitleBands(theme) }}
+            value={pageTitleBands(theme).some(([v]) => v === theme.page_title) ? theme.page_title : ""}
+            onChange={(v) => setTheme({ page_title: v })}
+          />,
+          "A band under the header with the page's name, on every page but Home, in one of the site's six colors (Colors tab).",
+        )}
         <div className="field">
           <span className="field-inline">
             <label className="checkbox switch">
@@ -1406,8 +1493,24 @@ export function HeaderFooter({ site, theme, setTheme }) {
       "footer",
       "Footer",
       <>
+      {row(
+        "Background",
+        <ColorChoice label="Footer background" value={theme.footer_bg || "page"} theme={theme} named={headerBgs(theme)} onChange={(v) => setTheme({ footer_bg: v === "page" ? "" : v })} />,
+        "The footer's fill: the page's Background (no fill), the Card color, Primary, Secondary, or your own.",
+      )}
+      {row(
+        "Text color",
+        <ColorChoice
+          label="Footer text color"
+          value={theme.footer_text || "auto"}
+          theme={theme}
+          named={headerTexts(theme, theme.footer_bg || "page")}
+          onChange={(v) => setTheme({ footer_text: v === "auto" ? "" : v })}
+        />,
+        "The footer's words and links. Default picks one that reads on the fill.",
+      )}
       <div className="field">
-        <TipLabel hint="From Club Info. The footer always shows the © line, and the Privacy policy and Terms links when they're set in Club Info.">Shows</TipLabel>
+        <TipLabel hint="From Club Info. The footer always shows the © line and the Cookie policy link, and the Privacy policy and Terms links when they're set in Club Info.">Shows</TipLabel>
         {switchField("footer_contact", "Contact email and phone")}
         {switchField("footer_socials", "Social links")}
       </div>

@@ -2,6 +2,7 @@
 frontend/src/render/render.js: test_renderer_parity.py requires identical
 output, so change both together."""
 
+import math
 import re
 from datetime import date as Date
 from datetime import timedelta
@@ -134,7 +135,12 @@ HEADER_SETTINGS = {
     # own way (Header + side menu yes, the top header no).
     "header_fixed": ("", "on", "off"),
     "toc": ("", "off"),
+    # A band across the top of every page but Home with the page's title.
+    "page_title": ("", "accent", "page", "text", "secondary", "light", "on_primary"),
 }
+# Page background (Website Style's Colors): a gradient down the page color,
+# and an uploaded picture (`bg_image`) filling the page or large at the left.
+PAGE_BG_SETTINGS = {"bg_gradient": ("", "on"), "bg_image_place": ("cover", "left"), "bg_image_fade": ("", "soft")}
 SIGNIN_LABELS = {"in": "Sign in", "up": "Sign up", "both": "Sign in / Sign up"}
 # Header background and text: a site color or hex. "page" = no fill; "auto"
 # text = the text color on page/light, white otherwise.
@@ -149,6 +155,14 @@ HEADER_TEXTS = {"auto": "", "text": "var(--sb-text)", "white": "#fff", "accent":
 # Text styles: (theme key, CSS variable, choices, default). The default writes
 # nothing (site.css falls back to the original look), and only listed values
 # reach the page.
+# Button effects as box-shadows (button_effect). Mirrors BUTTON_EFFECTS.
+BUTTON_EFFECTS = {
+    "none": "",
+    "groove": "inset 0 0 0 1px rgba(0,0,0,.35),inset 0 0 0 3px rgba(255,255,255,.3),inset 0 0 0 4px rgba(0,0,0,.35)",
+    "outset": "inset 3px 3px 0 rgba(255,255,255,.5),inset -3px -3px 0 rgba(0,0,0,.5),0 3px 0 rgba(0,0,0,.5)",
+    "shadow": "inset 3px 3px 0 rgba(255,255,255,.5),inset -3px -3px 0 rgba(0,0,0,.5),0 3px 0 rgba(0,0,0,.5),0 10px 18px rgba(0,0,0,.45)",
+}
+
 STYLE_VARS = [
     ("body_size", "--sb-body-size", {"s": "1rem", "m": "", "l": "1.125rem", "xl": "1.25rem"}, "m"),
     ("h1_size", "--sb-h1-size", {"s": "clamp(1.9rem, 5vw, 3rem)", "m": "", "l": "clamp(2.6rem, 7vw, 4.5rem)", "xl": "clamp(3rem, 8.5vw, 5.5rem)"}, "m"),
@@ -183,6 +197,10 @@ STYLE_VARS = [
     ("button_color", "--sb-button-color", "color", "accent"),
     ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
+    # A carved line, a raised edge (light top left, dark bottom right, a
+    # dark lip under it), or the
+    # raised edge with a drop shadow.
+    ("button_effect", "--sb-button-effect", BUTTON_EFFECTS, "none"),
     # "auto": the site's Text on primary color (white until it's set).
     ("button_text_color", "--sb-button-text", "color", "auto"),
     # Schedule & News pills, one color per kind ("auto": site.css's own), and
@@ -214,14 +232,22 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("
 
 # Block layout: site defaults and each block's layout_* override ("" =
 # default). Classes only for non-default choices. The Hero keeps its own
-# alignment, the Image its own width.
-LAYOUT_DEFAULTS = {"block_align": ("left", "center"), "block_width": ("normal", "narrow", "wide"),
-                   "block_spacing": ("normal", "compact", "roomy"), "block_position": ("center", "left", "right")}
+# alignment.
+LAYOUT_DEFAULTS = {
+    "block_align": ("left", "center"),
+    "block_spacing": ("normal", "compact", "roomy"),
+    # The gap between blocks sharing a row (`sb-gap-*` on <body>).
+    "block_gap": ("", "s", "m", "l"),
+}
 LAYOUT_ALIGN = ("left", "center", "right")
-BLOCK_POSITIONS = ("left", "center", "right")
+# The retired Content width (layout_width) is ignored, except that an old
+# Image block that had one set no longer uses its own width.
 LAYOUT_WIDTH = ("narrow", "normal", "wide")
 LAYOUT_SPACING = ("compact", "normal", "roomy")
-LAYOUT_BACKGROUND = ("light", "accent")
+# Block width (layout_span): a share of the 1080px column, "" = all of it.
+LAYOUT_SPANS = ("2-3", "1-2", "1-3")
+# A Background panel's title bar colors (`layout_bar`).
+LAYOUT_BARS = ("black", "accent", "secondary", "custom")
 
 # The one script on every published page. It runs in <head>, listens on
 # document, and adds sb-js to <html>, so things hide only when it can show
@@ -234,6 +260,8 @@ LAYOUT_BACKGROUND = ("light", "accent")
 # - paging ([data-page]), counting only rows the team filter left, back to
 #   page 1 when it changes
 # - Sponsor Spotlight: one random sponsor per visit ([data-spotlight])
+# - carousels: ‹ › buttons ([data-carousel-go]) and moving on one item every
+#   N ms ([data-carousel])
 SITE_SCRIPT = """(function () {
   var root = document.documentElement;
   root.classList.add("sb-js");
@@ -367,6 +395,34 @@ SITE_SCRIPT = """(function () {
         card.hidden = i !== pick;
       });
     });
+    // Carousels with data-carousel move on one item every that many ms;
+    // paused while hovered or focused.
+    document.querySelectorAll("[data-carousel]").forEach(function (box) {
+      var track = box.querySelector(".sb-carousel-track");
+      var paused = false;
+      box.addEventListener("mouseenter", function () { paused = true; });
+      box.addEventListener("mouseleave", function () { paused = false; });
+      box.addEventListener("focusin", function () { paused = true; });
+      box.addEventListener("focusout", function () { paused = false; });
+      setInterval(function () {
+        if (!paused) carouselStep(track, 1);
+      }, Number(box.getAttribute("data-carousel")) || 15000);
+    });
+  });
+  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
+  function carouselStep(track, dir) {
+    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
+    var step = track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
+    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+    var atStart = track.scrollLeft <= 2;
+    var left = dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step;
+    var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.scrollTo({ left: left, behavior: still ? "auto" : "smooth" });
+  }
+  // Its ‹ › buttons.
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest(".sb-carousel [data-carousel-go]");
+    if (go) carouselStep(go.closest(".sb-carousel").querySelector(".sb-carousel-track"), Number(go.getAttribute("data-carousel-go")));
   });
 })();"""
 
@@ -387,8 +443,8 @@ IMAGE_ALIGNS = ("left", "center", "right")
 
 
 def _image_own_width(p):
-    """An old Image block's own width (narrow / wide / full), until a Layout
-    width replaces it. Mirrors imageOwnWidth."""
+    """An old Image block's own width (narrow / wide / full), unless it had a
+    Content width set. Mirrors imageOwnWidth."""
     return p.get("width") if p.get("width") in IMAGE_WIDTHS and p.get("layout_width") not in LAYOUT_WIDTH else ""
 
 
@@ -599,6 +655,8 @@ def _heading(tag, value):
 def _block_heading(p):
     """A block's own heading at its Heading size: small h3, large the page's
     h1, else (unset) h2. The Content block has its own (with the older xlarge)."""
+    if _bar_on(p):
+        return ""
     size = p.get("heading_size")
     return _heading("h3" if size == "small" else "h1" if size == "large" else "h2", p.get("heading"))
 
@@ -616,7 +674,26 @@ def _placeholder(ctx, label):
 def _section(block, classes, inner, extra=""):
     cls = " ".join(["sb-block", f"sb-{block['type']}"] + classes + block.get("layout", []))
     panel = f' style="{block["panel_style"]}"' if block.get("panel_style") else ""
-    return f'<section class="{cls}" data-block-id="{esc(block["id"])}"{extra}><div class="sb-inner"{panel}>{inner}</div></section>'
+    return f'<section class="{cls}" data-block-id="{esc(block["id"])}"{extra}><div class="sb-inner"{panel}>{block.get("bar", "")}{inner}</div></section>'
+
+
+def _bar_on(p):
+    """A Background panel's title bar (`layout_bar`): the block's heading, at
+    its Heading size, in a colored strip across the top of the panel
+    (render_block); _block_heading then leaves it out. Mirrors barOn."""
+    return (p.get("layout_bg_on") is True and p.get("layout_bar") in LAYOUT_BARS
+            and (p.get("layout_bar") != "custom" or bool(HEX_COLOR.fullmatch(_str(p.get("layout_bar_hex"))))))
+
+
+def _bar_style(p):
+    """A custom title bar's color and words that read on it (near-black on a
+    light color, else white). Mirrors barStyle."""
+    if p.get("layout_bar") != "custom":
+        return ""
+    hex_color = _str(p.get("layout_bar_hex"))
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    text = "#141414" if r * 299 + g * 587 + b * 114 >= 150000 else "#fff"
+    return f' style="--sb-bar-bg:{hex_color};--sb-bar-text:{text}"'
 
 
 def _hero(block, p, ctx):
@@ -642,7 +719,16 @@ def _image(block, p, ctx):
     aligned = [f"sb-imgal-{p['image_align']}"] if p.get("image_align") in IMAGE_ALIGNS else []
     kind = _drawn_as("image", p)
     if kind != "image":
-        return RENDERERS[kind](dict(block, type=kind, layout=list(block.get("layout") or []) + aligned), p, ctx)
+        display = p.get("display") if p.get("display") in IMAGE_DISPLAYS else ""
+        items = _photo_items(kind, p, ctx) if display else []
+        if items:
+            # The carousels' ‹ › show unless `arrows` is "off".
+            return _section(dict(block, type=kind), aligned, _photo_head(kind, p, ctx) + _photo_display(display, items, p.get("arrows") != "off"))
+        tiles = [f"sb-tiles-{p['tile_size']}"] if not display and p.get("tile_size") in TILE_SIZES else []
+        return RENDERERS[kind](dict(block, type=kind, layout=list(block.get("layout") or []) + aligned + tiles), p, ctx)
+    single = _single_upload(p)
+    if single:
+        p = dict(p, src=single.get("src"), alt=single.get("alt"))
     src = safe_url(p.get("src"))
     own = _image_own_width(p)
     classes = ([f"sb-width-{own}"] if own else []) + ([f"sb-img-{p['image_size']}"] if p.get("image_size") in IMAGE_SIZES else []) + aligned
@@ -671,11 +757,7 @@ def _features(block, p, ctx):
 
 
 def _gallery(block, p, ctx):
-    images = "".join(
-        f'<img src="{esc(safe_url(item.get("src")))}" alt="{esc(item.get("alt"))}" loading="lazy">'
-        for item in _list(p.get("images"))
-        if safe_url(item.get("src"))
-    )
+    images = "".join(_gallery_items(p))
     body = f'<div class="sb-gallery">{images}</div>' if images else _placeholder(ctx, "Add some photos")
     return _section(block, [], _block_heading(p) + body)
 
@@ -736,11 +818,7 @@ def _contact(block, p, ctx):
             if url and url != "#":
                 links.append(_social_link(url, label, key))
         socials = f'<p class="sb-socials">{"".join(links)}</p>' if links else ""
-    which = p.get("staff") if p.get("staff") in STAFF_FILTERS else ""
-    people = _staff_cards(_staff_people(ctx.get("staff"), which), STAFF_FIELDS) if which else ""
-    if which and not people:
-        people = _placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.")
-    return _section(block, [], f'<div class="sb-narrow">{_block_heading(p)}{details}{socials}</div>{people}')
+    return _section(block, [], f'<div class="sb-narrow">{_block_heading(p)}{details}{socials}</div>')
 
 
 # Staff on a Contact block: only show_on_site people with a name; email only
@@ -1070,8 +1148,8 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
             for p in posts
         )
     if layout == "compact":
-        # One line: title (cut to fit), tags, date and time, and a text
-        # snippet in the space left; the row opens the popup.
+        # A line: title (wrapping when narrow), tags, date and time, and a
+        # text snippet in the space left; the row opens the popup.
         rows = "".join(
             f'<li{page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">{_post_title(p, more_url, dialog(p))}</span>'
             f'{_post_tag(p)}{_post_extra(p)}<span class="sb-post-at">{esc(_post_when_text(p))}</span></span>'
@@ -1817,24 +1895,7 @@ def _roster(block, p, ctx):
 
 def _albums(block, p, ctx):
     """Every album with photos, newest first, each linking to its own page."""
-    limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
-    albums = sorted(_albums_by_id(ctx.get("albums")).values(), key=lambda a: _str(a.get("date")), reverse=True)
-    if limit:
-        albums = albums[:limit]
-    cards = []
-    for a in albums:
-        photos = _album_photos(a)
-        meta = " · ".join(part for part in (_format_date(a.get("date")), _media_count(photos)) if part)
-        cover = next((src for src in map(_media_thumb, photos) if src), "")
-        cards.append(
-            f'<a class="sb-album-card" href="{esc(_album_href(ctx.get("base_path"), a["album_id"]))}">'
-            + (
-                f'<img class="sb-album-cover" src="{esc(cover)}" alt="" loading="lazy">'
-                if cover
-                else '<div class="sb-album-cover sb-album-nocover"></div>'
-            )
-            + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3><p class="sb-post-meta">{esc(meta)}</p></div></a>'
-        )
+    cards = _album_cards(p, ctx)
     body = f'<div class="sb-album-grid">{"".join(cards)}</div>' if cards else '<p class="sb-post-empty">No photo albums yet.</p>'
     return _section(block, [], _block_heading(p) + body)
 
@@ -1845,32 +1906,8 @@ def _album(block, p, ctx):
     if album is None:
         empty = _placeholder(ctx, "Choose a photo album that has photos.")
         return _section(block, [], empty) if empty else ""
-    date = _format_date(album.get("date"))
-    # Grids load the previews; a photo opens in full, a video plays in place
-    # (with its still frame as the poster until then).
-    def item(photo):
-        src, thumb = esc(safe_url(photo.get("src"))), esc(_media_thumb(photo))
-        caption = f"<figcaption>{esc(photo.get('caption'))}</figcaption>" if _str(photo.get("caption")) else ""
-        if photo.get("type") == "video":
-            poster = f' poster="{thumb}"' if thumb else ""
-            return (
-                f'<figure class="sb-album-photo sb-album-video"><video src="{src}"{poster} controls playsinline '
-                f'preload="{"none" if thumb else "metadata"}"></video>{caption}</figure>'
-            )
-        return (
-            f'<figure class="sb-album-photo"><a href="{src}" target="_blank" rel="noopener">'
-            f'<img src="{thumb}" alt="{esc(photo.get("caption"))}" loading="lazy"></a>{caption}</figure>'
-        )
-
-    photos = "".join(item(photo) for photo in _album_photos(album))
-    return _section(
-        block,
-        [],
-        f'<h2>{esc(_str(album.get("title")) or "Photos")}</h2>'
-        + (f'<p class="sb-post-meta">{esc(date)}</p>' if date else "")
-        + _paragraphs(album.get("description"))
-        + f'<div class="sb-album-photos">{photos}</div>',
-    )
+    photos = "".join(_album_item(photo) for photo in _album_photos(album))
+    return _section(block, [], _photo_head("album", p, ctx) + f'<div class="sb-album-photos">{photos}</div>')
 
 
 # Custom HTML, filtered to safe markup: HTML_TAGS with only HTML_ATTRS (URLs
@@ -2039,58 +2076,27 @@ def _video(block, p, ctx):
 
 
 # Content block: heading (small h3, medium h2, large/xlarge h1), Markdown
-# text, button, and old background photo, all optional. Replaces hero / text /
-# cta, which still render.
+# text, and button, all optional. Replaces hero / text / cta, which still
+# render.
 CONTENT_HEADING_SIZES = ("small", "large", "xlarge")
-# The Content block's sponsor (`sponsor_on`): a random current one from
-# `sponsor_level` ("" = any), on `sponsor_side`, taking `sponsor_width` of the
-# row. Phones stack it.
-SPONSOR_SIDES = ("left", "right")
-SPONSOR_WIDTHS = ("25", "33", "40", "50")
-
-
-def _content_sponsor(p, ctx):
-    if p.get("sponsor_on") is not True:
-        return ""
-    level = _str(p.get("sponsor_level"))
-    sponsors = _live_sponsors(ctx, [level] if level else None)
-    if not sponsors:
-        return _placeholder(ctx, f"No current sponsors at the {level} level." if level else "No current sponsors.")
-    # Each card is marked as sponsored, so visitors can tell it from the
-    # club's own content.
-    return _spotlight(sponsors, True) + "</div>"
 
 
 def _content(block, p, ctx):
-    image = _css_url(p.get("image"))
     size = p.get("heading_size") if p.get("heading_size") in CONTENT_HEADING_SIZES else ""
     large = size in ("large", "xlarge")
     text = _markdown(p.get("text"))
-    head = _heading("h1" if large else "h3" if size == "small" else "h2", p.get("heading"))
+    head = "" if _bar_on(p) else _heading("h1" if large else "h3" if size == "small" else "h2", p.get("heading"))
     rest = (
         (f'<div class="sb-content-text">{text}</div>' if text else "")
         # The "Show a button" toggle; blocks from before it show one when it has text.
         + (_button(p.get("buttonText"), p.get("buttonUrl")) if p.get("show_button") is not False else "")
     )
     inner = head + rest
-    sponsor = _content_sponsor(p, ctx)
-    if not inner and not image and not sponsor:
+    if not inner and not (_bar_on(p) and _str(p.get("heading"))):
         empty = _placeholder(ctx, "Add a heading or some text.")
         return _section(block, [], empty) if empty else ""
-    classes = (["sb-content-large"] if large else []) + (["sb-content-xlarge"] if size == "xlarge" else []) + (["sb-has-image"] if image else [])
-    style = f" style=\"background-image:url('{esc(image)}')\"" if image else ""
-    body = f'<div class="sb-content-body">{inner}</div>'
-    if sponsor:
-        side = p.get("sponsor_side") if p.get("sponsor_side") in SPONSOR_SIDES else "right"
-        width = p.get("sponsor_width") if p.get("sponsor_width") in SPONSOR_WIDTHS else "33"
-        classes += [f"sb-split-{side}", f"sb-split-{width}"]
-        # The heading runs the block's full width; the text and button share
-        # the row under it with the sponsor.
-        body = (f'<div class="sb-content-body sb-content-head">{head}</div>' if head else "") + (
-            f'<div class="sb-content-split"><div class="sb-content-body">{rest}</div>'
-            f'<aside class="sb-content-sponsor">{sponsor}</aside></div>'
-        )
-    return _section(block, classes, body, style)
+    classes = (["sb-content-large"] if large else []) + (["sb-content-xlarge"] if size == "xlarge" else [])
+    return _section(block, classes, f'<div class="sb-content-body">{inner}</div>' if inner else "")
 
 
 def _drawn_as(block_type, p):
@@ -2099,11 +2105,134 @@ def _drawn_as(block_type, p):
     drawnAs."""
     if block_type not in ("photos", "image"):
         return block_type
+    if block_type == "image" and _single_upload(p):
+        return "image"
     return PHOTO_SOURCES.get(_str(p.get("source")), "gallery" if block_type == "photos" else block_type)
 
 
 # Photo sources, drawn exactly as the older gallery / album / albums blocks.
 PHOTO_SOURCES = {"upload": "gallery", "album": "album", "albums": "albums"}
+
+# Images & Photos `display`: unset = show all (the grid, `tile_size` s/l), `fit`
+# (a square grid whose rows come out even), `carousel` (‹ › only), `auto`
+# (also moves on every 5 seconds). Mirrors IMAGE_DISPLAYS.
+IMAGE_DISPLAYS = ("fit", "carousel", "auto")
+TILE_SIZES = ("s", "l")
+IMAGE_CAROUSEL_MS = 5000
+
+
+def _single_upload(p):
+    """The one uploaded image of an Images block shown in full (unset
+    display), drawn as the single picture. Mirrors singleUpload."""
+    if _str(p.get("source")) != "upload" or p.get("display") in IMAGE_DISPLAYS:
+        return None
+    images = [item for item in _list(p.get("images")) if safe_url(item.get("src"))]
+    return images[0] if len(images) == 1 else None
+
+
+def _fit_columns(n, most):
+    """Columns for a `fit` grid of n squares. Mirrors fitColumns."""
+    if n <= 1:
+        return 1
+    least = min(most, n, math.ceil(math.sqrt(n)))
+    best = min(most, n)
+    for c in range(best, max(2, least) - 1, -1):
+        if -(-n // c) * c - n < -(-n // best) * best - n:
+            best = c
+    return best
+
+
+def _gallery_items(p):
+    """An Images block's uploaded pictures, as the grid draws them."""
+    return [
+        f'<img src="{esc(safe_url(item.get("src")))}" alt="{esc(item.get("alt"))}" loading="lazy">'
+        for item in _list(p.get("images"))
+        if safe_url(item.get("src"))
+    ]
+
+
+def _album_item(photo):
+    """One album photo or video: grids load the preview; a photo opens in
+    full, a video plays in place. Mirrors albumItem."""
+    src, thumb = esc(safe_url(photo.get("src"))), esc(_media_thumb(photo))
+    caption = f"<figcaption>{esc(photo.get('caption'))}</figcaption>" if _str(photo.get("caption")) else ""
+    if photo.get("type") == "video":
+        poster = f' poster="{thumb}"' if thumb else ""
+        return (
+            f'<figure class="sb-album-photo sb-album-video"><video src="{src}"{poster} controls playsinline '
+            f'preload="{"none" if thumb else "metadata"}"></video>{caption}</figure>'
+        )
+    return (
+        f'<figure class="sb-album-photo"><a href="{src}" target="_blank" rel="noopener">'
+        f'<img src="{thumb}" alt="{esc(photo.get("caption"))}" loading="lazy"></a>{caption}</figure>'
+    )
+
+
+def _album_cards(p, ctx):
+    """Every album with photos (newest first, `limit` of them) as cards
+    linking to each album's page. Mirrors albumCards."""
+    limit = int(p["limit"]) if NEWS_LIMIT.fullmatch(_str(p.get("limit"))) else 0
+    albums = sorted(_albums_by_id(ctx.get("albums")).values(), key=lambda a: _str(a.get("date")), reverse=True)
+    if limit:
+        albums = albums[:limit]
+    cards = []
+    for a in albums:
+        photos = _album_photos(a)
+        meta = " · ".join(part for part in (_format_date(a.get("date")), _media_count(photos)) if part)
+        cover = next((src for src in map(_media_thumb, photos) if src), "")
+        cards.append(
+            f'<a class="sb-album-card" href="{esc(_album_href(ctx.get("base_path"), a["album_id"]))}">'
+            + (
+                f'<img class="sb-album-cover" src="{esc(cover)}" alt="" loading="lazy">'
+                if cover
+                else '<div class="sb-album-cover sb-album-nocover"></div>'
+            )
+            + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3><p class="sb-post-meta">{esc(meta)}</p></div></a>'
+        )
+    return cards
+
+
+def _photo_items(kind, p, ctx):
+    """What an Images & Photos `display` shows. Mirrors photoItems."""
+    if kind == "gallery":
+        return _gallery_items(p)
+    if kind == "albums":
+        return _album_cards(p, ctx)
+    album = _albums_by_id(ctx.get("albums")).get(_str(p.get("album")))
+    return [_album_item(photo) for photo in _album_photos(album)] if album is not None else []
+
+
+def _photo_head(kind, p, ctx):
+    """The album's title, date, and description, else the block's heading."""
+    if kind != "album":
+        return _block_heading(p)
+    album = _albums_by_id(ctx.get("albums")).get(_str(p.get("album")))
+    date = _format_date(album.get("date"))
+    return (
+        f'<h2>{esc(_str(album.get("title")) or "Photos")}</h2>'
+        + (f'<p class="sb-post-meta">{esc(date)}</p>' if date else "")
+        + _paragraphs(album.get("description"))
+    )
+
+
+def _photo_display(display, items, arrows):
+    """A `fit` grid or a carousel. Mirrors photoDisplay."""
+    if display == "fit":
+        return f'<div class="sb-photo-fit sb-fit-{_fit_columns(len(items), 6)} sb-fit-p{_fit_columns(len(items), 3)}">{"".join(items)}</div>'
+    return _carousel("sb-photo-carousel", "".join(items), IMAGE_CAROUSEL_MS if display == "auto" else 0, arrows)
+
+
+def _carousel(cls, items, ms, arrows):
+    """One row SITE_SCRIPT moves on every `ms` (0 = only by hand), with ‹ ›
+    buttons when `arrows`. Mirrors carousel."""
+    def go(direction, side, label, mark):
+        if not arrows:
+            return ""
+        return f'<button type="button" class="sb-carousel-go sb-carousel-{side}" data-carousel-go="{direction}" aria-label="{label}">{mark}</button>'
+
+    auto = f' data-carousel="{ms}"' if ms else ""
+    return (f'<div class="sb-carousel {cls}"{auto}>' + go(-1, "prev", "Previous", "‹")
+            + f'<div class="sb-carousel-track">{items}</div>' + go(1, "next", "Next", "›") + "</div>")
 
 
 def _photos(block, p, ctx):
@@ -2115,7 +2244,17 @@ def _photos(block, p, ctx):
 # tiers last, "Other sponsors"), one grid, or a Spotlight (random per visit
 # via SITE_SCRIPT; the first without it).
 SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
-SPONSOR_LAYOUTS = ("tiers", "cards", "spotlight")
+SPONSOR_LAYOUTS = ("tiers", "cards", "spotlight", "carousel")
+# A Sponsors carousel moves on one sponsor every 15 seconds.
+SPONSOR_CAROUSEL_MS = 15000
+# What each sponsor card shows besides its logo (`show`); unset = all.
+SPONSOR_SHOW = ("tier", "name", "kind")
+# How tall logos may be (`logo_size`, `sb-logo-*`); unset = small (96px).
+SPONSOR_LOGO_SIZES = ("m", "l")
+
+
+def _sponsor_show(p):
+    return [x for x in p["show"] if x in SPONSOR_SHOW] if isinstance(p.get("show"), list) else list(SPONSOR_SHOW)
 
 
 def sponsor_active(s, today):
@@ -2146,29 +2285,30 @@ def _live_sponsors(ctx, levels=None):
     )
 
 
-def _spotlight(sponsors, marked=False):
+def _spotlight(sponsors, show=SPONSOR_SHOW):
     """Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows
     one at random on each visit."""
-    cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0, marked) for i, s in enumerate(sponsors))
+    cards = "".join(_sponsor_card(s, "sb-sponsor-spotlight", _str(s.get("tier")), i > 0, show) for i, s in enumerate(sponsors))
     return f'<div class="sb-spotlight" data-spotlight>{cards}'
 
 
-def _sponsor_card(s, cls, tier="", hidden=False, marked=False):
-    """`marked` adds a "Sponsored" line at the bottom of the card."""
+def _sponsor_card(s, cls, tier="", hidden=False, show=SPONSOR_SHOW):
+    """`show` picks the card's level, name, and description. The logo links
+    to the website when there is one (the name does when there's no logo)."""
     logo = safe_url(s.get("logo"))
-    image = f'<img class="sb-sponsor-logo" src="{esc(logo)}" alt="" loading="lazy">' if logo and logo != "#" else ""
     site = safe_url(s.get("website"))
-    link = f'<a class="sb-sponsor-link" href="{esc(site)}" rel="noopener">Visit website →</a>' if site and site != "#" else ""
-    return (
-        f'<div class="{cls}"{" hidden" if hidden else ""}>{image}<div class="sb-sponsor-text">'
-        + (f'<span class="sb-sponsor-tier">{esc(tier)}</span>' if tier else "")
-        + f"<h3>{esc(s.get('name'))}</h3>"
-        + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if _str(s.get("kind")) else "")
-        + link
-        + "</div>"
-        + ('<p class="sb-sponsored-label">Sponsored</p>' if marked else "")
-        + "</div>"
+    has_site = site and site != "#"
+    image = f'<img class="sb-sponsor-logo" src="{esc(logo)}" alt="" loading="lazy">' if logo and logo != "#" else ""
+    if image and has_site:
+        label = _str(s.get("name")) or "Sponsor website"
+        image = f'<a class="sb-sponsor-logo-link" href="{esc(site)}" rel="noopener" aria-label="{esc(label)}">{image}</a>'
+    name = f'<a href="{esc(site)}" rel="noopener">{esc(s.get("name"))}</a>' if not image and has_site else esc(s.get("name"))
+    text = (
+        (f'<span class="sb-sponsor-tier">{esc(tier)}</span>' if "tier" in show and tier else "")
+        + (f"<h3>{name}</h3>" if "name" in show else "")
+        + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if "kind" in show and _str(s.get("kind")) else "")
     )
+    return f'<div class="{cls}"{" hidden" if hidden else ""}>{image}' + (f'<div class="sb-sponsor-text">{text}</div>' if text else "") + "</div>"
 
 
 # Payments block: Club Info's payment methods (normalized by the sites
@@ -2261,27 +2401,41 @@ def _sponsors(block, p, ctx):
     layout = p.get("layout") if p.get("layout") in SPONSOR_LAYOUTS else "tiers"
     if levels:
         tiers = [t for t in tiers if t in levels]
+    show = _sponsor_show(p)
+    # The text under the sponsors (`thanks`, Markdown, tags filled); blocks
+    # from before it say thanks under a Spotlight only.
+    name = _str((ctx.get("tags") or {}).get("name"))
+    if isinstance(p.get("thanks"), str):
+        thanks_text = p["thanks"]
+    else:
+        thanks_text = f"Thank you for supporting {name}." if layout == "spotlight" and name else ""
+    thanks_html = _markdown(thanks_text)
+    thanks = f'<div class="sb-sponsor-thanks">{thanks_html}</div>' if thanks_html else ""
+    classes = [f"sb-logo-{p['logo_size']}"] if p.get("logo_size") in SPONSOR_LOGO_SIZES else []
     if not sponsors:
         body = '<p class="sb-post-empty">No sponsors listed yet.</p>'
     elif layout == "spotlight":
-        name = _str((ctx.get("tags") or {}).get("name"))
-        thanks = f'<p class="sb-sponsor-thanks">Thank you for supporting {esc(name)}.</p>' if name else ""
         more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
-        body = f"{_spotlight(sponsors)}{thanks}</div>{more}"
+        body = f"{_spotlight(sponsors, show)}{thanks}</div>{more}"
+    elif layout == "carousel":
+        # One row of cards that SITE_SCRIPT moves along; ‹ › only with
+        # `arrows: "on"`. Mirrors sponsors.
+        cards = "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier")), False, show) for s in sponsors)
+        body = _carousel("sb-sponsor-carousel", cards, SPONSOR_CAROUSEL_MS, p.get("arrows") == "on") + thanks
     elif layout == "cards":
         # One grid of cards, each with its level; no level headings.
-        body = '<div class="sb-sponsor-grid">' + "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier"))) for s in sponsors) + "</div>"
+        body = '<div class="sb-sponsor-grid">' + "".join(_sponsor_card(s, "sb-sponsor", _str(s.get("tier")), False, show) for s in sponsors) + "</div>" + thanks
     else:
         groups = [(tier, [s for s in sponsors if _str(s.get("tier")) == tier]) for tier in tiers]
         groups.append(("Other sponsors", [s for s in sponsors if _str(s.get("tier")) not in tiers]))
         body = "".join(
             f'<h3 class="sb-sponsor-group">{esc(tier)}</h3><div class="sb-sponsor-grid">'
-            + "".join(_sponsor_card(s, "sb-sponsor") for s in group)
+            + "".join(_sponsor_card(s, "sb-sponsor", "", False, show) for s in group)
             + "</div>"
             for tier, group in groups
             if group
-        )
-    return _section(block, [], _block_heading(p) + body)
+        ) + thanks
+    return _section(block, classes, _block_heading(p) + body)
 
 
 # Schedule & News (`feed`): games, results, practices, events, and current
@@ -2515,7 +2669,9 @@ def _feed(block, p, ctx):
             + "</div>"
         )
         body = toggle + pane("list", body) + pane("calendar", calendar_view())
-    more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if _str(p.get("moreText")) else ""
+    # The "Show a button" switch; blocks from before it show one when it has text.
+    shows = p.get("show_button") is not False and _str(p.get("moreText"))
+    more = f'<p class="sb-post-more">{_button(p.get("moreText"), p.get("moreUrl"))}</p>' if shows else ""
     return _section(block, [], _block_heading(p) + filter_html + body + more)
 
 
@@ -2548,14 +2704,23 @@ RENDERERS = {
 CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
 CLUB_INFO_KEYS = ("email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
 # Privacy policy and terms: Markdown in Club Info, each published as a page
-# (legal_pages) and linked from the footer. Not tags.
-LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"))
+# (legal_pages) and linked from the footer. Not tags. The cookie policy is
+# the platform's own (COOKIE_POLICY), on every site.
+LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"), ("cookies", "Cookie policy"))
 LEGAL_KEYS = tuple(key for key, _label in LEGAL_LINKS)
 NOT_BLANK = re.compile(r"[^ \t\n\r\f]")
 
+# Site Builder's cookie policy, the same on every site (Markdown). Mirrors
+# COOKIE_POLICY in render.js.
+COOKIE_POLICY = "Last updated: December 19, 2026\n\nThis site is built and hosted with Site Builder. This policy explains how cookies and similar technologies are used when you visit it. Site Builder writes and keeps it up to date, and it is the same on every club's site.\n\n# The short version\n\nThis site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.\n\n# What this site stores on your device\n\n- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.\n- **Signing in.** The Sign in link opens Site Builder's sign-in page, a separate site. Signing in there uses cookies that are strictly necessary to keep you signed in and protect your account, never for tracking. After you sign in, your session is kept only until you close that browser tab.\n\n# Content from other services\n\nSome parts of a page come from other services, which follow their own policies:\n\n- **Fonts** load from Google Fonts. Google receives your device's IP address to deliver them but does not set cookies for this.\n- **YouTube videos** use YouTube's privacy-enhanced mode (youtube-nocookie.com): nothing is stored until you play a video. Once you do, YouTube may store information on your device under its own policy.\n- **Links** to other sites (social media, payment services such as Venmo or PayPal, team stores, registration) take you to those sites, which use their own cookies.\n\n# Your choices\n\nThis site sets no optional cookies, so there is nothing to turn on or off here. You can block or delete cookies in your browser's settings at any time; blocking them on the sign-in page will stop you from signing in.\n\n# Changes and questions\n\nSite Builder may update this policy as the platform changes; the latest version is always on this page. For questions about this club's site, contact the club using the details on its site."
+
+
+def _legal_text(info, key):
+    return COOKIE_POLICY if key == "cookies" else _str(_obj(info).get(key))
+
 
 def _has_legal(info, key):
-    return bool(NOT_BLANK.search(_str(_obj(info).get(key))))
+    return bool(NOT_BLANK.search(_legal_text(info, key)))
 
 
 def legal_pages(info):
@@ -2578,7 +2743,7 @@ def _legal(block, p, ctx):
     label = dict(LEGAL_LINKS).get(_str(p.get("key")))
     if not label:
         return ""
-    text = _markdown(_obj(ctx.get("info")).get(p["key"]))
+    text = _markdown(_legal_text(ctx.get("info"), p["key"]))
     return _section(block, [], f'<div class="sb-narrow"><h1>{label}</h1>{text}</div>')
 
 
@@ -2610,21 +2775,54 @@ def _layout_classes(block_type, p, theme):
         align = own if own in LAYOUT_ALIGN else theme["block_align"]
         if align != "left":
             classes.append(f"sb-lay-{align}")
-    # Block alignment (layout_position, else block_position); centered needs
-    # no class.
-    position = p.get("layout_position") if p.get("layout_position") in BLOCK_POSITIONS else theme["block_position"]
-    if position != "center":
-        classes.append(f"sb-pos-{position}")
-    if block_type != "image" or not _image_own_width(p):
-        width = p.get("layout_width") if p.get("layout_width") in LAYOUT_WIDTH else theme["block_width"]
-        if width != "normal":
-            classes.append(f"sb-lay-w-{width}")
     spacing = p.get("layout_spacing") if p.get("layout_spacing") in LAYOUT_SPACING else theme["block_spacing"]
     if spacing != "normal":
         classes.append(f"sb-lay-sp-{spacing}")
-    if p.get("layout_background") in LAYOUT_BACKGROUND:
-        classes.append(f"sb-lay-bg-{p['layout_background']}")
+    if p.get("layout_span") in LAYOUT_SPANS:
+        classes.append(f"sb-span-{p['layout_span']}")
     return classes
+
+
+SPAN_SIXTHS = {"2-3": 4, "1-2": 3, "1-3": 2}
+
+
+def _rows(rendered):
+    """Blocks with a Block width share a row (`sb-row`) of columns
+    (`sb-col`): the first blocks that fit across start the columns; each
+    later block stacks under the column of its own width with the fewest
+    blocks (the leftmost on a tie). A block with no column of its width
+    starts a new row. Mirrors rows."""
+    out, cols, used, line_done = [], None, 0, False
+
+    def close():
+        if cols:
+            out.append('<div class="sb-row">\n' + "\n".join(
+                f'<div class="sb-col sb-span-{c["span"]}">\n' + "\n".join(c["blocks"]) + "\n</div>" for c in cols) + "\n</div>")
+
+    for b, html in rendered:
+        span = _obj(b.get("props")).get("layout_span")
+        if span not in LAYOUT_SPANS:
+            close()
+            cols = None
+            out.append(html)
+            continue
+        if cols and not line_done and used + SPAN_SIXTHS[span] <= 6:
+            cols.append({"span": span, "blocks": [html]})
+            used += SPAN_SIXTHS[span]
+            continue
+        col = None
+        if cols:
+            line_done = True
+            for c in cols:
+                if c["span"] == span and (col is None or len(c["blocks"]) < len(col["blocks"])):
+                    col = c
+        if col:
+            col["blocks"].append(html)
+            continue
+        close()
+        cols, used, line_done = [{"span": span, "blocks": [html]}], SPAN_SIXTHS[span], False
+    close()
+    return "\n".join(out)
 
 
 def _panel(p):
@@ -2664,7 +2862,13 @@ def render_block(block, ctx):
         props = _fill_tags(props, ctx["tags"])
     layout = _layout_classes(_drawn_as(block_type, props), props, ctx["theme"]) if ctx.get("theme") else []
     panel, panel_style = _panel(props)
-    info = {"id": _str(block.get("id")), "type": block_type, "layout": layout + panel, "panel_style": panel_style}
+    # The Hero (retired) keeps its own heading.
+    size = props.get("heading_size")
+    bar = ""
+    if _bar_on(props) and block_type != "hero" and _str(props.get("heading")):
+        tag = "h3" if size == "small" else "h1" if size in ("large", "xlarge") else "h2"
+        bar = f'<div class="sb-bar sb-bar-{props["layout_bar"]}"{_bar_style(props)}>{_heading(tag, props.get("heading"))}</div>'
+    info = {"id": _str(block.get("id")), "type": block_type, "layout": layout + panel, "panel_style": panel_style, "bar": bar}
     return RENDERERS[block_type](info, props, ctx)
 
 
@@ -2700,6 +2904,26 @@ def _toc_nav(blocks, tags):
     )
 
 
+def _body_attrs(theme, toc):
+    """<body>'s class (menu layout, fixed header, row gap, page background,
+    table of contents) and the background picture as a CSS variable. Mirrors bodyAttrs."""
+    classes = [f"sb-nav-{theme['nav']}"]
+    if header_fixed(theme):
+        classes.append("sb-header-fixed")
+    if theme["block_gap"]:
+        classes.append(f"sb-gap-{theme['block_gap']}")
+    if theme["bg_gradient"] == "on":
+        classes.append("sb-bg-gradient")
+    if theme["bg_image"]:
+        classes += ["sb-bg-img", f"sb-bg-img-{theme['bg_image_place']}"]
+        if theme["bg_image_fade"]:
+            classes.append(f"sb-bg-img-{theme['bg_image_fade']}")
+    if toc and theme["nav"] == "top":
+        classes.append("sb-has-toc")
+    style = f" style=\"--sb-bg-image:url('{esc(theme['bg_image'])}')\"" if theme["bg_image"] else ""
+    return f'class="{" ".join(classes)}"{style}'
+
+
 def header_fixed(theme):
     """Whether the header stays put while the page scrolls (site.css
     .sb-header-fixed). The side menu's sidebar always does."""
@@ -2715,8 +2939,8 @@ def external_link(page):
 
 def nav_items(pages, page, base_path):
     """The menu: shown pages in order. A divider is a line or label; a child
-    page goes in a sub-menu under the page before it (or stands alone
-    without one). Mirrors navItems."""
+    page goes in a sub-menu under the page or label before it (or stands
+    alone without one). Mirrors navItems."""
     out = []
     group = None  # {"parent", "children", "active"}
 
@@ -2726,7 +2950,7 @@ def nav_items(pages, page, base_path):
             return
         if group["children"]:
             active = " sb-has-active" if group["active"] else ""
-            out.append(f'<div class="sb-nav-group{active}">{group["parent"]}<div class="sb-nav-sub">{"".join(group["children"])}</div></div>')
+            out.append(f'<div class="sb-nav-group{active}">{group.get("heading") or group["parent"]}<div class="sb-nav-sub">{"".join(group["children"])}</div></div>')
         else:
             out.append(group["parent"])
         group = None
@@ -2737,7 +2961,12 @@ def nav_items(pages, page, base_path):
         if p.get("divider") is True:
             flush()
             label = _str(p.get("title"))
-            out.append(f'<span class="sb-nav-divider sb-nav-label">{esc(label)}</span>' if label else '<span class="sb-nav-divider" role="separator"></span>')
+            if not label:
+                out.append('<span class="sb-nav-divider" role="separator"></span>')
+                continue
+            # A label is a menu heading: sub-pages after it open under it.
+            group = {"parent": f'<span class="sb-nav-divider sb-nav-label">{esc(label)}</span>',
+                     "heading": f'<a class="sb-nav-heading" tabindex="0">{esc(label)}</a>', "children": [], "active": False}
             continue
         current = _str(p.get("page_id")) == _str(page.get("page_id"))
         link = external_link(p)
@@ -2776,7 +3005,7 @@ def resolve_theme(theme):
         ok = (value in STYLE_COLORS or HEX_COLOR.fullmatch(value)) if choices == "color" else value in choices
         resolved[key] = value if ok else default
     for key, choices in LAYOUT_DEFAULTS.items():
-        resolved[key] = theme[key] if _str(theme.get(key)) in choices else choices[0]
+        resolved[key] = _str(theme.get(key)) if _str(theme.get(key)) in choices else choices[0]
     resolved["header_style"] = theme["header_style"] if _str(theme.get("header_style")) in HEADER_STYLES else HEADER_STYLES[0]
     resolved["header_logo_size"] = theme["header_logo_size"] if _str(theme.get("header_logo_size")) in LOGO_SIZES else LOGO_SIZES[0]
     resolved["header_tagline"] = _str(theme.get("header_tagline"))
@@ -2787,9 +3016,14 @@ def resolve_theme(theme):
 
     resolved["header_bg"] = header_color("header_bg", HEADER_BGS, "page")
     resolved["header_text"] = header_color("header_text", HEADER_TEXTS, "auto")
-    for key, choices in HEADER_SETTINGS.items():
+    # The footer's colors take the header's choices.
+    resolved["footer_bg"] = header_color("footer_bg", HEADER_BGS, "page")
+    resolved["footer_text"] = header_color("footer_text", HEADER_TEXTS, "auto")
+    for key, choices in {**HEADER_SETTINGS, **PAGE_BG_SETTINGS}.items():
         value = _str(theme.get(key))
         resolved[key] = value if value in choices else choices[0]
+    bg_image = _css_url(theme.get("bg_image"))
+    resolved["bg_image"] = "" if bg_image == "#" else bg_image
     for key in FOOTER_OPTIONS:
         resolved[key] = "on" if theme.get(key) == "on" else ""
     for key in ("heading_font", "body_font"):
@@ -2874,9 +3108,17 @@ def _footer(theme, site_name, year, info, base_path):
     )
     extras += f'<span class="sb-footer-legal">{legal}</span>' if legal else ""
     copyright = f"&copy; {year} {esc(site_name)}"
+    # Its colors (footer_bg/footer_text, as the header's). Mirrors footer.
+    filled = theme["footer_bg"] != "page"
+    bg = HEADER_BGS.get(theme["footer_bg"], theme["footer_bg"])
+    auto = "var(--sb-on-primary, #fff)" if filled and theme["footer_bg"] != "light" else ""
+    text = auto if theme["footer_text"] == "auto" else HEADER_TEXTS.get(theme["footer_text"], theme["footer_text"])
+    style_vars = ";".join(v for v in (bg and f"--sb-ftr-bg:{bg}", text and f"--sb-ftr-text:{text}") if v)
+    open_tag = (f'<footer class="sb-footer sb-ftr{" sb-ftr-filled" if filled else ""}" style="{esc(style_vars)}">'
+                if style_vars else '<footer class="sb-footer">')
     if not extras:
-        return f'<footer class="sb-footer"><div class="sb-inner">{copyright}</div></footer>'
-    return f'<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>{copyright}</span>{extras}</div></footer>'
+        return f'{open_tag}<div class="sb-inner">{copyright}</div></footer>'
+    return f'{open_tag}<div class="sb-inner sb-footer-full"><span>{copyright}</span>{extras}</div></footer>'
 
 
 def render_page(site, pages, page, ctx):
@@ -2920,8 +3162,8 @@ def render_page(site, pages, page, ctx):
     rendered = [(_obj(b), html) for b, html in ((b, render_block(b, ctx)) for b in _list(page.get("blocks"))) if html]
     entries = [] if theme["toc"] == "off" else [b for b, html in rendered if html.startswith("<section ") and _toc_text(b, ctx["tags"])]
     toc = len(entries) >= TOC_MIN
-    main = "\n".join(
-        html.replace("<section ", f'<section id="{esc(_toc_id(b))}" ', 1) if toc and any(e is b for e in entries) else html
+    main = _rows(
+        (b, html.replace("<section ", f'<section id="{esc(_toc_id(b))}" ', 1) if toc and any(e is b for e in entries) else html)
         for b, html in rendered
     )
     if not main and ctx.get("preview"):
@@ -2945,11 +3187,16 @@ def render_page(site, pages, page, ctx):
         f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{style_vars(theme)}}}</style>",
         f"<script>{SITE_SCRIPT}</script>",
         "</head>",
-        f'<body class="sb-nav-{theme["nav"]}{" sb-header-fixed" if header_fixed(theme) else ""}">',
+        f"<body {_body_attrs(theme, toc)}>",
         _header(theme, site_name, logo, base_path, nav, top_sign_in),
         # Header + side menu: the page and footer in one box that scrolls on
         # its own, so the header and sidebar stay put (site.css .sb-page).
         '<div class="sb-page">' if split else None,
+        # The page title band (`page_title`): every page but Home; legal and
+        # album pages (paths with a "/") have their own title.
+        f'<div class="sb-page-title sb-page-title-{theme["page_title"]}"><div class="sb-inner"><h1>{esc(page_title)}</h1></div></div>'
+        if theme["page_title"] and _str(page.get("path")) and "/" not in _str(page.get("path"))
+        else None,
         '<div class="sb-toc-wrap">' if toc else None,
         _toc_nav(entries, ctx["tags"]) if toc else None,
         "<main>",

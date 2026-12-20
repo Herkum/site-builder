@@ -258,6 +258,14 @@ export default function Editor({ siteId, workspace, action }) {
     else if (action === "delete") removeBlock(index);
   }
 
+  // A block dragged onto another in the preview: before or after it.
+  function dropBlock(id, targetId, after) {
+    const from = blocks.findIndex((b) => b.id === id);
+    const target = blocks.findIndex((b) => b.id === targetId);
+    if (from < 0 || target < 0) return;
+    moveBlockTo(from, after ? target + 1 : target);
+  }
+
   function movePage(id, delta) {
     const index = sortPages(pages).findIndex((p) => p.page_id === id);
     const target = index + delta;
@@ -775,6 +783,7 @@ export default function Editor({ siteId, workspace, action }) {
               onSelectBlock={mode === "style" ? ignoreBlockClick : selectBlock}
               onInsertBlock={mode === "build" ? insertBlockAfter : undefined}
               onBlockAction={mode === "build" ? blockAction : undefined}
+              onDropBlock={mode === "build" ? dropBlock : undefined}
               onEditText={mode === "build" ? editTextInPreview : undefined}
               onSelectPage={selectPageFromPreview}
             />

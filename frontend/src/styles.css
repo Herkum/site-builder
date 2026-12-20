@@ -3585,6 +3585,11 @@ button.publish-status:disabled {
   background: conic-gradient(#e5484d, #f5a623, #f7e94b, #46a758, #3e63dd, #8e4ec6, #e5484d);
 }
 
+/* No color at all (a "None" choice): white, crossed out. */
+.color-select .swatch-none {
+  background: linear-gradient(to top right, #fff calc(50% - 1px), #d23b3b calc(50% - 1px) calc(50% + 1px), #fff calc(50% + 1px));
+}
+
 .color-select-menu {
   position: absolute;
   z-index: 40;

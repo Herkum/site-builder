@@ -46,18 +46,19 @@ THEME_KEYS = (
     "primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "nav", "heading_font", "body_font",
     "body_size", "h1_size", "h2_size", "h3_size", "h1_weight", "h2_weight", "h3_weight", "h1_font", "h2_font", "h3_font",
     "h1_case", "h2_case", "h3_case", "heading_spacing", "h1_color", "h2_color", "h3_color", "link_color", "link_underline",
-    "button_color", "button_text_color", "button_shape", "button_case",
+    "button_color", "button_text_color", "button_shape", "button_case", "button_effect",
     "tag_game_color", "tag_result_color", "tag_practice_color", "tag_event_color", "tag_news_color", "tag_text_color",
     "filter_color", "filter_text_color", "title_weight", "title_font", "title_case", "title_color",
     "h1_spacing", "h2_spacing", "h3_spacing", "title_spacing", "h1_scale", "h2_scale", "h3_scale",
-    "block_align", "block_width", "block_spacing", "block_position",
-    "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials",
+    "block_align", "block_spacing",
+    "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials", "footer_bg", "footer_text",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",
     "header_links", "header_signin", "header_signin_label", "header_fixed", "toc",
+    "block_gap", "page_title", "bg_gradient", "bg_image", "bg_image_place", "bg_image_fade",
 )
 # Theme values are short choices (32 characters is plenty), except these
-# texts, which the renderers escape.
-THEME_TEXT_LIMITS = {"header_tagline": 120}
+# texts and the background picture's URL, which the renderers check and escape.
+THEME_TEXT_LIMITS = {"header_tagline": 120, "bg_image": 1000}
 
 # Club Info (admins): contacts for members and {{club.*}} tags. Live: saving
 # refreshes the site. Socials must be on the network's own domain. privacy and
@@ -236,7 +237,7 @@ def _club_template(site_id, name, slug):
                    moreText="Full schedule", moreUrl=link("schedule")),
             _block("feed", heading="Latest news", team="", team_filter="off", types=["events", "news"], layout="featured", limit="4",
                    moreText="All news & events", moreUrl=link("news")),
-            _block("content", layout_align="center", layout_background="light", heading="Join us this season", text="Registration is open for players of all levels.",
+            _block("content", layout_align="center", layout_bg_on=True, heading="Join us this season", text="Registration is open for players of all levels.",
                    buttonText="Register", buttonUrl=link("register")),
         ]),
         ("About Us", "about", [
@@ -260,15 +261,15 @@ def _club_template(site_id, name, slug):
             _block("content", heading="Our sponsors", text="Thank you to the businesses and families who support our players."),
             # From Edit Content > Sponsors, by the club's tiers.
             _block("sponsors", heading="", layout="tiers"),
-            _block("content", layout_align="center", layout_background="light", heading="Become a sponsor", text="Sponsorships help cover uniforms, gym time, and tournament fees.",
+            _block("content", layout_align="center", layout_bg_on=True, heading="Become a sponsor", text="Sponsorships help cover uniforms, gym time, and tournament fees.",
                    buttonText="Get in touch", buttonUrl=link("about")),
         ]),
         ("Team Store", "store", [
-            _block("content", layout_align="center", layout_background="light", heading="Team store", text="Uniforms, warm-ups, and fan gear.",
+            _block("content", layout_align="center", layout_bg_on=True, heading="Team store", text="Uniforms, warm-ups, and fan gear.",
                    buttonText="Visit the store", buttonUrl="#"),
         ]),
         ("Donate", "donate", [
-            _block("content", layout_align="center", layout_background="light", heading="Support the club", text="Donations keep fees low and help every player take part.",
+            _block("content", layout_align="center", layout_bg_on=True, heading="Support the club", text="Donations keep fees low and help every player take part.",
                    show_button=False),
             # Shows the payment methods marked for donations in Club Info.
             _block("payments", heading="Ways to give", purpose="donation", layout="cards"),

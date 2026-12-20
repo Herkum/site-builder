@@ -350,7 +350,8 @@ pre.sb-md code {
   padding: 6px 0;
   border: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   border-radius: var(--sb-radius-sm);
-  background: var(--sb-bg);
+  /* The Card color (Colors tab). */
+  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
 }
 
@@ -388,6 +389,11 @@ pre.sb-md code {
   background: color-mix(in srgb, currentColor 25%, transparent);
 }
 
+/* A label with sub-pages: a menu heading that only opens its drop-down. */
+.sb-nav-heading {
+  cursor: default;
+}
+
 .sb-nav-label {
   align-self: center;
   width: auto;
@@ -409,7 +415,21 @@ pre.sb-md code {
   border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   padding: 32px 0;
   font-size: var(--sb-fs-md);
+}
+
+/* Soft text, until the footer has colors of its own (footer_bg /
+   footer_text: --sb-ftr-bg, --sb-ftr-text). */
+.sb-footer:not(.sb-ftr) > .sb-inner {
   opacity: 0.7;
+}
+
+.sb-ftr {
+  color: var(--sb-ftr-text, var(--sb-text));
+}
+
+.sb-ftr-filled {
+  border-top: 0;
+  background: var(--sb-ftr-bg);
 }
 
 /* Banner header (top header only): accent behind a large logo, name, and
@@ -1115,7 +1135,7 @@ pre.sb-md code {
 /* Blocks */
 
 .sb-block {
-  padding: 72px 0;
+  padding: 36px 0;
 }
 
 .sb-button {
@@ -1128,6 +1148,7 @@ pre.sb-md code {
   font-weight: 600;
   text-decoration: none;
   text-transform: var(--sb-button-case, none);
+  box-shadow: var(--sb-button-effect, none);
 }
 
 .sb-button:hover {
@@ -1180,29 +1201,18 @@ pre.sb-md code {
   opacity: 0.85;
 }
 
-.sb-hero.sb-has-image,
-.sb-content.sb-has-image {
+.sb-hero.sb-has-image {
   position: relative;
   color: #fff;
   background-size: cover;
   background-position: center;
 }
 
-.sb-hero.sb-has-image::before,
-.sb-content.sb-has-image::before {
+.sb-hero.sb-has-image::before {
   content: "";
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
-}
-
-.sb-content.sb-has-image .sb-inner {
-  position: relative;
-}
-
-.sb-content.sb-has-image h1,
-.sb-content.sb-has-image h2 {
-  color: #fff;
 }
 
 .sb-image {
@@ -1377,6 +1387,129 @@ div.sb-gallery,
   background: #000;
 }
 
+/* Images & Photos `display`. Show all: the grid's tiles smaller or bigger
+   (`tile_size`, `sb-tiles-*`; unset = 220px and up). */
+.sb-tiles-s div.sb-gallery,
+.sb-tiles-s .sb-album-photos {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+.sb-tiles-s .sb-album-grid {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.sb-tiles-l div.sb-gallery,
+.sb-tiles-l .sb-album-photos,
+.sb-tiles-l .sb-album-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+}
+
+/* Fit all: equal squares in sb-fit-<n> columns (sb-fit-p<n> on phones),
+   picked by the renderers so the rows come out even. */
+.sb-photo-fit {
+  display: grid;
+  grid-template-columns: repeat(var(--sb-fit-cols, 3), minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.sb-fit-1 {
+  --sb-fit-cols: 1;
+}
+
+.sb-fit-2 {
+  --sb-fit-cols: 2;
+}
+
+.sb-fit-3 {
+  --sb-fit-cols: 3;
+}
+
+.sb-fit-4 {
+  --sb-fit-cols: 4;
+}
+
+.sb-fit-5 {
+  --sb-fit-cols: 5;
+}
+
+.sb-fit-6 {
+  --sb-fit-cols: 6;
+}
+
+@media (max-width: 719px) {
+  .sb-fit-p1 {
+    --sb-fit-cols: 1;
+  }
+
+  .sb-fit-p2 {
+    --sb-fit-cols: 2;
+  }
+
+  .sb-fit-p3 {
+    --sb-fit-cols: 3;
+  }
+}
+
+/* Carousels of pictures: each one a 4:3 tile; ‹ › over the ends once
+   SITE_SCRIPT runs (before then the row scrolls by hand). */
+.sb-photo-carousel {
+  margin-top: 24px;
+}
+
+.sb-photo-fit > *,
+.sb-photo-carousel .sb-carousel-track > * {
+  margin: 0;
+  min-width: 0;
+}
+
+.sb-photo-fit img,
+.sb-photo-fit video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--sb-radius-md);
+}
+
+.sb-photo-carousel .sb-carousel-track img,
+.sb-photo-carousel .sb-carousel-track video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--sb-radius-md);
+}
+
+.sb-carousel-go {
+  display: none;
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: var(--sb-fs-xl);
+  line-height: 1;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.sb-js .sb-carousel-go {
+  display: block;
+}
+
+.sb-carousel-prev {
+  left: 8px;
+}
+
+.sb-carousel-next {
+  right: 8px;
+}
+
 .sb-album-photo figcaption {
   margin-top: 6px;
   font-size: var(--sb-fs-sm);
@@ -1395,7 +1528,7 @@ div.sb-gallery,
 }
 
 /* The section is .sb-contact too, so these target ul.sb-contact (on the
-   section they'd defeat Content width). */
+   section they'd also style the block). */
 ul.sb-contact {
   list-style: none;
   margin: 24px 0 0;
@@ -1419,14 +1552,6 @@ ul.sb-contact span {
    text column. */
 section.sb-contact .sb-narrow {
   max-width: none;
-}
-
-/* Moved left or right (Block alignment), the details keep to their own
-   width so they can move with it. */
-section.sb-contact.sb-pos-left .sb-narrow,
-section.sb-contact.sb-pos-right .sb-narrow {
-  width: fit-content;
-  max-width: 100%;
 }
 
 ul.sb-contact-cards {
@@ -2322,91 +2447,70 @@ table.sb-roster {
   margin-left: auto;
 }
 
-/* Block alignment: a narrower block sits at the left or right of the standard
-   1080px column. Centered (no class) is the original. */
-.sb-pos-left > .sb-inner {
-  margin-right: auto;
-  margin-left: max(0px, calc((100% - 1080px) / 2));
+/* Block width (layout_span): blocks share a row of the standard 1080px
+   column (`sb-row`), in columns of their width (`sb-col`, filled by the
+   renderers' rows/_rows), so a short block's neighbor stacks right under
+   it. Phones stack the columns. The gap between blocks is Website Style's
+   block_gap (`sb-gap-*` on the body), none by default; each width gives up
+   its share of the gaps so a full line still fits. */
+.sb-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sb-row-gap, 0px);
+  max-width: 1080px;
+  margin: 0 auto;
 }
 
-.sb-pos-right > .sb-inner {
-  margin-right: max(0px, calc((100% - 1080px) / 2));
-  margin-left: auto;
+.sb-gap-s {
+  --sb-row-gap: 16px;
 }
 
-/* Block alignment also moves the text column to that side at any width; Text
-   alignment aligns within it. */
-.sb-block.sb-pos-left .sb-narrow,
-.sb-block.sb-pos-left .sb-content-body,
-.sb-block.sb-pos-left .sb-rich,
-.sb-block.sb-pos-left div.sb-video,
-.sb-block.sb-pos-left .sb-figure,
-.sb-block.sb-pos-left .sb-lead {
-  margin-right: auto;
-  margin-left: 0;
+.sb-gap-m {
+  --sb-row-gap: 24px;
 }
 
-.sb-block.sb-pos-right .sb-narrow,
-.sb-block.sb-pos-right .sb-content-body,
-.sb-block.sb-pos-right .sb-rich,
-.sb-block.sb-pos-right div.sb-video,
-.sb-block.sb-pos-right .sb-figure,
-.sb-block.sb-pos-right .sb-lead {
-  margin-right: 0;
-  margin-left: auto;
+.sb-gap-l {
+  --sb-row-gap: 32px;
 }
 
-.sb-lay-w-narrow .sb-inner {
-  max-width: 760px;
+.sb-col {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  align-self: flex-start;
+  gap: var(--sb-row-gap, 0px);
+  min-width: 0;
 }
 
-.sb-lay-w-wide .sb-inner {
-  max-width: 1320px;
+/* A long word (a large heading) in a narrow column wraps instead of
+   spilling out of the block. */
+.sb-col > .sb-block {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
-/* Content width also loosens the limits inside a block (text runs, HTML,
-   video, lead text), or widening the section alone changes nothing. */
-.sb-lay-w-wide .sb-narrow,
-.sb-lay-w-wide .sb-content-body,
-.sb-lay-w-wide .sb-rich,
-.sb-lay-w-wide .sb-lead,
-.sb-lay-w-wide.sb-cta p {
-  max-width: 960px;
-}
+@media (min-width: 720px) {
+  .sb-col.sb-span-2-3 {
+    flex-basis: calc(66.666% - var(--sb-row-gap, 0px) / 3);
+  }
 
-.sb-lay-w-wide div.sb-video {
-  max-width: 1200px;
+  .sb-col.sb-span-1-2 {
+    flex-basis: calc(50% - var(--sb-row-gap, 0px) / 2);
+  }
+
+  .sb-col.sb-span-1-3 {
+    flex-basis: calc(33.333% - var(--sb-row-gap, 0px) * 2 / 3);
+  }
 }
 
 .sb-block.sb-lay-sp-compact {
-  padding-top: 36px;
-  padding-bottom: 36px;
+  padding-top: 18px;
+  padding-bottom: 18px;
 }
 
 .sb-block.sb-lay-sp-roomy {
-  padding-top: 120px;
-  padding-bottom: 120px;
-}
-
-.sb-lay-bg-light {
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
-}
-
-.sb-lay-bg-accent {
-  background: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
-}
-
-.sb-lay-bg-accent h1,
-.sb-lay-bg-accent h2,
-.sb-lay-bg-accent h3,
-.sb-lay-bg-accent a:not(.sb-button) {
-  color: var(--sb-on-primary, #fff);
-}
-
-.sb-lay-bg-accent .sb-button {
-  background: var(--sb-on-primary, #fff);
-  color: var(--sb-primary);
+  padding-top: 90px;
+  padding-bottom: 90px;
 }
 
 /* News & Events popups (opened by SITE_SCRIPT from a card or row). */
@@ -2416,7 +2520,8 @@ table.sb-roster {
   padding: 0;
   border: 0;
   border-radius: var(--sb-radius-lg);
-  background: var(--sb-bg);
+  /* The Card color (Colors tab), as cards use. */
+  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
   color: var(--sb-text);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
 }
@@ -2564,6 +2669,126 @@ table.sb-roster {
 
 .sb-lay-panel-r-large > .sb-inner {
   border-radius: 28px;
+}
+
+/* A panel's title bar (layout_bar): the block's heading in a strip across
+   the panel's top, edge to edge (the panel's 32px/24px padding), with the
+   panel's top corners. */
+.sb-bar {
+  margin: -32px -24px 24px;
+  padding: 14px 24px;
+}
+
+.sb-lay-panel > .sb-inner > .sb-bar > :is(h1, h2, h3) {
+  margin: 0;
+  color: inherit;
+}
+
+.sb-bar-black {
+  background: #141414;
+  color: #fff;
+}
+
+.sb-bar-accent {
+  background: var(--sb-primary);
+  color: var(--sb-on-primary, #fff);
+}
+
+.sb-bar-secondary {
+  background: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-on-primary, #fff);
+}
+
+.sb-bar-custom {
+  background: var(--sb-bar-bg);
+  color: var(--sb-bar-text);
+}
+
+.sb-lay-panel-rounded .sb-bar {
+  border-radius: var(--sb-radius-lg) var(--sb-radius-lg) 0 0;
+}
+
+.sb-lay-panel-r-small .sb-bar {
+  border-radius: var(--sb-radius-sm) var(--sb-radius-sm) 0 0;
+}
+
+.sb-lay-panel-r-large .sb-bar {
+  border-radius: 28px 28px 0 0;
+}
+
+/* Page title band (page_title): every page but Home, under the header. */
+.sb-page-title {
+  padding: 18px 0;
+  text-align: center;
+}
+
+.sb-page-title h1 {
+  margin: 0;
+  color: inherit;
+  font-family: var(--sb-h2-font, var(--sb-heading-font));
+  font-size: var(--sb-fs-xl);
+  text-transform: var(--sb-h2-case, none);
+  letter-spacing: 0.04em;
+}
+
+/* The band in one of the six site colors, with words that read on it. */
+.sb-page-title-accent {
+  background: var(--sb-primary);
+  color: var(--sb-on-primary, #fff);
+}
+
+.sb-page-title-page {
+  background: var(--sb-bg);
+}
+
+.sb-page-title-text {
+  background: var(--sb-text);
+  color: var(--sb-bg);
+}
+
+.sb-page-title-secondary {
+  background: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-on-primary, #fff);
+}
+
+.sb-page-title-light {
+  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
+}
+
+.sb-page-title-on_primary {
+  background: var(--sb-on-primary, #fff);
+  color: var(--sb-primary);
+}
+
+/* Page background (bg_*): the page color darkening toward the bottom, and a
+   picture behind everything, filling the page or large at the left (hidden
+   on phones there); "soft" fades it. */
+.sb-bg-gradient {
+  background: linear-gradient(var(--sb-bg), color-mix(in srgb, var(--sb-bg) 70%, #000)) fixed;
+}
+
+.sb-bg-img::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--sb-bg-image) center / cover no-repeat;
+  pointer-events: none;
+}
+
+.sb-bg-img-left::before {
+  background-position: 2vw 120px;
+  background-size: min(36vw, 520px) auto;
+}
+
+.sb-bg-img-soft::before {
+  opacity: 0.3;
+}
+
+@media (max-width: 719px) {
+  .sb-bg-img-left::before {
+    display: none;
+  }
 }
 
 /* Schedule List / Calendar switch. Without SITE_SCRIPT both views show and
@@ -2869,90 +3094,6 @@ table.sb-roster {
   align-items: center;
 }
 
-/* Content block with a sponsor beside it (sb-split-<side> and
-   sb-split-<the sponsor's share of the width>); stacked on phones. */
-.sb-content-split {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 32px;
-  align-items: start;
-}
-
-.sb-split-25 .sb-content-split {
-  grid-template-columns: 3fr 1fr;
-}
-
-.sb-split-40 .sb-content-split {
-  grid-template-columns: 3fr 2fr;
-}
-
-.sb-split-50 .sb-content-split {
-  grid-template-columns: 1fr 1fr;
-}
-
-.sb-split-left.sb-split-25 .sb-content-split {
-  grid-template-columns: 1fr 3fr;
-}
-
-.sb-split-left.sb-split-33 .sb-content-split {
-  grid-template-columns: 1fr 2fr;
-}
-
-.sb-split-left.sb-split-40 .sb-content-split {
-  grid-template-columns: 2fr 3fr;
-}
-
-.sb-split-left .sb-content-sponsor {
-  order: -1;
-}
-
-.sb-content-split .sb-content-body {
-  max-width: none;
-}
-
-/* With a sponsor, the heading spans the block above the text and sponsor. */
-.sb-content-head {
-  max-width: none;
-}
-
-.sb-content-head > :last-child {
-  margin-bottom: 20px;
-}
-
-.sb-sponsored-label {
-  margin: 4px 0 0;
-  font-size: var(--sb-fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.6;
-}
-
-.sb-content-sponsor .sb-spotlight {
-  max-width: none;
-}
-
-/* Readable over a Content block's background photo, and level with the
-   text beside it. */
-.sb-content-sponsor {
-  align-self: center;
-}
-
-.sb-content-sponsor .sb-sponsor-spotlight {
-  color: var(--sb-text);
-  background: var(--sb-bg);
-}
-
-@media (max-width: 720px) {
-  .sb-block.sb-content .sb-content-split {
-    grid-template-columns: 1fr;
-  }
-
-  .sb-block.sb-content .sb-content-sponsor {
-    order: 0;
-  }
-}
-
 /* Sponsors block: cards, by level, or a Spotlight card. */
 .sb-sponsor-group {
   margin: 28px 0 12px;
@@ -2962,14 +3103,15 @@ table.sb-roster {
   opacity: 0.7;
 }
 
-.sb-sponsor-grid {
+/* A Spotlight card sits in the same grid, so it's as wide as one card. */
+.sb-sponsor-grid,
+.sb-spotlight {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
 }
 
-/* Every sponsor card (Sponsors block and Content sponsor): centered, with the
-   website link at the bottom so rows line up. */
+/* Every sponsor card: centered, logo first. */
 .sb-sponsor,
 .sb-sponsor-spotlight {
   display: flex;
@@ -2987,10 +3129,6 @@ table.sb-roster {
   flex: 1;
   flex-direction: column;
   align-items: center;
-}
-
-.sb-sponsor-text .sb-sponsor-link {
-  margin-top: auto;
 }
 
 .sb-sponsor-logo {
@@ -3021,16 +3159,92 @@ table.sb-roster {
   text-transform: uppercase;
 }
 
-.sb-sponsor-link {
-  font-weight: 600;
+.sb-sponsor-logo-link {
+  display: block;
 }
 
-.sb-spotlight {
-  max-width: 520px;
+/* The grid's gap already spaces it. */
+.sb-spotlight > .sb-sponsor-thanks {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+/* Logo size (`logo_size`): medium and large logos get taller and their
+   cards wider; unset = small (96px tall). */
+.sb-logo-m .sb-sponsor-logo {
+  max-height: 160px;
+}
+
+.sb-logo-m .sb-sponsor-grid,
+.sb-logo-m .sb-spotlight {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+}
+
+.sb-logo-l .sb-sponsor-logo {
+  max-height: 240px;
+}
+
+.sb-logo-l .sb-sponsor-grid,
+.sb-logo-l .sb-spotlight {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+}
+
+/* Carousel: one row of cards that SITE_SCRIPT moves along (data-carousel);
+   without it the row scrolls by hand. As many whole cards as fit the
+   block's own width (a container query): 1 to 4, fewer with bigger logos. */
+.sb-carousel {
+  position: relative;
+  container-type: inline-size;
+}
+
+.sb-carousel-track {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+
+.sb-js .sb-carousel-track {
+  scrollbar-width: none;
+}
+
+.sb-carousel-track > * {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+}
+
+@container (min-width: 480px) {
+  .sb-carousel-track > * {
+    flex-basis: calc((100% - 16px) / 2);
+  }
+}
+
+@container (min-width: 720px) {
+  .sb-carousel-track > * {
+    flex-basis: calc((100% - 32px) / 3);
+  }
+
+  .sb-logo-l .sb-carousel-track > * {
+    flex-basis: calc((100% - 16px) / 2);
+  }
+}
+
+@container (min-width: 960px) {
+  .sb-carousel-track > * {
+    flex-basis: calc((100% - 48px) / 4);
+  }
+
+  .sb-logo-m .sb-carousel-track > * {
+    flex-basis: calc((100% - 32px) / 3);
+  }
+}
+
+.sb-sponsor-thanks > :last-child {
+  margin-bottom: 0;
 }
 
 .sb-sponsor-thanks {
-  margin-top: 12px;
+  margin-top: 16px;
   opacity: 0.75;
 }
 
@@ -3125,6 +3339,14 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
     gap: 8px;
   }
 
+  /* The header, page title band, and footer line up with the blocks: the
+     same 228px (column + gap) on the left, then centered in the rest. */
+  .sb-nav-top.sb-has-toc .sb-header,
+  .sb-nav-top.sb-has-toc .sb-page-title,
+  .sb-nav-top.sb-has-toc .sb-footer {
+    padding-left: 228px;
+  }
+
   .sb-nav-top .sb-toc {
     position: sticky;
     top: 0;
@@ -3191,21 +3413,25 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   font: inherit;
 }
 
-/* Compact: one line per item, the title cut short to leave room for its
-   tag, the date and time, and the place; the whole row opens the popup. */
+/* Compact: a line per item: the title in full (wrapping in a narrow block),
+   its tags, the date and time, then the start of its text where there's
+   room; the whole row opens the popup. */
+.sb-post-compact .sb-post-row {
+  flex-wrap: wrap;
+}
+
 .sb-post-head {
   display: flex;
   flex: 0 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 
 .sb-post-row .sb-post-title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .sb-post-row .sb-post-tag,
@@ -3221,9 +3447,10 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   white-space: nowrap;
 }
 
-/* What's left of the line: the start of the item's text. */
+/* What's left of the line: the start of the item's text, on a line of its
+   own when there's less than 160px beside the title. */
 .sb-post-snippet {
-  flex: 1 1 0;
+  flex: 1 1 160px;
   min-width: 0;
   overflow: hidden;
   font-size: var(--sb-fs-md);
@@ -3290,8 +3517,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 }
 
 /* Image alignment: one picture and caption, or photos as fixed-size tiles
-   (every row), to that side. Unset: centered picture, grids fill the width.
-   After Block alignment, so it wins inside the block. */
+   (every row), to that side. Unset: centered picture, grids fill the width. */
 .sb-block.sb-imgal-left .sb-figure {
   margin-right: auto;
   margin-left: 0;

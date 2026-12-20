@@ -10,25 +10,38 @@ const DEV_PLAYER_PHOTO = import.meta.env.DEV ? `${window.location.origin}/dev/pl
 // and "+ Add block here" points to the editor, swallows navigation, keeps the
 // scroll position, and swaps in new content the editor sends (so typing
 // doesn't reload). Takes messages only from the parent. Each "+" names the
-// block it follows ("" = top).
-function previewScript(scrollY, selectedId) {
+// block it follows ("" = top). `order` is the page's block ids, since a row's
+// columns put its blocks out of order in the page.
+function previewScript(scrollY, selectedId, order) {
   return `<script>
 (function () {
   var y = ${Number(scrollY) || 0};
   var selected = ${JSON.stringify(selectedId || "").replace(/</g, "\\u003c")};
-  // The selected block's toolbar (↑ ↓ ⧉ delete), at its top right, in
-  // Pages mode only (styles in selectionCss). Its buttons tell the editor.
+  var order = ${JSON.stringify(order || []).replace(/</g, "\\u003c")};
+  // The page's blocks in the page's order, those in a row's columns
+  // (.sb-row > .sb-col) included.
+  function pageBlocks() {
+    var found = Array.prototype.slice.call(document.querySelectorAll("main > [data-block-id], main > .sb-row > .sb-col > [data-block-id]"));
+    return found.sort(function (a, b) { return order.indexOf(a.getAttribute("data-block-id")) - order.indexOf(b.getAttribute("data-block-id")); });
+  }
+  function inRow(block) { return block.parentNode.classList.contains("sb-col"); }
+  // The selected block's toolbar (drag, ↑ ↓ or ← → in a row, ⧉, delete), at
+  // its top right, in Pages mode only (styles in selectionCss). Its buttons
+  // tell the editor.
   function tools() {
     var old = document.querySelector(".sb-block-tools");
     if (old) old.remove();
     if (!selected) return;
-    var blocks = Array.prototype.slice.call(document.querySelectorAll("main > [data-block-id]"));
+    var blocks = pageBlocks();
     var at = -1;
     for (var i = 0; i < blocks.length; i++) if (blocks[i].getAttribute("data-block-id") === selected) at = i;
     if (at < 0) return;
+    var row = inRow(blocks[at]);
     var bar = document.createElement("div");
     bar.className = "sb-block-tools";
-    [["up", "\u2191", "Move block up", at === 0], ["down", "\u2193", "Move block down", at === blocks.length - 1],
+    [["drag", "\u283F", "Drag to move", false],
+     ["up", row ? "\u2190" : "\u2191", row ? "Move block left" : "Move block up", at === 0],
+     ["down", row ? "\u2192" : "\u2193", row ? "Move block right" : "Move block down", at === blocks.length - 1],
      ["duplicate", "\u29C9", "Duplicate block", false], ["delete", "\u00D7", "Delete block", false]].forEach(function (t) {
       var b = document.createElement("button");
       b.type = "button";
@@ -37,10 +50,47 @@ function previewScript(scrollY, selectedId) {
       b.title = t[2];
       b.textContent = t[1];
       b.disabled = t[3];
+      if (t[0] === "drag") b.draggable = true;
       bar.appendChild(b);
     });
     blocks[at].appendChild(bar);
   }
+  // Dragging the selected block (its toolbar's handle) onto another: before
+  // or after it, by the half the pointer is in (left/right in a row, else
+  // top/bottom). The drop tells the editor.
+  var dragging = null, dropAt = null;
+  function clearDrop() {
+    if (dropAt) dropAt.el.classList.remove("sb-drop-before", "sb-drop-after");
+    dropAt = null;
+  }
+  addEventListener("dragstart", function (e) {
+    if (!e.target.closest || !e.target.closest('.sb-block-tools [data-action="drag"]')) return;
+    dragging = selected;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", selected);
+    var block = e.target.closest("[data-block-id]");
+    if (block) e.dataTransfer.setDragImage(block, 20, 20);
+  });
+  addEventListener("dragover", function (e) {
+    if (!dragging) return;
+    var block = e.target.closest && e.target.closest("main [data-block-id]");
+    if (!block || pageBlocks().indexOf(block) < 0 || block.getAttribute("data-block-id") === dragging) { clearDrop(); return; }
+    e.preventDefault();
+    var box = block.getBoundingClientRect();
+    var after = inRow(block) ? e.clientX > box.left + box.width / 2 : e.clientY > box.top + box.height / 2;
+    if (dropAt && dropAt.el === block && dropAt.after === after) return;
+    clearDrop();
+    dropAt = { el: block, after: after };
+    block.classList.add(after ? "sb-drop-after" : "sb-drop-before");
+  });
+  addEventListener("drop", function (e) {
+    if (!dragging) return;
+    e.preventDefault();
+    if (dropAt) parent.postMessage({ sb: "move", id: dragging, target: dropAt.el.getAttribute("data-block-id"), after: dropAt.after }, "*");
+    clearDrop();
+    dragging = null;
+  });
+  addEventListener("dragend", function () { clearDrop(); dragging = null; });
   function restore() { if (y) window.scrollTo(0, y); }
   function gap(after) {
     var g = document.createElement("div");
@@ -69,9 +119,15 @@ function previewScript(scrollY, selectedId) {
     markEditable();
     var main = document.querySelector("main");
     if (!main) return;
-    var blocks = main.querySelectorAll(":scope > [data-block-id]");
+    var blocks = pageBlocks();
     main.insertBefore(gap(""), main.firstChild);
-    for (var i = 0; i < blocks.length; i++) blocks[i].after(gap(blocks[i].getAttribute("data-block-id")));
+    // A row gets one "+", after it, following its last block.
+    for (var i = 0; i < blocks.length; i++) {
+      var id = blocks[i].getAttribute("data-block-id");
+      var row = blocks[i].closest(".sb-row");
+      if (!row) blocks[i].after(gap(id));
+      else if (!blocks[i + 1] || blocks[i + 1].closest(".sb-row") !== row) row.after(gap(id));
+    }
   }
   addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); tools(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
   addEventListener("load", restore);
@@ -83,6 +139,7 @@ function previewScript(scrollY, selectedId) {
   var shown = null, pending = null, editing = null, lastClick = null;
   function applyUpdate(data) {
     var top = window.scrollY;
+    if (Array.isArray(data.order)) order = data.order;
     if (typeof data.body === "string" && data.body !== shown) { document.body.innerHTML = data.body; shown = data.body; addInserts(); }
     if (typeof data.selected === "string") selected = data.selected;
     tools();
@@ -143,6 +200,7 @@ function previewScript(scrollY, selectedId) {
   addEventListener("click", function (e) {
     if (editing && editing.el.contains(e.target)) return;
     var tool = e.target.closest(".sb-block-tools button");
+    if (tool && tool.getAttribute("data-action") === "drag") return;
     if (tool) { parent.postMessage({ sb: "block-action", action: tool.getAttribute("data-action"), id: selected }, "*"); return; }
     if (e.target.closest("a")) e.preventDefault();
     // Two clicks on the same text within a moment: edit it (the page may
@@ -170,8 +228,10 @@ function previewScript(scrollY, selectedId) {
 
 // A rendered page in three parts: everything up to and including <body ...>,
 // the body content, and </body></html>. Only a change to the first reloads.
+// The renderers put <body> at the start of a line; "<body" elsewhere (the
+// inlined site.css's comments, say) isn't it.
 function splitPage(html) {
-  const bodyAt = html.indexOf("<body");
+  const bodyAt = html.indexOf("\n<body") + 1;
   const open = html.indexOf(">", bodyAt) + 1;
   const end = html.lastIndexOf("</body>");
   return { head: html.slice(0, open), body: html.slice(open, end), tail: html.slice(end) };
@@ -226,7 +286,14 @@ function selectionCss(blockId, insertable, label) {
       "font:600 15px/1 system-ui,sans-serif;cursor:pointer}" +
       ".sb-block-tools button:hover:not(:disabled),.sb-block-tools button:focus-visible{background:rgba(255,255,255,.2)}" +
       ".sb-block-tools button:disabled{opacity:.4;cursor:default}" +
-      '.sb-block-tools button[data-action="delete"]:hover{background:#d23b3b}'
+      '.sb-block-tools button[data-action="delete"]:hover{background:#d23b3b}' +
+      '.sb-block-tools button[data-action="drag"]{cursor:grab}' +
+      // Where a dragged block lands.
+      ".sb-drop-before,.sb-drop-after{position:relative}" +
+      '.sb-drop-before::after,.sb-drop-after::after{content:"";position:absolute;z-index:8;background:#2f5bea;pointer-events:none}' +
+      ".sb-drop-before::after{left:0;right:0;top:0;height:4px}.sb-drop-after::after{left:0;right:0;bottom:0;height:4px}" +
+      ".sb-col>.sb-drop-before::after{right:auto;bottom:0;width:4px;height:auto}" +
+      ".sb-col>.sb-drop-after::after{left:auto;top:0;width:4px;height:auto}"
     : ".sb-block-tools{display:none}";
   return `[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}${inserts}${tools}`;
 }
@@ -254,6 +321,8 @@ export default function Preview({
   // The selected block's toolbar in the preview: onBlockAction(action, id),
   // action "up" | "down" | "duplicate" | "delete".
   onBlockAction,
+  // A block dragged in the preview: onDropBlock(id, targetId, after).
+  onDropBlock,
   // Text typed in the preview: called with the preview's edit-start, edit,
   // and edit-end messages; false refuses (see inlineEdit.js).
   onEditText,
@@ -299,6 +368,9 @@ export default function Preview({
   // While the frame's <head> and page stay the same, edits are swapped in as
   // new body content; otherwise it reloads (srcdoc). Updates wait for a ready
   // frame.
+  // The page's block ids in order (see previewScript); a change redraws the
+  // page anyway, so it rides along with the content.
+  const blockOrder = (Array.isArray(page?.blocks) ? page.blocks : []).map((b) => String(b?.id || ""));
   const loaded = useRef({ key: null, ready: false, pending: null });
   const send = (message) => iframeRef.current?.contentWindow?.postMessage(message, "*");
 
@@ -312,12 +384,12 @@ export default function Preview({
           // A newly opened page starts at the top.
           if (scrollRef.current.pageId !== page?.page_id) scrollRef.current = { pageId: page?.page_id, y: 0 };
           loaded.current = { key, ready: false, pending: null, body: parts.body };
-          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel)}</style>${previewScript(scrollRef.current.y, onInsertBlock ? selectedBlockId : "")}\n</head>`;
+          const inject = `<style id="sb-selection">${selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel)}</style>${previewScript(scrollRef.current.y, onInsertBlock ? selectedBlockId : "", blockOrder)}\n</head>`;
           setHtml(parts.head.replace("</head>", inject) + parts.body + parts.tail);
         } else {
           // Only new content redraws the page; a selection change alone
           // just restyles it (so a calendar keeps its month, say).
-          const message = { sb: "update", css: selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel), selected: (onInsertBlock && selectedBlockId) || "" };
+          const message = { sb: "update", css: selectionCss(selectedBlockId, !!onInsertBlock, selectedLabel), selected: (onInsertBlock && selectedBlockId) || "", order: blockOrder };
           if (parts.body !== loaded.current.body) {
             message.body = parts.body;
             loaded.current.body = parts.body;
@@ -344,6 +416,7 @@ export default function Preview({
       if (e.data.sb === "page") onSelectPage(e.data.id);
       if (e.data.sb === "insert" && onInsertBlock) onInsertBlock(String(e.data.after || ""));
       if (e.data.sb === "block-action" && onBlockAction) onBlockAction(String(e.data.action), String(e.data.id || ""));
+      if (e.data.sb === "move" && onDropBlock) onDropBlock(String(e.data.id || ""), String(e.data.target || ""), e.data.after === true);
       if (["edit-start", "edit", "edit-end"].includes(e.data.sb)) {
         const ok = onEditText ? onEditText(e.data) : false;
         if (!ok && e.data.sb === "edit-start") send({ sb: "edit-refused" });
@@ -351,7 +424,7 @@ export default function Preview({
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction]);
+  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction, onDropBlock]);
 
   // Desktop draws at a real desktop width scaled to fit; Phone is actual
   // size.

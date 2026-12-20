@@ -389,7 +389,13 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
-  const swatch = (color) => <span className={color ? "swatch" : "swatch swatch-any"} style={color ? { background: color } : undefined} aria-hidden="true" />;
+  // No color: Custom's rainbow, or "none" crossed out.
+  const swatch = (color) =>
+    color && color !== "none" ? (
+      <span className="swatch" style={{ background: color }} aria-hidden="true" />
+    ) : (
+      <span className={color ? "swatch swatch-none" : "swatch swatch-any"} aria-hidden="true" />
+    );
   const pick = (v) => {
     setOpen(false);
     if (v === "custom" && onCustom && picker.current) {
@@ -588,14 +594,13 @@ export function ChoiceIcon({ kind }) {
       </svg>
     );
   }
-  // Block alignment: a small block inside the page's frame, at its left,
-  // middle, or right.
-  const spots = { "block-left": 3, "block-center": 7, "block-right": 11 };
-  if (spots[kind] !== undefined) {
+  // Block width: the block's share of a row, from the left.
+  const spans = { "span-full": 16, "span-2-3": 10.5, "span-1-2": 8, "span-1-3": 5.5 };
+  if (spans[kind]) {
     return (
       <svg {...box}>
         <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
-        <rect x={spots[kind]} y="4" width="6" height="8" rx="1" fill="currentColor" />
+        <rect x="2" y="4" width={spans[kind]} height="8" rx="1" fill="currentColor" />
       </svg>
     );
   }
@@ -623,6 +628,28 @@ export function ChoiceIcon({ kind }) {
       </svg>
     );
   }
+  // Images & photos Display: a grid of small tiles, a grid of squares that
+  // fills the box, or a row of pictures with ‹ › (the auto one with a play
+  // mark under it). [x, y, w, h] tiles.
+  const displays = {
+    "display-all": [[1, 2, 5, 5], [7.5, 2, 5, 5], [14, 2, 5, 5], [1, 9, 5, 5]],
+    "display-fit": [[2, 1, 7, 6.5], [11, 1, 7, 6.5], [2, 8.5, 7, 6.5], [11, 8.5, 7, 6.5]],
+    "display-carousel": [[5, 4, 4.5, 8], [10.5, 4, 4.5, 8]],
+    "display-auto": [[5, 2, 4.5, 7], [10.5, 2, 4.5, 7]],
+  };
+  if (displays[kind]) {
+    const row = kind === "display-carousel" || kind === "display-auto";
+    const y = kind === "display-auto" ? 5.5 : 8;
+    return (
+      <svg {...box}>
+        {displays[kind].map(([x, ty, w, h]) => (
+          <rect key={`${x}-${ty}`} x={x} y={ty} width={w} height={h} rx="1" fill="currentColor" />
+        ))}
+        {row && <path d={`M3 ${y - 2} L1 ${y} L3 ${y + 2} M17 ${y - 2} L19 ${y} L17 ${y + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />}
+        {kind === "display-auto" && <path d="M8.5 11 L12.5 13 L8.5 15 Z" fill="currentColor" />}
+      </svg>
+    );
+  }
   // The site default: a blank square.
   if (kind === "default") {
     return (
@@ -631,17 +658,7 @@ export function ChoiceIcon({ kind }) {
       </svg>
     );
   }
-  // Width: the content's share of the page. Spacing: room above and below.
-  const widths = { "width-narrow": 6, "width-normal": 10, "width-wide": 14 };
-  if (widths[kind]) {
-    const w = widths[kind];
-    return (
-      <svg {...box}>
-        <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
-        <rect x={10 - w / 2} y="4" width={w} height="8" rx="1" fill="currentColor" />
-      </svg>
-    );
-  }
+  // Spacing: room above and below.
   const gaps = { "spacing-compact": 1, "spacing-normal": 3, "spacing-roomy": 5 };
   if (gaps[kind] !== undefined) {
     const g = gaps[kind];

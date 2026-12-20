@@ -64,7 +64,12 @@ export const HEADER_SETTINGS = {
   // way (Header + side menu yes, the top header no).
   header_fixed: ["", "on", "off"],
   toc: ["", "off"],
+  // A band across the top of every page but Home with the page's title.
+  page_title: ["", "accent", "page", "text", "secondary", "light", "on_primary"],
 };
+// Page background (Website Style's Colors): a gradient down the page color,
+// and an uploaded picture (`bg_image`) filling the page or large at the left.
+export const PAGE_BG_SETTINGS = { bg_gradient: ["", "on"], bg_image_place: ["cover", "left"], bg_image_fade: ["", "soft"] };
 export const SIGNIN_LABELS = { in: "Sign in", up: "Sign up", both: "Sign in / Sign up" };
 // Header background and text: a site color or hex. "page" = no fill; "auto"
 // text = the text color on page/light, white otherwise.
@@ -86,6 +91,14 @@ const FONT_CHOICES = { heading: "", body: "var(--sb-body-font)" };
 const HEADING_SCALE = { s: "1rem", m: "1.2rem", l: "clamp(1.6rem, 3.5vw, 2.25rem)", xl: "clamp(2.25rem, 6vw, 3.75rem)" };
 // The text styles that can pick a font (their fonts load with the page's).
 const FONT_KEYS = ["h1_font", "h2_font", "h3_font", "title_font"];
+
+// Button effects as box-shadows (button_effect).
+const BUTTON_EFFECTS = {
+  none: "",
+  groove: "inset 0 0 0 1px rgba(0,0,0,.35),inset 0 0 0 3px rgba(255,255,255,.3),inset 0 0 0 4px rgba(0,0,0,.35)",
+  outset: "inset 3px 3px 0 rgba(255,255,255,.5),inset -3px -3px 0 rgba(0,0,0,.5),0 3px 0 rgba(0,0,0,.5)",
+  shadow: "inset 3px 3px 0 rgba(255,255,255,.5),inset -3px -3px 0 rgba(0,0,0,.5),0 3px 0 rgba(0,0,0,.5),0 10px 18px rgba(0,0,0,.45)",
+};
 
 export const STYLE_VARS = [
   ["body_size", "--sb-body-size", { s: "1rem", m: "", l: "1.125rem", xl: "1.25rem" }, "m"],
@@ -121,6 +134,10 @@ export const STYLE_VARS = [
   ["button_color", "--sb-button-color", "color", "accent"],
   ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
+  // A carved line, a raised edge (light top left, dark bottom right, a
+  // dark lip under it), or the
+  // raised edge with a drop shadow.
+  ["button_effect", "--sb-button-effect", BUTTON_EFFECTS, "none"],
   // "auto": the site's Text on primary color (white until it's set).
   ["button_text_color", "--sb-button-text", "color", "auto"],
   // Schedule & News pills, one color per kind ("auto": site.css's own), and
@@ -156,18 +173,22 @@ export const EXTRA_COLORS = [
 
 // Block layout: site defaults and each block's layout_* override ("" =
 // default). Classes only for non-default choices. The Hero keeps its own
-// alignment, the Image its own width.
+// alignment.
 export const LAYOUT_DEFAULTS = {
   block_align: ["left", "center"],
-  block_width: ["normal", "narrow", "wide"],
   block_spacing: ["normal", "compact", "roomy"],
-  block_position: ["center", "left", "right"],
+  // The gap between blocks sharing a row (`sb-gap-*` on <body>).
+  block_gap: ["", "s", "m", "l"],
 };
 const LAYOUT_ALIGN = ["left", "center", "right"];
-const BLOCK_POSITIONS = ["left", "center", "right"];
+// The retired Content width (layout_width) is ignored, except that an old
+// Image block that had one set no longer uses its own width.
 const LAYOUT_WIDTH = ["narrow", "normal", "wide"];
 const LAYOUT_SPACING = ["compact", "normal", "roomy"];
-const LAYOUT_BACKGROUND = ["light", "accent"];
+// Block width (layout_span): a share of the 1080px column, "" = all of it.
+const LAYOUT_SPANS = ["2-3", "1-2", "1-3"];
+// A Background panel's title bar colors (`layout_bar`).
+const LAYOUT_BARS = ["black", "accent", "secondary", "custom"];
 const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
 
 // Heading and Body fonts, picked one by one (each has the 400/600/700 weights
@@ -238,6 +259,8 @@ export function fontStacks(theme) {
 //   page 1 when it changes
 // - calendar: one month at a time with ‹ › and arrow keys ([data-cal-hidden])
 // - Sponsor Spotlight: one random sponsor per visit ([data-spotlight])
+// - carousels: ‹ › buttons ([data-carousel-go]) and moving on one item every
+//   N ms ([data-carousel])
 const SITE_SCRIPT = `(function () {
   var root = document.documentElement;
   root.classList.add("sb-js");
@@ -371,6 +394,34 @@ const SITE_SCRIPT = `(function () {
         card.hidden = i !== pick;
       });
     });
+    // Carousels with data-carousel move on one item every that many ms;
+    // paused while hovered or focused.
+    document.querySelectorAll("[data-carousel]").forEach(function (box) {
+      var track = box.querySelector(".sb-carousel-track");
+      var paused = false;
+      box.addEventListener("mouseenter", function () { paused = true; });
+      box.addEventListener("mouseleave", function () { paused = false; });
+      box.addEventListener("focusin", function () { paused = true; });
+      box.addEventListener("focusout", function () { paused = false; });
+      setInterval(function () {
+        if (!paused) carouselStep(track, 1);
+      }, Number(box.getAttribute("data-carousel")) || 15000);
+    });
+  });
+  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
+  function carouselStep(track, dir) {
+    if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
+    var step = track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
+    var atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+    var atStart = track.scrollLeft <= 2;
+    var left = dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step;
+    var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.scrollTo({ left: left, behavior: still ? "auto" : "smooth" });
+  }
+  // Its ‹ › buttons.
+  document.addEventListener("click", function (e) {
+    var go = e.target.closest(".sb-carousel [data-carousel-go]");
+    if (go) carouselStep(go.closest(".sb-carousel").querySelector(".sb-carousel-track"), Number(go.getAttribute("data-carousel-go")));
   });
 })();`;
 
@@ -384,8 +435,8 @@ const IMAGE_SIZES = ["small", "medium"];
 // (`sb-imgal-*`); unset keeps the original look.
 const IMAGE_ALIGNS = ["left", "center", "right"];
 
-// An old Image block's own width (narrow / wide / full), until a Layout width
-// replaces it. Mirrors _image_own_width.
+// An old Image block's own width (narrow / wide / full), unless it had a
+// Content width set. Mirrors _image_own_width.
 function imageOwnWidth(p) {
   return IMAGE_WIDTHS.includes(p.width) && !LAYOUT_WIDTH.includes(p.layout_width) ? p.width : "";
 }
@@ -623,6 +674,7 @@ function heading(tag, value) {
 // A block's own heading at its Heading size: small h3, large the page's h1,
 // else (unset) h2. The Content block has its own (with the older xlarge).
 function blockHeading(p) {
+  if (barOn(p)) return "";
   return heading(p.heading_size === "small" ? "h3" : p.heading_size === "large" ? "h1" : "h2", p.heading);
 }
 
@@ -638,7 +690,24 @@ function placeholder(ctx, label) {
 function section(block, classes, inner, extra = "") {
   const cls = ["sb-block", `sb-${block.type}`, ...classes, ...(block.layout || [])].join(" ");
   const panel = block.panelStyle ? ` style="${block.panelStyle}"` : "";
-  return `<section class="${cls}" data-block-id="${esc(block.id)}"${extra}><div class="sb-inner"${panel}>${inner}</div></section>`;
+  return `<section class="${cls}" data-block-id="${esc(block.id)}"${extra}><div class="sb-inner"${panel}>${block.bar || ""}${inner}</div></section>`;
+}
+
+// A Background panel's title bar (`layout_bar`): the block's heading, at its
+// Heading size, in a colored strip across the top of the panel (renderBlock);
+// blockHeading then leaves it out. Mirrors _bar_on.
+function barOn(p) {
+  return p.layout_bg_on === true && LAYOUT_BARS.includes(p.layout_bar) && (p.layout_bar !== "custom" || HEX_COLOR.test(str(p.layout_bar_hex)));
+}
+
+// A custom title bar's color (`layout_bar_hex`) and words that read on it:
+// near-black on a light color, else white. Mirrors _bar_style.
+function barStyle(p) {
+  if (p.layout_bar !== "custom") return "";
+  const hex = str(p.layout_bar_hex);
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const text = r * 299 + g * 587 + b * 114 >= 150000 ? "#141414" : "#fff";
+  return ` style="--sb-bar-bg:${hex};--sb-bar-text:${text}"`;
 }
 
 // Staff on the Contact block. ctx.staff is the club's Staff rows; only
@@ -845,22 +914,6 @@ const SCHEDULE_DAYS = [7, 14, 30, 60, 90];
 
 // Content block heading sizes besides the default (medium, h2).
 const CONTENT_HEADING_SIZES = ["small", "large", "xlarge"];
-// The Content block's sponsor (`sponsor_on`): a random current one from
-// `sponsor_level` ("" = any), on `sponsor_side`, taking `sponsor_width` of
-// the row. Phones stack it.
-const SPONSOR_SIDES = ["left", "right"];
-const SPONSOR_WIDTHS = ["25", "33", "40", "50"];
-
-function contentSponsor(p, ctx) {
-  if (p.sponsor_on !== true) return "";
-  const level = str(p.sponsor_level);
-  const sponsors = liveSponsors(ctx, level ? [level] : null);
-  if (!sponsors.length) return placeholder(ctx, level ? `No current sponsors at the ${level} level.` : "No current sponsors.");
-  // Each card is marked as sponsored, so visitors can tell it from the
-  // club's own content.
-  return spotlight(sponsors, true) + "</div>";
-}
-
 // "Black (14U)": a team's name and its division, wherever the website names
 // a team (as the editor's teamLabel does).
 const TRIM_RE = /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g;
@@ -1421,8 +1474,8 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
   }
   if (layout === "compact") {
     const rows = posts.map(
-      // One line: title (cut to fit), tags, date and time, and a text snippet
-      // in the space left; the row opens the popup.
+      // A line: title (wrapping when narrow), tags, date and time, and a
+      // text snippet in the space left; the row opens the popup.
       (p) =>
         `<li${page(p)}><div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title">${postTitle(p, moreUrl, dialog(p))}</span>` +
         `${postTag(p)}${postExtra(p)}<span class="sb-post-at">${esc(postWhenText(p))}</span></span>` +
@@ -1579,16 +1632,129 @@ function youtubeVideo(value) {
   return { id: m[1], src: `https://www.youtube-nocookie.com/embed/${m[1]}` + (start ? `?start=${Number(start[1])}` : "") };
 }
 
+// An Images block's uploaded pictures, as the grid draws them.
+function galleryItems(p) {
+  return list(p.images)
+    .filter((item) => safeUrl(item.src))
+    .map((item) => `<img src="${esc(safeUrl(item.src))}" alt="${esc(item.alt)}" loading="lazy">`);
+}
+
+// One album photo or video: grids load the preview; a photo opens in full,
+// a video plays in place (with its still frame as the poster until then).
+function albumItem(photo) {
+  const src = esc(safeUrl(photo.src));
+  const thumb = esc(mediaThumb(photo));
+  const caption = str(photo.caption) ? `<figcaption>${esc(photo.caption)}</figcaption>` : "";
+  if (photo.type === "video") {
+    const poster = thumb ? ` poster="${thumb}"` : "";
+    return (
+      `<figure class="sb-album-photo sb-album-video"><video src="${src}"${poster} controls playsinline preload="${thumb ? "none" : "metadata"}"></video>` +
+      `${caption}</figure>`
+    );
+  }
+  return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener"><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
+}
+
+// Every album with photos (newest first, `limit` of them), as cards that
+// link to each album's page.
+function albumCards(p, ctx) {
+  const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+  let albums = [...albumsById(ctx.albums).values()].sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
+  if (limit) albums = albums.slice(0, limit);
+  return albums.map((a) => {
+    const photos = albumPhotos(a);
+    const meta = [formatDate(a.date), mediaCount(photos)].filter((part) => part).join(" · ");
+    const cover = photos.map(mediaThumb).find((src) => src);
+    return (
+      `<a class="sb-album-card" href="${esc(albumHref(ctx.basePath, a.album_id))}">` +
+      (cover ? `<img class="sb-album-cover" src="${esc(cover)}" alt="" loading="lazy">` : '<div class="sb-album-cover sb-album-nocover"></div>') +
+      `<div class="sb-album-text"><h3>${esc(str(a.title) || "Photos")}</h3><p class="sb-post-meta">${esc(meta)}</p></div></a>`
+    );
+  });
+}
+
+// What an Images & Photos `display` shows: the uploads, the album's photos,
+// or the album cards (none when there's nothing, so the usual grid draws
+// its own empty message).
+function photoItems(kind, p, ctx) {
+  if (kind === "gallery") return galleryItems(p);
+  if (kind === "albums") return albumCards(p, ctx);
+  const album = albumsById(ctx.albums).get(str(p.album));
+  return album ? albumPhotos(album).map(albumItem) : [];
+}
+
+// Above the pictures: the album's title, date, and description, else the
+// block's heading.
+function photoHead(kind, p, ctx) {
+  if (kind !== "album") return blockHeading(p);
+  const album = albumsById(ctx.albums).get(str(p.album));
+  const date = formatDate(album.date);
+  return `<h2>${esc(str(album.title) || "Photos")}</h2>` + (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") + paragraphs(album.description);
+}
+
+// The pictures as a `fit` grid (columns for wide screens and phones) or a
+// carousel (`auto` moves on too).
+function photoDisplay(display, items, arrows) {
+  if (display === "fit") {
+    return `<div class="sb-photo-fit sb-fit-${fitColumns(items.length, 6)} sb-fit-p${fitColumns(items.length, 3)}">${items.join("")}</div>`;
+  }
+  return carousel("sb-photo-carousel", items.join(""), display === "auto" ? IMAGE_CAROUSEL_MS : 0, arrows);
+}
+
+// A carousel: one row SITE_SCRIPT moves on every `ms` (0 = only by hand),
+// with ‹ › buttons when `arrows` (shown once SITE_SCRIPT runs). Mirrors
+// _carousel.
+function carousel(cls, items, ms, arrows) {
+  const go = (dir, side, label, mark) =>
+    arrows ? `<button type="button" class="sb-carousel-go sb-carousel-${side}" data-carousel-go="${dir}" aria-label="${label}">${mark}</button>` : "";
+  return (
+    `<div class="sb-carousel ${cls}"${ms ? ` data-carousel="${ms}"` : ""}>` +
+    go(-1, "prev", "Previous", "‹") +
+    `<div class="sb-carousel-track">${items}</div>` +
+    go(1, "next", "Next", "›") +
+    "</div>"
+  );
+}
+
 // The type a block is drawn as (Photos, and an Image with a photo `source`,
 // draw as an older block), so layout exceptions apply. Mirrors _drawn_as.
 export function drawnAs(type, p) {
   if (type !== "photos" && type !== "image") return type;
+  if (type === "image" && singleUpload(p)) return "image";
   if (own(PHOTO_SOURCES, str(p.source))) return PHOTO_SOURCES[str(p.source)];
   return type === "photos" ? "gallery" : type;
 }
 
 // Photo sources, drawn exactly as the older gallery / album / albums blocks.
 const PHOTO_SOURCES = { upload: "gallery", album: "album", albums: "albums" };
+
+// Images & Photos `display`: unset = show all (the grid, `tile_size` s/l
+// for smaller or bigger tiles), `fit` (a square grid whose rows come out
+// even), `carousel` (‹ › only), `auto` (also moves on every 5 seconds).
+const IMAGE_DISPLAYS = ["fit", "carousel", "auto"];
+const TILE_SIZES = ["s", "l"];
+const IMAGE_CAROUSEL_MS = 5000;
+
+// The one uploaded image of an Images block shown in full (unset display):
+// drawn as the single picture. Mirrors _single_upload.
+function singleUpload(p) {
+  if (str(p.source) !== "upload" || IMAGE_DISPLAYS.includes(p.display)) return null;
+  const images = list(p.images).filter((item) => safeUrl(item.src));
+  return images.length === 1 ? images[0] : null;
+}
+
+// Columns for a `fit` grid of n squares: up to max, at least about the
+// square root (so it stays wide), with the fewest empty spots in the last
+// row, the most columns on a tie. Mirrors _fit_columns.
+function fitColumns(n, max) {
+  if (n <= 1) return 1;
+  const least = Math.min(max, n, Math.ceil(Math.sqrt(n)));
+  let best = Math.min(max, n);
+  for (let c = best; c >= Math.max(2, least); c--) {
+    if (Math.ceil(n / c) * c - n < Math.ceil(n / best) * best - n) best = c;
+  }
+  return best;
+}
 
 // Sponsors (ctx.sponsors, ctx.sponsor_tiers): by tier in order (unknown tiers
 // last, "Other sponsors"), one grid, or a Spotlight (random per visit via
@@ -1659,7 +1825,16 @@ function paymentCard(m, info) {
   );
 }
 
-const SPONSOR_LAYOUTS = ["tiers", "cards", "spotlight"];
+const SPONSOR_LAYOUTS = ["tiers", "cards", "spotlight", "carousel"];
+// A Sponsors carousel moves on one sponsor every 15 seconds.
+const SPONSOR_CAROUSEL_MS = 15000;
+// What each sponsor card shows besides its logo (`show`); unset = all.
+const SPONSOR_SHOW = ["tier", "name", "kind"];
+// How tall logos may be (`logo_size`, `sb-logo-*`); unset = small (96px).
+const SPONSOR_LOGO_SIZES = ["m", "l"];
+function sponsorShow(p) {
+  return Array.isArray(p.show) ? p.show.filter((x) => SPONSOR_SHOW.includes(x)) : SPONSOR_SHOW;
+}
 
 // A sponsor shows from its start_date through its end_date (either may be
 // empty); a date that isn't a real one counts as empty.
@@ -1686,27 +1861,25 @@ function liveSponsors(ctx, levels = null) {
 
 // Every sponsor as a Spotlight card, the first shown: SITE_SCRIPT shows one
 // at random on each visit.
-function spotlight(sponsors, marked = false) {
-  const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0, marked)).join("");
+function spotlight(sponsors, show = SPONSOR_SHOW) {
+  const cards = sponsors.map((s, i) => sponsorCard(s, "sb-sponsor-spotlight", str(s.tier), i > 0, show)).join("");
   return `<div class="sb-spotlight" data-spotlight>${cards}`;
 }
 
-// `marked` adds a "Sponsored" line at the bottom of the card.
-function sponsorCard(s, cls, tier = "", hidden = false, marked = false) {
+// `show` picks the card's level, name, and description. The logo links to
+// the website when there is one (the name does when there's no logo).
+function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
   const logo = safeUrl(s.logo);
-  const image = logo && logo !== "#" ? `<img class="sb-sponsor-logo" src="${esc(logo)}" alt="" loading="lazy">` : "";
   const site = safeUrl(s.website);
-  const link = site && site !== "#" ? `<a class="sb-sponsor-link" href="${esc(site)}" rel="noopener">Visit website →</a>` : "";
-  return (
-    `<div class="${cls}"${hidden ? " hidden" : ""}>${image}<div class="sb-sponsor-text">` +
-    (tier ? `<span class="sb-sponsor-tier">${esc(tier)}</span>` : "") +
-    `<h3>${esc(s.name)}</h3>` +
-    (str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "") +
-    link +
-    "</div>" +
-    (marked ? '<p class="sb-sponsored-label">Sponsored</p>' : "") +
-    "</div>"
-  );
+  const hasSite = site && site !== "#";
+  let image = logo && logo !== "#" ? `<img class="sb-sponsor-logo" src="${esc(logo)}" alt="" loading="lazy">` : "";
+  if (image && hasSite) image = `<a class="sb-sponsor-logo-link" href="${esc(site)}" rel="noopener" aria-label="${esc(str(s.name) || "Sponsor website")}">${image}</a>`;
+  const name = !image && hasSite ? `<a href="${esc(site)}" rel="noopener">${esc(s.name)}</a>` : esc(s.name);
+  const text =
+    (show.includes("tier") && tier ? `<span class="sb-sponsor-tier">${esc(tier)}</span>` : "") +
+    (show.includes("name") ? `<h3>${name}</h3>` : "") +
+    (show.includes("kind") && str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "");
+  return `<div class="${cls}"${hidden ? " hidden" : ""}>${image}${text ? `<div class="sb-sponsor-text">${text}</div>` : ""}</div>`;
 }
 
 const RENDERERS = {
@@ -1730,7 +1903,16 @@ const RENDERERS = {
   image(block, p, ctx) {
     const aligned = IMAGE_ALIGNS.includes(p.image_align) ? [`sb-imgal-${p.image_align}`] : [];
     const kind = drawnAs("image", p);
-    if (kind !== "image") return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned] }, p, ctx);
+    if (kind !== "image") {
+      const display = IMAGE_DISPLAYS.includes(p.display) ? p.display : "";
+      const items = display ? photoItems(kind, p, ctx) : [];
+      // The carousels' ‹ › show unless `arrows` is "off".
+      if (items.length) return section({ ...block, type: kind }, aligned, photoHead(kind, p, ctx) + photoDisplay(display, items, p.arrows !== "off"));
+      const tiles = !display && TILE_SIZES.includes(p.tile_size) ? [`sb-tiles-${p.tile_size}`] : [];
+      return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned, ...tiles] }, p, ctx);
+    }
+    const single = singleUpload(p);
+    if (single) p = { ...p, src: single.src, alt: single.alt };
     const src = safeUrl(p.src);
     const ownWidth = imageOwnWidth(p);
     const classes = [
@@ -1762,10 +1944,7 @@ const RENDERERS = {
   },
 
   gallery(block, p, ctx) {
-    const images = list(p.images)
-      .filter((item) => safeUrl(item.src))
-      .map((item) => `<img src="${esc(safeUrl(item.src))}" alt="${esc(item.alt)}" loading="lazy">`)
-      .join("");
+    const images = galleryItems(p).join("");
     const body = images ? `<div class="sb-gallery">${images}</div>` : placeholder(ctx, "Add some photos");
     return section(block, [], blockHeading(p) + body);
   },
@@ -1808,51 +1987,34 @@ const RENDERERS = {
         .map(socialLink);
       socials = links.length ? `<p class="sb-socials">${links.join("")}</p>` : "";
     }
-    const which = STAFF_FILTERS.includes(p.staff) ? p.staff : "";
-    let people = which ? staffCards(staffPeople(ctx.staff, which), STAFF_FIELDS) : "";
-    if (which && !people) people = placeholder(ctx, "No staff to show yet: turn on “Show on the website” in the Staff tab.");
-    return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${details}${socials}</div>${people}`);
+    return section(block, [], `<div class="sb-narrow">${blockHeading(p)}${details}${socials}</div>`);
   },
   // Content block: heading (small h3, medium h2, large/xlarge h1), Markdown
-  // text, button, and old background photo, all optional. Replaces hero /
-  // text / cta, which still render.
+  // text, and button, all optional. Replaces hero / text / cta, which still
+  // render.
   content(block, p, ctx) {
-    const image = cssUrl(p.image);
     const size = CONTENT_HEADING_SIZES.includes(p.heading_size) ? p.heading_size : "";
     const large = size === "large" || size === "xlarge";
     const text = markdown(p.text);
-    const head = heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading);
+    const head = barOn(p) ? "" : heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading);
     const rest =
       (text ? `<div class="sb-content-text">${text}</div>` : "") +
       // The "Show a button" toggle; blocks from before it show one when it has text.
       (p.show_button !== false ? button(p.buttonText, p.buttonUrl) : "");
     const inner = head + rest;
-    const sponsor = contentSponsor(p, ctx);
-    if (!inner && !image && !sponsor) {
+    if (!inner && !(barOn(p) && str(p.heading))) {
       const empty = placeholder(ctx, "Add a heading or some text.");
       return empty ? section(block, [], empty) : "";
     }
-    const classes = [...(large ? ["sb-content-large"] : []), ...(size === "xlarge" ? ["sb-content-xlarge"] : []), ...(image ? ["sb-has-image"] : [])];
-    const style = image ? ` style="background-image:url('${esc(image)}')"` : "";
-    let body = `<div class="sb-content-body">${inner}</div>`;
-    if (sponsor) {
-      const side = SPONSOR_SIDES.includes(p.sponsor_side) ? p.sponsor_side : "right";
-      const width = SPONSOR_WIDTHS.includes(p.sponsor_width) ? p.sponsor_width : "33";
-      classes.push(`sb-split-${side}`, `sb-split-${width}`);
-      // The heading runs the block's full width; the text and button share
-      // the row under it with the sponsor.
-      body =
-        (head ? `<div class="sb-content-body sb-content-head">${head}</div>` : "") +
-        `<div class="sb-content-split"><div class="sb-content-body">${rest}</div><aside class="sb-content-sponsor">${sponsor}</aside></div>`;
-    }
-    return section(block, classes, body, style);
+    const classes = [...(large ? ["sb-content-large"] : []), ...(size === "xlarge" ? ["sb-content-xlarge"] : [])];
+    return section(block, classes, inner ? `<div class="sb-content-body">${inner}</div>` : "");
   },
   legal(block, p, ctx) {
     const labels = Object.fromEntries(LEGAL_LINKS);
     const key = str(p.key);
     if (!Object.hasOwn(labels, key)) return "";
     const label = labels[key];
-    return section(block, [], `<div class="sb-narrow"><h1>${label}</h1>${markdown(obj(ctx.info)[key])}</div>`);
+    return section(block, [], `<div class="sb-narrow"><h1>${label}</h1>${markdown(legalText(ctx.info, key))}</div>`);
   },
   payments(block, p, ctx) {
     const info = obj(ctx.info);
@@ -1879,17 +2041,28 @@ const RENDERERS = {
     const sponsors = liveSponsors(ctx, levels);
     const layout = SPONSOR_LAYOUTS.includes(p.layout) ? p.layout : "tiers";
     const shownTiers = levels ? tiers.filter((t) => levels.includes(t)) : tiers;
+    const show = sponsorShow(p);
+    // The text under the sponsors (`thanks`, Markdown, tags filled); blocks
+    // from before it say thanks under a Spotlight only.
+    const name = str(obj(ctx.tags).name);
+    const thanksText = typeof p.thanks === "string" ? p.thanks : layout === "spotlight" && name ? `Thank you for supporting ${name}.` : "";
+    const thanksHtml = markdown(thanksText);
+    const thanks = thanksHtml ? `<div class="sb-sponsor-thanks">${thanksHtml}</div>` : "";
+    const classes = SPONSOR_LOGO_SIZES.includes(p.logo_size) ? [`sb-logo-${p.logo_size}`] : [];
     let body;
     if (!sponsors.length) {
       body = '<p class="sb-post-empty">No sponsors listed yet.</p>';
     } else if (layout === "spotlight") {
-      const name = str(obj(ctx.tags).name);
-      const thanks = name ? `<p class="sb-sponsor-thanks">Thank you for supporting ${esc(name)}.</p>` : "";
       const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
-      body = `${spotlight(sponsors)}${thanks}</div>${more}`;
+      body = `${spotlight(sponsors, show)}${thanks}</div>${more}`;
+    } else if (layout === "carousel") {
+      // One row of cards that SITE_SCRIPT moves along (without it, a row to
+      // scroll by hand); ‹ › only with `arrows: "on"`.
+      const cards = sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("");
+      body = carousel("sb-sponsor-carousel", cards, SPONSOR_CAROUSEL_MS, p.arrows === "on") + thanks;
     } else if (layout === "cards") {
       // One grid of cards, each with its level; no level headings.
-      body = '<div class="sb-sponsor-grid">' + sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier))).join("") + "</div>";
+      body = '<div class="sb-sponsor-grid">' + sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("") + "</div>" + thanks;
     } else {
       const tiers = shownTiers;
       const groups = tiers.map((tier) => [tier, sponsors.filter((s) => str(s.tier) === tier)]);
@@ -1899,12 +2072,12 @@ const RENDERERS = {
         .map(
           ([tier, group]) =>
             `<h3 class="sb-sponsor-group">${esc(tier)}</h3><div class="sb-sponsor-grid">` +
-            group.map((s) => sponsorCard(s, "sb-sponsor")).join("") +
+            group.map((s) => sponsorCard(s, "sb-sponsor", "", false, show)).join("") +
             "</div>"
         )
-        .join("");
+        .join("") + thanks;
     }
-    return section(block, [], blockHeading(p) + body);
+    return section(block, classes, blockHeading(p) + body);
   },
   photos(block, p, ctx) {
     const kind = drawnAs("photos", p);
@@ -2191,28 +2364,13 @@ const RENDERERS = {
         "</div>";
       body = toggle + pane("list", body) + pane("calendar", calendarView());
     }
-    const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
+    // The "Show a button" switch; blocks from before it show one when it has text.
+    const more = p.show_button !== false && str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], blockHeading(p) + filter + body + more);
   },
   // Every album with photos, newest first, each linking to its own page.
   albums(block, p, ctx) {
-    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
-    let albums = [...albumsById(ctx.albums).values()].sort((a, b) =>
-      str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0
-    );
-    if (limit) albums = albums.slice(0, limit);
-    const cards = albums.map((a) => {
-      const photos = albumPhotos(a);
-      const meta = [formatDate(a.date), mediaCount(photos)].filter((part) => part).join(" · ");
-      const cover = photos.map(mediaThumb).find((src) => src);
-      return (
-        `<a class="sb-album-card" href="${esc(albumHref(ctx.basePath, a.album_id))}">` +
-        (cover
-          ? `<img class="sb-album-cover" src="${esc(cover)}" alt="" loading="lazy">`
-          : '<div class="sb-album-cover sb-album-nocover"></div>') +
-        `<div class="sb-album-text"><h3>${esc(str(a.title) || "Photos")}</h3><p class="sb-post-meta">${esc(meta)}</p></div></a>`
-      );
-    });
+    const cards = albumCards(p, ctx);
     const body = cards.length ? `<div class="sb-album-grid">${cards.join("")}</div>` : '<p class="sb-post-empty">No photo albums yet.</p>';
     return section(block, [], blockHeading(p) + body);
   },
@@ -2223,32 +2381,8 @@ const RENDERERS = {
       const empty = placeholder(ctx, "Choose a photo album that has photos.");
       return empty ? section(block, [], empty) : "";
     }
-    const date = formatDate(album.date);
-    // Grids load the previews; a photo opens in full, a video plays in place
-    // (with its still frame as the poster until then).
-    const photos = albumPhotos(album)
-      .map((photo) => {
-        const src = esc(safeUrl(photo.src));
-        const thumb = esc(mediaThumb(photo));
-        const caption = str(photo.caption) ? `<figcaption>${esc(photo.caption)}</figcaption>` : "";
-        if (photo.type === "video") {
-          const poster = thumb ? ` poster="${thumb}"` : "";
-          return (
-            `<figure class="sb-album-photo sb-album-video"><video src="${src}"${poster} controls playsinline preload="${thumb ? "none" : "metadata"}"></video>` +
-            `${caption}</figure>`
-          );
-        }
-        return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener"><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
-      })
-      .join("");
-    return section(
-      block,
-      [],
-      `<h2>${esc(str(album.title) || "Photos")}</h2>` +
-        (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") +
-        paragraphs(album.description) +
-        `<div class="sb-album-photos">${photos}</div>`
-    );
+    const photos = albumPhotos(album).map(albumItem).join("");
+    return section(block, [], photoHead("album", p, ctx) + `<div class="sb-album-photos">${photos}</div>`);
   },
   video(block, p, ctx) {
     const { id, src } = youtubeVideo(p.url);
@@ -2384,14 +2518,21 @@ function rosterBody(players, layout, showSize, ids) {
 const CLUB_TAG = /\{\{\s*club\.([a-z_]+)\s*\}\}/g;
 export const CLUB_INFO_KEYS = ["email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms"];
 // Privacy policy and terms: Markdown in Club Info, each published as a page
-// (legalPages) and linked from the footer. Not tags.
+// (legalPages) and linked from the footer. Not tags. The cookie policy is
+// the platform's own (COOKIE_POLICY), on every site.
 const LEGAL_LINKS = [
   ["privacy", "Privacy policy"],
   ["terms", "Terms"],
+  ["cookies", "Cookie policy"],
 ];
 const LEGAL_KEYS = LEGAL_LINKS.map(([key]) => key);
 
-const hasLegal = (info, key) => /[^ \t\n\r\f]/.test(str(obj(info)[key]));
+// Site Builder's cookie policy, the same on every site (Markdown). Mirrors
+// COOKIE_POLICY in renderer.py.
+const COOKIE_POLICY = "Last updated: December 19, 2026\n\nThis site is built and hosted with Site Builder. This policy explains how cookies and similar technologies are used when you visit it. Site Builder writes and keeps it up to date, and it is the same on every club's site.\n\n# The short version\n\nThis site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.\n\n# What this site stores on your device\n\n- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.\n- **Signing in.** The Sign in link opens Site Builder's sign-in page, a separate site. Signing in there uses cookies that are strictly necessary to keep you signed in and protect your account, never for tracking. After you sign in, your session is kept only until you close that browser tab.\n\n# Content from other services\n\nSome parts of a page come from other services, which follow their own policies:\n\n- **Fonts** load from Google Fonts. Google receives your device's IP address to deliver them but does not set cookies for this.\n- **YouTube videos** use YouTube's privacy-enhanced mode (youtube-nocookie.com): nothing is stored until you play a video. Once you do, YouTube may store information on your device under its own policy.\n- **Links** to other sites (social media, payment services such as Venmo or PayPal, team stores, registration) take you to those sites, which use their own cookies.\n\n# Your choices\n\nThis site sets no optional cookies, so there is nothing to turn on or off here. You can block or delete cookies in your browser's settings at any time; blocking them on the sign-in page will stop you from signing in.\n\n# Changes and questions\n\nSite Builder may update this policy as the platform changes; the latest version is always on this page. For questions about this club's site, contact the club using the details on its site.";
+
+const legalText = (info, key) => (key === "cookies" ? COOKIE_POLICY : str(obj(info)[key]));
+const hasLegal = (info, key) => /[^ \t\n\r\f]/.test(legalText(info, key));
 
 // The page each legal text gets, at legal/<key>/ (page paths are one
 // segment, so no club page can collide). Not in the nav.
@@ -2460,18 +2601,57 @@ function layoutClasses(type, p, theme) {
     const align = LAYOUT_ALIGN.includes(own) ? own : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
-  // Block alignment (layout_position, else block_position); centered needs no
-  // class.
-  const position = BLOCK_POSITIONS.includes(p.layout_position) ? p.layout_position : theme.block_position;
-  if (position !== "center") classes.push(`sb-pos-${position}`);
-  if (type !== "image" || !imageOwnWidth(p)) {
-    const width = LAYOUT_WIDTH.includes(p.layout_width) ? p.layout_width : theme.block_width;
-    if (width !== "normal") classes.push(`sb-lay-w-${width}`);
-  }
   const spacing = LAYOUT_SPACING.includes(p.layout_spacing) ? p.layout_spacing : theme.block_spacing;
   if (spacing !== "normal") classes.push(`sb-lay-sp-${spacing}`);
-  if (LAYOUT_BACKGROUND.includes(p.layout_background)) classes.push(`sb-lay-bg-${p.layout_background}`);
+  if (LAYOUT_SPANS.includes(p.layout_span)) classes.push(`sb-span-${p.layout_span}`);
   return classes;
+}
+
+// Blocks with a Block width share a row (`sb-row`) of columns (`sb-col`):
+// the first blocks that fit across start the columns, left to right; each
+// later block stacks under the column of its own width with the fewest
+// blocks (the leftmost on a tie), so a short block doesn't leave a hole
+// under it. A block with no column of its width starts a new row. Mirrors
+// _rows.
+const SPAN_SIXTHS = { "2-3": 4, "1-2": 3, "1-3": 2 };
+
+function rows(rendered) {
+  const out = [];
+  let cols = null;
+  let used = 0;
+  let lineDone = false;
+  const close = () => {
+    if (cols) out.push(`<div class="sb-row">\n${cols.map((c) => `<div class="sb-col sb-span-${c.span}">\n${c.blocks.join("\n")}\n</div>`).join("\n")}\n</div>`);
+    cols = null;
+  };
+  for (const [block, html] of rendered) {
+    const span = obj(block.props).layout_span;
+    if (!LAYOUT_SPANS.includes(span)) {
+      close();
+      out.push(html);
+      continue;
+    }
+    if (cols && !lineDone && used + SPAN_SIXTHS[span] <= 6) {
+      cols.push({ span, blocks: [html] });
+      used += SPAN_SIXTHS[span];
+      continue;
+    }
+    let col = null;
+    if (cols) {
+      lineDone = true;
+      for (const c of cols) if (c.span === span && (!col || c.blocks.length < col.blocks.length)) col = c;
+    }
+    if (col) {
+      col.blocks.push(html);
+      continue;
+    }
+    close();
+    cols = [{ span, blocks: [html] }];
+    used = SPAN_SIXTHS[span];
+    lineDone = false;
+  }
+  close();
+  return out.join("\n");
 }
 
 export function renderBlock(block, ctx) {
@@ -2481,7 +2661,13 @@ export function renderBlock(block, ctx) {
   const props = ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props);
   const layout = ctx.theme ? layoutClasses(drawnAs(type, props), props, ctx.theme) : [];
   const [panelClasses, panelStyle] = panel(props);
-  return RENDERERS[type]({ id: str(block.id), type, layout: [...layout, ...panelClasses], panelStyle }, props, ctx);
+  // The Hero (retired) keeps its own heading.
+  const size = props.heading_size;
+  const bar =
+    barOn(props) && type !== "hero" && str(props.heading)
+      ? `<div class="sb-bar sb-bar-${props.layout_bar}"${barStyle(props)}>${heading(size === "small" ? "h3" : size === "large" || size === "xlarge" ? "h1" : "h2", props.heading)}</div>`
+      : "";
+  return RENDERERS[type]({ id: str(block.id), type, layout: [...layout, ...panelClasses], panelStyle, bar }, props, ctx);
 }
 
 export function sortPages(pages) {
@@ -2504,7 +2690,7 @@ function navItems(pages, page, basePath) {
     if (!group) return;
     out.push(
       group.children.length
-        ? `<div class="sb-nav-group${group.active ? " sb-has-active" : ""}">${group.parent}<div class="sb-nav-sub">${group.children.join("")}</div></div>`
+        ? `<div class="sb-nav-group${group.active ? " sb-has-active" : ""}">${group.heading || group.parent}<div class="sb-nav-sub">${group.children.join("")}</div></div>`
         : group.parent
     );
     group = null;
@@ -2514,7 +2700,13 @@ function navItems(pages, page, basePath) {
     if (p.divider === true) {
       flush();
       const label = str(p.title);
-      out.push(label ? `<span class="sb-nav-divider sb-nav-label">${esc(label)}</span>` : '<span class="sb-nav-divider" role="separator"></span>');
+      if (!label) {
+        out.push('<span class="sb-nav-divider" role="separator"></span>');
+        continue;
+      }
+      // A label is a menu heading: sub-pages after it open under it (a
+      // focusable link to nowhere, so the drop-down opens on focus too).
+      group = { parent: `<span class="sb-nav-divider sb-nav-label">${esc(label)}</span>`, heading: `<a class="sb-nav-heading" tabindex="0">${esc(label)}</a>`, children: [], active: false };
       continue;
     }
     const current = str(p.page_id) === str(page.page_id);
@@ -2554,6 +2746,23 @@ function tocNav(blocks, tags) {
 
 // Whether the header stays put while the page scrolls (.sb-header-fixed);
 // the side menu's sidebar always does.
+// <body>'s class (menu layout, fixed header, row gap, page background) and
+// the background picture as a CSS variable. Mirrors _body_attrs.
+function bodyAttrs(theme, toc) {
+  const classes = [`sb-nav-${theme.nav}`];
+  if (headerFixed(theme)) classes.push("sb-header-fixed");
+  if (theme.block_gap) classes.push(`sb-gap-${theme.block_gap}`);
+  if (theme.bg_gradient === "on") classes.push("sb-bg-gradient");
+  if (theme.bg_image) {
+    classes.push("sb-bg-img", `sb-bg-img-${theme.bg_image_place}`);
+    if (theme.bg_image_fade) classes.push(`sb-bg-img-${theme.bg_image_fade}`);
+  }
+  // The top header lines up with the blocks beside the table of contents.
+  if (toc && theme.nav === "top") classes.push("sb-has-toc");
+  const style = theme.bg_image ? ` style="--sb-bg-image:url('${esc(theme.bg_image)}')"` : "";
+  return `class="${classes.join(" ")}"${style}`;
+}
+
 export function headerFixed(theme) {
   if (theme.nav === "side") return false;
   return theme.header_fixed === "on" || (theme.header_fixed === "" && theme.nav === "split");
@@ -2586,7 +2795,7 @@ export function resolveTheme(theme) {
     resolved[key] = ok ? value : fallback;
   }
   for (const [key, choices] of Object.entries(LAYOUT_DEFAULTS)) {
-    resolved[key] = choices.includes(str(theme[key])) ? theme[key] : choices[0];
+    resolved[key] = choices.includes(str(theme[key])) ? str(theme[key]) : choices[0];
   }
   resolved.header_style = HEADER_STYLES.includes(str(theme.header_style)) ? theme.header_style : HEADER_STYLES[0];
   resolved.header_logo_size = LOGO_SIZES.includes(str(theme.header_logo_size)) ? theme.header_logo_size : LOGO_SIZES[0];
@@ -2598,10 +2807,15 @@ export function resolveTheme(theme) {
   };
   resolved.header_bg = headerColor("header_bg", HEADER_BGS, "page");
   resolved.header_text = headerColor("header_text", HEADER_TEXTS, "auto");
-  for (const [key, choices] of Object.entries(HEADER_SETTINGS)) {
+  // The footer's colors take the header's choices.
+  resolved.footer_bg = headerColor("footer_bg", HEADER_BGS, "page");
+  resolved.footer_text = headerColor("footer_text", HEADER_TEXTS, "auto");
+  for (const [key, choices] of Object.entries({ ...HEADER_SETTINGS, ...PAGE_BG_SETTINGS })) {
     const value = str(theme[key]);
     resolved[key] = choices.includes(value) ? value : choices[0];
   }
+  const bgImage = cssUrl(theme.bg_image);
+  resolved.bg_image = bgImage === "#" ? "" : bgImage;
   for (const key of FOOTER_OPTIONS) {
     resolved[key] = theme[key] === "on" ? "on" : "";
   }
@@ -2700,8 +2914,17 @@ function footer(theme, siteName, year, info, basePath) {
     .join("");
   extras += legal ? `<span class="sb-footer-legal">${legal}</span>` : "";
   const copyright = `&copy; ${year} ${esc(siteName)}`;
-  if (!extras) return `<footer class="sb-footer"><div class="sb-inner">${copyright}</div></footer>`;
-  return `<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>${copyright}</span>${extras}</div></footer>`;
+  // Its colors (footer_bg/footer_text, as the header's): `sb-ftr` once
+  // either is set, `sb-ftr-filled` with a fill; "auto" text is white on
+  // Primary, Secondary, or a custom fill.
+  const filled = theme.footer_bg !== "page";
+  const bg = own(HEADER_BGS, theme.footer_bg) ? HEADER_BGS[theme.footer_bg] : theme.footer_bg;
+  const auto = filled && theme.footer_bg !== "light" ? "var(--sb-on-primary, #fff)" : "";
+  const text = theme.footer_text === "auto" ? auto : own(HEADER_TEXTS, theme.footer_text) ? HEADER_TEXTS[theme.footer_text] : theme.footer_text;
+  const vars = [bg && `--sb-ftr-bg:${bg}`, text && `--sb-ftr-text:${text}`].filter(Boolean).join(";");
+  const open = vars ? `<footer class="sb-footer sb-ftr${filled ? " sb-ftr-filled" : ""}" style="${esc(vars)}">` : '<footer class="sb-footer">';
+  if (!extras) return `${open}<div class="sb-inner">${copyright}</div></footer>`;
+  return `${open}<div class="sb-inner sb-footer-full"><span>${copyright}</span>${extras}</div></footer>`;
 }
 
 export function renderPage(site, pages, page, ctx) {
@@ -2740,9 +2963,9 @@ export function renderPage(site, pages, page, ctx) {
     .filter(([, html]) => html);
   const entries = theme.toc === "off" ? [] : rendered.filter(([block, html]) => html.startsWith("<section ") && tocText(block, ctx.tags));
   const toc = entries.length >= TOC_MIN;
-  let main = rendered
-    .map(([block, html]) => (toc && entries.some(([b]) => b === block) ? html.replace("<section ", `<section id="${esc(tocId(block))}" `) : html))
-    .join("\n");
+  let main = rows(
+    rendered.map(([block, html]) => [block, toc && entries.some(([b]) => b === block) ? html.replace("<section ", `<section id="${esc(tocId(block))}" `) : html])
+  );
   if (!main && ctx.preview) main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>';
 
   const lines = [
@@ -2764,11 +2987,16 @@ export function renderPage(site, pages, page, ctx) {
       `--sb-heading-font:${pair.heading};--sb-body-font:${pair.body}${styleVars(theme)}}</style>`,
     `<script>${SITE_SCRIPT}</script>`,
     "</head>",
-    `<body class="sb-nav-${theme.nav}${headerFixed(theme) ? " sb-header-fixed" : ""}">`,
+    `<body ${bodyAttrs(theme, toc)}>`,
     header(theme, siteName, logo, ctx.basePath, nav, topSignIn),
     // Header + side menu: the page and footer in one box that scrolls on its
     // own, so the header and sidebar stay put (site.css .sb-page).
     split ? '<div class="sb-page">' : null,
+    // The page title band (`page_title`): every page but Home; legal and
+    // album pages (paths with a "/") have their own title.
+    theme.page_title && str(page.path) && !str(page.path).includes("/")
+      ? `<div class="sb-page-title sb-page-title-${theme.page_title}"><div class="sb-inner"><h1>${esc(pageTitle)}</h1></div></div>`
+      : null,
     toc ? '<div class="sb-toc-wrap">' : null,
     toc ? tocNav(entries.map(([block]) => block), ctx.tags) : null,
     "<main>",

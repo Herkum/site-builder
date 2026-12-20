@@ -130,8 +130,11 @@ STAFF_PAGE = {
     "title": "Contact",
     "path": "contact",
     "blocks": [
-        {"id": f"c-{which}", "type": "contact", "props": {"heading": "Contact", "email": "a@b.c", "staff": which}}
+        {"id": f"s-{which}", "type": "staff", "props": {"heading": "Staff", "which": which}}
         for which in ("all", "coaches", "admins", "", "bogus", None)
+    ] + [
+        # Contact's old staff list is gone: the setting is ignored.
+        {"id": "c-old", "type": "contact", "props": {"heading": "Contact", "staff": "all"}}
     ],
 }
 
@@ -456,7 +459,7 @@ class RendererParityTest(unittest.TestCase):
             {"heading": "Welcome", "heading_size": "large", "text": "Building players.", "buttonText": "Register", "buttonUrl": "/r",
              "image": "/u/h.png", "layout_align": "center", "layout_spacing": "roomy"},
             {"heading": "About", "text": "One.\n\nTwo\nlines."}, {"heading": "Join", "text": "Now", "buttonText": "Sign up", "buttonUrl": "javascript:x",
-             "layout_background": "light"},
+             "layout_bg_on": True},
             {"image": "/u/only.png"}, {"buttonText": "Just a button", "buttonUrl": "https://x.example"}, {}, {"text": "   \n  "},
             {"heading": NASTY, "heading_size": "huge", "text": NASTY, "image": "x');}*{color:red", "buttonText": 5},
             {"heading": "Toggle off", "show_button": False, "buttonText": "Hidden", "buttonUrl": "/x"},
@@ -467,6 +470,10 @@ class RendererParityTest(unittest.TestCase):
         for theme in ({}, {"block_align": "center", "block_width": "full"}):
             for preview in (False, True):
                 self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        # The old full-width photo is gone (a photo Background replaced it).
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertNotIn("sb-has-image", html)
+        self.assertNotIn("/u/only.png", html)
 
     def test_photos_block_renders_like_the_old_blocks(self):
         album_id = next(a["album_id"] for a in ALBUMS if isinstance(a, dict) and a.get("photos"))
@@ -499,6 +506,10 @@ class RendererParityTest(unittest.TestCase):
             {"page_id": "t", "title": "Store", "path": "store", "order": 9, "link": "https://shop.example", "child": "yes", "blocks": []},
             {"page_id": "t1", "title": "Shop child", "path": "shop", "order": 10, "child": True, "blocks": []},
             {"page_id": "d3", "title": "Hidden divider", "path": "divider-3", "order": 11, "divider": "true", "showInNav": False, "blocks": []},
+            # A label with sub-pages after it is a menu heading.
+            {"page_id": "d4", "title": "Events", "path": "divider-4", "order": 12, "divider": True, "blocks": []},
+            {"page_id": "e1", "title": "Tryouts", "path": "tryouts", "order": 13, "child": True, "blocks": []},
+            {"page_id": "e2", "title": "Camps", "path": "camps", "order": 14, "child": True, "link": "https://camps.example", "blocks": []},
         ]
         for nav in ("top", "side", "split"):
             for current in (pages[0], pages[3], pages[10]):
@@ -510,6 +521,10 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<div class="sb-nav-group sb-has-active"><a href="/s/about/"', html)
         self.assertIn('<span class="sb-nav-divider" role="separator"></span>', html)
         self.assertIn('<span class="sb-nav-divider sb-nav-label">Teams &lt;b&gt;</span>', html)
+        self.assertIn('<div class="sb-nav-group"><a class="sb-nav-heading" tabindex="0">Events</a><div class="sb-nav-sub"><a href="/s/tryouts/" data-page-id="e1">Tryouts</a>'
+                      '<a href="https://camps.example" target="_blank" rel="noopener" data-page-id="e2">Camps</a></div></div>', html)
+        heading = renderer.render_page({"name": "S"}, pages, pages[13], {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn('<div class="sb-nav-group sb-has-active"><a class="sb-nav-heading" tabindex="0">Events</a>', heading)
 
     def test_feed_block(self):
         """Schedule & News: every layout, type mix, and team choice, with hostile props, in both renderers."""
@@ -532,6 +547,8 @@ class RendererParityTest(unittest.TestCase):
                     props["limit"] = "2"
                 if (i + j) % 6 == 4:
                     props["days"] = "14"
+                if (i + j) % 8 == 5:
+                    props["show_button"] = (i + j) % 3 == 0  # the switch off, or on
                 blocks.append({"id": f"f{i}-{j}", "type": "feed", "props": props})
         page = {"page_id": "f", "title": "Feed", "path": "", "blocks": blocks}
         for today in (TODAY, "2026-11-20", "", "bad"):
@@ -540,6 +557,19 @@ class RendererParityTest(unittest.TestCase):
                 self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
                                                 "schedule": SCHEDULE + NEWS_EVENTS, "news": NEWS, "teams": team_list, "locations": LOCATIONS,
                                                 "albums": ALBUMS})
+
+    def test_feed_button_switch(self):
+        # "Show a button": off hides it; on, or unset with text, shows it.
+        blocks = [{"id": f"b{i}", "type": "feed", "props": dict({"types": ["news"], "moreText": "All news", "moreUrl": "/s/news/"}, **extra)}
+                  for i, extra in enumerate([{}, {"show_button": True}, {"show_button": False}, {"show_button": True, "moreText": ""}])]
+        page = {"page_id": "f", "title": "Feed", "path": "", "blocks": blocks}
+        self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": TODAY, "news": NEWS})
+        self.assertEqual(html.count('<p class="sb-post-more">'), 2)
+        off = html.split('data-block-id="b2">')[1].split("</section>")[0]
+        self.assertNotIn("sb-post-more", off)
+        on = html.split('data-block-id="b1">')[1].split("</section>")[0]
+        self.assertIn('<p class="sb-post-more"><a class="sb-button" href="/s/news/">All news</a></p>', on)
 
     def test_feed_order_and_kinds(self):
         page = {"page_id": "f", "title": "Feed", "path": "", "blocks": [
@@ -630,7 +660,7 @@ class RendererParityTest(unittest.TestCase):
             {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "/u/bg.png", "layout_border": True},
             {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "javascript:x"},
             {"layout_bg_on": True, "layout_bg_kind": "photo", "layout_bg_photo": "x') ;}*{color:red"},
-            {"layout_bg_on": "true", "layout_border": True}, {"layout_bg_on": False, "layout_background": "accent"},
+            {"layout_bg_on": "true", "layout_border": True}, {"layout_bg_on": False, "layout_bg_color": "accent"},
             {"layout_bg_on": True, "layout_bg_color": "secondary", "layout_border": True},
             {"layout_bg_on": True, "layout_bg_color": "toString"}, {"layout_bg_on": True, "layout_bg_color": ["accent"]},
             {"layout_bg_on": True, "layout_rounded": True, "layout_radius": "small"},
@@ -752,7 +782,8 @@ class RendererParityTest(unittest.TestCase):
 
     def test_sponsor_cards_levels_dates_and_content_sponsor(self):
         sponsors = [
-            {"sponsor_id": "a", "name": "Gold Now", "tier": "Gold", "order": 1, "start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"sponsor_id": "a", "name": "Gold Now", "tier": "Gold", "order": 1, "start_date": "2026-01-01", "end_date": "2026-12-31",
+             "website": "https://gold.example"},
             {"sponsor_id": "b", "name": "Gold Later", "tier": "Gold", "order": 2, "start_date": "2027-01-01"},
             {"sponsor_id": "c", "name": "Silver Ended", "tier": "Silver", "order": 3, "end_date": "2026-03-01"},
             {"sponsor_id": "d", "name": "Silver Open", "tier": "Silver", "order": 4, "start_date": "not a date", "end_date": "2026-02-30"},
@@ -762,12 +793,19 @@ class RendererParityTest(unittest.TestCase):
         blocks = [{"id": f"s{i}", "type": "sponsors", "props": props} for i, props in enumerate([
             {"layout": "cards"}, {"layout": "cards", "levels": ["Silver"]}, {"layout": "tiers", "levels": ["Gold", "Bronze", 5]},
             {"layout": "spotlight", "levels": ["Gold"]}, {"layout": "cards", "levels": "Gold"}, {"layout": "cards", "levels": ["Nobody"]},
+            # What each card shows, and the thank-you line.
+            {"layout": "cards", "show": [], "thanks": "Thanks, {{club.name}} fans!"}, {"layout": "spotlight", "show": ["name", 5], "thanks": ""},
+            {"layout": "tiers", "show": ["tier", "kind", "link"], "thanks": NASTY}, {"layout": "cards", "show": "name", "thanks": 7},
+            # Logo size; the text is Markdown, and only whitespace is none.
+            {"layout": "cards", "logo_size": "m", "thanks": "**Thanks** to [{{club.name}}](https://x.example)\n\nGo team"},
+            {"layout": "spotlight", "logo_size": "l", "thanks": " \n\t "}, {"layout": "tiers", "logo_size": "xl"},
+            # The carousel: one row of cards.
+            {"layout": "carousel", "logo_size": "m", "thanks": "Thanks!"}, {"layout": "carousel", "levels": ["Nobody"]},
+            {"layout": "carousel", "arrows": "on"}, {"layout": "carousel", "arrows": True},
         ])]
+        # The Content block's sponsor was removed: old blocks' settings are ignored.
         blocks += [{"id": f"c{i}", "type": "content", "props": dict({"heading": "H", "text": "Body"}, **props)} for i, props in enumerate([
             {"sponsor_on": True}, {"sponsor_on": True, "sponsor_level": "Silver", "sponsor_side": "left", "sponsor_width": "25"},
-            {"sponsor_on": True, "sponsor_level": "Gold", "sponsor_side": "right", "sponsor_width": "50", "image": "/u/bg.png"},
-            {"sponsor_on": True, "sponsor_level": "Nobody"}, {"sponsor_on": "true"}, {"sponsor_on": False, "sponsor_level": "Gold"},
-            {"sponsor_on": True, "sponsor_side": "middle", "sponsor_width": "90", "heading": "", "text": ""},
         ])]
         page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
         for today in ("2026-06-01", "2027-06-01", ""):
@@ -779,15 +817,30 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("Gold Later", html)  # not started
         self.assertNotIn("Silver Ended", html)  # ended
         self.assertIn("Silver Open", html)  # dates that don't parse are ignored
-        self.assertIn('class="sb-block sb-content sb-split-left sb-split-25"', html)
-        # The heading spans the block; the text shares the row with the sponsor,
-        # which is marked as sponsored.
-        self.assertIn('<div class="sb-content-body sb-content-head"><h2>H</h2></div><div class="sb-content-split">'
-                      '<div class="sb-content-body"><div class="sb-content-text">', html)
-        self.assertIn('<aside class="sb-content-sponsor"><div class="sb-spotlight" data-spotlight>', html)
-        self.assertIn('Visit website →</a></div><p class="sb-sponsored-label">Sponsored</p></div>', html)
-        # Only the Content block's cards are marked; the Sponsors block's aren't.
-        self.assertLess(html.count("sb-sponsored-label"), html.count('class="sb-sponsor-spotlight"'))
+        self.assertIn('<section class="sb-block sb-content" data-block-id="c1"><div class="sb-inner"><div class="sb-content-body"><h2>H</h2>', html)
+        # The logo links to the website; `show: []` leaves only the logo.
+        self.assertIn('<div class="sb-sponsor"><a class="sb-sponsor-logo-link" href="https://x.example" rel="noopener" aria-label=', html)
+        self.assertRegex(html, r'data-block-id="s6">.*?<div class="sb-sponsor"><a class="sb-sponsor-logo-link" [^>]*><img [^>]*></a></div>')
+        self.assertRegex(html, r'data-block-id="s6">.*?<div class="sb-sponsor-thanks"><p>Thanks, [^<]+ fans!</p></div></div></section>')
+        self.assertRegex(html, r'data-block-id="s13"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000"><div class="sb-carousel-track"><div class="sb-sponsor">'
+                               r'.*?</div></div><div class="sb-sponsor-thanks"><p>Thanks!</p></div></div></section>')
+        self.assertRegex(html, r'data-block-id="s14">.*?No sponsors listed yet')
+        # Arrows only with "on"; none by default.
+        self.assertIn('data-block-id="s15"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000"><button type="button" '
+                      'class="sb-carousel-go sb-carousel-prev" data-carousel-go="-1" aria-label="Previous">‹</button>', html)
+        self.assertNotIn('data-block-id="s16"><div class="sb-inner"><div class="sb-carousel sb-sponsor-carousel" data-carousel="15000"><button', html)
+        self.assertEqual(html.count("sb-carousel-go"), 2)
+        # No logo: the name links instead. No "Visit website" text any more.
+        self.assertIn('<h3><a href="https://gold.example" rel="noopener">Gold Now</a></h3>', html)
+        self.assertNotIn("Visit website", html)
+        self.assertIn('<section class="sb-block sb-sponsors sb-logo-m" data-block-id="s10">', html)
+        self.assertIn('<section class="sb-block sb-sponsors sb-logo-l" data-block-id="s11">', html)
+        self.assertIn('<section class="sb-block sb-sponsors" data-block-id="s12">', html)
+        self.assertRegex(html, r'data-block-id="s10">.*?<div class="sb-sponsor-thanks"><p><strong>Thanks</strong> to <a href="https://x.example">')
+        # Old blocks thank supporters under a Spotlight only; "" or blank turns it off.
+        self.assertEqual(html.count('class="sb-sponsor-thanks"'), 5)  # s3, s6, s8, s10, s13
+        self.assertNotIn("sb-content-split", html)
+        self.assertNotIn("Sponsored", html)
         self.assertEqual(html.count("<script"), 1)
 
     def test_feed_calendar_list_and_compact_popups(self):
@@ -878,7 +931,7 @@ class RendererParityTest(unittest.TestCase):
             {"body_size": "xl", "h1_size": "s", "h2_size": "l", "h3_size": "xl", "h1_weight": "regular", "h2_weight": "semibold",
              "h1_font": "body", "h3_font": "body", "h1_case": "upper", "h2_case": "upper", "heading_spacing": "wide",
              "h1_color": "accent", "h2_color": "#ff0000", "h3_color": "text", "link_color": "text", "link_underline": "hover",
-             "button_color": "#00AA00", "button_shape": "square", "button_case": "upper"},
+             "button_color": "#00AA00", "button_shape": "square", "button_case": "upper", "button_effect": "shadow"},
             {"secondary": "#e11d48", "surface": "#f4f1ea", "h1_color": "secondary", "button_color": "secondary"},
             {"button_text_color": "#1d2330"}, {"button_text_color": "text", "button_color": "#ffd400"}, {"button_text_color": "white"},
             {"button_text_color": "red;}a{color:red"}, {"h1_color": "white"},
@@ -890,7 +943,12 @@ class RendererParityTest(unittest.TestCase):
             {"secondary": "red;}*{x:1", "surface": ["#ffffff"], "link_color": "secondary"},
             {"h1_size": "huge", "h1_color": "red", "h2_color": "#fff", "button_shape": "1px;}body{display:none", "link_color": "#abcdef\n",
              "h3_color": "accent;--x:1", "button_color": ["#000000"], "h1_weight": "__proto__", "block_align": "justify"},
+            {"button_effect": "groove"}, {"button_effect": "outset"}, {"button_effect": "none"}, {"button_effect": "inset;}a{b:c"},
         ]
+        effect = lambda theme: renderer.render_page(dict(SITE, theme=theme), PAGES[:1], PAGES[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertIn(";--sb-button-effect:inset 3px 3px 0 rgba(255,255,255,.5),inset -3px -3px 0 rgba(0,0,0,.5),0 3px 0 rgba(0,0,0,.5),0 10px 18px rgba(0,0,0,.45)}", effect({"button_effect": "shadow"}))
+        for theme in ({}, {"button_effect": "none"}, {"button_effect": "inset;}a{b:c"}):
+            self.assertNotIn("--sb-button-effect", effect(theme))
         for theme in themes:
             self.assert_same(dict(SITE, theme=theme), PAGES[:2], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026})
 
@@ -904,6 +962,9 @@ class RendererParityTest(unittest.TestCase):
             {"nav": "split"}, {"nav": "toString"},
             {"header_style": "banner", "header_logo_size": "huge", "header_tagline": ["x"], "footer_socials": True},
             {"header_style": "__proto__", "header_logo_size": "constructor", "footer_contact": "yes"},
+            # Footer colors, as the header's.
+            {"footer_bg": "accent"}, {"footer_bg": "light", "footer_text": "secondary"}, {"footer_bg": "#112233", "footer_text": "#ffeedd", "footer_contact": "on"},
+            {"footer_text": "accent"}, {"footer_bg": "red;}*{x:y", "footer_text": ["white"]}, {"footer_bg": "page", "footer_text": "auto"},
         ]
         for theme in themes:
             for ctx_info in (info, {}, None):
@@ -917,16 +978,25 @@ class RendererParityTest(unittest.TestCase):
         ctx = {"base_path": "/s/", "css_href": "/c.css", "preview": False, "year": 2026, "info": {"email": "a@b.co"}}
         html = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], ctx)
         self.assertIn('<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="/s/">Club</a>', html)
-        self.assertIn('<footer class="sb-footer"><div class="sb-inner">&copy; 2026 Club</div></footer>', html)
+        # Every footer links the platform's Cookie policy.
+        self.assertIn('<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>&copy; 2026 Club</span>'
+                      '<span class="sb-footer-legal"><a href="/s/legal/cookies/">Cookie policy</a></span></div></footer>', html)
+        footer = lambda theme: renderer.render_page({"name": "Club", "theme": theme}, PAGES[:1], PAGES[0], ctx)
+        self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-primary);--sb-ftr-text:var(--sb-on-primary, #fff)">', footer({"footer_bg": "accent"}))
+        self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))">',
+                      footer({"footer_bg": "light"}))
+        self.assertIn('<footer class="sb-footer sb-ftr" style="--sb-ftr-text:#ffeedd">', footer({"footer_text": "#ffeedd"}))
+        self.assertIn('<footer class="sb-footer"><div', footer({"footer_bg": "red;}*{x:y"}))
         banner = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "header_tagline": "<Go>", "footer_contact": "on"}},
                                       PAGES[:1], PAGES[0], ctx)
         self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', banner)
         self.assertIn('<span class="sb-tagline">&lt;Go&gt;</span>', banner)
         self.assertIn('<span class="sb-footer-contact"><a href="mailto:a@b.co">a@b.co</a></span>', banner)
         legal = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": "Our policy", "terms": "Our terms"}))
-        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/terms/">Terms</a></span>', legal)
-        blank = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": " \n ", "terms": ["x"]}))
-        self.assertNotIn("sb-footer-legal", blank)
+        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/terms/">Terms</a>'
+                      '<a href="/s/legal/cookies/">Cookie policy</a></span>', legal)
+        blank = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": " \n ", "terms": ["x"], "cookies": "Club's own"}))
+        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/cookies/">Cookie policy</a></span>', blank)
         side = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "side"}}, PAGES[:1], PAGES[0], ctx)
         self.assertNotIn("sb-header-banner", side)
         custom = renderer.render_page({"name": "Club", "theme": {"header_custom": "on", "header_icon": "off", "header_bg": "accent", "nav": "split",
@@ -939,7 +1009,7 @@ class RendererParityTest(unittest.TestCase):
         split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
         self.assertIn('<body class="sb-nav-split sb-header-fixed">', split)  # Header + side menu keeps its header in place
         top = renderer.render_page({"name": "Club", "theme": {"header_fixed": "on"}}, PAGES[:1], PAGES[0], ctx)
-        self.assertIn('<body class="sb-nav-top sb-header-fixed">', top)
+        self.assertIn('<body class="sb-nav-top sb-header-fixed sb-has-toc">', top)  # this page has a table of contents
         loose = renderer.render_page({"name": "Club", "theme": {"nav": "split", "header_fixed": "off"}}, PAGES[:1], PAGES[0], ctx)
         self.assertIn('<body class="sb-nav-split">', loose)
         self.assertIn('<header class="sb-header sb-header-banner sb-logo-m">', split)
@@ -965,8 +1035,14 @@ class RendererParityTest(unittest.TestCase):
         for info in infos:
             self.assert_same(SITE, PAGES[:1] + renderer.legal_pages(info),
                              {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "info": info})
-        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[0])], ["legal/privacy", "legal/terms"])
-        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[2])], ["legal/terms"])
+        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[0])], ["legal/privacy", "legal/terms", "legal/cookies"])
+        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[2])], ["legal/terms", "legal/cookies"])
+        # The cookie policy is the platform's: a club can't replace it.
+        cookies = renderer.legal_pages({"cookies": "<b>mine</b>"})[0]
+        html = renderer.render_page(SITE, PAGES[:1], cookies, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": {"cookies": "<b>mine</b>"}})
+        self.assertIn("<h1>Cookie policy</h1><p>Last updated: December 19, 2026</p>", html)
+        self.assertIn("<h2>The short version</h2>", html)
+        self.assertNotIn("mine", html)
         html = renderer.render_page(SITE, PAGES[:1], renderer.legal_pages(infos[0])[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": infos[0]})
         self.assertIn("<h1>Privacy policy</h1><h2>Privacy</h2><p>We keep <strong>nothing</strong>.</p><p>&lt;script&gt;", html)
         self.assertEqual(html.count("<script"), 1)
@@ -978,8 +1054,8 @@ class RendererParityTest(unittest.TestCase):
             {"content_align": "right"}, {"content_align": "center", "layout_align": "right"}, {"content_align": "bogus", "layout_align": "center"},
             {"content_align": "", "layout_position": "left", "layout_width": "narrow"}, {"layout_position": "right"}, {"layout_position": "center"},
             {"layout_position": ["left"], "content_align": 5},
-            {"layout_spacing": "compact", "layout_background": "light"}, {"layout_background": "accent", "layout_align": "left"},
-            {"layout_align": "bogus", "layout_width": 5, "layout_spacing": None, "layout_background": "none"},
+            {"layout_spacing": "compact", "layout_bg_on": True}, {"layout_bg_on": True, "layout_bg_color": "accent", "layout_align": "left"},
+            {"layout_align": "bogus", "layout_width": 5, "layout_spacing": None, "layout_bg_on": "none"},
         ]):
             for block_type, base in (("text", {"heading": f"T{i}", "body": "x"}), ("hero", {"heading": f"H{i}", "align": "left"}),
                                      ("image", {"src": "/u/a.png", "width": "narrow"}), ("cta", {"heading": "C", "buttonText": "B", "buttonUrl": "/x"})):
@@ -990,20 +1066,135 @@ class RendererParityTest(unittest.TestCase):
                       {"block_position": "left"}, {"block_position": "right"}, {"block_position": "middle"}):
             for preview in (False, True):
                 self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
-        # The site's Block alignment applies unless a block picks its own,
-        # including Centered.
+        # Block alignment and Content width were removed: old site and block
+        # settings are ignored.
         ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026}
-        html = renderer.render_page(dict(SITE, theme={"block_position": "left"}), [page], page, ctx)
-        self.assertIn('data-block-id="text0"', html)
-        self.assertRegex(html, r'class="sb-block sb-text sb-pos-left[^"]*" data-block-id="text0"')
-        self.assertRegex(html, r'class="sb-block sb-text sb-pos-right[^"]*" data-block-id="text9"')
-        self.assertRegex(html, r'class="sb-block sb-text( sb-lay-[^"]*)?" data-block-id="text10"')
-        self.assertNotIn("sb-pos-", renderer.render_page(SITE, [{"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}],
-                                                         {"page_id": "l", "title": "L", "path": "", "blocks": blocks[:4]}, ctx))
+        html = renderer.render_page(dict(SITE, theme={"block_position": "left", "block_width": "wide"}), [page], page, ctx)
+        self.assertIn('class="sb-block sb-text" data-block-id="text0"', html)
+        self.assertIn('class="sb-block sb-text sb-lay-sp-roomy" data-block-id="text4"', html)
+        self.assertNotIn("sb-pos-", html)
+        self.assertNotIn("sb-lay-w-", html)
+
+    def test_gaps_title_bars_bands_and_backgrounds(self):
+        panel = {"layout_bg_on": True, "layout_span": "1-2"}
+        blocks = [{"id": f"b{i}", "type": t, "props": props} for i, (t, props) in enumerate([
+            ("content", {"heading": "Bar", "text": "Body", "layout_bar": "black", **panel}),
+            ("feed", {"heading": "Small bar", "heading_size": "small", "types": ["news"], "layout_bar": "accent", **panel}),
+            ("content", {"heading": "Only a heading", "layout_bar": "secondary", "layout_bg_on": True, "layout_rounded": True, "layout_radius": "small"}),
+            ("content", {"heading": "No panel", "text": "x", "layout_bar": "black"}),
+            ("content", {"heading": "Bad bar", "text": "x", "layout_bar": "purple", "layout_bg_on": True}),
+            ("content", {"heading": "Large", "heading_size": "xlarge", "layout_bar": "black", "layout_bg_on": True}),
+            ("content", {"text": "No heading", "layout_bar": "black", "layout_bg_on": True}),
+            ("hero", {"heading": "Hero keeps its own", "layout_bar": "black", "layout_bg_on": True}),
+            ("staff", {"heading": NASTY, "layout_bar": "accent", "layout_bg_on": True, "layout_rounded": True}),
+            # A custom color, with words that read on it; a bad color means no bar.
+            ("content", {"heading": "Dark custom", "layout_bar": "custom", "layout_bar_hex": "#1E3A8A", "layout_bg_on": True}),
+            ("content", {"heading": "Light custom", "layout_bar": "custom", "layout_bar_hex": "#ffd400", "layout_bg_on": True}),
+            ("content", {"heading": "Bad custom", "layout_bar": "custom", "layout_bar_hex": "red;}x{y:z", "layout_bg_on": True}),
+            ("content", {"heading": "No custom", "layout_bar": "custom", "layout_bg_on": True}),
+        ])]
+        pages = [{"page_id": "h", "title": "Home", "path": "", "blocks": blocks},
+                 {"page_id": "a", "title": NASTY, "path": "about", "blocks": blocks[:2]},
+                 {"page_id": "l", "title": "Privacy", "path": "legal/privacy", "blocks": []}]
+        themes = [
+            {},
+            {"block_gap": "m", "page_title": "on_primary", "bg_gradient": "on", "bg_image": "/u/bg.png", "bg_image_place": "left", "bg_image_fade": "soft"},
+            {"block_gap": "s", "page_title": "light", "bg_image": "https://x.example/a b'(c).png"},
+            {"block_gap": "l", "page_title": "accent", "nav": "split", "bg_image": "/u/bg.png"},
+            {"block_gap": "xl", "page_title": "x", "bg_gradient": "yes", "bg_image": "javascript:alert(1)", "bg_image_place": "bogus", "bg_image_fade": 5},
+            {"bg_image": "x') ;}*{color:red\"><script>"}, {"bg_image": 7, "page_title": ["text"]}, {"page_title": "black"}, {"page_title": "text"}, {"page_title": "secondary"}, {"page_title": "page"},
+        ]
+        for theme in themes:
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme=theme), pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026,
+                                                                  "staff": STAFF, "news": NEWS, "today": TODAY})
+        ctx = {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "staff": STAFF, "news": NEWS, "today": TODAY}
+        home = renderer.render_page(dict(SITE, theme=themes[1]), pages, pages[0], ctx)
+        about = renderer.render_page(dict(SITE, theme=themes[1]), pages, pages[1], ctx)
+        legal = renderer.render_page(dict(SITE, theme=themes[1]), pages, pages[2], ctx)
+        self.assertIn('<body class="sb-nav-top sb-gap-m sb-bg-gradient sb-bg-img sb-bg-img-left sb-bg-img-soft sb-has-toc" style="--sb-bg-image:url(\'/u/bg.png\')">', home)
+        # With the table of contents, only the top header gets sb-has-toc.
+        self.assertIn('<body class="sb-nav-split sb-header-fixed sb-gap-l sb-bg-img sb-bg-img-cover" style=', renderer.render_page(dict(SITE, theme=themes[3]), pages, pages[0], ctx))
+        self.assertIn('<body class="sb-nav-top sb-gap-m sb-bg-gradient sb-bg-img sb-bg-img-left sb-bg-img-soft" style=', about)
+        # The title band: not on Home or a legal page.
+        self.assertNotIn("sb-page-title", home)
+        self.assertNotIn("sb-page-title", legal)
+        self.assertIn('<div class="sb-page-title sb-page-title-on_primary"><div class="sb-inner"><h1>', about)
+        # Title bars: the heading moves into the bar, at its heading size.
+        self.assertIn('data-block-id="b0"><div class="sb-inner"><div class="sb-bar sb-bar-black"><h2>Bar</h2></div><div class="sb-content-body"><div class="sb-content-text">', home)
+        self.assertIn('<div class="sb-bar sb-bar-accent"><h3>Small bar</h3></div>', home)
+        self.assertIn('<div class="sb-bar sb-bar-secondary"><h2>Only a heading</h2></div>', home)
+        self.assertIn('<div class="sb-bar sb-bar-black"><h1>Large</h1></div>', home)
+        self.assertIn("<h2>No panel</h2>", home)
+        self.assertIn("<h2>Bad bar</h2>", home)
+        self.assertIn("<h1>Hero keeps its own</h1>", home)
+        self.assertIn('<div class="sb-bar sb-bar-custom" style="--sb-bar-bg:#1E3A8A;--sb-bar-text:#fff"><h2>Dark custom</h2></div>', home)
+        self.assertIn('<div class="sb-bar sb-bar-custom" style="--sb-bar-bg:#ffd400;--sb-bar-text:#141414"><h2>Light custom</h2></div>', home)
+        self.assertIn("<h2>Bad custom</h2>", home)
+        self.assertIn("<h2>No custom</h2>", home)
+        self.assertEqual(home.count('class="sb-bar '), 7)
+        # Unsafe pictures and unknown values add nothing.
+        for i in (4, 5, 6, 7):  # 7: the retired "black" band
+            html = renderer.render_page(dict(SITE, theme=themes[i]), pages, pages[1], ctx)
+            self.assertIn('<body class="sb-nav-top">', html)
+            self.assertNotIn("sb-page-title", html)
+            self.assertNotIn("javascript:", html)
+        quoted = renderer.render_page(dict(SITE, theme=themes[2]), pages, pages[0], ctx)
+        self.assertIn("--sb-bg-image:url('https://x.example/a%20b%27%28c%29.png')", quoted)
+
+    def test_block_width_rows(self):
+        # Blocks with a Block width (layout_span) share a row, one row per run
+        # of them; full-width blocks (and unknown values) end the run.
+        spans = ["1-2", "1-2", "", "1-3", "2-3", "1-3", "bogus", "2-3", ["1-2"], 5, "1-3"]
+        blocks = [{"id": f"b{i}", "type": "content", "props": {"heading": f"H{i}", "layout_span": span, "layout_position": {4: "right", 5: "center"}.get(i, ""),
+                                                                "layout_width": "narrow" if i == 3 else ""}}
+                  for i, span in enumerate(spans)]
+        blocks.insert(1, {"id": "gone", "type": "content", "props": {"heading": "", "text": "", "layout_span": "1-2"}})  # renders nothing
+        page = {"page_id": "r", "title": "Rows", "path": "", "blocks": blocks}
+        for theme in ({}, {"toc": "off"}, {"block_position": "right"}):
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme=theme), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+        self.assertEqual(html.count('<div class="sb-row">'), 4)  # b0-b1, b3-b5, b7, b10
+        self.assertRegex(html, r'<div class="sb-row">\n<div class="sb-col sb-span-1-2">\n<section [^>]*class="sb-block sb-content sb-span-1-2" data-block-id="b0">.*\n</div>\n'
+                               r'<div class="sb-col sb-span-1-2">\n<section [^>]*class="sb-block sb-content sb-span-1-2" data-block-id="b1">.*\n</div>\n</div>\n<section [^>]*data-block-id="b2"')
+        # Old Block alignment and Content width settings are ignored.
+        self.assertIn('class="sb-block sb-content sb-span-1-3" data-block-id="b3"', html)
+        self.assertIn('class="sb-block sb-content sb-span-2-3" data-block-id="b4"', html)
+        # b5 (1/3) stacks under b3, the 1/3 column.
+        self.assertRegex(html, r'data-block-id="b3">.*\n<section [^>]*data-block-id="b5">.*\n</div>\n<div class="sb-col sb-span-2-3">\n<section [^>]*data-block-id="b4">.*\n</div>\n</div>\n'
+                               r'<section [^>]*class="sb-block sb-content" data-block-id="b6"')
+        self.assertRegex(html, r'data-block-id="b10">.*\n</div>\n</div>\n</main>')
+        self.assertNotIn('data-block-id="gone"', html)
+
+    def test_block_width_columns(self):
+        # The first blocks across start the columns; later ones stack under
+        # the column of their width with the fewest blocks (leftmost on a
+        # tie); one with no column of its width starts a new row.
+        def cols(spans):
+            blocks = [{"id": f"c{i}", "type": "content", "props": {"heading": f"H{i}", "layout_span": span}} for i, span in enumerate(spans)]
+            page = {"page_id": "c", "title": "Cols", "path": "", "blocks": blocks}
+            for preview in (False, True):
+                self.assert_same(dict(SITE, theme={"block_gap": "m"}), [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
+            html = renderer.render_page(dict(SITE, theme={"toc": "off"}), [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
+            main = html[html.index("<main"):html.index("</main>")]
+            return [[re.findall(r'data-block-id="(c\d+)"', col) for col in row.split('<div class="sb-col ')[1:]] for row in (r.split("</div>\n</div>")[0] for r in main.split('<div class="sb-row">')[1:])]
+
+        # Main column beside a sidebar (Announcements, Events, Contact, Photos).
+        self.assertEqual(cols(["2-3", "1-3", "2-3", "1-3"]), [[["c0", "c2"], ["c1", "c3"]]])
+        self.assertEqual(cols(["2-3", "1-3", "1-3", "1-3", "2-3"]), [[["c0", "c4"], ["c1", "c2", "c3"]]])
+        # Mirrored lines go under the column of their width.
+        self.assertEqual(cols(["1-3", "2-3", "2-3", "1-3"]), [[["c0", "c3"], ["c1", "c2"]]])
+        # Same widths: the column with the fewest blocks, leftmost on a tie.
+        self.assertEqual(cols(["1-3"] * 7), [[["c0", "c3", "c6"], ["c1", "c4"], ["c2", "c5"]]])
+        self.assertEqual(cols(["1-2", "1-3", "1-3", "1-3"]), [[["c0"], ["c1", "c2", "c3"]]])
+        # No column of its width: a new row.
+        self.assertEqual(cols(["1-2", "1-2", "1-3", "1-3", "1-3", "1-2"]), [[["c0"], ["c1"]], [["c2"], ["c3"], ["c4"]], [["c5"]]])
+        self.assertEqual(cols(["2-3", "", "2-3"]), [[["c0"]], [["c2"]]])
 
     def test_image_width(self):
-        # New Image blocks take the standard Layout width; older ones keep their
-        # own width until a Layout width replaces it.
+        # Older Image blocks keep their own width, unless they had a Content
+        # width (now removed) set.
         variants = [{}, {"width": "narrow"}, {"width": "wide"}, {"width": "full"}, {"layout_width": "narrow"},
                     {"width": "full", "layout_width": "wide"}, {"width": "narrow", "layout_width": "bogus"}, {"width": 5},
                     {"image_size": "small", "layout_position": "left"}, {"image_size": "medium", "width": "narrow"}, {"image_size": "huge"}]
@@ -1016,9 +1207,9 @@ class RendererParityTest(unittest.TestCase):
         html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
         self.assertIn('class="sb-block sb-image" data-block-id="i0"', html)
         self.assertIn('class="sb-block sb-image sb-width-full" data-block-id="i3"', html)
-        self.assertIn('class="sb-block sb-image sb-lay-w-narrow" data-block-id="i4"', html)
-        self.assertIn('class="sb-block sb-image sb-lay-w-wide" data-block-id="i5"', html)  # the Layout width replaced "full"
-        self.assertIn('class="sb-block sb-image sb-img-small sb-pos-left" data-block-id="i8"', html)
+        self.assertIn('class="sb-block sb-image" data-block-id="i4"', html)
+        self.assertIn('class="sb-block sb-image" data-block-id="i5"', html)  # its Content width had replaced "full"
+        self.assertIn('class="sb-block sb-image sb-img-small" data-block-id="i8"', html)
         self.assertIn('class="sb-block sb-image sb-width-narrow sb-img-medium" data-block-id="i9"', html)
         self.assertIn('class="sb-block sb-image" data-block-id="i10"', html)  # not a size: Large
 
@@ -1027,11 +1218,11 @@ class RendererParityTest(unittest.TestCase):
         # same settings (the Photos block now converts into it).
         albums = [{"album_id": "a1", "title": "Tournament", "date": "2026-11-01",
                    "photos": [{"src": "/u/1.jpg", "type": "image"}, {"src": "/u/2.jpg", "type": "image", "caption": "Win"}]}]
-        settings = [{"source": "upload", "heading": "Gym", "images": [{"src": "/u/g.jpg", "alt": "Gym"}, {"src": "javascript:x"}]},
+        settings = [{"source": "upload", "heading": "Gym", "images": [{"src": "/u/g.jpg", "alt": "Gym"}, {"src": "/u/h.jpg"}, {"src": "javascript:x"}]},
                     {"source": "album", "album": "a1"}, {"source": "albums", "heading": "Albums", "limit": "1"},
                     {"source": "upload", "images": [], "layout_width": "narrow", "layout_position": "right"}]
         # Image alignment: only the Image block has it (a class on the section).
-        aligned = [{"source": "upload", "images": [{"src": "/u/g.jpg"}], "image_align": "center"}, {"source": "album", "album": "a1", "image_align": "right"},
+        aligned = [{"source": "upload", "images": [{"src": "/u/g.jpg"}, {"src": "/u/h.jpg"}], "image_align": "center"}, {"source": "album", "album": "a1", "image_align": "right"},
                    {"source": "albums", "image_align": "left"}, {"src": "/u/a.png", "image_size": "small", "image_align": "right"},
                    {"src": "/u/a.png", "image_align": "middle"}]
         for props in aligned:
@@ -1048,6 +1239,57 @@ class RendererParityTest(unittest.TestCase):
                 self.assert_same(SITE, [image], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "albums": albums})
                 self.assertEqual(renderer.render_page(SITE, [image], image, dict(ctx, preview=preview)),
                                  renderer.render_page(SITE, [photos], photos, dict(ctx, preview=preview)))
+
+    def test_image_block_displays(self):
+        # Show all (unset: the grid; tile_size s/l), Fit all (square grid with
+        # even rows), and the two carousels, for each source; one uploaded
+        # image shown in full draws as the single picture.
+        albums = [{"album_id": "a1", "title": "Tournament", "date": "2026-11-01", "description": "Two days",
+                   "photos": [{"src": f"/u/{i}.jpg", "type": "image", "caption": "Win" if i == 2 else ""} for i in range(7)]
+                   + [{"src": "/u/v.mp4", "type": "video", "preview": "/u/v.preview.jpg"}]},
+                  {"album_id": "a2", "title": "Camp", "date": "2026-07-01", "photos": [{"src": "/u/c.jpg", "type": "image"}]}]
+        five = [{"src": f"/u/g{i}.jpg", "alt": f"G{i}"} for i in range(5)]
+        cases = [
+            {"source": "upload", "images": five, "tile_size": "s"}, {"source": "upload", "images": five, "tile_size": "l", "image_align": "center"},
+            {"source": "upload", "images": five, "tile_size": "xl"}, {"source": "upload", "images": five, "display": "fit"},
+            {"source": "upload", "heading": "Gym", "images": five, "display": "carousel"}, {"source": "upload", "images": five, "display": "auto"},
+            {"source": "upload", "images": five[:1], "display": "fit"}, {"source": "upload", "images": [], "display": "auto"},
+            {"source": "upload", "images": five[:1], "image_size": "small", "image_align": "right"}, {"source": "upload", "images": five, "display": "bogus"},
+            {"source": "album", "album": "a1", "display": "fit"}, {"source": "album", "album": "a1", "display": "auto", "tile_size": "s"},
+            {"source": "album", "album": "a1", "tile_size": "l"}, {"source": "album", "album": "nope", "display": "carousel"},
+            {"source": "albums", "heading": "Albums", "display": "carousel"}, {"source": "albums", "display": "fit", "limit": "1"},
+            {"source": "upload", "images": five, "display": "auto", "arrows": "off"}, {"source": "upload", "images": five, "display": "carousel", "arrows": False},
+        ]
+        blocks = [{"id": f"i{n}", "type": "image", "props": props} for n, props in enumerate(cases)]
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        for preview in (False, True):
+            self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "albums": albums})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "albums": albums})
+        self.assertIn('class="sb-block sb-gallery sb-tiles-s" data-block-id="i0"', html)
+        self.assertIn('class="sb-block sb-gallery sb-imgal-center sb-tiles-l" data-block-id="i1"', html)
+        self.assertIn('class="sb-block sb-gallery" data-block-id="i2"', html)
+        self.assertIn('data-block-id="i3"><div class="sb-inner"><div class="sb-photo-fit sb-fit-5 sb-fit-p3"><img src="/u/g0.jpg" alt="G0" loading="lazy">', html)
+        self.assertIn('data-block-id="i4"><div class="sb-inner"><h2>Gym</h2><div class="sb-carousel sb-photo-carousel"><button type="button" class="sb-carousel-go sb-carousel-prev" '
+                      'data-carousel-go="-1" aria-label="Previous">‹</button><div class="sb-carousel-track"><img src="/u/g0.jpg"', html)
+        self.assertIn('data-block-id="i5"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel" data-carousel="5000">', html)
+        self.assertIn('data-block-id="i6"><div class="sb-inner"><div class="sb-photo-fit sb-fit-1 sb-fit-p1">', html)
+        self.assertIn('class="sb-block sb-gallery" data-block-id="i7"><div class="sb-inner"></div>', html)  # nothing to show: the usual empty grid
+        self.assertIn('class="sb-block sb-image sb-img-small sb-imgal-right" data-block-id="i8"><div class="sb-inner"><figure class="sb-figure"><img src="/u/g0.jpg" alt="G0"', html)
+        self.assertIn('class="sb-block sb-gallery" data-block-id="i9"><div class="sb-inner"><div class="sb-gallery">', html)
+        self.assertIn('data-block-id="i10"><div class="sb-inner"><h2>Tournament</h2><p class="sb-post-meta">', html)
+        self.assertIn('<div class="sb-photo-fit sb-fit-4 sb-fit-p3"><figure class="sb-album-photo">', html)  # 8 items: 4 + 4
+        self.assertNotIn("sb-tiles-s\" data-block-id=\"i11", html)
+        self.assertIn('class="sb-block sb-album sb-tiles-l" data-block-id="i12"', html)
+        self.assertNotIn('data-block-id="i13"', html)
+        self.assertIn('data-block-id="i14"><div class="sb-inner"><h2>Albums</h2><div class="sb-carousel sb-photo-carousel"><button', html)
+        self.assertIn('data-block-id="i15"><div class="sb-inner"><div class="sb-photo-fit sb-fit-1 sb-fit-p1"><a class="sb-album-card"', html)
+        # Arrows hide only with "off".
+        self.assertIn('data-block-id="i16"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel" data-carousel="5000"><div class="sb-carousel-track">', html)
+        self.assertIn('data-block-id="i17"><div class="sb-inner"><div class="sb-carousel sb-photo-carousel"><button', html)
+        self.assertEqual(html.count("<script"), 1)
+        # Columns for n squares: as even as can be, not too narrow.
+        self.assertEqual([renderer._fit_columns(n, 6) for n in range(1, 14)], [1, 2, 3, 4, 5, 6, 4, 4, 3, 5, 6, 6, 5])
+        self.assertEqual([renderer._fit_columns(n, 3) for n in range(1, 8)], [1, 2, 3, 2, 3, 3, 3])
 
     def test_video_preview_thumbnail(self):
         # The editor preview (sandboxed, where YouTube won't play) shows the
@@ -1138,7 +1380,7 @@ class RendererParityTest(unittest.TestCase):
         self.assert_same(SITE, pages, ctx)
         self.assert_same(SITE, pages, dict(ctx, preview=True, albums=[]))
 
-    def test_contact_staff(self):
+    def test_staff_people(self):
         pages = [STAFF_PAGE]
         ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "staff": STAFF}
         self.assert_same(SITE, pages, ctx)
@@ -1267,7 +1509,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn('class="sb-post-group"', html)  # no "Upcoming events" / "News" headings
         self.assertIn('12/20/2026 – 12/22/2026 · 9:00 AM</p><p class="sb-post-where">Main Gym</p>', html)
 
-    def test_contact_staff_privacy(self):
+    def test_staff_privacy(self):
         page = STAFF_PAGE
         html = renderer.render_page({"name": "S"}, [page], page,
                                     {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "staff": STAFF})
@@ -1282,6 +1524,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertIn('<h3>Multi Role</h3><p class="sb-person-title">Coach</p>', html)  # Coach over Club admin
         self.assertIn('<h3>Builder</h3></div>', html)  # no public title for site builders
         self.assertEqual(order, sorted(order))
+        self.assertIn('data-block-id="c-old"><div class="sb-inner"><div class="sb-narrow"><h2>Contact</h2></div></div></section>', html)
 
     def test_schedule_content(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
@@ -1453,12 +1696,14 @@ class RendererSafetyTest(unittest.TestCase):
             return renderer.render_page({"name": "S", "theme": theme}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
         plain = render({})
         self.assertIn("--sb-body-font:'Inter', system-ui, sans-serif}</style>", plain)  # defaults add nothing
-        self.assertIn('class="sb-block sb-text sb-lay-bg-accent"', plain)
+        # The old full-width background was replaced by the Background panel.
+        self.assertIn('class="sb-block sb-text"', plain)
+        self.assertNotIn("sb-lay-bg", plain)
         self.assertNotIn("onclick", plain)
         styled = render({"h1_color": "#ff0000", "button_shape": "square", "h2_color": "red;}body{display:none", "block_align": "center"})
         self.assertIn(";--sb-h1-color:#ff0000;--sb-button-radius:0}", styled)
         self.assertNotIn("display:none", styled)
-        self.assertIn('class="sb-block sb-text sb-lay-center sb-lay-bg-accent"', styled)
+        self.assertIn('class="sb-block sb-text sb-lay-center"', styled)
 
     def test_club_tags_fill_text_and_links_safely(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [

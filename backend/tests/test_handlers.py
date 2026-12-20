@@ -706,7 +706,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         status, body = call(self.publish, "POST", site_id=sid)
         self.assertEqual((status, body["url"]), (200, "https://sites.example/my-club/"))
-        self.assertEqual(len(self.s3.objects), 8)
+        self.assertEqual(len(self.s3.objects), 9)  # 8 before, plus the cookie policy
         self.assertIn(b'href="/my-club/about/"', self.s3.objects["my-club/index.html"])
 
         # A page nothing links to (the template's pages link to each other).

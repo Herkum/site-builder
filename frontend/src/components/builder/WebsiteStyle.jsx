@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { ColorInput } from "../Fields.jsx";
 import { InfoTip, TipLabel } from "../InfoTip.jsx";
-import { DEFAULT_THEME, HEADER_SETTINGS, LAYOUT_DEFAULTS, STYLE_VARS, resolveTheme } from "../../render/render.js";
-import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
+import { DEFAULT_THEME, HEADER_SETTINGS, LAYOUT_DEFAULTS, PAGE_BG_SETTINGS, STYLE_VARS, resolveTheme } from "../../render/render.js";
+import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
 
 // A Website Style box that folds to its title (with its tooltip).
 function FoldBox({ title, tip, open, onToggle, children }) {
@@ -140,16 +140,19 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
 // The settings each tab's "Reset this tab" clears (the site title's size,
 // stored with the header's, belongs to Text).
 const TAB_KEYS = {
-  colors: ["primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font"],
+  colors: [
+    "primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font",
+    ...Object.keys(PAGE_BG_SETTINGS), "bg_image",
+  ],
   header: [
     "nav", "header_style", "header_logo_size", "header_tagline", "header_custom", "header_bg", "header_text",
-    "footer_contact", "footer_socials", ...Object.keys(HEADER_SETTINGS).filter((k) => k !== "header_title_size"),
+    "footer_contact", "footer_socials", "footer_bg", "footer_text", ...Object.keys(HEADER_SETTINGS).filter((k) => k !== "header_title_size"),
   ],
   blocks: Object.keys(LAYOUT_DEFAULTS),
   text: [...STYLE_VARS.map(([key]) => key), "header_title_size"],
 };
 const TAB_RESET_TEXT = {
-  colors: "the six colors and the fonts",
+  colors: "the six colors, the fonts, and the page background",
   header: "the header, menu, and footer",
   blocks: "the block layout defaults",
   text: "the site title, headings, text, links, buttons, tags, and team filter",
@@ -223,6 +226,14 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
               onToggle={() => toggleBox("fonts")}
             >
               <FontPickers theme={theme} setTheme={setTheme} />
+            </FoldBox>
+            <FoldBox
+              title="Page background"
+              tip="Behind every page: a gradient of the Background color, and a picture such as your logo."
+              open={openBoxes.has("pagebg")}
+              onToggle={() => toggleBox("pagebg")}
+            >
+              <PageBackground theme={theme} setTheme={setTheme} />
             </FoldBox>
           </>
         )}

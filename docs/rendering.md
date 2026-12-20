@@ -19,8 +19,8 @@ renderer in **both** ports, CSS in `shared/site.css`, a parity fixture.
 
 **Retired blocks** still render byte for byte and become their replacement
 on first edit (`hidden` + `becomes(props)` in blockTypes.js): `hero`,
-`text`, `cta` -> Content (a Hero becomes large, centered, roomy; a Call to
-action centered on a light panel); `schedule`, `news` -> Schedule & News
+`text`, `cta` -> Content (a Hero becomes large, centered, roomy, its photo a
+photo Background; a Call to action centered on a light Background); `schedule`, `news` -> Schedule & News
 (`feedFromOld`; saved pages were converted by
 `backend/scripts/convert_feed_blocks.py`); `photos`, `gallery`, `album`,
 `albums` -> Image with a `source`. Old props keep working where noted below.
@@ -45,6 +45,9 @@ unset sites render as before.
   only). With or without it: `header_signin` ("" in the page links,
   `header`/`both` in Header + side menu's top band, `hidden`) and
   `header_signin_label` (Sign in / Sign up / Sign in / Sign up).
+  `footer_bg` / `footer_text` (the header's choices; `sb-ftr`, `sb-ftr-filled`,
+  `--sb-ftr-bg`/`--sb-ftr-text`; unset = the page's colors, softened).
+  Drop-down menus use the Card color.
   `footer_contact` / `footer_socials` (`"on"`) add Club Info's contacts and
   social links; Privacy and Terms links show whenever Club Info has them.
 - **Header kept in place** (`header_fixed`: "" = on for Header + side menu,
@@ -52,6 +55,18 @@ unset sites render as before.
   sticky; Header + side menu wraps `<main>` and the footer in
   `<div class="sb-page">`, so only it and a long sidebar scroll. Phones
   scroll normally.
+- **Page title band** (`page_title`, in `HEADER_SETTINGS`; one of the six
+  site colors: accent, page, text, secondary, light (Card color),
+  on_primary, with words that read on it): `<div class="sb-page-title">` with the page's title
+  under the header, on every page but Home (and not on paths with a `/`:
+  legal and album pages have their own title).
+- **Page background** (Colors tab; `PAGE_BG_SETTINGS` + `bg_image`):
+  `bg_gradient: "on"` darkens the Background color toward the bottom;
+  `bg_image` (an upload, `cssUrl`-checked) sits behind everything,
+  `bg_image_place` cover or left (large, hidden on phones), `bg_image_fade`
+  soft. All on `<body>` (`bodyAttrs`/`_body_attrs`: classes plus
+  `style="--sb-bg-image:url(...)"`, an attribute so `esc` is decoded before
+  CSS reads it).
 - **Text styles**: one size scale (`HEADING_SCALE`, `h1_scale`/`h2_scale`/
   `h3_scale`, defaults xl/l/m; older `h*_size` applies until set); the site
   title's `title_weight`/`title_font`/`title_case`/`title_color` ("auto" =
@@ -59,7 +74,7 @@ unset sites render as before.
   weight, font (`heading`, `body`, or a `FONTS` key: `FONT_CHOICES`; the
   page loads them, `pageFamilies`/`page_families`), case, color, letter
   spacing; body size; link color/underline; button color/text color/shape/
-  case.
+  case/effect (`button_effect` groove/outset/shadow, a fixed box-shadow).
 - **Tags**: each kind's pill has `sb-tag-game/result/practice/event/news`
   and Website Style's `tag_*_color` ("auto" = site.css default) and
   `tag_text_color`. Result and Practice are soft by default; given a color,
@@ -71,24 +86,41 @@ unset sites render as before.
 Site defaults in `theme`, per-block overrides as `layout_*` props (empty =
 site default); classes appear only for non-default choices.
 
-- **Width** (`layout_width`: narrow/normal/wide, `sb-lay-w-*`; old `full`
-  falls back to the default) and **spacing** (`layout_spacing`,
-  `sb-lay-sp-*`). Old full-width `layout_background` still renders.
+- **Block width** (`layout_span`: `2-3`/`1-2`/`1-3`, `sb-span-*`; unset =
+  full; per block only): each run of such blocks is a 1080px
+  `<div class="sb-row">` of columns, `<div class="sb-col sb-span-*">`
+  (`rows`/`_rows`). The first blocks that fit across start the columns;
+  each later block stacks under the column of its own width with the
+  fewest blocks (leftmost on a tie), so a 2/3 + 1/3 run becomes a main
+  column beside a sidebar. A block with no column of its width starts a
+  new row. A block is only as tall as its content.
+  Phones stack the columns (column by column, not page order). The
+  preview gets the page's block order from the editor (`previewScript`)
+  and puts one "+" after a row. The gap between blocks is the site's
+  `block_gap` (none / s 16px / m 24px / l 32px, `sb-gap-*` on `<body>`);
+  each width gives up its share of the gaps.
+- **Spacing** (`layout_spacing`, `sb-lay-sp-*`).
+- The old full-width `layout_background`, Content's full-width `image`,
+  and Contact's `staff` list are gone: `backend/scripts/convert_old_settings.py`
+  switched saved blocks to a Background panel (color or photo) and a Staff
+  block after the Contact block; any left are ignored.
+- Content width (`layout_width`, site `block_width`) and Block alignment
+  (`layout_position`, site `block_position`) were removed; saved values are
+  ignored.
 - **Text alignment** (`content_align`, in the block's Content section;
   default the site's `block_align`): `sb-lay-<align>` on the heading, text,
   and buttons. Older blocks keep `layout_align`. The Hero keeps its own.
-- **Block alignment** (`layout_position`, default the site's
-  `block_position`, center): moves the block's column, background included,
-  against the standard 1080px column (`sb-pos-*`), visible when narrower
-  than the page. Left/Right also move the text column (`.sb-narrow`,
-  `.sb-content-body`, `.sb-rich`, `div.sb-video`, `.sb-figure`) at any
-  width; Contact details shrink to fit so they can move. Full-width
-  content (cards, tables) can't move at Normal or Wide.
 - **Background panel** (`layout_bg_on`, `_panel`/`panel()`): a color
   (`layout_bg_color` light/accent/secondary/custom + `layout_bg_hex`) or a
   darkened photo (`layout_bg_kind` photo, `layout_bg_photo`), optional
   `layout_border`, `layout_rounded` with `layout_radius` small 8px / unset
-  16px / large 28px.
+  16px / large 28px. `layout_bar` black/accent/secondary/custom (+ `layout_bar_hex`, words
+  near-black or white by brightness, `barStyle`/`_bar_style`; a color
+  picker in the editor) (`barOn`/`_bar_on`)
+  moves the block's heading into a strip across the panel's top
+  (`<div class="sb-bar">` first in `.sb-inner`, added by
+  `renderBlock`/`render_block`; `blockHeading` then returns ""). Not the
+  Hero.
 - A section's class is `sb-<type>`, so a block's inner element with the
   same name needs a qualified selector (the player is `div.sb-video`).
 
@@ -98,19 +130,26 @@ site default); classes appear only for non-default choices.
   small h3 / unset h2 / large h1; old `xlarge` renders bigger; every
   block's heading takes the same sizes via `blockHeading`/`_block_heading`),
   `text` (Markdown), a button (`show_button`; older blocks show it when it
-  has text), old `image` background (shown in the editor only where set).
-  With a sponsor (`sponsor_on`): a random current sponsor from
-  `sponsor_level`, `sponsor_side` left/right, `sponsor_width` 1/4, 1/3,
-  2/5, 1/2; the heading spans the block (`sb-content-head`), the card is
-  marked "Sponsored" (`sb-sponsored-label`), and phones stack it.
+  has text). The old `sponsor_*` props are ignored (put a Sponsors block beside it
+  with Block width instead).
 - **Sponsors** (`sponsors`; `levels` limits tiers): `cards` (one grid),
-  `tiers` (by tier; "Other sponsors" for unknown tiers), or `spotlight`
-  (one at random per visit via SITE_SCRIPT; the first without it).
+  `tiers` (by tier; "Other sponsors" for unknown tiers), `spotlight`
+  (one at random per visit via SITE_SCRIPT; the first without it), or
+  `carousel` (one row that SITE_SCRIPT moves on one card every 15 s;
+  ‹ › only with `arrows: "on"`;
+  `data-carousel`, paused on hover or focus; a row to scroll by hand
+  without it; 1 to 4 whole cards by the block's own width, a container
+  query on `.sb-carousel`). `show`
+  (tier, name, kind; unset = all; an old `link` is ignored) picks each
+  card's text; the logo links to the sponsor's website (the name, when
+  there's no logo). `logo_size` `m`/`l` (`sb-logo-*`: 160px/240px tall,
+  wider cards; unset = 96px). `thanks` is the Markdown text under the
+  sponsors (tags filled; blank = none; unset = the old "Thank you for
+  supporting <club>." under a Spotlight only).
 - **Contact**: Club Info's email, phone, street address (Maps link),
   mailing address, and social icons (a block's own old email/phone/address
   are ignored); `show` picks which (blocks from before it render as they
-  did); `layout` list/cards/one line. A Contact block's old `staff` setting
-  still renders.
+  did); `layout` list/cards/one line.
 - **Staff** (`staff`: who, layout cards/list/list2/table, fields). Either
   way only `show_on_site` people, email only with `show_email`.
 - **Roster** (`ctx.players`, `ctx.teams`; public fields only): `teams` in
@@ -130,14 +169,18 @@ site default); classes appear only for non-default choices.
   - Games become posts with a Game/Result/Practice tag and their tags and
     score as `extra`. Every item reads title, tag, date (MM/DD/YYYY,
     `numericDate`), time (`postWhen`), place (`postWhere`).
-  - Every item opens a popup (`postDialog`: tags, score, team on a one-team
+  - Every item opens a popup (`postDialog`, in the Card color like every
+    `sb-post-dialog`: tags, score, team on a one-team
     block, date, place with map link (`place_html`, renderer-built; stories
     never carry it), text, More info, album). List shows the first
-    paragraph (`sb-post-brief`); Compact one line with a text snippet
-    (`sb-post-snippet`); the Table keeps Date/Time/Team/Location on one
+    paragraph (`sb-post-brief`); Compact a line with the title in full (wrapping when narrow) and a
+    text snippet where there's room (`sb-post-snippet`); the Table keeps Date/Time/Team/Location on one
     line (`sb-col-*`); the Calendar shows start time, team, and tag
     (`sb-cal-link`, popups `sb-dlg-<block>-cal-<id>`).
   - All but the calendar page (6, the table 10; an old `limit` sets it).
+  - The button (`moreText`/`moreUrl`) shows unless `show_button` is false
+    (blocks from before the switch show it when it has text); `moreUrl`
+    still links cards and headlines with the button off.
   - Teams show with their division, "Black (14U)" (`teamName`/
     `_team_name`). The filter is buttons, or a "Team" drop-down past 3
     (`TEAM_BUTTONS_MAX`; SITE_SCRIPT's `showTeam`).
@@ -154,15 +197,31 @@ site default); classes appear only for non-default choices.
     (Earlier/Later, Newer/Older for results), counting only rows the team
     filter left. Old `days` (7-90) hides rows past today + N (fingerprint
     `days_window`). Without JS everything shows.
-- **Image** (`image`): one picture, or with `source` upload/album/albums
-  exactly what the old photo blocks drew (`drawnAs`/`_drawn_as`).
-  "Several photos" is `images` `{src, alt}` (`ImagesField`). `image_size`
-  small 320px / medium 480px / unset fills (`sb-img-*`). `image_align`
-  left/center/right (`sb-imgal-*`; photo grids become fixed-size tiles);
-  unset = original look. Older blocks keep their own `width` (narrow/wide/
-  full, `imageOwnWidth`/`_image_own_width`) until a Layout width is set;
-  the editor shows the nearest standard width. Picking a photo opens the
-  crop tool with a Shape choice (`crop: "any"`).
+- **Image & photos** (`image`): `source` `upload` (Images: `images`
+  `{src, alt}`, `ImagesField`), `album`, or `albums`; blocks from before
+  with no `source` draw their one `src` (`convert_old_settings.py` switches
+  them to Images). `display`:
+  - unset, Show all: exactly what the old photo blocks drew
+    (`drawnAs`/`_drawn_as`); `tile_size` s/l (`sb-tiles-*`) makes the
+    grid's tiles 140px / 340px and up instead of 220px. One uploaded image
+    shown in full draws as the single picture (`singleUpload`/
+    `_single_upload`), with `image_size` small 320px / medium 480px /
+    unset fills (`sb-img-*`) and `caption`.
+  - `fit`: equal squares in `sb-fit-<n>` columns, `sb-fit-p<n>` on phones
+    (`fitColumns`/`_fit_columns`: at most 6 / 3, at least about the square
+    root, fewest empty spots in the last row).
+  - `carousel` (‹ › `data-carousel-go`, shown once SITE_SCRIPT runs;
+    `arrows: "off"` hides them) and `auto` (also `data-carousel="5000"`):
+    one row of 4:3 tiles, 1 to 4 by the block's width (`carousel`/
+    `_carousel`, `sb-carousel`, a container query).
+  - Album photos open in full; videos play in place; album cards link to
+    each album's page (`albumItem`, `albumCards`, shared with the grids).
+
+  `image_align` left/center/right (`sb-imgal-*`; photo grids become
+  fixed-size tiles); unset = original look. Older blocks keep their own
+  `width` (narrow/wide/full, `imageOwnWidth`/`_image_own_width`) unless
+  they had a Content width set. Picking a photo opens the crop tool with a
+  Shape choice (`crop: "any"`).
 - **Video** (`video`): the only `<iframe>`. Takes just the 11-character ID
   and start time (`youtube_video`/`youtubeVideo`) and builds the
   `youtube-nocookie.com/embed/...` URL. YouTube won't play in the
@@ -195,9 +254,11 @@ publish Lambda queries the tables.
   (`TOC_MIN`), "On this page" (`tocNav`/`_toc_nav`; sections get
   `id="sb-<block id>"`, `<main>` is wrapped in `sb-toc-wrap`). A sticky left
   column at 1200px+ with the top header, else a bar above the content.
+  With the top header, `sb-has-toc` on `<body>` shifts the header, page
+  title band, and footer by the column so they line up with the blocks.
 - **One script**: published pages carry only `SITE_SCRIPT` (both ports): the
   phone Menu button below 720px, team filters, calendars, paging, popups,
-  Spotlight. Things hide only once it ran (`html.sb-js`). User content
+  Spotlight, carousels. Things hide only once it ran (`html.sb-js`). User content
   never adds script; safety tests count `<script`.
 
 ## Published layout

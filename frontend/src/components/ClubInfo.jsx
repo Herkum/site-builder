@@ -229,6 +229,10 @@ export function ClubInfoSection({ site, onSaved }) {
       <FieldList fields={INFO_FIELDS} values={values} onChange={setValues} />
       <h2 className="modal-subheading">Privacy policy &amp; terms</h2>
       <FieldList fields={LEGAL_FIELDS} values={values} onChange={setValues} />
+      <p className="muted small">
+        Every site also has a Cookie policy page, linked from the footer. Site Builder writes it and keeps it up to date, so there's
+        nothing to fill in.
+      </p>
       <h2 className="modal-subheading">Payment methods</h2>
       <p className="muted small">
         How people can pay the club, and what each is for. Payments blocks on the website show them (the Donate page has

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { BLOCK_TYPES } from "../../blockTypes.js";
-import { drawnAs } from "../../render/render.js";
 import { FieldList } from "../Fields.jsx";
 import { blockLayoutFields } from "../WebsiteStyleSections.jsx";
 import { changedKeys } from "./useEditHistory.js";
@@ -24,17 +23,18 @@ export function blockForm(block) {
   return { type, values };
 }
 
-// Fields shown for these values: onlyIfSet is an old setting, shown only
-// where it's in use; showIf, fields that depend on another choice.
+// Fields shown for these values (showIf: fields that depend on another
+// choice), with their club-dependent options filled in.
 function shown(fields, values, clubData) {
   return fields
-    .filter((f) => (!f.onlyIfSet || values[f.name]) && (!f.showIf || f.showIf(values)))
+    .filter((f) => !f.showIf || f.showIf(values))
     .map((f) => (typeof f.options === "function" ? { ...f, options: f.options(clubData) } : f));
 }
 
 // The Button section's header: the button's words, or that there's none.
 function buttonSummary(values) {
-  const text = "show_button" in values ? (values.show_button === true ? values.buttonText || "Button" : "") : values.moreText;
+  const words = "moreText" in values ? values.moreText : values.buttonText;
+  const text = "show_button" in values ? (values.show_button === true ? words || "Button" : "") : words;
   return text ? `“${text}”` : "None";
 }
 
@@ -67,7 +67,6 @@ const SETTINGS_GROUPS = [
   } },
   { id: "display", title: "Display", note: (v, f) => choiceNote(f, v) },
   { id: "button", title: "Button", note: (v) => buttonSummary(v) },
-  { id: "sponsor", title: "Sponsor", note: (v) => (v.sponsor_on === true ? `On the ${v.sponsor_side === "left" ? "left" : "right"}` : "Off") },
 ];
 
 // Every choice in a section, e.g. "All teams · Upcoming", with a
@@ -119,8 +118,10 @@ export function Section({ id, title, note, open, onToggle, children }) {
   );
 }
 
-// The selected block's settings in sections, one open at a time (the first
-// for each block). onChange(nextBlock, undoKey).
+// The selected block's settings in sections, each opening and closing on
+// its own (the first starts open for each block), so opening one never
+// folds another and moves the panel under the pointer. onChange(nextBlock,
+// undoKey).
 export default function BlockSettings({ block, theme, clubData, onChange }) {
   const { type, values } = blockForm(block);
   // [id, section] pairs in the block's own order (its `sectionOrder` in
@@ -135,7 +136,7 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   const all = BLOCK_TYPES[type].fields;
   const props = block.props || {};
   // The layout fields of the block it is (or becomes, for an older one).
-  const layoutAll = blockLayoutFields(type, theme).filter((f) => (!f.showIf || f.showIf(props)) && (!f.onlyIfSet || props[f.name]));
+  const layoutAll = blockLayoutFields(type, theme).filter((f) => !f.showIf || f.showIf(props));
   // The block's background and border (Layout props) are set in its Content
   // section, each in its own box (ToggleBox).
   const backgroundFields = layoutAll.filter((f) => f.background);
@@ -144,18 +145,6 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
   // Text alignment: a block from before it shows its older Layout
   // alignment, which the first change replaces.
   const alignView = { ...props, content_align: props.content_align || props.layout_align || "" };
-  // An old Image block shows its own width as the nearest standard one until
-  // Width changes. With a photo source it draws as a grid, which takes the
-  // Layout width.
-  const OLD_IMAGE_WIDTHS = { narrow: "narrow", wide: "normal", full: "wide" };
-  const oldImageWidth = drawnAs(type, props) === "image" && !props.layout_width ? OLD_IMAGE_WIDTHS[props.width] : undefined;
-  const layoutView = oldImageWidth ? { ...props, layout_width: oldImageWidth } : props;
-  const editLayoutFields = (next) => {
-    if (type === "image" && next.layout_width !== layoutView.layout_width) {
-      const { width, ...rest } = next; // eslint-disable-line no-unused-vars
-      editLayout(rest);
-    } else editLayout(oldImageWidth ? { ...next, layout_width: props.layout_width } : next);
-  };
   const editAlign = (next) => {
     const { layout_align, ...rest } = next; // eslint-disable-line no-unused-vars
     editLayout(rest);
@@ -169,13 +158,18 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
     ),
   })).filter((group) => group.fields.length > 0 || group.id === "content");
   const first = sections[0]?.id || "layout";
-  const [openSection, setOpenSection] = useState(first);
-  useEffect(() => setOpenSection(first), [block.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const customLayout = layoutFields.some((f) => layoutView[f.name]);
+  const [openSections, setOpenSections] = useState(() => new Set([first]));
+  useEffect(() => setOpenSections(new Set([first])), [block.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const customLayout = layoutFields.some((f) => props[f.name]);
   // An older block becomes its new block on its first edit.
   const edit = (next) => onChange({ ...block, type, props: next }, `block:${block.id}:${changedKeys(values, next)}`);
   const editLayout = (next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`);
-  const toggle = (id) => () => setOpenSection(openSection === id ? null : id);
+  const toggle = (id) => () =>
+    setOpenSections((was) => {
+      const next = new Set(was);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
   return (
     <div className="stack">
       <p className="muted small block-description">{BLOCK_TYPES[type].description}</p>
@@ -188,7 +182,7 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
             id={`block-${group.id}`}
             title={group.title}
             note={group.note ? group.note(values, group.fields) : null}
-            open={openSection === group.id}
+            open={openSections.has(group.id)}
             onToggle={toggle(group.id)}
           >
             {group.id !== "content" ? (
@@ -215,10 +209,10 @@ export default function BlockSettings({ block, theme, clubData, onChange }) {
               id="block-layout"
               title="Layout"
               note={customLayout ? "Custom" : "Site default"}
-              open={openSection === "layout"}
+              open={openSections.has("layout")}
               onToggle={toggle("layout")}
             >
-              <FieldList visual fields={layoutFields} values={layoutView} onChange={editLayoutFields} />
+              <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
             </Section>,
           ],
         ])}

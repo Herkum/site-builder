@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BLOCK_TYPES, blockSummary } from "../../blockTypes.js";
 import { sortPages } from "../../render/render.js";
 import { Icon } from "../Icons.jsx";
@@ -45,13 +45,27 @@ export default function PageOutline({
   const [drag, setDrag] = useState(null); // { from, to }: the block dragged and where it would land
   const [pageDrag, setPageDrag] = useState(null); // the same, for a page
   const [dropPage, setDropPage] = useState(null); // another page a dragged block is over
+  // A block row clicked here stays under the pointer while the settings
+  // above it fold and the new ones open: the panel scrolls by however far
+  // the row moved. { id, top } of the row just clicked.
+  const pinRef = useRef(null);
+  const listRef = useRef(null);
+  useLayoutEffect(() => {
+    const pin = pinRef.current;
+    pinRef.current = null;
+    const row = pin && listRef.current?.querySelector(`[data-block-row="${CSS.escape(pin.id)}"]`);
+    if (!row) return;
+    let panel = row.parentElement;
+    while (panel && !(panel.scrollHeight > panel.clientHeight && /auto|scroll/.test(getComputedStyle(panel).overflowY))) panel = panel.parentElement;
+    if (panel) panel.scrollTop += row.getBoundingClientRect().top - pin.top;
+  }, [selectedBlockId]);
   // Bring what just opened into view (e.g. a block clicked in the preview).
   const openRef = useRef(null);
   useEffect(() => {
     openRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [selectedBlockId, pageSettingsOpen, pageId]);
   return (
-    <section>
+    <section ref={listRef}>
       <div className="panel-heading">
         <h3>Pages</h3>
         <span className="panel-heading-actions">
@@ -69,9 +83,10 @@ export default function PageOutline({
           const divider = p.divider === true;
           // A dragged block can drop on any other page that has blocks.
           const takesBlock = !!drag && !open && !p.link && !divider;
-          // A sub-page needs a page above it (not a divider) to sit under.
+          // A sub-page needs a page, or a divider with a label (a menu
+          // heading), above it to sit under.
           const above = all[i - 1];
-          const canIndent = !divider && p.path !== "" && above && above.divider !== true;
+          const canIndent = !divider && p.path !== "" && above && (above.divider !== true || !!above.title);
           return (
             <li key={p.page_id} className={["page-node", divider ? "divider-node" : "", p.child === true && !divider ? "child" : ""].join(" ").trim()}>
               <div
@@ -156,7 +171,7 @@ export default function PageOutline({
                   {!divider && (
                     <button
                       className={p.child === true ? "icon-btn on" : "icon-btn"}
-                      title={p.child === true ? "Move out of the sub-menu" : canIndent ? `Make a sub-page of “${above.title || "Untitled"}”` : "Needs a page above it to go under"}
+                      title={p.child === true ? "Move out of the sub-menu" : canIndent ? `Make a sub-page of “${above.title || "Untitled"}”` : "Needs a page or a labeled divider above it to go under"}
                       aria-label={p.child === true ? "Move out of the sub-menu" : "Make a sub-page"}
                       aria-pressed={p.child === true}
                       disabled={p.child !== true && !canIndent}
@@ -206,6 +221,7 @@ export default function PageOutline({
                     <Fragment key={b.id}>
                     <li
                       ref={b.id === selectedBlockId ? openRef : null}
+                      data-block-row={b.id}
                       className={[
                         b.id === selectedBlockId ? "selected" : "",
                         drag && drag.from === bi ? "dragging" : "",
@@ -244,7 +260,10 @@ export default function PageOutline({
                       <button
                         className="item-main"
                         aria-expanded={b.id === selectedBlockId}
-                        onClick={() => (b.id === selectedBlockId ? onCloseBlock() : onSelectBlock(b.id))}
+                        onClick={(e) => {
+                          pinRef.current = { id: b.id, top: e.currentTarget.closest("li").getBoundingClientRect().top };
+                          b.id === selectedBlockId ? onCloseBlock() : onSelectBlock(b.id);
+                        }}
                       >
                         <span>{blockSummary(b) || typeLabel(b)}</span>
                         <small>{typeLabel(b)}</small>

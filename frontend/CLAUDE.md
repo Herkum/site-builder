@@ -51,7 +51,9 @@ state, edit actions, and layout.
   (`_links_to`); Page settings checks first (`pageLinks.js`).
 - **Preview**: clicks select blocks and nav links via `postMessage`
   (`Preview.jsx`'s preview-only script, which also adds "+ Add block here"
-  points). Double-clicking a heading, Content paragraph, or button edits it
+  points, standing ones between blocks in a row). The selected block's
+  toolbar has a drag handle (drop before/after another block: `move`,
+  `dropBlock`), ↑ ↓ (← → in a row), duplicate, delete. Double-clicking a heading, Content paragraph, or button edits it
   in place if `inlineEdit.js` confirms the element shows exactly that
   setting (not tag text); the frame holds redraws until typing ends. Enter
   ends one-line edits, Escape cancels.

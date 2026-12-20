@@ -79,7 +79,9 @@ and `info`: `email`, `phone`, `street_address`, `mailing_address`,
 `threads`; each checked against its network's domain), `privacy` and
 `terms` (Markdown, 30,000 chars; published at `legal/privacy/` /
 `legal/terms/` by `legal_pages()` as `legal` blocks, linked from every
-footer). The club list returns it to everyone with access.
+footer). Every site also gets Site Builder's own Cookie policy
+(`COOKIE_POLICY` in both renderers, `legal/cookies/`, always in the footer,
+not editable). The club list returns it to everyone with access.
 
 Block text and links take tags: `{{club.email}}`, ..., `{{club.name}}`.
 Both renderers fill them in every string prop before rendering

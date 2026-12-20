@@ -12,13 +12,17 @@ const sponsorLevels = (club) => (club.sponsor_tiers || ["Banner", "Court", "Frie
 // Block text fields that take Markdown (renderers' markdown()).
 const MARKDOWN_HINT = "Markdown: **bold**, *italic*, [link](https://…), - lists, 1. numbered, # headings, > quotes. Blank line = new paragraph.";
 
+// An Images block with exactly one picture (drawn as a single picture
+// when shown in full, as render.js singleUpload).
+const singleImage = (p) => (Array.isArray(p.images) ? p.images.filter((i) => i && i.src) : []).length === 1;
+
 export const BLOCK_TYPES = {
   // Content: heading, text, button, all optional; alignment, spacing, and
   // tint in Layout. Replaces hero/text/cta (see becomes).
   content: {
     label: "Content",
     // Settings sections in this order (BlockSettings): Layout before the extras.
-    sectionOrder: ["content", "layout", "sponsor", "button"],
+    sectionOrder: ["content", "layout", "button"],
     description: "A heading, text, and an optional button",
     fields: [
       { name: "heading", label: "Header", type: "text" },
@@ -34,49 +38,6 @@ export const BLOCK_TYPES = {
       },
       { name: "buttonText", label: "Button text", type: "text", half: true, group: "button", showIf: (p) => p.show_button === true },
       { name: "buttonUrl", label: "Button link", type: "url", half: true, group: "button", showIf: (p) => p.show_button === true },
-      // The older full-width photo, only on blocks that have one (new ones
-      // use the standard Background).
-      { name: "image", label: "Full-width photo (old)", type: "image", hint: "Text shows in white over it. Remove it to use Background instead.", onlyIfSet: true },
-      // A random current sponsor beside the content (both renderers'
-      // contentSponsor): from one level, on either side, at a set width.
-      { group: "sponsor", name: "sponsor_on", label: "", type: "checkbox", text: "Show a sponsor beside the content" },
-      {
-        group: "sponsor",
-        name: "sponsor_level",
-        label: "From level",
-        type: "select",
-        dropdown: true,
-        options: (club) => [["", "Any level"], ...sponsorLevels(club)],
-        hint: "A different sponsor from this level, picked at random on each visit.",
-        showIf: (p) => p.sponsor_on === true,
-      },
-      {
-        group: "sponsor",
-        name: "sponsor_side",
-        label: "Side",
-        type: "select",
-        options: [
-          ["left", "Left"],
-          ["right", "Right"],
-        ],
-        half: true,
-        showIf: (p) => p.sponsor_on === true,
-      },
-      {
-        group: "sponsor",
-        name: "sponsor_width",
-        label: "Sponsor's share of the width",
-        type: "select",
-        dropdown: true,
-        options: [
-          ["25", "1/4"],
-          ["33", "1/3"],
-          ["40", "2/5"],
-          ["50", "1/2"],
-        ],
-        half: true,
-        showIf: (p) => p.sponsor_on === true,
-      },
     ],
     defaults: {
       heading: "About",
@@ -85,21 +46,18 @@ export const BLOCK_TYPES = {
       show_button: false,
       buttonText: "",
       buttonUrl: "",
-      sponsor_on: false,
-      sponsor_level: "",
-      sponsor_side: "right",
-      sponsor_width: "33",
     },
   },
   hero: {
     label: "Content",
     hidden: true,
     // Banner -> large heading, text from the subheading, its alignment and
-    // big padding as Layout.
-    becomes: (p) => ({
+    // big padding as Layout, its photo as a photo Background.
+    becomes: ({ image, ...p }) => ({
       type: "content",
       props: {
         ...p,
+        ...(image ? { layout_bg_on: true, layout_bg_kind: "photo", layout_bg_photo: image } : {}),
         heading_size: "large",
         text: p.subheading || "",
         layout_align: p.layout_align || (p.align === "left" ? "left" : "center"),
@@ -114,22 +72,60 @@ export const BLOCK_TYPES = {
     becomes: (p) => ({ type: "content", props: { ...p, text: p.body || "" } }),
     description: "A heading and paragraphs",
   },
-  // One image, or (`source`) a grid of photos uploaded here, one photo
-  // album, or every album: the Photos block's choices, which it now covers.
+  // Images uploaded here (one shown in full is drawn as a single picture),
+  // one photo album, or every album (`source`), shown all at once, as a
+  // square grid that fits, or in a carousel (`display`). Blocks from before
+  // with one image and no source still draw it
+  // (backend/scripts/convert_old_settings.py switched saved ones).
   image: {
     label: "Image & photos",
-    description: "One image, several photos in a grid, or a photo album",
+    description: "Images, a photo album, or all albums, in a grid or a carousel",
     fields: [
       {
         name: "source",
         label: "Show",
         type: "select",
         options: [
-          ["", "One image"],
-          ["upload", "Several photos"],
-          ["album", "A photo album"],
-          ["albums", "All albums"],
+          ["upload", "Images"],
+          ["album", "Photo album"],
+          ["albums", "Photo albums"],
         ],
+      },
+      {
+        name: "display",
+        label: "Display",
+        type: "select",
+        options: [
+          ["", "Show all images"],
+          ["fit", "Fit all the images in the block (a square grid)"],
+          ["carousel", "Carousel (moves with its ‹ › arrows)"],
+          ["auto", "Auto-scrolling carousel (moves on every 5 seconds)"],
+        ],
+        icons: { "": "display-all", fit: "display-fit", carousel: "display-carousel", auto: "display-auto" },
+        showIf: (p) => !!p.source,
+      },
+      {
+        name: "arrows",
+        label: "Arrows",
+        type: "select",
+        options: [
+          ["", "Show ‹ ›"],
+          ["off", "Hide (visitors swipe or scroll it)"],
+        ],
+        showIf: (p) => p.display === "carousel" || p.display === "auto",
+      },
+      {
+        name: "tile_size",
+        label: "Image size",
+        type: "select",
+        options: [
+          ["s", "Small (140px and up)"],
+          ["", "Medium (220px and up)"],
+          ["l", "Large (340px and up)"],
+        ],
+        icons: { s: "img-small", "": "img-medium", l: "img-large" },
+        hint: "Each picture is at least this wide, and grows to fill the row.",
+        showIf: (p) => !!p.source && !p.display && !(p.source === "upload" && singleImage(p)),
       },
       { name: "heading", label: "Header", type: "text", showIf: (p) => p.source === "upload" || p.source === "albums" },
       {
@@ -168,6 +164,7 @@ export const BLOCK_TYPES = {
       },
       // A picked photo opens the crop tool, where its shape is chosen too.
       { name: "src", label: "Image", type: "image", crop: "any", showIf: (p) => !p.source },
+      // One image shown in full (or an older one-image block): its size.
       {
         name: "image_size",
         label: "Image size",
@@ -178,15 +175,15 @@ export const BLOCK_TYPES = {
           ["", "Large"],
         ],
         icons: { small: "img-small", medium: "img-medium", "": "img-large" },
-        showIf: (p) => !p.source,
-        hint: "Small and Medium suit headshots and logos; Large fills the block's Width. Block alignment (Layout) places a smaller picture.",
+        showIf: (p) => !p.source || (p.source === "upload" && !p.display && singleImage(p)),
+        hint: "Small and Medium suit headshots and logos; Large fills the block. Image alignment places a smaller picture.",
       },
       { name: "alt", label: "Description", type: "text", hint: "Read aloud by screen readers", showIf: (p) => !p.source },
-      { name: "caption", label: "Caption", type: "text", showIf: (p) => !p.source },
+      { name: "caption", label: "Caption", type: "text", showIf: (p) => !p.source || (p.source === "upload" && !p.display && singleImage(p)) },
       // Its size is the standard Width in Layout. Blocks from before keep
       // their own `width` until a Layout width replaces it (BlockSettings).
     ],
-    defaults: { source: "", src: "", alt: "", caption: "" },
+    defaults: { source: "upload", images: [] },
   },
   features: {
     label: "Features",
@@ -245,10 +242,10 @@ export const BLOCK_TYPES = {
   cta: {
     label: "Content",
     hidden: true,
-    // A centered, lightly tinted band, as the Call to action was.
+    // Centered, on a light Background panel, as the Call to action was.
     becomes: (p) => ({
       type: "content",
-      props: { ...p, layout_align: p.layout_align || "center", layout_background: p.layout_background || "light" },
+      props: { ...p, layout_align: p.layout_align || "center", layout_bg_on: true },
     }),
     description: "A highlighted band with a button",
   },
@@ -281,19 +278,6 @@ export const BLOCK_TYPES = {
         ],
         // Blocks from before this setting show these.
         fallback: ["email", "phone", "address"],
-      },
-      {
-        name: "staff",
-        label: "Staff list (old: use a Staff block instead)",
-        type: "select",
-        options: [
-          ["", "Don't list staff"],
-          ["all", "List staff"],
-          ["coaches", "List coaches only"],
-          ["admins", "List admins only"],
-        ],
-        // Only on Contact blocks that already list staff.
-        onlyIfSet: true,
       },
     ],
     defaults: { heading: "Contact", show: ["email", "phone", "street", "socials"], layout: "list" },
@@ -336,6 +320,15 @@ export const BLOCK_TYPES = {
     fields: [
       { name: "heading", label: "Header", type: "text" },
       {
+        name: "thanks",
+        label: "Text",
+        type: "textarea",
+        rows: 3,
+        // Blocks from before this setting thank supporters under a Spotlight only.
+        fallback: (p) => (p.layout === "spotlight" ? "Thank you for supporting {{club.name}}." : ""),
+        hint: "Shown under the sponsors. {{club.name}} becomes your club's name. " + MARKDOWN_HINT,
+      },
+      {
         name: "layout",
         label: "Display",
         type: "select",
@@ -343,7 +336,18 @@ export const BLOCK_TYPES = {
           ["cards", "Cards: one grid of sponsor cards"],
           ["tiers", "By level: cards under each level's heading"],
           ["spotlight", "Spotlight: one sponsor at random on each visit"],
+          ["carousel", "Carousel: a row of sponsors that moves on every 15 seconds"],
         ],
+      },
+      {
+        name: "arrows",
+        label: "Arrows",
+        type: "select",
+        options: [
+          ["", "Hide"],
+          ["on", "Show ‹ › to move it by hand"],
+        ],
+        showIf: (p) => p.layout === "carousel",
       },
       {
         name: "levels",
@@ -352,10 +356,42 @@ export const BLOCK_TYPES = {
         options: sponsorLevels,
         hint: "Show only sponsors at these levels. None ticked: every level.",
       },
+      {
+        name: "show",
+        label: "Show on each card",
+        type: "checklist",
+        options: [
+          ["tier", "Level"],
+          ["name", "Name"],
+          ["kind", "Description"],
+        ],
+        // Blocks from before this setting show everything.
+        fallback: () => ["tier", "name", "kind"],
+        hint: "Untick what's already in the logo. The logo opens the sponsor's website when it has one. By level shows the level as headings instead.",
+      },
+      {
+        name: "logo_size",
+        label: "Logo size",
+        type: "select",
+        options: [
+          ["", "Small: up to 96px tall"],
+          ["m", "Medium: up to 160px tall, wider cards"],
+          ["l", "Large: up to 240px tall, widest cards"],
+        ],
+      },
       { name: "moreText", label: "Button text", type: "text", hint: "e.g. All sponsors. Leave empty for no button.", group: "button", showIf: (p) => p.layout === "spotlight" },
       { name: "moreUrl", label: "Button link", type: "url", group: "button", showIf: (p) => p.layout === "spotlight" },
     ],
-    defaults: { heading: "Our sponsors", layout: "cards", levels: [], moreText: "", moreUrl: "" },
+    defaults: {
+      heading: "Our sponsors",
+      layout: "cards",
+      levels: [],
+      show: ["tier", "name", "kind"],
+      logo_size: "m",
+      thanks: "Thank you for supporting {{club.name}}.",
+      moreText: "",
+      moreUrl: "",
+    },
   },
   staff: {
     label: "Staff",
@@ -526,7 +562,18 @@ export const BLOCK_TYPES = {
         hint: "Visitors switch between the layout above and a month calendar of the same items.",
         showIf: (p) => p.layout !== "calendar",
       },
-      { name: "moreText", label: "Button text", type: "text", hint: "e.g. Full schedule. Leave empty for no button.", group: "button" },
+      {
+        name: "show_button",
+        label: "",
+        type: "checkbox",
+        text: "Show a button",
+        group: "button",
+        // Blocks from before this toggle show a button when it has text.
+        fallback: (p) => !!p.moreText,
+      },
+      { name: "moreText", label: "Button text", type: "text", hint: "e.g. Full schedule", group: "button", showIf: (p) => p.show_button === true },
+      // The link stays when the button is off: cards and headlines open
+      // their full story there.
       {
         name: "moreUrl",
         label: "Button link",
@@ -535,7 +582,7 @@ export const BLOCK_TYPES = {
         hint: "Usually your Schedule or News page. Cards and headlines then link to their full story there.",
       },
     ],
-    defaults: { heading: "Schedule & news", types: [...FEED_DEFAULT_TYPES], team: "", layout: "cards", moreText: "", moreUrl: "" },
+    defaults: { heading: "Schedule & news", types: [...FEED_DEFAULT_TYPES], team: "", layout: "cards", show_button: false, moreText: "", moreUrl: "" },
   },
   albums: {
     label: "Photos",
