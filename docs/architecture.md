@@ -212,7 +212,9 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
 - **Family** - `email` + `link` (`<site_id>#parent|player#<player_id>` or
   `<site_id>#team_parent#<team_id>`), `site_id`, `kind`, `ref_id`. GSI
-  `by_site`. Index only.
+  `by_site`. Index only. Player and guardian changes write the player
+  and corresponding Family links in one transaction. A conditional
+  `family_revision` rejects overlapping writes to the same player.
 - **PlayerFiles** - `site_id` + `file_id`. `player_id`, `name`,
   `filename`, `content_type`, `size`, `status` (uploading/ready/deleted),
   `version_id`, `versions` (`[{version_id, filename, content_type, size,
@@ -221,10 +223,27 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **FileLog** - `site_id` + `log_id` (`<ISO time>#<uuid>`). `player_id`,
   `file_id`, `action` (created/replaced/deleted/downloaded), `email`, `at`,
   `name`, `filename`, `version_id`. GSI `by_player`.
-- **PublishedPages** - Pages as of the last manual Publish (backend/CLAUDE.md).
+- **PublishedPages** - Two slots per club, keyed by `site_id` and
+  `site_id#alternate`. Publish stages pages in the inactive slot, writes
+  S3, then switches `Sites.snapshot_key` with the frozen style and fingerprint.
+  Without a pointer, the site ID is the active key. A 90-second lease
+  serializes publish, refresh, unpublish and club deletion. S3 changes
+  remain visible page by page. On interruption, `publish_recovery` tells
+  the next refresh to restore the committed snapshot, remove partial
+  first publications, finish unpublishing, or complete a staged legacy
+  migration for clubs without an earlier snapshot.
+  Club Info stores a U.S. IANA time zone in `info.timezone`. New clubs and
+  legacy records without a supported setting default to Pacific time
+  (`America/Los_Angeles`, including daylight saving).
+  The editor and publisher use that zone. An hourly check at minute 10 UTC
+  handles local date windows, year rollover and recovery. The existing
+  EventBridge input key remains `nightly` for compatibility.
 - **Pages** - `site_id` + `page_id`. `title`, `path` (`""` = home: one per
   club, not deletable or renamable), `order`, `showInNav`, `description`,
   `blocks` (`[{id, type, props}]`), and (not on home):
+  - A per-club page lease serializes address checks and page writes.
+    DELETE requires `base_updated_at` (null for unversioned pages).
+    Both deletion and renaming reject incoming links from other pages.
   - `link`: an https URL that makes the page only a menu item opening
     another site in a new tab (`external_link`/`externalLink`). No blocks
     (the pages Lambda refuses both), nothing published.

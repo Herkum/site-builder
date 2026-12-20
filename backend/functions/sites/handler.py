@@ -8,7 +8,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import ROLES, access_blocked, caller_email, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
+from common import CLUB_TIME_ZONES, PACIFIC, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -174,6 +174,10 @@ def _clean_info(body):
     if not isinstance(body, dict):
         return None, "Invalid club info."
     info = {}
+    if "timezone" in body:
+        if body["timezone"] not in CLUB_TIME_ZONES:
+            return None, "Choose a U.S. club time zone."
+        info["timezone"] = body["timezone"]
     email = str(body.get("email") or "").strip()[:254]
     if email and not EMAIL_RE.fullmatch(email):
         return None, "Check the contact email."
@@ -351,6 +355,9 @@ def _list_clubs(email):
 
 
 def _create_club(email, body):
+    zone = body.get("timezone", PACIFIC)
+    if zone not in CLUB_TIME_ZONES:
+        return json_response(400, {"error": "Choose a U.S. club time zone."})
     name = str(body.get("name") or "").strip()[:100]
     slug = str(body.get("slug") or "").strip().lower()
     if not name:
@@ -374,6 +381,7 @@ def _create_club(email, body):
         "description": "",
         "logo": "",
         "theme": _clean_theme(body.get("theme")),
+        "info": {"timezone": zone},
         "created_by": email,
         "created_at": now,
         "updated_at": now,
@@ -433,6 +441,7 @@ def _update_club(site, body, email=""):
         info, error = _clean_info(body.get("info"))
         if error:
             return json_response(400, {"error": error})
+        info.setdefault("timezone", club_timezone(site))
         changes["info"] = info
     now = _now()
     conditions, values = [], {}
@@ -511,6 +520,10 @@ def _delete_club(site):
         with table.batch_writer() as batch:
             for item in query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
+    alternate = site_id + "#alternate"
+    with published_table.batch_writer() as batch:
+        for page in query_all(published_table, alternate, ConsistentRead=True):
+            batch.delete_item(Key={"site_id": alternate, "page_id": page["page_id"]})
     with family_table.batch_writer() as batch:
         for link in query_all(family_table, site_id, IndexName="by_site"):
             batch.delete_item(Key={"email": link["email"], "link": link["link"]})
@@ -541,6 +554,7 @@ def handler(event, context):
     if site is None:
         return json_response(404, {"error": "not found"})
 
+    site["info"] = {**(site.get("info") or {}), "timezone": club_timezone(site)}
     if method == "GET":
         teams = query_all(teams_table, site_id)
         players = query_all(players_table, site_id)
@@ -581,5 +595,9 @@ def handler(event, context):
     if method == "PUT":
         return _update_club(site, body, email)
     if method == "DELETE":
-        return _delete_club(site)
+        try:
+            with club_lock(sites_table, site_id, "publish_lease"), club_lock(sites_table, site_id, "page_lease"):
+                return _delete_club(site)
+        except ClubBusy:
+            return json_response(409, {"error": "The site is being updated. Try again in a moment."})
     return json_response(400, {"error": "unsupported request"})

@@ -4,11 +4,11 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import boto3
-from boto3.dynamodb.conditions import Attr
 
-from common import DecimalEncoder, club_for_role, json_response, query_all
+from common import club_timezone, ClubBusy, club_lock, DecimalEncoder, club_for_role, json_response, query_all
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
@@ -62,10 +62,12 @@ def _existing_keys(prefix):
 def _delete_keys(keys):
     keys = sorted(keys)
     for i in range(0, len(keys), 1000):
-        s3.delete_objects(
+        result = s3.delete_objects(
             Bucket=SITES_BUCKET,
             Delete={"Objects": [{"Key": k} for k in keys[i : i + 1000]], "Quiet": True},
         )
+        if result and result.get("Errors"):
+            raise RuntimeError("Some published pages could not be removed")
 
 
 def _club_data(site):
@@ -150,6 +152,8 @@ def _fingerprint(data, today):
         for album_id, a in renderer._albums_by_id(data["albums"]).items()
     )
     shown = {
+        "year": today[:4],
+        "timezone": club_timezone(data),
         # Club Info: the identity in every page's header, and what tags show.
         "identity": data["identity"],
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
@@ -165,7 +169,7 @@ def _fingerprint(data, today):
         "feed_order": _feed_order(data["schedule"], news, today),
         "older_news": older,
         # Sponsors showing today (their dates), so one starting or ending
-        # republishes on the nightly check.
+        # republishes on the scheduled check.
         "sponsors": sorted(
             (
                 [s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order")]
@@ -194,8 +198,6 @@ def _write_site(site, pages, data, now):
         css_href="/_assets/site.css",
         preview=False,
         year=now.year,
-        # UTC, so late US evenings count as tomorrow (a club time zone would
-        # fix it).
         today=now.date().isoformat(),
         sign_in_url=f"{APP_ORIGIN}/#/club/{site['site_id']}" if APP_ORIGIN else "",
     )
@@ -220,29 +222,62 @@ def _write_site(site, pages, data, now):
     _delete_keys(_existing_keys(f"{slug}/") - written)
 
 
-def _publish(site):
-    """Manual Publish: puts the current pages and club settings live, and
-    keeps a copy of both for automatic updates to render from."""
-    site_id = site["site_id"]
-    pages = query_all(pages_table, site_id)
-    data = _club_data(site)
-    now = datetime.now(timezone.utc)
-    _write_site(site, pages, data, now)
+def _now(site):
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(club_timezone(site)))
 
-    live_ids = {p["page_id"] for p in pages}
+
+def _snapshot(site):
+    return site.get("snapshot_key", site["site_id"])
+
+
+def _replace_snapshot(key, pages):
+    # Two partitions per club. Never mutate the current snapshot while
+    # staging a publish. Older sites use the site ID as their first slot.
+    ids = {page["page_id"] for page in pages}
+    existing = query_all(published_table, key, ConsistentRead=True)
     with published_table.batch_writer() as batch:
         for page in pages:
-            batch.put_item(Item=page)
-        for old in query_all(published_table, site_id):
-            if old["page_id"] not in live_ids:
-                batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
+            batch.put_item(Item={**page, "site_id": key})
+        for page in existing:
+            if page["page_id"] not in ids:
+                batch.delete_item(Key={"site_id": key, "page_id": page["page_id"]})
 
+
+def _mark(site_id, action):
+    sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET publish_recovery = :action",
+                            ExpressionAttributeValues={":action": action})
+
+
+def _publish(site):
+    site_id = site["site_id"]
+    pages = query_all(pages_table, site_id, ConsistentRead=True)
+    data = _club_data(site)
+    now = _now(site)
+    slot = site_id + "#alternate" if _snapshot(site) == site_id else site_id
+    _replace_snapshot(slot, pages)
+    # The marker survives a timeout. The pointer flips only after every
+    # upload and deletion succeeds. On failure restore the previous published
+    # snapshot with current live data, or remove a failed first publication.
+    if "published_at" not in site:
+        _mark(site_id, "remove")
+    elif "published_site" in site:
+        _mark(site_id, "restore")
+    else:
+        # Legacy sites have no snapshot to restore. Finish exactly the
+        # staged publish, never drafts edited after the interrupted write.
+        _mark(site_id, {"slot": slot, "settings": {f: site[f] for f in SITE_SNAPSHOT_FIELDS if f in site}})
+    return _commit(site, pages, slot, data, now)
+
+
+def _commit(site, pages, slot, data, now):
+    site_id = site["site_id"]
+    _write_site(site, pages, data, now)
     published_at = int(time.time() * 1000)
     sites_table.update_item(
         Key={"site_id": site_id},
-        UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp",
+        UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp, snapshot_key = :slot, publish_recovery = :done",
         ExpressionAttributeValues={
-            ":now": published_at,
+            ":now": published_at, ":slot": slot, ":done": "",
             ":site": {f: site[f] for f in SITE_SNAPSHOT_FIELDS if f in site},
             ":fp": _fingerprint(data, now.date().isoformat()),
         },
@@ -250,38 +285,73 @@ def _publish(site):
     return json_response(200, {"url": f"{SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
 
 
-def _refresh(site_id):
-    """Automatic update: re-render from the last-published pages and settings
-    with today's data, only if the fingerprint changed. Returns what it
-    did."""
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+def _refresh(site):
     if not site or "published_at" not in site:
         return "not published"
+    pending = site.get("publish_recovery")
+    if isinstance(pending, dict):
+        pages = query_all(published_table, pending["slot"], ConsistentRead=True)
+        frozen = {k: v for k, v in site.items() if k not in SITE_SNAPSHOT_FIELDS}
+        frozen.update(pending["settings"])
+        _commit(frozen, pages, pending["slot"], _club_data(site), _now(site))
+        return "republished"
     if "published_site" not in site:
         return "published before automatic updates; publish once to enable them"
+    site_id = site["site_id"]
     data = _club_data(site)
-    now = datetime.now(timezone.utc)
+    now = _now(site)
     fingerprint = _fingerprint(data, now.date().isoformat())
-    if fingerprint == site.get("published_fingerprint"):
+    if not site.get("publish_recovery") and fingerprint == site.get("published_fingerprint"):
         return "unchanged"
     frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"], **{f: site.get(f, "") for f in IDENTITY_FIELDS})
-    _write_site(frozen, query_all(published_table, site_id), data, now)
+    pages = query_all(published_table, _snapshot(site), ConsistentRead=True)
+    _mark(site_id, "restore")
+    _write_site(frozen, pages, data, now)
     sites_table.update_item(
         Key={"site_id": site_id},
-        UpdateExpression="SET published_fingerprint = :fp, refreshed_at = :now",
-        ExpressionAttributeValues={":fp": fingerprint, ":now": int(time.time() * 1000)},
+        UpdateExpression="SET published_fingerprint = :fp, refreshed_at = :now, publish_recovery = :done",
+        ExpressionAttributeValues={":fp": fingerprint, ":now": int(time.time() * 1000), ":done": ""},
     )
     return "republished"
 
 
+def _read(site_id):
+    return sites_table.get_item(Key={"site_id": site_id}, ConsistentRead=True).get("Item")
+
+
+def _run(site_id, method):
+    with club_lock(sites_table, site_id, "publish_lease"):
+        site = _read(site_id)
+        if method == "DELETE":
+            return _unpublish(site)
+        if site.get("publish_recovery") == "remove":
+            _unpublish(site)
+            site = _read(site_id)
+        if method == "refresh":
+            return _refresh(site)
+        if isinstance(site.get("publish_recovery"), dict):
+            _refresh(site)
+            site = _read(site_id)
+        try:
+            return _publish(site)
+        except Exception:
+            # Re-read in case the final pointer update actually committed.
+            current = _read(site_id)
+            if current.get("publish_recovery") == "remove":
+                _unpublish(current)
+            elif current.get("publish_recovery") == "restore":
+                _refresh(current)
+            raise
+
+
 def _refresh_all():
-    """Nightly: date windows roll over with no save, so check every published
+    """Hourly: date windows roll over with no save, so check every published
     site, each as its own async invoke."""
-    count, kwargs = 0, {"FilterExpression": Attr("published_at").exists(), "ProjectionExpression": "site_id, published_at"}
+    count, kwargs = 0, {"ProjectionExpression": "site_id, published_at, publish_recovery"}
     while True:
         result = sites_table.scan(**kwargs)
         for site in result.get("Items", []):
-            if "published_at" in site:
+            if "published_at" in site or site.get("publish_recovery"):
                 lambda_client.invoke(
                     FunctionName=PUBLISH_FUNCTION, InvocationType="Event", Payload=json.dumps({"site_id": site["site_id"]})
                 )
@@ -293,13 +363,13 @@ def _refresh_all():
 
 def _unpublish(site):
     site_id = site["site_id"]
+    _mark(site_id, "remove")
     _delete_keys(_existing_keys(f"{site['slug']}/"))
-    with published_table.batch_writer() as batch:
-        for old in query_all(published_table, site_id):
-            batch.delete_item(Key={"site_id": site_id, "page_id": old["page_id"]})
+    _replace_snapshot(site_id, [])
+    _replace_snapshot(site_id + "#alternate", [])
     sites_table.update_item(
         Key={"site_id": site_id},
-        UpdateExpression="REMOVE published_at, published_site, published_fingerprint",
+        UpdateExpression="REMOVE published_at, published_site, published_fingerprint, snapshot_key, publish_recovery",
     )
     return json_response(204, {})
 
@@ -370,10 +440,10 @@ def _style_group(key):
 
 def _changes(site):
     site_id = site["site_id"]
-    drafts = renderer.sort_pages(query_all(pages_table, site_id))
+    drafts = renderer.sort_pages(query_all(pages_table, site_id, ConsistentRead=True))
     if "published_at" not in site:
         return {"published": False, "page_count": len(drafts), "pages": [], "style": [], "count": 0}
-    live = {p["page_id"]: p for p in query_all(published_table, site_id)}
+    live = {p["page_id"]: p for p in query_all(published_table, _snapshot(site), ConsistentRead=True)}
     pages, count = [], 0
     for draft in drafts:
         entry = {"page_id": draft["page_id"], "title": draft.get("title", ""), "path": draft.get("path", "")}
@@ -409,7 +479,8 @@ def handler(event, context):
         if event.get("nightly"):
             return {"checked": _refresh_all()}
         if event.get("site_id"):
-            result = _refresh(event["site_id"])
+            # A busy async invocation must fail so Lambda retries it.
+            result = _run(event["site_id"], "refresh") if _read(event["site_id"]) else "not published"
             print(json.dumps({"site_id": event["site_id"], "refresh": result}))
             return {"refresh": result}
         return {"error": "unsupported event"}
@@ -422,8 +493,9 @@ def handler(event, context):
 
     if method == "GET":
         return json_response(200, _changes(site))
-    if method == "POST":
-        return _publish(site)
-    if method == "DELETE":
-        return _unpublish(site)
+    if method in ("POST", "DELETE"):
+        try:
+            return _run(site_id, method)
+        except ClubBusy:
+            return json_response(409, {"error": "The site is being updated. Try again in a moment."})
     return json_response(400, {"error": "unsupported request"})

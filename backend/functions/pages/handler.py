@@ -5,10 +5,9 @@ import uuid
 from decimal import Decimal
 
 import boto3
-from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import caller_email, club_for_role, json_body, json_response
+from common import ClubBusy, club_lock, caller_email, club_for_role, json_body, json_response, query_all
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -22,16 +21,6 @@ PATH_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$")
 EXTERNAL_LINK = re.compile("https://[^ \t\n\r\f\"'<>]+")
 MAX_PAGES = 50
 MAX_BLOCKS = 200
-
-
-def _site_pages(site_id):
-    pages, kwargs = [], {"KeyConditionExpression": Key("site_id").eq(site_id)}
-    while True:
-        result = pages_table.query(**kwargs)
-        pages.extend(result.get("Items", []))
-        if "LastEvaluatedKey" not in result:
-            return pages
-        kwargs["ExclusiveStartKey"] = result["LastEvaluatedKey"]
 
 
 def _clean_blocks(blocks):
@@ -125,11 +114,11 @@ def _links_to(slug, path, pages):
     return found
 
 
-def _address_in_use(slug, path, links):
+def _address_in_use(slug, path, links, action="change the address"):
     shown = ", ".join(links[:3]) + (f", and {len(links) - 3} more" if len(links) > 3 else "")
     return (
         f"Other blocks link to this page's address (/{slug}/{path}/): {shown}. "
-        "Change or remove those links first, then change the address."
+        f"Change or remove those links first, then {action}."
     )
 
 
@@ -194,7 +183,16 @@ def handler(event, context):
     if error:
         return error
 
-    pages = _site_pages(site_id)
+    # Serialize path checks with writes, including moves and link checks.
+    try:
+        with club_lock(sites_table, site_id, "page_lease"):
+            return _edit(event, site, site_id, page_id, method)
+    except ClubBusy:
+        return json_response(409, {"error": "Another page is saving. Try again."})
+
+
+def _edit(event, site, site_id, page_id, method):
+    pages = query_all(pages_table, site_id, ConsistentRead=True)
 
     if method == "POST" and not page_id:
         if len(pages) >= MAX_PAGES:
@@ -246,14 +244,31 @@ def handler(event, context):
             links = _links_to(site["slug"], old_path, siblings + [page])
             if links:
                 return json_response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
-        page["updated_at"] = int(time.time() * 1000)
+        page["updated_at"] = max(int(time.time() * 1000), int(read_version or 0) + 1)
         page["updated_by"] = caller_email(event)
         return _save(site, page, read_version) or json_response(200, page)
 
     if method == "DELETE":
         if page.get("path") == "":
             return json_response(400, {"error": "The home page can't be deleted."})
-        pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id})
+        body = json_body(event)
+        if "base_updated_at" not in body:
+            return json_response(400, {"error": "Reload the editor before deleting this page."})
+        clash = _conflict(page, body)
+        if clash:
+            return clash
+        links = _links_to(site["slug"], page["path"], [p for p in pages if p["page_id"] != page_id])
+        if links:
+            return json_response(409, {"error": _address_in_use(site["slug"], page["path"], links, "delete the page"), "links": links})
+        condition = {"ConditionExpression": "attribute_exists(page_id) AND attribute_not_exists(updated_at)"}
+        if read_version is not None:
+            condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": read_version}}
+        try:
+            pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id}, **condition)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return json_response(409, {"error": "Page changed. Reload before deleting.", "conflict": True})
         return json_response(204, {})
 
     return json_response(400, {"error": "unsupported request"})

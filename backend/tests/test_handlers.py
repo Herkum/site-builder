@@ -42,7 +42,7 @@ class FakeTable:
     def _key(self, item):
         return tuple(item[k] for k in self.keys)
 
-    def get_item(self, Key):
+    def get_item(self, Key, **kwargs):
         item = self.items.get(self._key(Key))
         return {"Item": json.loads(json.dumps(item))} if item else {}
 
@@ -65,6 +65,9 @@ class FakeTable:
             if term.startswith(("attribute_exists(", "attribute_not_exists(")):
                 field = (names or {}).get(term[term.index("(") + 1:-1], term[term.index("(") + 1:-1])
                 return (field in item) == term.startswith("attribute_exists(")
+            if " < " in term:
+                field, placeholder = term.split(" < ")
+                return field in item and item[field] < values[placeholder]
             field, placeholder = term.split(" = ")
             field = (names or {}).get(field, field)
             return field in item and item[field] == values[placeholder]
@@ -76,7 +79,8 @@ class FakeTable:
         self._check(self.items.get(self._key(Item)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         self.items[self._key(Item)] = json.loads(json.dumps(Item, default=str))
 
-    def delete_item(self, Key):
+    def delete_item(self, Key, ConditionExpression=None, ExpressionAttributeValues=None):
+        self._check(self.items.get(self._key(Key)), ConditionExpression, None, ExpressionAttributeValues)
         self.items.pop(self._key(Key), None)
 
     def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None, ExpressionAttributeNames=None,
@@ -247,7 +251,21 @@ def install_fakes():
     ssm = FakeSSM()
 
     boto3 = types.ModuleType("boto3")
-    boto3.resource = lambda service: types.SimpleNamespace(Table=lambda name: tables[name])
+    def transact_write_items(TransactItems):
+        saved = {name: table.items.copy() for name, table in tables.items()}
+        try:
+            for action in TransactItems:
+                kind, params = next(iter(action.items()))
+                table = tables[params["TableName"]]
+                op = table.put_item if kind == "Put" else table.delete_item
+                op(**{k: v for k, v in params.items() if k != "TableName"})
+        except ClientError:
+            for name, items in saved.items():
+                tables[name].items = items
+            raise ClientError("TransactionCanceledException") from None
+
+    client = types.SimpleNamespace(transact_write_items=transact_write_items)
+    boto3.resource = lambda service: types.SimpleNamespace(Table=lambda name: tables[name], meta=types.SimpleNamespace(client=client))
     boto3.client = lambda service, **kwargs: {"lambda": lambda_client, "mediaconvert": mediaconvert, "ssm": ssm}.get(service, s3)
     conditions = types.ModuleType("boto3.dynamodb.conditions")
     conditions.Key = Key
@@ -511,6 +529,182 @@ class HandlerTest(unittest.TestCase):
 
     # Pages and publishing
 
+    def test_delete_needs_current_version_and_no_inbound_links(self):
+        sid, _ = self.create_club()
+        page = call(self.pages, "POST", site_id=sid, body={"title": "Camps", "path": "camps"})[1]
+        ids = dict(site_id=sid, page_id=page["page_id"])
+        updated = call(self.pages, "PUT", body={"title": "Updated"}, **ids)[1]
+        self.assertEqual(call(self.pages, "DELETE", **ids)[0], 400)
+        self.assertEqual(call(self.pages, "DELETE", body={"base_updated_at": page["updated_at"]}, **ids)[0], 409)
+        home = self.home_page(sid)
+        link = {"id": "a", "type": "hero", "props": {"buttonUrl": "/my-club/camps/"}}
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"blocks": [link]})
+        code, result = call(self.pages, "DELETE", body={"base_updated_at": updated["updated_at"]}, **ids)
+        self.assertEqual(code, 409)
+        self.assertTrue(result["links"])
+
+    def test_concurrent_page_creation(self):
+        sid, _ = self.create_club()
+        args = dict(site_id=sid, body={"title": "Camps", "path": "camps"})
+        put = self.pages.pages_table.put_item
+
+        def overlap(**kwargs):
+            self.assertEqual(call(self.pages, "POST", **args)[0], 409)
+            put(**kwargs)
+
+        self.pages.pages_table.put_item = overlap
+        self.assertEqual(call(self.pages, "POST", **args)[0], 201)
+        self.assertEqual(call(self.pages, "POST", **args)[0], 400)
+
+    def test_refresh_cannot_overlap_unpublish(self):
+        sid = self.published_club()
+        delete = self.s3.delete_objects
+
+        def overlap(**kwargs):
+            with self.assertRaises(self.publish.ClubBusy):
+                self.refresh(sid)
+            return delete(**kwargs)
+
+        self.s3.delete_objects = overlap
+        self.assertEqual(call(self.publish, "DELETE", site_id=sid)[0], 204)
+        self.assertEqual(self.refresh(sid), "not published")
+        self.assertFalse(self.s3.objects)
+
+    def test_interrupted_publish_restores_committed_pages(self):
+        sid = self.published_club()
+        original = self.s3.objects.copy()
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"title": "New draft"})
+        put = self.s3.put_object
+
+        def fail(**kwargs):
+            put(**kwargs)
+            if kwargs["Key"] == "my-club/index.html":
+                self.s3.put_object = put
+                raise RuntimeError("interrupted")
+
+        self.s3.put_object = fail
+        with self.assertRaises(RuntimeError):
+            call(self.publish, "POST", site_id=sid)
+        self.assertEqual(self.s3.objects, original)
+        self.assertGreater(call(self.publish, "GET", site_id=sid)[1]["count"], 0)
+        # Simulate a Lambda killed before it could run the exception handler.
+        self.publish._mark(sid, "restore")
+        self.s3.objects["my-club/index.html"] = b"partial"
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertEqual(self.s3.objects, original)
+
+    def test_interrupted_legacy_publication_resumes_from_staged_snapshot(self):
+        sid, _ = self.create_club()
+        self.tables["Sites"].items[(sid,)]["published_at"] = 1
+        put = self.s3.put_object
+
+        def fail(**kwargs):
+            self.s3.put_object = put
+            raise RuntimeError("interrupted")
+
+        self.s3.put_object = fail
+        with self.assertRaises(RuntimeError):
+            call(self.publish, "POST", site_id=sid)
+        home = self.home_page(sid)
+        call(self.pages, "PUT", site_id=sid, page_id=home["page_id"], body={"title": "Unpublished edit"})
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertNotIn(b"Unpublished edit", self.s3.objects["my-club/index.html"])
+        self.assertGreater(call(self.publish, "GET", site_id=sid)[1]["count"], 0)
+
+    def test_unpublish_retries_partial_delete(self):
+        sid = self.published_club()
+        delete = self.s3.delete_objects
+        self.s3.delete_objects = lambda **kwargs: {"Errors": [{"Key": "my-club/index.html"}]}
+        with self.assertRaises(RuntimeError):
+            call(self.publish, "DELETE", site_id=sid)
+        self.s3.delete_objects = delete
+        self.assertEqual(self.refresh(sid), "not published")
+        self.assertFalse(self.s3.objects)
+
+    def test_failed_first_publication_removes_partial_output(self):
+        sid, _ = self.create_club()
+        put = self.s3.put_object
+
+        def fail(**kwargs):
+            put(**kwargs)
+            raise RuntimeError("interrupted")
+
+        self.s3.put_object = fail
+        with self.assertRaises(RuntimeError):
+            call(self.publish, "POST", site_id=sid)
+        self.assertFalse(self.s3.objects)
+        self.assertEqual(self.refresh(sid), "not published")
+
+    def test_club_time_zones_are_us_only(self):
+        sid, data = self.create_club()
+        self.assertEqual(data["site"]["info"]["timezone"], "America/Los_Angeles")
+        for zone in ("Europe/London", "UTC", "America/Toronto"):
+            body = {"name": "Test", "slug": "rejected", "timezone": zone}
+            self.assertEqual(call(self.sites, "POST", body=body)[0], 400)
+            self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": zone}})[0], 400)
+        for zone in self.sites.CLUB_TIME_ZONES:
+            code, saved = call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": zone}})
+            self.assertEqual(code, 200)
+            self.assertEqual(self.publish._now(saved).tzinfo.key, zone)
+        saved = call(self.sites, "PUT", site_id=sid, body={"info": {"phone": "555-0111"}})[1]
+        self.assertEqual(saved["info"]["timezone"], zone)
+
+    def test_legacy_clubs_use_pacific_standard_and_daylight_time(self):
+        sid, _ = self.create_club()
+        stored = self.tables["Sites"].items[(sid,)]
+        for legacy in ({}, {"timezone": "UTC"}, {"timezone": "Europe/London"}):
+            stored["info"] = legacy
+            site = call(self.sites, "GET", site_id=sid)[1]["site"]
+            self.assertEqual(site["info"]["timezone"], "America/Los_Angeles")
+            self.at("2027-01-01", hour=7)
+            self.assertEqual(self.publish._now(stored).date().isoformat(), "2026-12-31")
+            self.at("2027-07-01", hour=7)
+            self.assertEqual(self.publish._now(stored).date().isoformat(), "2027-07-01")
+
+    def test_club_timezone_and_year_rollover(self):
+        sid, _ = self.create_club()
+        self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": "Bad/Zone"}})[0], 400)
+        zone = "America/Los_Angeles"
+        self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": zone}})[0], 200)
+        self.at("2026-12-31")
+        call(self.publish, "POST", site_id=sid)
+        self.at("2027-01-01", hour=7)
+        self.assertEqual(self.refresh(sid), "unchanged")
+        self.at("2027-01-01", hour=8)
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn(b"&copy; 2027", self.s3.objects["my-club/index.html"])
+
+    def test_family_link_failure_rolls_back_player(self):
+        sid, _, _, player = self.family_club()
+        pid = player["player_id"]
+        original = self.tables["Family"].items.copy()
+
+        def fail(**kwargs):
+            raise ClientError("ProvisionedThroughputExceededException")
+
+        self.tables["Family"].put_item = fail
+        code, _ = call(self.players, "PUT", site_id=sid, player_id=pid, body={"email": "different@example.com"})
+        self.assertEqual(code, 409)
+        self.assertEqual(self.tables["Players"].items[(sid, pid)]["email"], KID)
+        self.assertEqual(self.tables["Family"].items, original)
+
+    def test_files_and_log_read_past_empty_first_page(self):
+        sid, _, _, player = self.family_club()
+        pid = player["player_id"]
+
+        def paged(**kwargs):
+            if "ExclusiveStartKey" not in kwargs:
+                return {"Items": [], "LastEvaluatedKey": {"file_id": "first"}}
+            return {"Items": [{"file_id": "last", "log_id": "last", "status": "ready"}]}
+
+        self.files.files_table.query = paged
+        self.files.log_table.query = paged
+        result = json.loads(self.files._list(pid, "admin")["body"])
+        self.assertEqual(result["files"][0]["file_id"], "last")
+        self.assertEqual(result["log"][0]["log_id"], "last")
+        self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 400)
+
     def test_page_paths(self):
         sid, _ = self.create_club()
         home = self.home_page(sid)
@@ -521,7 +715,7 @@ class HandlerTest(unittest.TestCase):
         status, body = call(self.pages, "PUT", body={"path": "home"}, site_id=sid, page_id=home["page_id"])
         self.assertEqual((status, body["path"]), (200, ""))
         self.assertEqual(call(self.pages, "DELETE", site_id=sid, page_id=home["page_id"])[0], 400)
-        self.assertEqual(call(self.pages, "DELETE", site_id=sid, page_id=page["page_id"])[0], 204)
+        self.assertEqual(call(self.pages, "DELETE", site_id=sid, page_id=page["page_id"], body={"base_updated_at": page.get("updated_at")})[0], 204)
 
     def test_address_in_use_cannot_change(self):
         sid, _ = self.create_club()
@@ -601,7 +795,7 @@ class HandlerTest(unittest.TestCase):
 
         # A page deleted somewhere else: its saves say so, rather than failing.
         status, about = call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)
-        self.assertEqual(call(self.pages, "DELETE", user=BOB, site_id=sid, page_id=about["page_id"])[0], 204)
+        self.assertEqual(call(self.pages, "DELETE", user=BOB, site_id=sid, page_id=about["page_id"], body={"base_updated_at": about.get("updated_at")})[0], 204)
         status, body = call(self.pages, "PUT", body={"title": "Camps 2"}, site_id=sid, page_id=about["page_id"])
         self.assertEqual((status, body.get("deleted")), (404, True))
 
@@ -749,13 +943,13 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(changes()["count"], 3)
 
         # New and deleted pages, and Website Style (grouped as the editor shows it).
-        about = next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["path"] == "about")
-        call(self.pages, "DELETE", site_id=sid, page_id=about["page_id"])
+        store = next(p for p in call(self.sites, "GET", site_id=sid)[1]["pages"] if p["path"] == "store")
+        call(self.pages, "DELETE", site_id=sid, page_id=store["page_id"], body={"base_updated_at": store.get("updated_at")})
         call(self.pages, "POST", body={"title": "Camps", "path": "camps"}, site_id=sid)
         call(self.sites, "PUT", body={"theme": {"primary": "#000000", "h1_size": "l", "h1_color": "accent"}}, site_id=sid)
         result = changes()
         status = {p["title"]: p["status"] for p in result["pages"]}
-        self.assertEqual((status["Camps"], status[about["title"]]), ("added", "removed"))
+        self.assertEqual((status["Camps"], status[store["title"]]), ("added", "removed"))
         self.assertEqual(result["style"], ["h1", "primary"])
         self.assertEqual(result["count"], 3 + 2 + 2)
 
@@ -1773,14 +1967,14 @@ class HandlerTest(unittest.TestCase):
 
     # Automatic updates
 
-    def at(self, day):
+    def at(self, day, hour=12):
         """Makes the publish Lambda think it's `day` (YYYY-MM-DD, UTC)."""
         real = self.publish.datetime
 
         class FrozenDatetime(real):
             @classmethod
             def now(cls, tz=None):
-                return real.fromisoformat(f"{day}T12:00:00+00:00")
+                return real.fromisoformat(f"{day}T{hour:02d}:00:00+00:00")
 
         self.publish.datetime = FrozenDatetime
 

@@ -12,6 +12,7 @@ import Preview from "./Preview.jsx";
 import PublishReview from "./PublishReview.jsx";
 import BlockMenu from "./BlockMenu.jsx";
 // Web Builder's parts (the "pages" action), in builder/.
+import { recreatedPage, restoredFields } from "./builder/autosave.js";
 import { SAVE_LABELS, useAutosave } from "./builder/useAutosave.js";
 import { pickFields, useEditHistory } from "./builder/useEditHistory.js";
 import { publishStatus } from "./builder/publishStatus.js";
@@ -84,7 +85,18 @@ export default function Editor({ siteId, workspace, action }) {
   latest.current = { site, pages, pageId };
   // A save's new updated_at goes back on the page or site, without counting
   // as an edit, so the next save is checked against it.
-  const autosave = useAutosave(siteId, latest, (kind, id, saved) => {
+  const autosave = useAutosave(siteId, latest, (kind, id, saved, edited) => {
+    if (kind === "reloadStyle") {
+      setSite((s) => ({ ...s, theme: saved.theme, theme_updated_at: saved.theme_updated_at }));
+      refreshChanges();
+    }
+    if (kind === "reloadPage") {
+      setPages((all) => saved ? all.map((p) => p.page_id === id ? saved : p) : all.filter((p) => p.page_id !== id));
+      if (!saved && latest.current.pageId === id) {
+        selectPage(latest.current.pages.find((p) => p.path === "" && p.page_id !== id)?.page_id ?? null);
+      }
+      refreshChanges();
+    }
     if (kind === "page" && saved?.updated_at !== undefined) {
       setPages((all) => all.map((p) => (p.page_id === id ? { ...p, updated_at: saved.updated_at } : p)));
     }
@@ -93,7 +105,10 @@ export default function Editor({ siteId, workspace, action }) {
     }
     // A page deleted elsewhere, saved again as a new page: swap it in.
     if (kind === "recreated" && saved) {
-      setPages((all) => all.map((p) => (p.page_id === id ? saved : p)));
+      setPages((all) => all.map((p) => {
+        if (p.page_id !== id) return p;
+        return edited ? recreatedPage(p, saved) : saved;
+      }));
       setPageId((current) => (current === id ? saved.page_id : current));
       refreshChanges();
     }
@@ -391,9 +406,11 @@ export default function Editor({ siteId, workspace, action }) {
   // Delete a page on the server; resolves to the page as it was (with any
   // unsaved edits), so undo can bring it back. No undo step of its own.
   async function removePage(id) {
+    const saveError = await autosave.flush();
+    if (saveError) throw new Error(saveError);
     const gone = latest.current.pages.find((p) => p.page_id === id);
     if (!gone) throw new Error("That page is already gone.");
-    await api.deletePage(siteId, id);
+    await api.deletePage(siteId, id, autosave.version(id) ?? gone.updated_at);
     autosave.forgetPage(id);
     setEditedSinceLoad(true);
     refreshChanges();
@@ -408,10 +425,7 @@ export default function Editor({ siteId, workspace, action }) {
   // Undo of a delete: make the page again, with its title, address, menu
   // setting, search summary, place in the order and blocks. It gets a new id.
   async function restorePage(gone) {
-    const { title, path, showInNav, description, order, link, child, divider, blocks: pageBlocks } = gone;
-    const created = await api.createPage(siteId, {
-      title, path, showInNav, description, order, link, child: child === true, divider: divider === true, blocks: pageBlocks || [],
-    });
+    const created = await api.createPage(siteId, restoredFields(gone));
     setPages((all) => [...all, created]);
     setEditedSinceLoad(true);
     refreshChanges();
@@ -495,12 +509,6 @@ export default function Editor({ siteId, workspace, action }) {
     api.getChanges(siteId).then(setChanges, () => setChanges("unavailable"));
   }
 
-  // Someone else's version: save what else is pending, then load theirs.
-  async function reloadTheirs() {
-    await autosave.flush();
-    window.location.reload();
-  }
-
   // What's changed: once the club loads, then after each save settles.
   const siteLoaded = !!site;
   useEffect(() => {
@@ -576,7 +584,7 @@ export default function Editor({ siteId, workspace, action }) {
         {/* Only the current task: Home, where you are, and (Web Builder only)
             its tools. Other tasks are reached from the home screen. */}
         <div className="topbar-left">
-          <a className="btn home-button" href="#/" onClick={() => autosave.flush()}>
+          <a className="btn home-button" href="#/">
             <Icon name="home" />
             Home
           </a>
@@ -632,7 +640,7 @@ export default function Editor({ siteId, workspace, action }) {
           {ws.publish && section === "pages" && <PublishMenu site={site} onUnpublish={() => openModal("unpublish")} />}
         </div>
       </header>
-      {(publishError || autosave.state === "error") && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
+      {(publishError || autosave.error) && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
       {section === "pages" && conflict && (
         <div className="banner-conflict" role="alert">
           {conflict.kind === "deleted" ? (
@@ -640,10 +648,10 @@ export default function Editor({ siteId, workspace, action }) {
               <span>
                 <strong>{conflict.title}</strong> was deleted somewhere else since you opened it, so your latest edits to it aren't saved.
               </span>
-              <button className="btn btn-sm btn-primary" onClick={reloadTheirs}>
+              <button className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
                 Reload (let it go)
               </button>
-              <button className="btn btn-sm" onClick={autosave.keepMine}>
+              <button className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
                 Keep it (save mine as a new page)
               </button>
             </>
@@ -653,10 +661,10 @@ export default function Editor({ siteId, workspace, action }) {
                 <strong>{conflict.title}</strong> was changed {conflict.by ? `by ${conflict.by}` : "in another window"} since you opened it,
                 so your latest edits to it aren't saved.
               </span>
-              <button className="btn btn-sm btn-primary" onClick={reloadTheirs}>
+              <button className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
                 Reload to get their version
               </button>
-              <button className="btn btn-sm" onClick={autosave.keepMine}>
+              <button className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
                 Keep mine (replace theirs)
               </button>
             </>

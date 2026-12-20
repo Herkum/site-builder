@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
 import { api } from "../api.js";
 import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
 import { FieldList } from "./Fields.jsx";
@@ -173,7 +174,8 @@ const IDENTITY_KEYS = ["name", "description", "logo"];
 export function ClubInfoSection({ site, onSaved }) {
   const blank = Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, ""]));
   const [identity, setIdentity] = useState(() => Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""])));
-  const [values, setValues] = useState({ ...blank, ...(site.info || {}) });
+  const timezone = clubTimeZone(site.info?.timezone);
+  const [values, setValues] = useState({ ...blank, ...site.info, timezone });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -181,6 +183,7 @@ export function ClubInfoSection({ site, onSaved }) {
   // user reloads or saves theirs anyway.
   const [conflictBy, setConflictBy] = useState(null);
   const changed =
+    values.timezone !== timezone ||
     CLUB_INFO_KEYS.some((k) => (values[k] || "") !== (site.info?.[k] || "")) ||
     JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []) ||
     IDENTITY_KEYS.some((k) => (identity[k] || "") !== (site[k] || ""));
@@ -201,6 +204,9 @@ export function ClubInfoSection({ site, onSaved }) {
       // but silently drops them; say so rather than "Saved".
       if ((values.payments || []).length && !Array.isArray(saved.info?.payments)) {
         throw new Error("The rest of Club Info saved, but the server didn't keep the payment methods: it needs the latest deploy.");
+      }
+      if (values.timezone !== saved.info?.timezone) {
+        throw new Error("The server did not save the club time zone. Update the backend and try again.");
       }
       setMessage("Saved. The website updates with it.");
     } catch (e) {
@@ -225,6 +231,10 @@ export function ClubInfoSection({ site, onSaved }) {
       </div>
       <h2 className="modal-subheading">Club identity</h2>
       <FieldList fields={IDENTITY_FIELDS} values={identity} onChange={setIdentity} />
+      <FieldList fields={[{
+        name: "timezone", label: "Club time zone for the website and preview", type: "select",
+        options: CLUB_TIME_ZONES,
+      }]} values={values} onChange={setValues} />
       <h2 className="modal-subheading">Contact &amp; social</h2>
       <FieldList fields={INFO_FIELDS} values={values} onChange={setValues} />
       <h2 className="modal-subheading">Privacy policy &amp; terms</h2>

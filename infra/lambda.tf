@@ -137,7 +137,7 @@ locals {
         },
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.pages.arn
         },
       ]
@@ -594,11 +594,11 @@ resource "aws_lambda_function" "function" {
   }
 }
 
-# Nightly check at 00:10 UTC, just after "today" changes: date windows roll
-# over with no save. Only changed clubs republish.
+# Check hourly so each club rolls over in its own time zone.
+# Only changed clubs republish.
 resource "aws_cloudwatch_event_rule" "nightly_refresh" {
   name                = "${var.project_name}-nightly-refresh"
-  schedule_expression = "cron(10 0 * * ? *)"
+  schedule_expression = "cron(10 * * * ? *)"
 }
 
 resource "aws_cloudwatch_event_target" "nightly_refresh" {

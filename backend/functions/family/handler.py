@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import access_blocked, caller_email, json_body, json_response, query_all
+from common import save_player, access_blocked, caller_email, json_body, json_response, query_all
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -95,15 +95,6 @@ def _child_view(player, today):
     return {**player, "needs_approval": _needs_approval(player, today), "sign_in_allowed": player.get("sign_in_allowed") is True}
 
 
-def _sync_player_link(site_id, player_id, before, after):
-    """Keeps the Family index's player link in step with the player's email."""
-    link = f"{site_id}#player#{player_id}"
-    if before and before != after:
-        family_table.delete_item(Key={"email": before, "link": link})
-    if after:
-        family_table.put_item(Item={"email": after, "link": link, "site_id": site_id, "kind": "player", "ref_id": player_id})
-
-
 def _get(site, access):
     site_id = site["site_id"]
     today = _today()
@@ -154,8 +145,9 @@ def _update_child(site_id, player, body):
                 entry["phone"] = str(change.get("phone") or "").strip()[:40]
     if "sign_in_allowed" in body:
         player["sign_in_allowed"] = body.get("sign_in_allowed") is True
-    players_table.put_item(Item=player)
-    _sync_player_link(site_id, player["player_id"], before, _own_email(player))
+    error = save_player(dynamodb, player, {"player": {before} - {""}}, {"player": {_own_email(player)} - {""}})
+    if error:
+        return error
     return json_response(200, _child_view(player, _today()))
 
 

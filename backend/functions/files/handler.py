@@ -5,10 +5,9 @@ import uuid
 from datetime import datetime, timezone
 
 import boto3
-from boto3.dynamodb.conditions import Key
 from botocore.client import Config
 
-from common import access_blocked, caller_email, json_body, json_response, staff_member, staff_roles
+from common import player_files, access_blocked, caller_email, json_body, json_response, staff_member, staff_roles
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -85,12 +84,12 @@ def _view(f, access):
 
 
 def _list(player_id, access):
-    files = files_table.query(IndexName="by_player", KeyConditionExpression=Key("player_id").eq(player_id)).get("Items", [])
+    files = player_files(files_table, player_id)
     current = sorted((f for f in files if f.get("status") == "ready"), key=lambda f: f.get("name", "").lower())
     body = {"files": [_view(f, access) for f in current]}
     if access == "admin":
         deleted = [f for f in files if f.get("status") == "deleted"]
-        log = log_table.query(IndexName="by_player", KeyConditionExpression=Key("player_id").eq(player_id)).get("Items", [])
+        log = player_files(log_table, player_id)
         body["deleted"] = [_view(f, access) for f in sorted(deleted, key=lambda f: f.get("deleted_at") or 0, reverse=True)]
         body["log"] = sorted(log, key=lambda e: e["log_id"], reverse=True)
     return json_response(200, body)

@@ -1,3 +1,4 @@
+import { clubTimeZone } from "../clubTimeZones.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { renderPage } from "../render/render.js";
 import siteCss from "../../../shared/site.css?raw";
@@ -240,12 +241,6 @@ function splitPage(html) {
 // The desktop preview's page width, before it's scaled to fit the editor.
 const DESKTOP_WIDTH = 1280;
 
-// Today in the editor's own time zone, as YYYY-MM-DD.
-function localIsoDate() {
-  const d = new Date();
-  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
-}
-
 // The selected block's outline and the "+" points, updated in place.
 const INSERT_CSS =
   ".sb-insert{position:relative;height:0;z-index:5}" +
@@ -340,6 +335,13 @@ export default function Preview({
     [players]
   );
 
+  const zone = clubTimeZone(site.info?.timezone);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const today = now.toLocaleDateString("sv-SE", { timeZone: zone });
   const rendered = useMemo(
     () =>
       page
@@ -347,8 +349,8 @@ export default function Preview({
             basePath: "/",
             inlineCss: siteCss,
             preview: true,
-            year: new Date().getFullYear(),
-            today: localIsoDate(),
+            year: Number(today.slice(0, 4)),
+            today,
             signInUrl: `${window.location.origin}/#/club/${site.site_id}`,
             info: site.info,
             news,
@@ -362,7 +364,7 @@ export default function Preview({
             sponsor_tiers: sponsorTiers,
           })
         : "",
-    [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers]
+    [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers, today]
   );
 
   // While the frame's <head> and page stay the same, edits are swapped in as

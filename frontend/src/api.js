@@ -54,7 +54,7 @@ export const api = {
 
   createPage: (siteId, page) => apiFetch(`/sites/${siteId}/pages`, { method: "POST", body: page }),
   updatePage: (siteId, pageId, fields) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "PUT", body: fields }),
-  deletePage: (siteId, pageId) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "DELETE" }),
+  deletePage: (siteId, pageId, version) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "DELETE", body: { base_updated_at: version ?? null } }),
 
   addStaff: (siteId, member) => apiFetch(`/sites/${siteId}/staff`, { method: "POST", body: member }),
   updateStaff: (siteId, email, fields) =>

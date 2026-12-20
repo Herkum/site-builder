@@ -3,15 +3,13 @@ import re
 import uuid
 
 import boto3
-from boto3.dynamodb.conditions import Key
 
-from common import caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
+from common import save_player, player_files, caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
-family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 
 # One row per player per team. Public fields reach the site through Roster
@@ -85,17 +83,6 @@ def _family_emails(player):
     return {"parent": parents, "player": {own} if own else set()}
 
 
-def _sync_family(site_id, player_id, before, after):
-    """Keeps the Family index in step with a player's emails; re-putting all
-    of them repairs earlier failed writes."""
-    for kind in ("parent", "player"):
-        link = f"{site_id}#{kind}#{player_id}"
-        for email in before.get(kind, set()) - after.get(kind, set()):
-            family_table.delete_item(Key={"email": email, "link": link})
-        for email in after.get(kind, set()):
-            family_table.put_item(Item={"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": player_id})
-
-
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -136,8 +123,9 @@ def handler(event, context):
         error = _apply_fields(player, body)
         if error:
             return json_response(400, {"error": error})
-        players_table.put_item(Item=player)
-        _sync_family(site_id, player["player_id"], {}, _family_emails(player))
+        error = save_player(dynamodb, player, {}, _family_emails(player))
+        if error:
+            return error
         refresh_site(site_id)
         return json_response(201, player)
 
@@ -160,20 +148,22 @@ def handler(event, context):
         if _family_emails(player)["player"] != before["player"]:
             # A parent's approval was for the old address.
             player["sign_in_allowed"] = False
-        players_table.put_item(Item=player)
-        _sync_family(site_id, player_id, before, _family_emails(player))
+        error = save_player(dynamodb, player, before, _family_emails(player))
+        if error:
+            return error
         refresh_site(site_id)
         return json_response(200, player)
 
     if method == "DELETE":
         # Files are records (contracts): an admin deletes them first, and
         # their history stays in the log.
-        files = files_table.query(IndexName="by_player", KeyConditionExpression=Key("player_id").eq(player_id)).get("Items", [])
+        files = player_files(files_table, player_id)
         count = sum(1 for f in files if f.get("status") == "ready")
         if count:
             return json_response(400, {"error": f"This player has {count} file(s). Delete them first."})
-        players_table.delete_item(Key={"site_id": site_id, "player_id": player_id})
-        _sync_family(site_id, player_id, _family_emails(player), {})
+        error = save_player(dynamodb, player, _family_emails(player), {}, delete=True)
+        if error:
+            return error
         refresh_site(site_id)
         return json_response(204, {})
 
