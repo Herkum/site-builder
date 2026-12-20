@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
+import { CLUB_TIME_ZONES, PACIFIC } from "../clubTimeZones.js";
 import { logout } from "../auth.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
@@ -21,6 +22,7 @@ function formatDate(ms) {
 function NewSiteModal({ onClose, onCreated }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [timezone, setTimezone] = useState(PACIFIC);
   const [slugEdited, setSlugEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -30,7 +32,7 @@ function NewSiteModal({ onClose, onCreated }) {
     setBusy(true);
     setError("");
     try {
-      const { site } = await api.createSite({ name, slug });
+      const { site } = await api.createSite({ name, slug, timezone });
       onCreated(site);
     } catch (err) {
       setError(err.message);
@@ -67,6 +69,12 @@ function NewSiteModal({ onClose, onCreated }) {
             />
           </div>
           <small>Lowercase letters, numbers, and dashes. This can't be changed later.</small>
+        </label>
+        <label className="field">
+          <span>Club time zone</span>
+          <select value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+            {CLUB_TIME_ZONES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
         </label>
         {error && <p className="error-text">{error}</p>}
         <div className="modal-footer flush">
