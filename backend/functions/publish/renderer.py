@@ -395,20 +395,21 @@ SITE_SCRIPT = """(function () {
         card.hidden = i !== pick;
       });
     });
-    // Carousels with data-carousel move on one item every that many ms;
-    // paused while hovered or focused.
-    document.querySelectorAll("[data-carousel]").forEach(function (box) {
-      var track = box.querySelector(".sb-carousel-track");
-      var paused = false;
-      box.addEventListener("mouseenter", function () { paused = true; });
-      box.addEventListener("mouseleave", function () { paused = false; });
-      box.addEventListener("focusin", function () { paused = true; });
-      box.addEventListener("focusout", function () { paused = false; });
-      setInterval(function () {
-        if (!paused) carouselStep(track, 1);
-      }, Number(box.getAttribute("data-carousel")) || 15000);
-    });
   });
+  // Carousels with data-carousel move on one item every that many ms, the
+  // clock starting over while hovered or focused. One timer looks them up
+  // each tick, so carousels put in later (the editor's preview) move too.
+  setInterval(function () {
+    var now = Date.now();
+    document.querySelectorAll("[data-carousel]").forEach(function (box) {
+      var ms = Number(box.getAttribute("data-carousel")) || 15000;
+      if (!box.sbNext || box.matches(":hover, :focus-within")) box.sbNext = now + ms;
+      else if (now >= box.sbNext) {
+        box.sbNext = now + ms;
+        carouselStep(box.querySelector(".sb-carousel-track"), 1);
+      }
+    });
+  }, 250);
   // A carousel's track one item back (-1) or on (1), wrapping at the ends.
   function carouselStep(track, dir) {
     if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;

@@ -3512,14 +3512,18 @@ button.publish-status:disabled {
   position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
-  z-index: 40;
+  z-index: 1000;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
   background: var(--text);
   color: #fff;
   font-size: var(--fs-sm);
   font-weight: 400;
-  white-space: nowrap;
+  line-height: 1.3;
+  /* Wraps instead of running past the panel's left edge (it grows leftward
+     from the icon, and the panel clips what's outside it). */
+  width: max-content;
+  max-width: 200px;
   pointer-events: none;
 }
 
