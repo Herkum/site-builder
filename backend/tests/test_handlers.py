@@ -1,6 +1,7 @@
 """Handler tests against in-memory fakes of the DynamoDB/S3 calls (no AWS or
 boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
+import copy
 import importlib.util
 import json
 import os
@@ -253,12 +254,12 @@ def install_fakes():
 
     boto3 = types.ModuleType("boto3")
     def transact_write_items(TransactItems):
-        saved = {name: table.items.copy() for name, table in tables.items()}
+        saved = {name: copy.deepcopy(table.items) for name, table in tables.items()}
         try:
             for action in TransactItems:
                 kind, params = next(iter(action.items()))
                 table = tables[params["TableName"]]
-                op = table.put_item if kind == "Put" else table.delete_item
+                op = {"Put": table.put_item, "Delete": table.delete_item, "Update": table.update_item}[kind]
                 op(**{k: v for k, v in params.items() if k != "TableName"})
         except ClientError:
             for name, items in saved.items():
@@ -1422,7 +1423,9 @@ class HandlerTest(unittest.TestCase):
         self.assertNotIn("created_by", clubs[DAN][0])  # family get the club's public face only
         self.assertEqual(clubs[FRAN][0]["family_roles"], ["parent"])  # a contact who may sign in
         self.assertEqual(clubs["gran@example.com"], [])  # notified, but no sign-in
-        self.assertEqual(clubs[ERIN][0]["family_roles"], ["parent", "team_parent"])
+        self.assertEqual(clubs[ERIN][0]["family_roles"], ["parent"])
+        self.assertTrue(clubs[ERIN][0]["team_parent"])
+        self.assertFalse(clubs[DAN][0]["team_parent"])
         self.assertEqual(clubs[KID], [])  # 10 years old: needs a parent's approval
         self.assertEqual(clubs[CAROL], [])
         dan = next(f for f in call(self.sites, "GET", site_id=sid)[1]["families"] if f["parent"]["email"] == "Dan@Example.com")
@@ -1736,7 +1739,7 @@ class HandlerTest(unittest.TestCase):
     def test_team_parents_see_contacts_and_manage_only_their_events(self):
         sid, team, other, _ = self.family_club()
         status, view = call(self.family, "GET", user=ERIN, site_id=sid)
-        self.assertEqual((status, view["roles"], [c["first_name"] for c in view["children"]]), (200, ["parent", "team_parent"], ["Jo"]))
+        self.assertEqual((status, view["roles"], [c["first_name"] for c in view["children"]]), (200, ["parent"], ["Jo"]))
         self.assertTrue(view["teams"][0]["team_parent"])
         roster = view["rosters"][team["team_id"]]
         sam = next(p for p in roster if p["first_name"] == "Sam")
@@ -1762,6 +1765,78 @@ class HandlerTest(unittest.TestCase):
         # Parents aren't team parents.
         self.assertEqual(call(self.schedule, "POST", user=DAN, body=event_body, site_id=sid)[0], 404)
 
+    def test_parents_screen_can_assign_multiple_teams_and_remove_one(self):
+        sid, team, other, player = self.family_club()
+        first, second = team["team_id"], other["team_id"]
+        family = call(self.family, "GET", site_id=sid, user=DAN)[1]["families"][0]
+        fid = family["family_id"]
+
+        def assign(changes, email=DAN, user=ALICE):
+            return call(self.families, "PUT", site_id=sid, family_id=fid, user=user,
+                        body={"team_parent": {"email": email, "changes": changes}})
+
+        both = {first: True, second: True}
+        self.assertEqual(assign(both)[0], 400)  # Only one linked team so far.
+        self.assertEqual(assign({first: True}, user=BOB)[0], 403)
+        self.assertEqual(assign({first: True}, email="gran@example.com")[0], 400)
+        sibling = call(self.players, "POST", site_id=sid, body={"team_id": second, "first_name": "Sibling"})[1]
+        call(self.families, "PUT", site_id=sid, family_id=fid, body={"player_ids": [player["player_id"], sibling["player_id"]]})
+        status, result = assign(both)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([t["team_parent_emails"] for t in result["teams"]], [[DAN, ERIN], [DAN]])
+        self.assertEqual(assign(both)[0], 409)
+        self.assertEqual(set(call(self.family, "GET", site_id=sid, user=DAN)[1]["rosters"]), {first, second})
+        self.assertEqual(assign({first: False})[0], 200)
+        self.assertEqual(self.tables["Teams"].items[(sid, first)]["team_parent_emails"], [ERIN])
+        self.assertNotIn((DAN, f"{sid}#team_parent#{first}"), self.tables["Family"].items)
+        self.assertIn((DAN, f"{sid}#team_parent#{second}"), self.tables["Family"].items)
+        self.assertEqual(set(call(self.family, "GET", site_id=sid, user=DAN)[1]["rosters"]), {second})
+        log = call(self.files, "GET", site_id=sid, family_id=fid)[1]["log"]
+        self.assertEqual([e["email"] for e in log if e["action"] == "team_parent_updated"], [ALICE, ALICE])
+        self.assertEqual(assign({first: True}, email=FRAN)[0], 200)
+        self.assertTrue(call(self.sites, "GET", user=FRAN)[1][0]["team_parent"])
+        self.set_access(sid, DAN, True)
+        self.assertEqual(assign({first: True})[0], 400)
+        self.assertEqual(assign({second: False})[0], 200)
+
+    def test_save_family_and_team_assignment_together(self):
+        sid, team, other, player = self.family_club()
+        fam = call(self.family, "GET", site_id=sid, user=DAN)[1]["families"][0]
+        fid = fam["family_id"]
+        parent = dict(fam["parent"], phone="555-8080")
+        body = {"parent": parent, "family_revision": fam["family_revision"],
+                "children": [player, {"first_name": "Sam", "team_id": other["team_id"]}],
+                "team_parent": {"email": DAN, "changes": {team["team_id"]: True, other["team_id"]: True}}}
+        status, saved = call(self.families, "PUT", site_id=sid, family_id=fid, body=body)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(len(saved["player_ids"]), 2)
+        self.assertEqual(saved["parent"]["phone"], parent["phone"])
+        self.assertEqual(len(saved["teams"]), 2)
+        self.assertEqual(len(call(self.family, "GET", site_id=sid, user=DAN)[1]["rosters"]), 2)
+        self.assertEqual(call(self.families, "PUT", site_id=sid, family_id=fid, body=body)[0], 409)
+
+    def test_parent_assignment_rolls_back_if_log_fails(self):
+        sid, team, _, _ = self.family_club()
+        tid = team["team_id"]
+        fid = call(self.family, "GET", site_id=sid, user=DAN)[1]["families"][0]["family_id"]
+
+        original = self.tables["Families"].items[(sid, fid)]
+        put = self.tables["FileLog"].put_item
+
+        def fail(**kwargs):
+            if kwargs["Item"]["action"] == "team_parent_updated":
+                raise ClientError("ProvisionedThroughputExceededException")
+            put(**kwargs)
+
+        self.tables["FileLog"].put_item = fail
+        status, _ = call(self.families, "PUT", site_id=sid, family_id=fid,
+                         body={"parent": dict(original["parent"], phone="555-9876"),
+                               "team_parent": {"email": DAN, "changes": {tid: True}}})
+        self.assertEqual(self.tables["Families"].items[(sid, fid)], original)
+        self.assertEqual(status, 409)
+        self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [ERIN])
+        self.assertNotIn((DAN, f"{sid}#team_parent#{tid}"), self.tables["Family"].items)
+
     def test_team_parent_emails_are_admin_only(self):
         sid, team, _, _ = self.family_club()
         tid = team["team_id"]
@@ -1772,13 +1847,37 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.teams, "PUT", body={"team_parent_emails": [ERIN, DAN]}, site_id=sid, team_id=tid)[1]["team_parent_emails"],
                          [DAN, ERIN])
         self.assertEqual(call(self.teams, "POST", body={"name": "New", "team_parent_emails": [DAN]}, site_id=sid)[0], 400)
-        # Already set stays, even once their child leaves the team.
+        # The stored flag stops granting access as soon as the child leaves.
         jo = next(p for p in self.tables["Players"].items.values() if p["first_name"] == "Jo")
         call(self.players, "DELETE", site_id=sid, player_id=jo["player_id"])
         self.assertEqual(call(self.teams, "PUT", body={"name": "U12 Elite"}, site_id=sid, team_id=tid)[0], 200)
         self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [DAN, ERIN])
         call(self.teams, "PUT", user=BOB, body={"team_parent_emails": [DAN]}, site_id=sid, team_id=tid)
         self.assertEqual(self.tables["Teams"].items[(sid, tid)]["team_parent_emails"], [DAN, ERIN])  # coaches can't change them
+
+        self.assertFalse(call(self.sites, "GET", user=ERIN)[1][0]["team_parent"])
+        self.assertEqual(call(self.family, "GET", user=ERIN, site_id=sid)[1]["rosters"], {})
+        self.assertEqual(call(self.schedule, "POST", user=ERIN, site_id=sid, body={})[0], 404)
+
+    def test_team_flag_requires_active_parent_and_ignores_legacy_index(self):
+        sid, team, _, _ = self.family_club()
+        tid = team["team_id"]
+        self.tables["Family"].put_item({"email": ERIN, "link": f"{sid}#team_parent#{tid}",
+                                      "site_id": sid, "kind": "team_parent", "ref_id": tid})
+        for address in ("gran@example.com", FRAN):
+            status = call(self.teams, "PUT", site_id=sid, team_id=tid, body={"team_parent_emails": [ERIN, address]})[0]
+            self.assertEqual(status, 200 if address == FRAN else 400)
+        self.assertTrue(call(self.sites, "GET", user=FRAN)[1][0]["team_parent"])
+        family = call(self.family, "GET", user=ERIN, site_id=sid)[1]["families"][0]
+        for change in ({"sign_in": "off"}, {"sign_in": "on", "access_until": "2000-01-01"}):
+            self.assertEqual(call(self.families, "PUT", site_id=sid, family_id=family["family_id"], body=change)[0], 200)
+            self.assertEqual(call(self.sites, "GET", user=ERIN)[1], [])
+            self.assertEqual(call(self.family, "GET", site_id=sid, user=ERIN)[0], 404)
+            self.assertEqual(call(self.schedule, "POST", site_id=sid, user=ERIN, body={})[0], 404)
+            self.assertEqual(call(self.teams, "PUT", site_id=sid, team_id=tid, body={"team_parent_emails": [ERIN]})[0], 400)
+        self.assertEqual(call(self.teams, "PUT", site_id=sid, team_id=tid, body={"team_parent_emails": []})[0], 200)
+        self.assertEqual(call(self.sites, "GET", user=FRAN)[1][0]["family_roles"], ["parent"])
+        self.assertFalse(call(self.sites, "GET", user=FRAN)[1][0]["team_parent"])
 
     # Sponsors
 

@@ -12,6 +12,7 @@ import { Modal } from "./Modal.jsx";
 const ACCEPT = Object.keys(FILE_TYPES).join(",");
 const ACTION_LABELS = {
   player_created: "Player added", player_updated: "Player edited", player_deleted: "Player deleted",
+  team_parent_updated: "Team parent changed",
   family_created: "Family added", family_updated: "Family edited", family_deleted: "Family deleted",
   renamed: "Renamed", created: "Added", replaced: "Replaced", deleted: "Deleted", downloaded: "Downloaded",
 };

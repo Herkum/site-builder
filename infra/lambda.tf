@@ -278,7 +278,8 @@ locals {
           Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn]
         },
         local.family_write_statement,
-        # New team parents must be in one of the team's families.
+        local.access_blocks_read_statement,
+        # Team flags require an active parent on this team.
         local.families_read_statement,
       ]
     }
@@ -297,11 +298,16 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.schedule.arn
         },
-        # Team Parents (not staff) get in through a team that lists them.
+        # Recheck parent access and current roster membership for team events.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.families.arn, aws_dynamodb_table.players.arn]
+        },
         {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
-          Resource = aws_dynamodb_table.teams.arn
+          Resource = [aws_dynamodb_table.teams.arn, aws_dynamodb_table.family.arn]
         },
         local.access_blocks_read_statement,
       ]
@@ -406,6 +412,7 @@ locals {
       env = local.club_tables_env
       statements = [
         local.record_activity_statement,
+        local.access_blocks_read_statement,
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
@@ -426,7 +433,7 @@ locals {
         },
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:Query"]
+          Action   = ["dynamodb:Query", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.teams.arn
         },
         local.invoke_publish_statement,

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
-import { ACTIONS, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
+import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
 import PlayersPage, { PlayerEditor } from "./PlayersPage.jsx";
 import { FilesPanel } from "./PlayerFiles.jsx";
 import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
-// The family portal (Parents, Players, Team Parents), served by the family
+// The family portal (Parents and Players), served by the family
 // Lambda, in the Editor's shell.
 
 const fullName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
@@ -410,10 +410,10 @@ export default function FamilyPortal({ siteId, workspace, action }) {
     api.getFamily(siteId).then(setData, (e) => setError(e.message === "not found" ? "This club isn't linked to your email." : e.message));
   }, [siteId]);
 
-  const roles = data?.roles || [];
+  const roles = FAMILY_ROLES.filter((r) => data?.roles.includes(r));
   const asked = workspaceBySlug(workspace);
   const role = roles.includes(asked) ? asked : roles[0];
-  const actions = openActions(role);
+  const actions = openActions(role, data?.teams.some((team) => team.team_parent));
   const section = actions.includes(action) ? action : actions[0];
 
   // Keep the URL on what's shown, so reloads and links land here.
@@ -421,11 +421,11 @@ export default function FamilyPortal({ siteId, workspace, action }) {
     if (role && section) window.history.replaceState(null, "", workspaceHref(siteId, role, section));
   }, [siteId, role, section]);
 
-  if (error) {
+  if (error || (data && !role)) {
     return (
       <div className="centered-page">
         <div className="login-card">
-          <p className="error-text">{error}</p>
+          <p className="error-text">{error || "Ask a club admin to check your family sign-in and player links in Parents."}</p>
           <a className="btn" href="#/">
             Home
           </a>
@@ -452,6 +452,16 @@ export default function FamilyPortal({ siteId, workspace, action }) {
         </div>
       </header>
       <main className="club-section">
+        {role === "parent" && (
+          <nav className="parent-sections" aria-label="Parent sections">
+            {actions.map((key) => (
+              <a key={key} href={workspaceHref(siteId, role, key)} aria-current={section === key ? "page" : undefined}
+                className={section === key ? "btn btn-sm btn-primary" : "btn btn-sm"}>
+                {ACTIONS[key].label}
+              </a>
+            ))}
+          </nav>
+        )}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}

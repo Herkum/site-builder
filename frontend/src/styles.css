@@ -885,6 +885,32 @@ textarea {
   width: min(720px, calc(100% - 32px));
 }
 
+@media (max-width: 560px) {
+  .modal-tabbed .tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 0;
+    border: none;
+  }
+
+  .modal-tabbed .tabs button {
+    grid-column: span 2;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: var(--fs-sm);
+  }
+
+  .modal-tabbed .tabs button:nth-child(n+4) {
+    grid-column: span 3;
+  }
+
+  .modal-tabbed .tabs button.active {
+    border-color: var(--accent);
+  }
+}
+
 .modal-tabbed .modal-body {
   min-height: min(560px, calc(100vh - 160px));
 }
@@ -1767,6 +1793,39 @@ textarea {
 }
 
 /* Family portal (FamilyPortal.jsx) */
+
+.pill.team-parent-label {
+  margin-top: 4px;
+  white-space: normal;
+}
+
+.team-parent-email {
+  overflow-wrap: anywhere;
+}
+
+.team-parent-options {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.team-parent-options label {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.team-parent-options label:has(:checked) {
+  border-color: var(--accent);
+}
+
+.parent-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
 
 .family-cards {
   display: grid;

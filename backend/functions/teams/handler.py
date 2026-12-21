@@ -7,7 +7,8 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import caller_email, family_guardians, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
+from common import (MAX_TEAM_PARENTS, access_blocked, caller_email, club_today, family_open, family_players, family_sign_in_emails,
+                    json_body, json_response, query_all, refresh_site, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -22,14 +23,12 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 # Fields a coach may edit on a team they coach. Name, season, and who
 # coaches it stay with admins.
 COACH_FIELDS = {"description", "photo"}
-# Team Parents: a parent or contact (Families) of one of the team's players
-# (not staff), who see its contact list and events in the family portal.
-MAX_TEAM_PARENTS = 6
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
-def _apply_fields(team, body, site_id, fields):
+def _apply_fields(team, body, site, fields):
     """Copies the allowed fields from body onto team; returns an error or None."""
+    site_id = site["site_id"]
     if "name" in fields and "name" in body:
         team["name"] = str(body.get("name") or "").strip()[:100]
     if "season_id" in fields and "season_id" in body:
@@ -63,19 +62,14 @@ def _apply_fields(team, body, site_id, fields):
         emails = sorted({str(e).strip().lower() for e in emails} - {""})
         if any(not EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
             return "Check the team parents' emails."
-        # New ones must be a parent or contact of one of the team's players
-        # (ones already set stay, even if their child has moved on).
-        added = set(emails) - set(team.get("team_parent_emails") or [])
-        if added:
-            families = query_all(families_table, site_id)
-            parents = {
-                g["email"].strip().lower()
-                for p in query_all(players_table, site_id)
-                if p.get("team_id") == team.get("team_id")
-                for g in family_guardians(families, p["player_id"], for_assignment=True)
-            }
-            if added - parents:
-                return "Team parents must be a parent or contact of one of the team's players (Parents)."
+        if emails:
+            roster = {p["player_id"] for p in query_all(players_table, site_id) if p.get("team_id") == team["team_id"]}
+            today = club_today(site)
+            parents = {email for family in query_all(families_table, site_id)
+                       if family_open(family, today) and roster.intersection(family_players(family))
+                       for email in family_sign_in_emails(family)}
+            if any(e not in parents or access_blocked(site_id, e) for e in emails):
+                return "Select active parents with a child on this team. Check sign-in access in Parents."
         team["team_parent_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."
@@ -102,7 +96,8 @@ def handler(event, context):
     site_id, team_id = params.get("site_id"), params.get("team_id")
 
     member = staff_member(site_id, email)
-    if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+    if member is None or not site:
         return json_response(404, {"error": "not found"})
     is_admin = "admin" in staff_roles(member)
     all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails", "team_parent_emails"}
@@ -118,7 +113,7 @@ def handler(event, context):
             # New teams go to the end; order is only ever set here.
             "order": int(time.time() * 1000),
         }
-        error = _apply_fields(team, json_body(event), site_id, all_fields)
+        error = _apply_fields(team, json_body(event), site, all_fields)
         if error:
             return json_response(400, {"error": error})
         teams_table.put_item(Item=team)
@@ -139,7 +134,7 @@ def handler(event, context):
             return json_response(403, {"error": "You can only edit teams you coach."})
         body = json_body(event)
         before = list(team.get("team_parent_emails") or [])
-        error = _apply_fields(team, body, site_id, fields)
+        error = _apply_fields(team, body, site, fields)
         if error:
             return json_response(400, {"error": error})
         if "order" in fields and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):

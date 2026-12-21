@@ -5,8 +5,9 @@ import uuid
 
 import boto3
 
-from common import (caller_email, family_players, family_sign_in_emails, json_body, json_response, owner_files, query_all, refresh_site,
-                    save_family, save_player, staff_member, staff_roles, valid_date)
+from common import (MAX_TEAM_PARENTS, access_blocked, activity, caller_email, club_today, family_open, family_players,
+                    family_sign_in_emails, json_body, json_response, owner_files, query_all, refresh_site,
+                    save_family, staff_member, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -190,17 +191,86 @@ def _links(family):
     return {"family": family_sign_in_emails(family)}
 
 
-def _save_children(site_id, writes, email):
-    """Writes the children's player rows after the family (readers skip a
-    link to a row that failed to save). Rosters are on the website, so the
-    site refreshes."""
-    for player, before, after, original in writes:
-        error = save_player(dynamodb, player, before, after, actor=email, original=original)
+def _prepare_teams(site, family, request, actor, writes, actions, updated):
+    """Validate assignments against the edited roster and queue changes for the family transaction."""
+    site_id = site["site_id"]
+    if not isinstance(request, dict):
+        return json_response(400, {"error": "Invalid team parent selection."})
+    email = str(request.get("email") or "").strip().lower()
+    changes = request.get("changes")
+    if (email not in family_sign_in_emails(family) or not isinstance(changes, dict) or not changes
+            or len(changes) > MAX_PLAYERS or not all(isinstance(v, bool) for v in changes.values())):
+        return json_response(400, {"error": "Select a parent who can sign in and at least one team change."})
+    if any(changes.values()) and (not family_open(family, club_today(site)) or access_blocked(site_id, email)):
+        return json_response(400, {"error": "Enable parent access before assigning teams."})
+
+    linked = set(family_players(family))
+    players = {p["player_id"]: p for p in query_all(players_table, site_id, ConsistentRead=True)}
+    players.update({p["player_id"]: p for p, *_ in writes})
+    roster = {players[pid].get("team_id") for pid in linked if pid in players}
+    teams = {t["team_id"]: t for t in query_all(teams_table, site_id, ConsistentRead=True)}
+    event = activity(site_id, "family_id", family["family_id"], actor, "team_parent_updated")
+    event["fields"] = []
+    for tid, add in changes.items():
+        team = teams.get(tid)
+        if not team or tid not in roster:
+            return json_response(400, {"error": "Choose teams where this family has a player."})
+        before = team.get("team_parent_emails") or []
+        if (email in before) == add:
+            return json_response(409, {"error": "Assignments changed. Reload before saving."})
+        if add and len(before) >= MAX_TEAM_PARENTS:
+            return json_response(400, {"error": f"{team['name']} already has {MAX_TEAM_PARENTS} team parents."})
+        after = sorted([*before, email]) if add else [e for e in before if e != email]
+        values = {":after": after}
+        condition = "attribute_not_exists(team_parent_emails)"
+        if "team_parent_emails" in team:
+            values[":before"] = team["team_parent_emails"]
+            condition = "team_parent_emails = :before"
+        actions.append({"Update": {
+            "TableName": teams_table.name, "Key": {"site_id": site_id, "team_id": tid},
+            "UpdateExpression": "SET team_parent_emails = :after",
+            "ConditionExpression": "attribute_exists(team_id) AND " + condition, "ExpressionAttributeValues": values,
+        }})
+        key = {"email": email, "link": f"{site_id}#team_parent#{tid}"}
+        index = os.environ["FAMILY_TABLE_NAME"]
+        if add:
+            actions.append({"Put": {"TableName": index, "Item": {**key, "site_id": site_id, "kind": "team_parent", "ref_id": tid}}})
+        else:
+            actions.append({"Delete": {"TableName": index, "Key": key}})
+        updated.append({**team, "team_parent_emails": after})
+        event["fields"].append(("Added to " if add else "Removed from ") + team["name"])
+    actions.append({"Put": {"TableName": os.environ["FILE_LOG_TABLE_NAME"], "Item": event}})
+    return None
+
+
+def _save(site, family, body, actor, *, creating=False):
+    site_id = site["site_id"]
+    original = {} if creating else dict(family)
+    if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
+        return json_response(409, {"error": "Family contacts changed. Reload before editing."})
+    error = _apply_fields(family, body, site_id) or _email_taken(site_id, family)
+    writes = []
+    if not error and "children" in body:
+        error, writes = _apply_children(family, body["children"], site_id)
+    if error:
+        return json_response(400, {"error": error})
+
+    actions, teams = [], []
+    if "team_parent" in body:
+        error = _prepare_teams(site, family, body["team_parent"], actor, writes, actions, teams)
         if error:
             return error
+    family.update(updated_at=family["created_at"] if creating else _now(), updated_by=actor)
+    error = save_family(dynamodb, family, {} if creating else _links(original), _links(family), actor=actor,
+                        original=original, children=writes, team_actions=actions)
+    if error:
+        return error
     if writes:
         refresh_site(site_id)
-    return None
+    response = {**family, "players": [w[0] for w in writes]}
+    if teams:
+        response["teams"] = teams
+    return json_response(201 if creating else 200, response)
 
 
 def handler(event, context):
@@ -213,7 +283,8 @@ def handler(event, context):
     site_id, family_id = params.get("site_id"), params.get("family_id")
 
     member = staff_member(site_id, email)
-    if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
+    if not site:
         return json_response(404, {"error": "not found"})
     # Only admins manage family membership and sign-in settings.
     if "admin" not in staff_roles(member):
@@ -231,36 +302,14 @@ def handler(event, context):
             "created_at": _now(),
             "created_by": email,
         }
-        body = json_body(event)
-        error = _apply_fields(family, body, site_id) or _email_taken(site_id, family)
-        writes = []
-        if not error and "children" in body:
-            error, writes = _apply_children(family, body["children"], site_id)
-        if error:
-            return json_response(400, {"error": error})
-        family.update(updated_at=family["created_at"], updated_by=email)
-        error = save_family(dynamodb, family, {}, _links(family), actor=email) or _save_children(site_id, writes, email)
-        return error or json_response(201, {**family, "players": [w[0] for w in writes]})
+        return _save(site, family, json_body(event), email, creating=True)
 
     family = families_table.get_item(Key={"site_id": site_id, "family_id": family_id}).get("Item") if family_id else None
     if family is None:
         return json_response(404, {"error": "not found"})
 
     if method == "PUT":
-        original = dict(family)
-        before = _links(family)
-        body = json_body(event)
-        if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
-            return json_response(409, {"error": "Family contacts changed. Reload before editing."})
-        error = _apply_fields(family, body, site_id) or _email_taken(site_id, family)
-        writes = []
-        if not error and "children" in body:
-            error, writes = _apply_children(family, body["children"], site_id)
-        if error:
-            return json_response(400, {"error": error})
-        family.update(updated_at=_now(), updated_by=email)
-        error = save_family(dynamodb, family, before, _links(family), actor=email, original=original) or _save_children(site_id, writes, email)
-        return error or json_response(200, {**family, "players": [w[0] for w in writes]})
+        return _save(site, family, json_body(event), email)
 
     if method == "DELETE":
         # Files are records (contracts): an admin deletes them first, and

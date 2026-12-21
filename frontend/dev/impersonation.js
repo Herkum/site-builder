@@ -91,7 +91,11 @@ export default function impersonation(env) {
       (clubs[siteId] ||= new Set()).add(role);
     };
     for (const m of staff) for (const role of Array.isArray(m.roles) ? m.roles : [m.role]) if (role) add(m.email, m.site_id, role);
-    for (const link of family) add(link.email, link.site_id, link.kind);
+    // The team flag never creates an account role.
+    for (const link of family) {
+      if (link.kind === "family") add(link.email, link.site_id, "parent");
+      if (link.kind === "player") add(link.email, link.site_id, "player");
+    }
     return Object.fromEntries(
       Object.entries(found).map(([email, clubs]) => [
         email,

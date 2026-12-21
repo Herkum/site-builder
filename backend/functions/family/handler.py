@@ -23,8 +23,7 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 #   sign-in is on and not past access_until): the family record, its linked
 #   children's profiles and team schedules, under-13 sign-in approval
 # - player: own email, if 13+ or approved: profile and team schedule
-# - team_parent: in team_parent_emails: schedule and contact list (events via
-#   the schedule Lambda)
+# Parents may have an extra flag to manage events for a linked child’s team.
 # The Family table only finds candidates; everything is re-checked against
 # Families, player, and team rows. Parents and players can edit roster details.
 # Only parents can approve player access. Admins control family membership.
@@ -65,11 +64,10 @@ def _own_email(player):
 
 def _access(site, email):
     """This email's family access to the club, re-checked against the rows:
-    {"parent": [players], "families": [families], "player": [players],
-    "team_parent": [teams]}."""
+    {"parent": [players], "families": [families], "player": [players]}."""
     site_id = site["site_id"]
     today = _today()
-    access = {"parent": [], "families": [], "player": [], "team_parent": []}
+    access = {"parent": [], "families": [], "player": []}
     # An admin disabled this person's access to the club (Edit Access).
     if access_blocked(site_id, email):
         return access
@@ -83,17 +81,13 @@ def _access(site, email):
         if link.get("site_id") != site_id:
             continue
         kind, ref_id = link.get("kind"), link.get("ref_id")
-        if kind == "family":
-            continue
-        if kind == "team_parent":
-            team = teams_table.get_item(Key={"site_id": site_id, "team_id": ref_id}).get("Item")
-            if team and email in (team.get("team_parent_emails") or []):
-                access["team_parent"].append(team)
+        # Legacy team_parent links cannot grant access.
+        if kind != "player":
             continue
         player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item")
         if not player:
             continue
-        if kind == "player" and _own_email(player) == email:
+        if _own_email(player) == email:
             if not _needs_approval(player, today) or player.get("sign_in_allowed") is True:
                 access["player"].append(player)
     return access
@@ -110,11 +104,11 @@ def _family_view(family):
     return {f: family.get(f) for f in FAMILY_FIELDS} | {"player_ids": family_players(family)}
 
 
-def _get(site, access):
+def _get(site, access, email):
     site_id = site["site_id"]
     today = _today()
-    children, me, team_parent = access["parent"], access["player"], access["team_parent"]
-    team_ids = {p.get("team_id") for p in children + me} | {t["team_id"] for t in team_parent}
+    children, me = access["parent"], access["player"]
+    team_ids = {p.get("team_id") for p in children + me}
     teams = [t for t in query_all(teams_table, site_id) if t["team_id"] in team_ids]
     # Their teams' schedule, plus club-wide events.
     schedule = [g for g in query_all(schedule_table, site_id) if g.get("team_id") in team_ids or g.get("team_id") == ""]
@@ -122,7 +116,7 @@ def _get(site, access):
     teammates = []
     own_ids = {child["player_id"] for child in children}
     child_teams = {child["team_id"] for child in children if child.get("team_id")}
-    mine = {t["team_id"] for t in team_parent}
+    mine = {t["team_id"] for t in teams if t["team_id"] in child_teams and email in (t.get("team_parent_emails") or [])}
     if mine or child_teams:
         families = query_all(families_table, site_id)
         for p in query_all(players_table, site_id):
@@ -137,11 +131,11 @@ def _get(site, access):
     return json_response(200, {
         "site": {f: site.get(f) for f in SITE_FIELDS},
         # A family with no children in the club still signs in (its files).
-        "roles": [r for r in ("parent", "team_parent", "player") if access["families" if r == "parent" else r]],
+        "roles": [r for r in ("parent", "player") if access["families" if r == "parent" else r]],
         "families": [_family_view(fam) for fam in access["families"]],
         "children": [_child_view(p, today) for p in children],
         "me": [{f: p.get(f, "") for f in OWN_FIELDS} for p in me],
-        "teams": [{f: t.get(f, "") for f in TEAM_FIELDS} | {"team_parent": t["team_id"] in {x["team_id"] for x in team_parent}}
+        "teams": [{f: t.get(f, "") for f in TEAM_FIELDS} | {"team_parent": t["team_id"] in mine}
                   for t in teams],
         "schedule": schedule,
         "locations": query_all(locations_table, site_id),
@@ -236,7 +230,7 @@ def handler(event, context):
         return json_response(404, {"error": "not found"})
 
     if method == "GET" and not player_id and not family_id:
-        return _get(site, access)
+        return _get(site, access, email)
 
     if method == "PUT" and family_id:
         family = next((f for f in access["families"] if f["family_id"] == family_id), None)

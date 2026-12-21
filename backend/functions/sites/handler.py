@@ -9,8 +9,8 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from common import (CLUB_TIME_ZONES, PACIFIC, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, club_today,
-                    family_guardians, family_open, family_sign_in_emails, json_body, json_response, query_all, refresh_site,
-                    staff_member, staff_roles)
+                    family_guardians, family_open, family_players, family_sign_in_emails, json_body, json_response, query_all, refresh_site,
+                    staff_member, staff_roles, team_parent_ids)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -296,7 +296,7 @@ def _club_template(site_id, name, slug):
 
 # Family roles (TODO.md §0), from the Family index. Kept in step with the
 # family Lambda's own checks.
-FAMILY_ROLES = ("parent", "team_parent", "player")
+FAMILY_ROLES = ("parent", "player")
 SIGN_IN_AGE = 13  # younger players need a parent's approval (COPPA)
 
 
@@ -316,20 +316,19 @@ def _player_may_sign_in(player, today):
 
 
 def _family_roles(email):
-    """{site_id: [family roles]} for this email. The index only finds
-    candidates: each is re-checked against the player or team row."""
+    """Find active family roles and the optional parent flag for each club."""
+    children = {}
     today = datetime.now(timezone.utc).date()
     found = {}
     for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
         site_id, kind, ref_id = link.get("site_id"), link.get("kind"), link.get("ref_id")
-        if kind == "team_parent":
-            team = teams_table.get_item(Key={"site_id": site_id, "team_id": ref_id}).get("Item") or {}
-            holds = email in (team.get("team_parent_emails") or [])
-        elif kind == "family":
+        if kind == "family":
             # A parent or sign-in contact, while the family may sign in.
             site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
             family = families_table.get_item(Key={"site_id": site_id, "family_id": ref_id}).get("Item") or {}
             holds = bool(site and family) and email in family_sign_in_emails(family) and family_open(family, club_today(site))
+            if holds:
+                children.setdefault(site_id, set()).update(family_players(family))
             kind = "parent"
         elif kind == "player":
             player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
@@ -340,7 +339,11 @@ def _family_roles(email):
             found.setdefault(site_id, set()).add(kind)
     # Clubs where an admin disabled this person's access (Edit Access).
     blocked = {s for s in found if access_blocked(s, email)}
-    return {site_id: [r for r in FAMILY_ROLES if r in kinds] for site_id, kinds in found.items() if site_id not in blocked}
+    return {
+        sid: {"family_roles": [r for r in FAMILY_ROLES if r in kinds],
+              "team_parent": bool(team_parent_ids(sid, email, children.get(sid)))}
+        for sid, kinds in found.items() if sid not in blocked
+    }
 
 
 def _list_clubs(email):
@@ -352,13 +355,13 @@ def _list_clubs(email):
             continue  # access disabled (Edit Access)
         site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
         if site:
-            clubs.append({**site, "roles": _roles(member), "family_roles": family.pop(member["site_id"], [])})
+            clubs.append({**site, "roles": _roles(member), **family.pop(member["site_id"], {"family_roles": []})})
     # Clubs where this person is only family: just what the portal shows.
-    for site_id, roles in family.items():
+    for site_id, access in family.items():
         site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
         if site:
             public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
-            clubs.append({**public, "roles": [], "family_roles": roles})
+            clubs.append({**public, "roles": [], **access})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     return json_response(200, clubs)
 

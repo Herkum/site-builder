@@ -52,7 +52,7 @@ email lets you add someone before they have an account.
 their roles (`frontend/src/workspaces.js`). Presentation only: **the
 Lambdas decide what each role may do**.
 
-### Families: Parent, Player, Team Parent
+### Family roles and the team parent flag
 
 Same accounts and home screen, no Staff row: roles come from **verified
 email on club data**, served by the **family** Lambda (`FamilyPortal.jsx`,
@@ -76,14 +76,30 @@ workspaces with `family: true`).
   The separate contact email leaves sign-in and approval unchanged. The
   family API accepts photo uploads from the caller's own uploads folder.
   The sites distribution serves photos publicly.
-- **Team Parent**: email in a team's `team_parent_emails` (picked from the
-  family parents and contacts of the team's players). Their contact list
-  shows each player's visible parent and notified contacts. Sees the team contact list and manages the team's
-  `event` rows through the schedule Lambda.
+- **Team parent flag**. In **Parents**, select **Edit** on a family row and open
+  **Team Parent**. Choose the primary parent or a contact with sign-in access, check
+  one or more of their children's teams, then select **Save**. Clear
+  a checkbox to remove that assignment. The table shows a **Team Parent**
+  label with team names. Family edits, player rows, team changes, email
+  links and activity entries save together. **Edit Teams** also manages
+  the same flags. Each team can have up to six team parents.
+  The parent keeps **My Family** and **Players**. **My Team** appears in the
+  Parent workspace for teams where the email is flagged and the parent has
+  a linked child. It shows shared parent and notification contacts and lets
+  the parent manage team events. Games, practices and club-wide events stay
+  outside that permission. The flag grants no additional player or file access.
+
+The club list returns `parent` in `family_roles` and a separate `team_parent`
+boolean for navigation. The family portal checks each team individually.
+A saved flag by itself grants no access, including when family sign-in expires
+or the last linked child leaves the team. If eligibility returns, a retained
+flag can become active again. Admins can remove stale flags in **Edit Teams**.
+Old `team-parent/team` bookmarks resolve to `parent/team` when eligible and
+otherwise fall back to an available family screen.
 
 The **Family** table (`email` + `link`) is only an email -> club index,
 re-put on every players/teams save (so it self-repairs). Readers re-check
-the player or team row before granting anything. Published sites' "Sign
+the current family, player and team records before granting access. Published sites' "Sign
 in" link (`sign_in_url`/`signInUrl`, from the publish Lambda's
 `APP_ORIGIN`) opens `#/club/<site_id>`; the hash survives the Cognito
 redirect (`return_hash` in `auth.js`).
@@ -98,6 +114,7 @@ read-only for player and family records.
 
 | Action | Parent | Player | Coach | Admin |
 | --- | --- | --- | --- | --- |
+| Manage team events | Only teams with an active team parent flag | No | Assigned teams | All |
 | View roster details | Linked children and their teammates | Self | Assigned teams | All |
 | View private player details | Linked children | Self | Assigned teams | All |
 | View guardian contacts | Own family and shared teammate contacts | No | Assigned teams, including hidden contacts | All |
@@ -214,7 +231,7 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   exempt); "today" is UTC-12 (`_earliest_today`).
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
   `coach_emails` (staff only), `team_parent_emails` (up to 6, must be a
-  family parent or contact of the team's players; existing ones kept), `photo`, `description`,
+  parent with active sign-in and a child on this team when assigned), `photo`, `description`,
   `order` (set on create).
 - **News** - `site_id` + `post_id`. Stories: `title`, `date`, `end_date`,
   `image`, `body` (plain text), `album_id`. Shows from `date` to `end_date`
@@ -360,11 +377,11 @@ Every route is JWT-protected; visitors read static files, not the API.
 | `POST .../seasons`, `PUT/DELETE .../seasons/{season_id}` | `seasons` | admin |
 | `POST .../teams`, `PUT/DELETE .../teams/{team_id}` | `teams` | admin; coaches `PUT` their teams |
 | `POST .../news`, `PUT/DELETE .../news/{post_id}` | `news` | admin, content editor |
-| `POST .../schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin, content editor; coaches for their teams (not club-wide) |
+| `POST .../schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin, content editor, assigned coaches, flagged parents for team events |
 | `POST .../players`, `PUT/DELETE .../players/{player_id}` | `players` | admin |
 | `POST .../locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST .../albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
-| `GET .../family`, `PUT .../family/players/{player_id}`, `PUT .../family/families/{family_id}` | `family` | parents, players, team parents |
+| `GET .../family`, `PUT .../family/players/{player_id}`, `PUT .../family/families/{family_id}` | `family` | parents and players |
 | `POST .../families`, `PUT/DELETE .../families/{family_id}` | `families` | admin |
 | `GET/POST .../players/{player_id}/files` or `.../families/{family_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins manage files, linked families add and download, assigned coaches download player files |
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{sponsor_id}`, `PUT .../sponsor-tiers` | `sponsors` | admin, content editor |

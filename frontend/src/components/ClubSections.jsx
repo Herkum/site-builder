@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { clubTimeZone } from "../clubTimeZones.js";
 import { teamLabel } from "../teams.js";
 import { api, familyFiles } from "../api.js";
 import { FieldList } from "./Fields.jsx";
@@ -40,21 +41,11 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   const coachNames = (emails = []) => (emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—");
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
-  // Team parents are picked from the family parents and contacts (with an
-  // email) of the team's own players: "Angela Hayes (Jordan Hayes)".
+  // Flags belong to active parents of a child on this team.
   const parentNames = {};
+  const eligible = activeTeamParents(club);
   const teamParentOptions = (team) => {
-    const byEmail = new Map();
-    for (const p of club.players || []) {
-      if (!team || p.team_id !== team.team_id) continue;
-      for (const g of familyGuardians(club.families || [], p.player_id, { forAssignment: true })) {
-        const email = (g.email || "").trim().toLowerCase();
-        if (!email) continue;
-        const child = [p.first_name, p.last_name].filter(Boolean).join(" ");
-        const prior = byEmail.get(email);
-        byEmail.set(email, { name: g.name || email, children: [...(prior?.children || []), child] });
-      }
-    }
+    const byEmail = eligible.get(team?.team_id) || new Map();
     return [...byEmail]
       .sort((a, b) => a[1].name.localeCompare(b[1].name))
       .map(([email, { name, children }]) => {
@@ -100,9 +91,10 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         placeholder: "Add a team parent…",
         max: 6,
         emptyText: team
-          ? "Link families with emails to this team's players (Parents) first."
+          ? "Link a player on this team to a family with parent sign-in enabled."
           : "Save the team and add its players first; team parents are chosen from their parents.",
-        hint: "They sign in to see the team's contact list and add team events.",
+        hint: "Adds My Team to an existing parent’s workspace for this team’s contacts and events.",
+        staleLabel: (email) => email + " (inactive or no child on this team — remove)",
         readOnly: locked,
         display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
@@ -289,13 +281,13 @@ function PlayerInfoModal({ club, email, onClose }) {
 // [{player_ids}] (common.family_players); the next save converts them.
 export const familyPlayers = (f) => f.player_ids ?? (f.children || []).flatMap((c) => c.player_ids || []);
 
-export function familyGuardians(families, playerId, { forAssignment = false } = {}) {
+export function familyGuardians(families, playerId) {
   const out = [];
   for (const f of families) {
     if (!familyPlayers(f).includes(playerId)) continue;
     for (const person of [f.parent || {}, ...(f.contacts || [])]) {
       const entry = Object.fromEntries(["name", "relationship", "phone", "email"].map((k) => [k, person[k] || ""]));
-      if (!forAssignment) entry.email = person.contact_email || entry.email;
+      entry.email = person.contact_email || entry.email;
       if (Object.values(entry).some(Boolean)) out.push(entry);
     }
   }
@@ -311,6 +303,7 @@ const FAMILY_TABS = [
   ["parent", "Parent"],
   ["contacts", "Contacts"],
   ["children", "Children"],
+  ["teamParent", "Team Parent"],
   ["access", "Access/Logs"],
 ];
 
@@ -320,6 +313,38 @@ function familyAccess(f, today) {
   if (f.access_until && f.access_until < today) return { label: `Ended ${formatDate(f.access_until)}`, off: true };
   if (f.access_until) return { label: `Until ${formatDate(f.access_until)}`, off: false };
   return { label: "Can sign in", off: false };
+}
+
+function familyToday(site) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: clubTimeZone(site.info?.timezone) }).format(new Date());
+}
+
+function signInParents(family) {
+  return [family.parent, ...(family.contacts || []).filter((c) => c.can_sign_in)].filter((p) => lower(p?.email));
+}
+
+function activeTeamParents({ site, families = [], players = [], blocks = [] }) {
+  const today = familyToday(site);
+  const blocked = new Set(blocks.map((b) => b.email));
+  const byId = new Map(players.map((p) => [p.player_id, p]));
+  const teams = new Map();
+  for (const family of families) {
+    if (familyAccess(family, today).off) continue;
+    const parents = signInParents(family);
+    for (const id of familyPlayers(family)) {
+      const child = byId.get(id);
+      if (!child?.team_id) continue;
+      if (!teams.has(child.team_id)) teams.set(child.team_id, new Map());
+      const people = teams.get(child.team_id);
+      for (const parent of parents) {
+        const email = lower(parent?.email);
+        if (!email || blocked.has(email)) continue;
+        if (!people.has(email)) people.set(email, { name: parent.name || email, children: [] });
+        people.get(email).children.push(childName(child));
+      }
+    }
+  }
+  return teams;
 }
 
 function FamilyModal({ club, family, onSave, onClose }) {
@@ -340,6 +365,26 @@ function FamilyModal({ club, family, onSave, onClose }) {
   const [tab, setTab] = useState("parent");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [parentEmail, setParentEmail] = useState("");
+  const [changes, setChanges] = useState({});
+  const parents = signInParents(values);
+  const dirty = Object.keys(changes).length > 0;
+  const email = dirty || parents.some((p) => lower(p.email) === parentEmail) ? parentEmail : lower(parents[0]?.email);
+  const available = club.teams.filter((t) => values.children.some((child) => child.team_id === t.team_id));
+  const inactive = familyAccess(values, familyToday(club.site)).off || club.blocks?.some((b) => b.email === email);
+  const invalidSelection = dirty && (!parents.some((p) => lower(p.email) === email) ||
+    Object.keys(changes).some((id) => !available.some((t) => t.team_id === id)));
+
+  function toggle(id, value) {
+    setParentEmail(email);
+    setChanges((current) => {
+      const next = { ...current };
+      if (id in current) delete next[id];
+      else next[id] = value;
+      return next;
+    });
+  }
+
   const teamOptions = [...club.teams].sort((a, b) => (a.order || 0) - (b.order || 0)).map((t) => [t.team_id, teamLabel(t)]);
   const teamName = (id) => club.teams.find((t) => t.team_id === id)?.name || "";
   const personFields = [
@@ -360,16 +405,20 @@ function FamilyModal({ club, family, onSave, onClose }) {
   async function save() {
     // A parent heads one family; contacts may be in several (the families
     // Lambda checks too).
-    const parentEmail = (f) => (f.parent?.email || "").trim().toLowerCase();
-    const mine = parentEmail(values);
-    if (mine && (club.families || []).some((f) => f.family_id !== family?.family_id && parentEmail(f) === mine)) {
+    if (invalidSelection) {
+      setTab("teamParent");
+      setError("The parent or team changed. Reset the team selection and choose again.");
+      return;
+    }
+    const mine = lower(values.parent.email);
+    if (mine && (club.families || []).some((f) => f.family_id !== family?.family_id && lower(f.parent?.email) === mine)) {
       setError(`${values.parent.email.trim()} is already the parent of another family. Add them as a contact instead.`);
       return;
     }
     setBusy(true);
     setError("");
     try {
-      await onSave(values);
+      await onSave(values, dirty ? { email, changes } : undefined);
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -500,6 +549,47 @@ function FamilyModal({ club, family, onSave, onClose }) {
           />
         </>
       )}
+      {tab === "teamParent" && (
+        <>
+          <p className="muted small">Choose where this parent can manage team events and view shared team contacts. Leave all teams unchecked for regular parent access.</p>
+          {!parents.length ? <p>Add a parent sign-in email on the Parent tab first.</p> : (
+            <>
+              <label className="field">Parent
+                <select value={email} disabled={busy || dirty} onChange={(e) => setParentEmail(e.target.value)}>
+                  {parents.map((p) => <option key={lower(p.email)} value={lower(p.email)}>{p.name || p.email}{p === values.parent ? " (Primary)" : ""}</option>)}
+                </select>
+                <span className="small muted team-parent-email">{email}</span>
+              </label>
+              {inactive && <p className="muted small">Access is inactive. You can remove assignments or enable access before adding teams.</p>}
+              {!available.length && <p>Link a child to a team on the Children tab first.</p>}
+              <div className="team-parent-options">
+                {available.map((t) => {
+                  const emails = t.team_parent_emails || [];
+                  const assigned = emails.includes(email);
+                  const full = !assigned && emails.length >= 6;
+                  const kids = values.children.filter((p) => p.team_id === t.team_id).map(childName);
+                  return (
+                    <label className="checkbox" key={t.team_id}>
+                      <input type="checkbox" checked={changes[t.team_id] ?? assigned} disabled={busy || (!assigned && inactive && !changes[t.team_id]) || full}
+                        onChange={(e) => toggle(t.team_id, e.target.checked)} />
+                      <span><strong>{teamLabel(t)}</strong><br />
+                        <span className="small muted">{kids.join(", ")}{full && " · All six team parent spots are filled"}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          {dirty && (
+            <button type="button" className="btn btn-sm" onClick={() => {
+              setChanges({});
+              setParentEmail("");
+              setError("");
+            }}>Reset team selection</button>
+          )}
+        </>
+      )}
       {tab === "access" && (
         <>
           <FieldList
@@ -546,7 +636,7 @@ export function ParentsSection({ club, setClub }) {
   const [editing, setEditing] = useState(null); // { family | null }
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
-  const today = todayIso();
+  const today = familyToday(site);
   const blocked = new Set(blocks.map((b) => b.email));
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const playerById = Object.fromEntries(players.map((p) => [p.player_id, p]));
@@ -599,7 +689,7 @@ export function ParentsSection({ club, setClub }) {
       return { ...c, families: next, players: c.players.map((p) => ({ ...p, guardians: familyGuardians(next, p.player_id) })) };
     });
 
-  async function save(values) {
+  async function save(values, teamParent) {
     const { parent, contacts, children, sign_in, access_until } = values;
     const body = {
       parent,
@@ -607,10 +697,13 @@ export function ParentsSection({ club, setClub }) {
       children: children.map(({ hide_birth_date, ...c }) => ({ ...c, birth_date_public: !hide_birth_date })),
       sign_in,
       access_until,
+      ...(teamParent ? { team_parent: teamParent } : {}),
     };
-    const { players: changed = [], ...saved } = editing.family
+    const { players: changed = [], teams: updatedTeams = [], ...saved } = editing.family
       ? await api.updateFamily(site.site_id, editing.family.family_id, { ...body, family_revision: editing.family.family_revision })
       : await api.createFamily(site.site_id, body);
+    if (teamParent && !updatedTeams.length) throw new Error("Team assignments were unavailable. Reload to check saved family details.");
+    if (updatedTeams.length) setClub((c) => ({ ...c, teams: updatedTeams.reduce((list, t) => replaceIn(list, "team_id", t), c.teams) }));
     // The children's player rows it added or changed.
     if (changed.length) setClub((c) => ({ ...c, players: changed.reduce((list, p) => replaceIn(list, "player_id", p), c.players) }));
     keep(saved);
@@ -720,7 +813,18 @@ export function ParentsSection({ club, setClub }) {
                 <strong>{parentName(f)}</strong>
                 {f.parent?.relationship && <span className="muted small"> ({f.parent.relationship})</span>}
                 {f.parent?.phone && <span className="muted small"> · {f.parent.phone}</span>}
-                {/* Only what needs attention: off, ended, or ending. */}
+                {signInParents(f).map((person) => {
+                  const email = lower(person.email);
+                  const names = sortedTeams.filter((t) => f.teamIds.includes(t.team_id) && t.team_parent_emails?.includes(email)).map(teamLabel);
+                  return names.length > 0 && (
+                    <div key={email}>
+                      <span className="pill team-parent-label">
+                        {person !== f.parent && (person.name || email) + " · "}Team Parent · {names.join(", ")}
+                        {(f.access.off || blocked.has(email)) && " (inactive)"}
+                      </span>
+                    </div>
+                  );
+                })}
                 {(f.access.off || f.access_until) && <span className={f.access.off ? "pill pill-danger" : "pill"}>{f.access.label}</span>}
                 {blocked.has((f.parent?.email || "").toLowerCase()) && <span className="pill pill-danger">Access disabled</span>}
               </>
@@ -833,13 +937,13 @@ export function StaffSection({ club, setClub, myEmail }) {
   // Parents: each family's parent and the contacts who may sign in (Parents).
   const playerById = Object.fromEntries(players.map((pl) => [pl.player_id, pl]));
   for (const f of families) {
-    const signIn = [f.parent || {}, ...(f.contacts || []).filter((c) => c.can_sign_in)].filter((x) => x.email);
+    const signIn = signInParents(f);
     const linked = familyPlayers(f)
       .map((id) => playerById[id])
       .filter(Boolean);
     const kids = [...new Set(linked.map(childName))];
     const teamIds = linked.map((pl) => pl.team_id).filter(Boolean);
-    const access = familyAccess(f, todayIso());
+    const access = familyAccess(f, familyToday(site));
     for (const x of signIn) {
       const p = person(x.email);
       p.name ||= x.name || "";
@@ -859,11 +963,10 @@ export function StaffSection({ club, setClub, myEmail }) {
       if (needsApproval(pl) && pl.sign_in_allowed !== true) p.notes.push("Under 13: needs a parent's OK to sign in");
     }
   }
-  for (const t of teams) {
-    for (const e of t.team_parent_emails || []) {
-      const p = person(e);
-      p.roles.add("team_parent");
-      p.teamIds.add(t.team_id);
+  const eligible = activeTeamParents(club);
+  for (const team of teams) {
+    for (const email of team.team_parent_emails || []) {
+      if (eligible.get(team.team_id)?.has(email)) people.get(email)?.notes.push("Team parent for " + teamLabel(team));
     }
   }
 
@@ -951,7 +1054,7 @@ export function StaffSection({ club, setClub, myEmail }) {
     <>
       <RecordSection
         title="Access"
-        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parent flags from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
         toolbar={
           <>
             <input

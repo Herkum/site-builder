@@ -84,23 +84,13 @@ export const WORKSPACES = {
     },
   },
 
-  // Family roles, from verified email on club data (family Lambda): Parent
-  // (guardian email), Player (own email, 13+ or approved), Team Parent
-  // (team_parent_emails).
+  // Team event management is optional within the Parent workspace.
   parent: {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "players", "registration", "signups"],
+    actions: ["family", "players", "team", "registration", "signups"],
     describe: { players: "Edit your children’s profiles, add files and find teammates.", signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
-    family: true,
-  },
-  team_parent: {
-    slug: "team-parent",
-    label: "Team Parent",
-    description: "Helping run your team.",
-    actions: ["team", "signups"],
-    describe: { signups: "Run your team's sign-up sheets, see who's signed up, and sign up yourself." },
     family: true,
   },
   player: {
@@ -115,7 +105,7 @@ export const WORKSPACES = {
 // Staff roles, as stored in the Staff table.
 export const ROLE_ORDER = ["admin", "site_builder", "content_editor", "coach"];
 // Family roles, as the sites and family Lambdas return them.
-export const FAMILY_ROLES = ["parent", "team_parent", "player"];
+export const FAMILY_ROLES = ["parent", "player"];
 
 // Every role someone holds in a club (from the club list): staff, then family.
 export function clubRoles(site) {
@@ -129,17 +119,18 @@ export function rolesOf(member) {
 }
 
 // The actions a role offers, as [key, label, description, soon].
-export function actionsFor(role) {
+export function actionsFor(role, teamParent = false) {
   const ws = WORKSPACES[role];
-  return ws.actions.map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
+  return ws.actions.filter((key) => key !== "team" || teamParent).map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
 }
 
 // The actions a role can open now (not the "coming soon" ones).
-export function openActions(role) {
-  return (WORKSPACES[role]?.actions || []).filter((key) => !ACTIONS[key].soon);
+export function openActions(role, teamParent = false) {
+  return WORKSPACES[role] ? actionsFor(role, teamParent).filter(([, , , soon]) => !soon).map(([key]) => key) : [];
 }
 
 export function workspaceBySlug(slug) {
+  if (slug === "team-parent") return "parent"; // Old bookmarks resolve within the parent workspace.
   return [...ROLE_ORDER, ...FAMILY_ROLES].find((role) => WORKSPACES[role].slug === slug) || null;
 }
 

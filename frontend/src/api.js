@@ -96,7 +96,7 @@ export const api = {
   updatePost: (siteId, postId, fields) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "PUT", body: fields }),
   deletePost: (siteId, postId) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "DELETE" }),
 
-  // The family portal (Parents, Players, Team Parents).
+  // The family portal (Parents and Players).
   getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),
   updateChild: (siteId, playerId, fields) =>
     apiFetch(`/sites/${siteId}/family/players/${playerId}`, { method: "PUT", body: fields }),

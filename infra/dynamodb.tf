@@ -259,7 +259,7 @@ resource "aws_dynamodb_table" "albums" {
 # players, teams, and families Lambdas. `link` is
 # "<site_id>#player#<player_id>", "<site_id>#team_parent#<team_id>", or
 # "<site_id>#family#<family_id>" (a family's parent and sign-in contacts).
-# It only finds clubs; Lambdas re-check the player, team, or family row.
+# Team flags never grant a role. Recheck active family and roster links.
 # by_site cleans up deleted clubs.
 resource "aws_dynamodb_table" "family" {
   name         = "${var.project_name}-Family"

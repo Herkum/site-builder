@@ -96,7 +96,7 @@ function ClubActions({ site }) {
   const seen = new Set();
   const tiles = [];
   for (const role of clubRoles(site)) {
-    for (const [action, label, description, soon] of actionsFor(role)) {
+    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true)) {
       // A coach who is also a parent needs both the read-only team
       // directory and the household editor.
       if (seen.has(action) && !(action === "players" && role === "parent")) continue;

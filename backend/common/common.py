@@ -159,7 +159,25 @@ def caller_families(site, email):
     return found
 
 
-def family_guardians(families, player_id, notify_only=False, visible_only=False, *, for_assignment=False):
+MAX_TEAM_PARENTS = 6
+
+
+def team_parent_ids(site_id, email, player_ids):
+    """Resolve the optional team flag only for an active parent's linked children."""
+    if not player_ids:
+        return set()
+    assigned = {t["team_id"] for t in query_all(_table("TEAMS_TABLE_NAME"), site_id)
+                if email in (t.get("team_parent_emails") or [])}
+    if not assigned:
+        return set()
+    players = _table("PLAYERS_TABLE_NAME")
+    return assigned & {
+        (players.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") or {}).get("team_id")
+        for pid in player_ids
+    }
+
+
+def family_guardians(families, player_id, notify_only=False, visible_only=False):
     """A player's parents and contacts from the families linking them, in
     the shape players' `guardians` had: {name, relationship, phone, email}.
     `notify_only` leaves out contacts not marked to be notified."""
@@ -172,9 +190,7 @@ def family_guardians(families, player_id, notify_only=False, visible_only=False,
             if visible_only and person.get("hide_contact"):
                 continue
             entry = {k: str(person.get(k) or "") for k in ("name", "relationship", "phone", "email")}
-            # A directory address cannot grant team-parent access.
-            if not for_assignment:
-                entry["email"] = person.get("contact_email") or entry["email"]
+            entry["email"] = person.get("contact_email") or entry["email"]
             if any(entry.values()):
                 out.append(entry)
     return out
@@ -304,18 +320,20 @@ def activity(site_id, field, owner, actor, action):
 def save_player(dynamodb, player, before, after, *, actor, original=None, delete=False):
     """Commit the player and all changed Family links in one transaction.
     The resource client serializes native DynamoDB values, including maps."""
-    return _save_linked(dynamodb, "PLAYERS_TABLE_NAME", "player_id", player, before, after, delete, actor, original,
-                        "Could not save the player. Reload and try again.")
+    actions = _linked_actions("PLAYERS_TABLE_NAME", "player_id", player, before, after, delete, actor, original)
+    return _commit_links(dynamodb, actions, "Could not save the player. Reload and try again.")
 
 
-def save_family(dynamodb, family, before, after, *, actor, original=None, delete=False):
-    """Commit a Families row and its Family index links ({"family": emails
-    who may sign in}) in one transaction."""
-    return _save_linked(dynamodb, "FAMILIES_TABLE_NAME", "family_id", family, before, after, delete, actor, original,
-                        "Someone else changed this family. Reload and try again.")
+def save_family(dynamodb, family, before, after, *, actor, original=None, delete=False, children=(), team_actions=()):
+    """Save all edits from one family form, including links and activity, together."""
+    actions = _linked_actions("FAMILIES_TABLE_NAME", "family_id", family, before, after, delete, actor, original)
+    for player, old, new, prior in children:
+        actions.extend(_linked_actions("PLAYERS_TABLE_NAME", "player_id", player, old, new, False, actor, prior))
+    actions.extend(team_actions)
+    return _commit_links(dynamodb, actions, "Family or team assignments changed. Reload and try again.")
 
 
-def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, actor, original, conflict):
+def _linked_actions(table_env, id_field, row, before, after, delete, actor, original):
     """Writes `row` (conditional on the revision it was read at) with the
     Family index rows for {kind: emails}: removed emails deleted, current
     ones re-put (so a failed write repairs itself)."""
@@ -348,11 +366,17 @@ def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, acto
         for email in after.get(kind, set()):
             item = {"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": ref_id}
             actions.append({"Put": {"TableName": table, "Item": item}})
+    if not delete:
+        row.update(write["Item"])
+    return actions
+
+
+def _commit_links(dynamodb, actions, conflict):
+    if len(actions) > 100:
+        return json_response(400, {"error": "Too many changes for one save. Save the family and team assignments separately."})
     try:
         dynamodb.meta.client.transact_write_items(TransactItems=actions)
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "TransactionCanceledException":
             return json_response(409, {"error": conflict})
         raise
-    if not delete:
-        row.update(write["Item"])
