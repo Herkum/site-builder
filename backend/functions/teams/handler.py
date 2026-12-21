@@ -7,7 +7,7 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import caller_email, json_body, json_response, refresh_site, staff_member, staff_roles
+from common import caller_email, family_guardians, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -17,12 +17,13 @@ teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
+families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 
 # Fields a coach may edit on a team they coach. Name, season, and who
 # coaches it stay with admins.
 COACH_FIELDS = {"description", "photo"}
-# Team Parents: the team's parents or guardians (not staff), who see its
-# contact list and events in the family portal.
+# Team Parents: a parent or contact (Families) of one of the team's players
+# (not staff), who see its contact list and events in the family portal.
 MAX_TEAM_PARENTS = 6
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -62,19 +63,19 @@ def _apply_fields(team, body, site_id, fields):
         emails = sorted({str(e).strip().lower() for e in emails} - {""})
         if any(not EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
             return "Check the team parents' emails."
-        # New ones must be a parent or guardian of one of the team's players
+        # New ones must be a parent or contact of one of the team's players
         # (ones already set stay, even if their child has moved on).
         added = set(emails) - set(team.get("team_parent_emails") or [])
         if added:
-            players = players_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
+            families = query_all(families_table, site_id)
             parents = {
-                str(g.get("email") or "").strip().lower()
-                for p in players
+                g["email"].strip().lower()
+                for p in query_all(players_table, site_id)
                 if p.get("team_id") == team.get("team_id")
-                for g in p.get("guardians") or []
+                for g in family_guardians(families, p["player_id"])
             }
             if added - parents:
-                return "Team parents must be a parent or guardian of one of the team's players."
+                return "Team parents must be a parent or contact of one of the team's players (Parents)."
         team["team_parent_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."

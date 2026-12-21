@@ -5,7 +5,7 @@ import { externalLink, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
 import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
-import { PlayersSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { ParentsSection, PlayersSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -73,6 +73,7 @@ export default function Editor({ siteId, workspace, action }) {
     sponsors: [],
     sponsor_tiers: null,
     blocks: [],
+    families: [],
   });
   const [section, setSection] = useState(null); // an action: "pages" | "schedule" | "players" | ...
   const myEmail = (currentEmail() || "").toLowerCase();
@@ -155,6 +156,7 @@ export default function Editor({ siteId, workspace, action }) {
           sponsors: data.sponsors || [],
           sponsor_tiers: data.site.sponsor_tiers || null,
           blocks: data.blocks || [],
+          families: data.families || [],
         });
       },
       (e) => setLoadError(e.message),
@@ -562,11 +564,11 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks } = update({
+      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families } = update({
         site,
         ...current,
       });
-      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks };
+      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families };
     });
 
   const where = (() => {
@@ -679,6 +681,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersSection club={club} setClub={setClub} isAdmin={!!ws.playersAll} myEmail={myEmail} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
+          {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "info" && (
             <ClubInfoSection

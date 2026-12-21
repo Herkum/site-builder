@@ -14,6 +14,7 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 //   buttons; the caller sorts `items`
 // - footer: under the table (paging)
 // - buttonClass: the Edit and Delete buttons' class
+// - compact: tighter rows, for long lists
 export default function RecordSection({
   title,
   intro,
@@ -34,6 +35,7 @@ export default function RecordSection({
   onSort,
   footer,
   buttonClass = "btn btn-sm btn-ghost",
+  compact = false,
   deleteMessage,
   onSave,
   onDelete,
@@ -90,7 +92,7 @@ export default function RecordSection({
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="record-table">
+          <table className={compact ? "record-table record-table-compact" : "record-table"}>
             <thead>
               <tr>
                 {onMove && <th aria-label="Reorder" className="drag-col" />}

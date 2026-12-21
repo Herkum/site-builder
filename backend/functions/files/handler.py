@@ -7,25 +7,31 @@ from datetime import datetime, timezone
 import boto3
 from botocore.client import Config
 
-from common import player_files, access_blocked, caller_email, json_body, json_response, staff_member, staff_roles
+from common import (caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member,
+                    staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
 players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 # Presigned URLs need SigV4 and the bucket's region (see backend/CLAUDE.md, Gotchas).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
 
-# Private player files. Admins add, replace, delete, and see old versions,
-# deleted files, and the log; the team's coaches and guardians download the
-# current version. FileLog (append-only) records every change and download.
+# Private files of a player (.../players/<id>/files) or a family
+# (.../families/<id>/files: contracts, release forms). Admins add, replace,
+# delete, and see old versions, deleted files, and the log. A player's files
+# download for the team's coaches and the families linking the player; a
+# family's for that family (its parent and sign-in contacts, while it may
+# sign in). FileLog (append-only) records every change and download.
 #
 # Upload: POST .../files (file_id to replace) returns a presigned POST; PUT
 # .../files/<id> {"confirm": true} records the version S3 stored. The bucket
-# is versioned.
+# is versioned. A file row and its log rows carry player_id or family_id
+# (the owner), each with its own index.
 TYPES = {"application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG"}
 MAX_BYTES = 10 * 1024 * 1024
 NAME_LIMIT = 100
@@ -38,32 +44,41 @@ def _now():
     return int(time.time() * 1000)
 
 
-def _access(site_id, email, player):
-    """"admin", "viewer" (the team's coaches, the player's guardians), or None."""
-    member = staff_member(site_id, email)
-    roles = staff_roles(member)
+def _access(site, email, field, owner):
+    """"admin", "viewer", or None. Viewers: a player's team coaches and the
+    families linking the player; a family's own parent and sign-in contacts.
+    Families count only while they may sign in (caller_families)."""
+    site_id = site["site_id"]
+    roles = staff_roles(staff_member(site_id, email))
     if "admin" in roles:
         return "admin"
-    if "coach" in roles:
-        team = teams_table.get_item(Key={"site_id": site_id, "team_id": player.get("team_id")}).get("Item") or {}
-        if email in (team.get("coach_emails") or []):
-            return "viewer"
-    guardians = {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []}
-    if email not in guardians or access_blocked(site_id, email):
-        return None  # not a guardian, or their access is disabled (Edit Access)
-    return "viewer"
+    if field == "player_id":
+        if "coach" in roles:
+            team = teams_table.get_item(Key={"site_id": site_id, "team_id": owner.get("team_id")}).get("Item") or {}
+            if email in (team.get("coach_emails") or []):
+                return "viewer"
+        return "viewer" if owner["player_id"] in family_player_ids(caller_families(site, email)) else None
+    return "viewer" if any(f["family_id"] == owner["family_id"] for f in caller_families(site, email)) else None
 
 
-def _key(site_id, player_id, file_id):
-    return f"files/{site_id}/{player_id}/{file_id}"
+def _owner_field(f):
+    return "family_id" if f.get("family_id") else "player_id"
+
+
+def _key(f):
+    """Player files: files/<site>/<player>/<file>; family files under
+    files/<site>/families/<family>/."""
+    folder = f"families/{f['family_id']}" if f.get("family_id") else f["player_id"]
+    return f"files/{f['site_id']}/{folder}/{f['file_id']}"
 
 
 def _log(f, action, email, version_id=""):
     now = datetime.now(timezone.utc)
+    field = _owner_field(f)
     log_table.put_item(Item={
         "site_id": f["site_id"],
         "log_id": f"{now.isoformat(timespec='microseconds')}#{uuid.uuid4()}",
-        "player_id": f["player_id"],
+        field: f[field],
         "file_id": f["file_id"],
         "action": action,
         "email": email,
@@ -76,26 +91,26 @@ def _log(f, action, email, version_id=""):
 
 def _view(f, access):
     """What a viewer sees of a file; admins also get its history."""
-    shown = {k: f.get(k) for k in ("file_id", "player_id", "name", "filename", "content_type", "size", "updated_at")}
+    shown = {k: f.get(k) for k in ("file_id", _owner_field(f), "name", "filename", "content_type", "size", "updated_at")}
     if access == "admin":
         shown.update({k: f.get(k) for k in ("status", "created_at", "created_by", "updated_by", "deleted_at", "deleted_by")})
         shown["versions"] = f.get("versions") or []
     return shown
 
 
-def _list(player_id, access):
-    files = player_files(files_table, player_id)
+def _list(field, owner_id, access):
+    files = owner_files(files_table, field, owner_id)
     current = sorted((f for f in files if f.get("status") == "ready"), key=lambda f: f.get("name", "").lower())
     body = {"files": [_view(f, access) for f in current]}
     if access == "admin":
         deleted = [f for f in files if f.get("status") == "deleted"]
-        log = player_files(log_table, player_id)
+        log = owner_files(log_table, field, owner_id)
         body["deleted"] = [_view(f, access) for f in sorted(deleted, key=lambda f: f.get("deleted_at") or 0, reverse=True)]
         body["log"] = sorted(log, key=lambda e: e["log_id"], reverse=True)
     return json_response(200, body)
 
 
-def _start_upload(site_id, player, body, email):
+def _start_upload(site_id, field, owner_id, body, email):
     content_type = body.get("content_type")
     if content_type not in TYPES:
         return json_response(400, {"error": "Files can be PDF, JPEG, or PNG."})
@@ -103,7 +118,7 @@ def _start_upload(site_id, player, body, email):
     file_id = body.get("file_id")
     if file_id:
         f = files_table.get_item(Key={"site_id": site_id, "file_id": str(file_id)}).get("Item")
-        if not f or f.get("player_id") != player["player_id"] or f.get("status") != "ready":
+        if not f or f.get(field) != owner_id or f.get("status") != "ready":
             return json_response(404, {"error": "not found"})
     else:
         name = str(body.get("name") or "").strip()[:NAME_LIMIT]
@@ -112,7 +127,7 @@ def _start_upload(site_id, player, body, email):
         f = {
             "site_id": site_id,
             "file_id": str(uuid.uuid4()),
-            "player_id": player["player_id"],
+            field: owner_id,
             "name": name,
             "status": "uploading",
             "versions": [],
@@ -123,7 +138,7 @@ def _start_upload(site_id, player, body, email):
     files_table.put_item(Item=f)
     upload = s3.generate_presigned_post(
         Bucket=FILES_BUCKET,
-        Key=_key(site_id, player["player_id"], f["file_id"]),
+        Key=_key(f),
         Fields={"Content-Type": content_type},
         Conditions=[{"Content-Type": content_type}, ["content-length-range", 1, MAX_BYTES]],
         ExpiresIn=UPLOAD_SECONDS,
@@ -137,7 +152,7 @@ def _confirm_upload(f, email):
     if not pending:
         return json_response(400, {"error": "Upload the file first."})
     try:
-        head = s3.head_object(Bucket=FILES_BUCKET, Key=_key(f["site_id"], f["player_id"], f["file_id"]))
+        head = s3.head_object(Bucket=FILES_BUCKET, Key=_key(f))
     except Exception:  # noqa: BLE001 - not uploaded (404) or not readable
         return json_response(400, {"error": "Upload the file first."})
     version_id = head.get("VersionId") or ""
@@ -182,7 +197,7 @@ def _download(f, access, body, email):
     filename = version.get("filename") or "file"
     params = {
         "Bucket": FILES_BUCKET,
-        "Key": _key(f["site_id"], f["player_id"], f["file_id"]),
+        "Key": _key(f),
         "ResponseContentDisposition": f'attachment; filename="{filename}"',
         "ResponseContentType": version.get("content_type") or "application/octet-stream",
     }
@@ -200,27 +215,30 @@ def handler(event, context):
 
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
-    site_id, player_id, file_id = params.get("site_id"), params.get("player_id"), params.get("file_id")
+    site_id, file_id = params.get("site_id"), params.get("file_id")
+    # The owner: a player or a family (by route).
+    field, table = ("family_id", families_table) if params.get("family_id") else ("player_id", players_table)
+    owner_id = params.get(field)
     is_download = event.get("routeKey", "").endswith("/download")
 
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-    player = players_table.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item") if site and player_id else None
-    access = _access(site_id, email, player) if player else None
-    # No access looks the same as no such player.
+    owner = table.get_item(Key={"site_id": site_id, field: owner_id}).get("Item") if site and owner_id else None
+    access = _access(site, email, field, owner) if owner else None
+    # No access looks the same as no such player or family.
     if access is None:
         return json_response(404, {"error": "not found"})
 
     if not file_id:
         if method == "GET":
-            return _list(player_id, access)
+            return _list(field, owner_id, access)
         if method == "POST":
             if access != "admin":
                 return json_response(403, {"error": "Only club admins can add files."})
-            return _start_upload(site_id, player, json_body(event), email)
+            return _start_upload(site_id, field, owner_id, json_body(event), email)
         return json_response(400, {"error": "unsupported request"})
 
     f = files_table.get_item(Key={"site_id": site_id, "file_id": file_id}).get("Item")
-    if not f or f.get("player_id") != player_id or (access != "admin" and f.get("status") != "ready"):
+    if not f or f.get(field) != owner_id or (access != "admin" and f.get("status") != "ready"):
         return json_response(404, {"error": "not found"})
 
     if method == "POST" and is_download:
@@ -245,7 +263,7 @@ def handler(event, context):
         if f.get("status") != "ready":
             return json_response(404, {"error": "not found"})
         # A delete marker: the versions stay, for admins and the log.
-        s3.delete_object(Bucket=FILES_BUCKET, Key=_key(site_id, player_id, file_id))
+        s3.delete_object(Bucket=FILES_BUCKET, Key=_key(f))
         f.update({"status": "deleted", "deleted_at": _now(), "deleted_by": email})
         files_table.put_item(Item=f)
         _log(f, "deleted", email, f.get("version_id", ""))

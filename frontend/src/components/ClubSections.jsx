@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { teamLabel } from "../teams.js";
-import { api } from "../api.js";
+import { api, familyFiles } from "../api.js";
 import { FieldList } from "./Fields.jsx";
-import { PlayerFilesModal } from "./PlayerFiles.jsx";
+import { FileLog, FilesPanel, PlayerFilesModal } from "./PlayerFiles.jsx";
 import { IconButton, IconLabel } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
 import { sponsorActive } from "../render/render.js";
-import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf } from "../workspaces.js";
+import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
 
 // Club data screens. Each gets the club's state from the Editor and
 // replaces records in it after the API confirms a save.
@@ -37,12 +37,11 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   const { site, seasons, teams, staff } = club;
   const seasonName = (id) => seasons.find((s) => s.season_id === id)?.name || "—";
   const staffByEmail = Object.fromEntries(staff.map((m) => [m.email, m]));
-  const coachNames = (emails = []) =>
-    emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—";
+  const coachNames = (emails = []) => (emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—");
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
-  // Team parents are picked from the parents and guardians (with an email)
-  // of the team's own players: "Angela Hayes (Jordan Hayes)".
+  // Team parents are picked from the family parents and contacts (with an
+  // email) of the team's own players: "Angela Hayes (Jordan Hayes)".
   const parentNames = {};
   const teamParentOptions = (team) => {
     const byEmail = new Map();
@@ -101,7 +100,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         placeholder: "Add a team parent…",
         max: 6,
         emptyText: team
-          ? "Add parent or guardian emails to this team's players (Edit Players) first."
+          ? "Link families with emails to this team's players (Parents) first."
           : "Save the team and add its players first; team parents are chosen from their parents.",
         hint: "They sign in to see the team's contact list and add team events.",
         readOnly: locked,
@@ -222,145 +221,6 @@ const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
 const lower = (email) => String(email || "").trim().toLowerCase();
 const childName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
-// A parent or guardian across their children's records (matched by email):
-// name, email, and phone update every child; relationship is per child. A new
-// email moves their team-parent assignments and access block.
-function ParentModal({ club, setClub, email, disabled, onClose }) {
-  const { site, players, teams } = club;
-  const children = players.filter((p) => (p.guardians || []).some((g) => lower(g.email) === email));
-  const entry = (p) => p.guardians.find((g) => lower(g.email) === email);
-  const first = children[0] ? entry(children[0]) : {};
-  const [values, setValues] = useState({
-    name: first.name || "",
-    email: first.email || email,
-    phone: first.phone || "",
-    relationships: Object.fromEntries(children.map((p) => [p.player_id, entry(p).relationship || ""])),
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "—";
-  const parentOf = teams.filter((t) => (t.team_parent_emails || []).includes(email));
-  const differs = children.some((p) => (entry(p).name || "") !== (first.name || "") || (entry(p).phone || "") !== (first.phone || ""));
-
-  async function save() {
-    const next = lower(values.email);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(next)) return setError("Check the email.");
-    setBusy(true);
-    setError("");
-    try {
-      const saved = [];
-      for (const p of children) {
-        const guardians = p.guardians.map((g) =>
-          lower(g.email) === email
-            ? { ...g, name: values.name.trim(), email: values.email.trim(), phone: values.phone.trim(), relationship: values.relationships[p.player_id] }
-            : g
-        );
-        saved.push(await api.updatePlayer(site.site_id, p.player_id, { guardians }));
-      }
-      const movedTeams = [];
-      if (next !== email) {
-        for (const t of parentOf) {
-          const emails = t.team_parent_emails.map((e) => (e === email ? next : e));
-          movedTeams.push(await api.updateTeam(site.site_id, t.team_id, { team_parent_emails: emails }));
-        }
-        if (disabled) {
-          await api.setAccess(site.site_id, next, true);
-          await api.setAccess(site.site_id, email, false);
-        }
-      }
-      setClub((c) => ({
-        ...c,
-        players: saved.reduce((list, p) => replaceIn(list, "player_id", p), c.players),
-        teams: movedTeams.reduce((list, t) => replaceIn(list, "team_id", t), c.teams),
-        blocks:
-          next !== email && disabled
-            ? [...(c.blocks || []).filter((b) => b.email !== email), { email: next }]
-            : c.blocks,
-      }));
-      onClose();
-    } catch (e) {
-      setError(e.message);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      title={values.name || email}
-      wide
-      onClose={onClose}
-      footer={
-        <>
-          <button className="btn" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" onClick={save} disabled={busy || children.length === 0}>
-            {busy ? "Saving…" : "Save"}
-          </button>
-        </>
-      }
-    >
-      <div className="field-grid">
-        <label className="field half">
-          <span>Name</span>
-          <input value={values.name} maxLength={100} onChange={(e) => setValues({ ...values, name: e.target.value })} />
-        </label>
-        <label className="field half">
-          <span>Phone</span>
-          <input value={values.phone} maxLength={40} onChange={(e) => setValues({ ...values, phone: e.target.value })} />
-        </label>
-        <label className="field">
-          <span>Email (sign-in)</span>
-          <input value={values.email} maxLength={254} onChange={(e) => setValues({ ...values, email: e.target.value })} />
-          <small>
-            They sign in with this. Changing it moves their access, including their children's files, to the new
-            address.
-          </small>
-        </label>
-      </div>
-      {differs && <p className="muted small">Their name or phone differs between children; saving uses these for all of them.</p>}
-
-      <h3 className="modal-subheading">Children</h3>
-      <table className="record-table">
-        <thead>
-          <tr>
-            <th>Player</th>
-            <th>Team</th>
-            <th>Relationship</th>
-          </tr>
-        </thead>
-        <tbody>
-          {children.map((p) => (
-            <tr key={p.player_id}>
-              <td>
-                {p.number && <span className="muted">#{p.number} </span>}
-                <strong>{childName(p)}</strong>
-              </td>
-              <td>{teamName(p.team_id)}</td>
-              <td>
-                <input
-                  className="grid-input"
-                  value={values.relationships[p.player_id]}
-                  maxLength={30}
-                  placeholder="e.g. Mother"
-                  aria-label={`Relationship to ${childName(p)}`}
-                  onChange={(e) => setValues({ ...values, relationships: { ...values.relationships, [p.player_id]: e.target.value } })}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {parentOf.length > 0 && (
-        <p className="small">
-          <strong>Team parent:</strong> {parentOf.map((t) => t.name).join(", ")}
-        </p>
-      )}
-      {error && <p className="error-text">{error}</p>}
-    </Modal>
-  );
-}
-
 // A player with their own email: read-only here (players are edited in
 // Edit Players).
 function PlayerInfoModal({ club, email, onClose }) {
@@ -407,7 +267,7 @@ function PlayerInfoModal({ club, email, onClose }) {
             </p>
           </div>
           <div className="field half">
-            <span>Parents / guardians</span>
+            <span>Family</span>
             <p className="read-only">
               {(p.guardians || []).map((g) => [g.name, g.relationship && `(${g.relationship})`].filter(Boolean).join(" ")).join(", ") || "—"}
             </p>
@@ -419,11 +279,525 @@ function PlayerInfoModal({ club, email, onClose }) {
   );
 }
 
+// Families (the Parents section, admins; families Lambda). A family is a
+// parent who signs in, other contacts (spouses, grandparents...: who gets
+// notified, who may sign in), and children: `player_ids`, their player rows
+// (one per team; Edit Players has the details). Sign-in can be switched off
+// or end on a date. Players' `guardians` are made from these by the club
+// GET; familyGuardians() keeps them in step after a save here.
+// Families saved before children were player links have `children`
+// [{player_ids}] (common.family_players); the next save converts them.
+export const familyPlayers = (f) => f.player_ids ?? (f.children || []).flatMap((c) => c.player_ids || []);
+
+export function familyGuardians(families, playerId) {
+  const out = [];
+  for (const f of families) {
+    if (!familyPlayers(f).includes(playerId)) continue;
+    for (const person of [f.parent || {}, ...(f.contacts || [])]) {
+      const entry = Object.fromEntries(["name", "relationship", "phone", "email"].map((k) => [k, person[k] || ""]));
+      if (Object.values(entry).some(Boolean)) out.push(entry);
+    }
+  }
+  return out;
+}
+
+const BLANK_PERSON = { name: "", relationship: "", email: "", phone: "", hide_contact: false };
+const NEW_FAMILY = { parent: BLANK_PERSON, contacts: [], children: [], sign_in: "on", access_until: "" };
+// A child's player-row fields the Parents form edits (families Lambda's
+// _apply_children).
+const CHILD_KEYS = ["first_name", "last_name", "team_id", "birth_date", "email", "phone"];
+const FAMILY_TABS = [
+  ["parent", "Parent"],
+  ["contacts", "Contacts"],
+  ["children", "Children"],
+  ["access", "Access/Logs"],
+];
+
+// "On", "Off", "Ended Jan 5, 2027", or "Until ..." (common.family_open).
+function familyAccess(f, today) {
+  if (f.sign_in === "off") return { label: "Access off", off: true };
+  if (f.access_until && f.access_until < today) return { label: `Ended ${formatDate(f.access_until)}`, off: true };
+  if (f.access_until) return { label: `Until ${formatDate(f.access_until)}`, off: false };
+  return { label: "Can sign in", off: false };
+}
+
+function FamilyModal({ club, family, onSave, onClose }) {
+  // Children are the family's player rows, edited here like contacts (the
+  // families Lambda writes them to the rosters).
+  const [values, setValues] = useState(() => {
+    const byId = Object.fromEntries((club.players || []).map((p) => [p.player_id, p]));
+    const children = (family ? familyPlayers(family) : [])
+      .map((id) => byId[id])
+      .filter(Boolean)
+      .map((p) => ({
+        ...Object.fromEntries(["player_id", ...CHILD_KEYS].map((k) => [k, p[k] || ""])),
+        hide_birth_date: p.birth_date_public !== true,
+        hide_contact: p.hide_contact === true,
+      }));
+    return structuredClone({ ...NEW_FAMILY, ...(family || {}), children });
+  });
+  const [tab, setTab] = useState("parent");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const teamOptions = [...club.teams].sort((a, b) => (a.order || 0) - (b.order || 0)).map((t) => [t.team_id, teamLabel(t)]);
+  const teamName = (id) => club.teams.find((t) => t.team_id === id)?.name || "";
+  const personFields = [
+    { name: "name", label: "Name", type: "text", half: true },
+    { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
+    { name: "email", label: "Email", type: "text", half: true },
+    { name: "phone", label: "Phone", type: "text", half: true },
+    {
+      name: "hide_contact",
+      type: "checkbox",
+      text: "Hide contact information",
+      hint: "Saved for later (e.g. club messages); nothing uses it yet.",
+      half: true,
+    },
+  ];
+
+  async function save() {
+    // A parent heads one family; contacts may be in several (the families
+    // Lambda checks too).
+    const parentEmail = (f) => (f.parent?.email || "").trim().toLowerCase();
+    const mine = parentEmail(values);
+    if (mine && (club.families || []).some((f) => f.family_id !== family?.family_id && parentEmail(f) === mine)) {
+      setError(`${values.parent.email.trim()} is already the parent of another family. Add them as a contact instead.`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(values);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={family ? family.parent.name || family.parent.email || "Family" : "New family"}
+      wide
+      className="modal-tabbed"
+      onClose={onClose}
+      footer={
+        <>
+          {/* In the footer, so it shows however far down the form is scrolled. */}
+          {error && <p className="error-text modal-footer-error">{error}</p>}
+          <button className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" onClick={save} disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <div className="tabs" role="tablist" aria-label="Family">
+        {FAMILY_TABS.map(([key, label]) => (
+          <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+            {label}
+            {key === "contacts" && values.contacts.length > 0 && ` (${values.contacts.length})`}
+            {key === "children" && values.children.length > 0 && ` (${values.children.length})`}
+          </button>
+        ))}
+      </div>
+      {tab === "parent" && (
+        <>
+          <FieldList
+            fields={personFields.map((f) => (f.name === "email" ? { ...f, label: "Email (signs in with this)" } : f))}
+            values={values.parent}
+            onChange={(parent) => setValues((v) => ({ ...v, parent }))}
+          />
+          <h3 className="modal-subheading">Files</h3>
+          {family ? (
+            <FilesPanel
+              siteId={club.site.site_id}
+              owner={familyFiles(family.family_id)}
+              isAdmin
+              showLog={false}
+              who="only club admins and this family (the parent and contacts who can sign in) can download these."
+              emptyText="No files yet. Add a contract, release form, or anything else for this family."
+            />
+          ) : (
+            <p className="muted small">Save the family first, then add contracts and release forms here.</p>
+          )}
+        </>
+      )}
+      {tab === "contacts" && (
+        <>
+          <p className="muted small">
+            Spouses, partners, grandparents… Notified ones get club messages; those who can sign in see this family's children and files.
+          </p>
+          <FieldList
+            fields={[
+              {
+                name: "contacts",
+                type: "list",
+                itemLabel: "Contact",
+                collapsible: true,
+                max: 6,
+                fields: [
+                  ...personFields,
+                  { name: "notify", type: "checkbox", text: "Notify (club messages)", half: true },
+                  { name: "can_sign_in", type: "checkbox", text: "Can sign in (needs an email)", half: true },
+                ],
+                newItem: { ...BLANK_PERSON, notify: true, can_sign_in: false },
+              },
+            ]}
+            values={values}
+            onChange={(next) => setValues((v) => ({ ...v, contacts: next.contacts }))}
+          />
+        </>
+      )}
+      {tab === "children" && (
+        <>
+          <p className="muted small">One entry per team a child plays on, or one with no team. Number, position, photo, and the rest are in Edit Players.</p>
+          <FieldList
+            fields={[
+              {
+                name: "children",
+                type: "list",
+                itemLabel: "Child",
+                itemTitle: (c) => `${childName(c)} · ${teamName(c.team_id) || "No team"}`,
+                collapsible: true,
+                max: 20,
+                fields: [
+                  { name: "first_name", label: "First name", type: "text", half: true },
+                  { name: "last_name", label: "Last name", type: "text", half: true },
+                  { name: "team_id", label: "Team", type: "select", options: [["", "None (not on a team)"], ...teamOptions], half: true },
+                  { name: "birth_date", label: "Birth date", type: "date", half: true },
+                  {
+                    name: "hide_birth_date",
+                    type: "checkbox",
+                    text: "Hide birth date on the website",
+                    hint: 'Unchecked, Roster blocks show it (Edit Players\' "Birth date on website").',
+                    half: true,
+                  },
+                  {
+                    name: "email",
+                    label: "Email",
+                    type: "text",
+                    hint: "The child's own sign-in (13+, or with a parent's OK). Never shown on the website.",
+                    half: true,
+                  },
+                  { name: "phone", label: "Phone", type: "text", half: true },
+                  {
+                    name: "hide_contact",
+                    type: "checkbox",
+                    text: "Hide contact information",
+                    hint: "Saved with the child for later (e.g. club messages); nothing uses it yet.",
+                    half: true,
+                  },
+                ],
+                newItem: { player_id: "", ...Object.fromEntries(CHILD_KEYS.map((k) => [k, ""])), hide_birth_date: true, hide_contact: false },
+              },
+            ]}
+            values={values}
+            onChange={(next) => setValues((v) => ({ ...v, children: next.children }))}
+          />
+        </>
+      )}
+      {tab === "access" && (
+        <>
+          <FieldList
+            fields={[
+              {
+                name: "sign_in",
+                label: "Access enabled",
+                hint: "No stops everyone in this family from signing in: the parent and any contact marked Can sign in.",
+                type: "select",
+                options: [
+                  ["on", "Yes"],
+                  ["off", "No"],
+                ],
+                half: true,
+              },
+              {
+                name: "access_until",
+                label: "Access ends after (optional)",
+                type: "date",
+                hint: "After this day nobody in the family can sign in, e.g. when their term ends. The family stays on file.",
+                half: true,
+              },
+            ]}
+            values={values}
+            onChange={(next) => setValues((v) => ({ ...v, sign_in: next.sign_in, access_until: next.access_until }))}
+          />
+          <p className="muted small">Billing will be set up per family (coming soon).</p>
+          <h3 className="modal-subheading">File log</h3>
+          {family ? <FileLog siteId={club.site.site_id} owner={familyFiles(family.family_id)} /> : <p className="muted small">Nothing yet.</p>}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+export function ParentsSection({ club, setClub }) {
+  const { site, teams, players = [], families = [], blocks = [] } = club;
+  const [search, setSearch] = useState("");
+  const [teamFilter, setTeamFilter] = useState("");
+  const [accessFilter, setAccessFilter] = useState("");
+  const [sort, setSort] = useState({ key: "name", dir: "asc" });
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [editing, setEditing] = useState(null); // { family | null }
+  const [deleting, setDeleting] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const today = todayIso();
+  const blocked = new Set(blocks.map((b) => b.email));
+  const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
+  const playerById = Object.fromEntries(players.map((p) => [p.player_id, p]));
+  const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "";
+  const kids = (f) =>
+    familyPlayers(f)
+      .map((id) => playerById[id])
+      .filter(Boolean);
+  const parentName = (f) => f.parent?.name || f.parent?.email || "No name";
+
+  const rows = families.map((f) => ({
+      ...f, kids: kids(f), access: familyAccess(f, today) }))
+    .map((f) => ({ ...f,
+      teamIds: [...new Set(f.kids.map((p) => p.team_id).filter(Boolean)) ] }))
+  ;
+  const words = search.trim().toLowerCase();
+  const shown = rows.filter(
+    (f) =>
+      (!words || [f.parent, ...(f.contacts || [])]
+          .flatMap((p) => [p.name, p.email, p.phone])
+          .concat(f.kids.map(childName))
+          .join(" ")
+          .toLowerCase().includes(words)) &&
+      (!teamFilter || (teamFilter === "none" ? f.teamIds.length === 0 : f.teamIds.includes(teamFilter)))
+  &&
+      (!accessFilter || (accessFilter === "off") === f.access.off),
+  );
+  const sortValue = {
+    name: (f) => parentName (f).toLowerCase(),
+    email: (f) => (f.parent?.email|| "").toLowerCase(),
+    children: (f) => f.kids.map(childName).sort().join(", ").toLowerCase(),
+    }[sort.key];
+  shown.sort((a, b) => {
+    const [x, y] = [sortValue(a), sortValue(b)];
+    if (!x !== !y) return x ? -1 : 1;
+    return (sort.dir === "asc" ? x.localeCompare(y) : y.localeCompare(x)) || parentName(a).localeCompare(parentName(b));
+  });
+  const pages = Math.max(1, Math.ceil(shown.length / pageSize));
+  const current = Math.min(page, pages - 1);
+  const pageRows = shown.slice(current * pageSize, (current + 1) * pageSize);
+  const refilter = (set) => (value) => {
+    set(value);
+    setPage(0);
+  };
+
+  // A saved family, and the players' parents made from the families.
+  const keep = (saved, removedId) =>
+    setClub((c) => {
+      const next = removedId ? (c.families || []).filter((f) => f.family_id !== removedId) : replaceIn(c.families || [], "family_id", saved);
+      return { ...c, families: next, players: c.players.map((p) => ({ ...p, guardians: familyGuardians(next, p.player_id) })) };
+    });
+
+  async function save(values) {
+    const { parent, contacts, children, sign_in, access_until } = values;
+    const body = {
+      parent,
+      contacts,
+      children: children.map(({ hide_birth_date, ...c }) => ({ ...c, birth_date_public: !hide_birth_date })),
+      sign_in,
+      access_until,
+    };
+    const { players: changed = [], ...saved } = editing.family
+      ? await api.updateFamily(site.site_id, editing.family.family_id, body)
+      : await api.createFamily(site.site_id, body);
+    // The children's player rows it added or changed.
+    if (changed.length) setClub((c) => ({ ...c, players: changed.reduce((list, p) => replaceIn(list, "player_id", p), c.players) }));
+    keep(saved);
+    setEditing(null);
+  }
+
+  const person = (p, extra) => (
+    <div key={p.email || p.name} className="small">
+      {p.name || p.email}
+      {p.relationship && <span className="muted"> ({p.relationship})</span>}
+      {extra}
+    </div>
+  );
+
+  return (
+    <>
+      <RecordSection
+        title="Parents"
+        intro="Each family: the parent who signs in, other contacts, and the children (added to their teams' rosters). Parents see their children's teams, schedules, and files; you choose which contacts are notified and which can sign in. Turn a family's access off, or set the day it ends (when their term is up, say)."
+        toolbar={
+          <>
+            <input
+              className="access-search"
+              type="search"
+              value={search}
+              placeholder="Search by name, child, email, or phone"
+              aria-label="Search families"
+              onChange={(e) => refilter(setSearch)(e.target.value)}
+            />
+            <label className="inline-field">
+              Team
+              <select value={teamFilter} onChange={(e) => refilter(setTeamFilter)(e.target.value)}>
+                <option value="">All teams</option>
+                {sortedTeams.map((t) => (
+                  <option key={t.team_id} value={t.team_id}>
+                    {teamLabel(t)}
+                  </option>
+                ))}
+                <option value="none">No team</option>
+              </select>
+            </label>
+            <label className="inline-field">
+              User access
+              <select value={accessFilter} onChange={(e) => refilter(setAccessFilter)(e.target.value)}>
+                <option value="">All</option>
+                <option value="on">Can sign in</option>
+                <option value="off">Off or ended</option>
+              </select>
+            </label>
+            <span className="muted small">{shown.length === rows.length ? `${rows.length} families` : `${shown.length} of ${rows.length} families`}</span>
+          </>
+        }
+        items={pageRows}
+        rowKey={(f) => f.family_id}
+        addLabel="Family"
+        canAdd={false}
+        canEdit={() => false}
+        canDelete={() => false}
+        emptyText={rows.length ? "No families match." : "No families yet. Add one with + Family."}
+        sort={sort}
+        onSort={(key) => {
+          setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }));
+          setPage(0);
+        }}
+        buttonClass="btn btn-sm"
+        compact
+        rowClass={(f) => (f.access.off ? "row-disabled" : "")}
+        footer={
+          <div className="pager">
+            <button className="btn btn-primary btn-sm" onClick={() => setEditing({ family: null })}>
+              + Family
+            </button>
+            {shown.length > 0 && (
+              <>
+                <span className="muted small">
+                  {current * pageSize + 1}–{Math.min(shown.length, (current + 1) * pageSize)} of {shown.length}
+                </span>
+                <label className="inline-field">
+                  Rows
+                  <select value={pageSize} onChange={(e) => refilter(setPageSize)(Number(e.target.value))}>
+                    {[10, 25, 50].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="btn btn-sm" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                  ‹ Previous
+                </button>
+                <span className="small">
+                  Page {current + 1} of {pages}
+                </span>
+                <button className="btn btn-sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                  Next ›
+                </button>
+              </>
+            )}
+          </div>
+        }
+        columns={[
+          {
+            label: "Parent",
+            sortKey: "name",
+            render: (f) => (
+              <>
+                <strong>{parentName(f)}</strong>
+                {f.parent?.relationship && <span className="muted small"> ({f.parent.relationship})</span>}
+                {f.parent?.phone && <span className="muted small"> · {f.parent.phone}</span>}
+                {/* Only what needs attention: off, ended, or ending. */}
+                {(f.access.off || f.access_until) && <span className={f.access.off ? "pill pill-danger" : "pill"}>{f.access.label}</span>}
+                {blocked.has((f.parent?.email || "").toLowerCase()) && <span className="pill pill-danger">Access disabled</span>}
+              </>
+            ),
+          },
+          { label: "Email", sortKey: "email", render: (f) => f.parent?.email || <span className="muted">No email: can't sign in</span> },
+          {
+            label: "Contacts",
+            render: (f) =>
+              (f.contacts || []).length
+                ? f.contacts.map((c) =>
+                    person(
+                      c,
+                      <span className="muted">
+                        {c.notify ? " · notified" : ""}
+                        {c.can_sign_in ? " · signs in" : ""}
+                      </span>,
+                    ),
+                  )
+                : "—",
+          },
+          {
+            label: "Children",
+            sortKey: "children",
+            render: (f) =>
+              f.kids.length
+                ? f.kids.map((p) => (
+                    <div key={p.player_id} className="small">
+                      {childName(p)}
+                      <span className="muted"> · {teamName(p.team_id) || "No team"}</span>
+                    </div>
+                  ))
+                : "—",
+          },
+        ]}
+        rowActions={(f) => (
+          <>
+            <button className="btn btn-sm" onClick={() => setEditing({ family: f })}>
+              Edit
+            </button>
+            <IconButton
+              icon="trash"
+              label="Delete family"
+              className="danger"
+              onClick={() => {
+                setDeleteError("");
+                setDeleting(f);
+              }}
+            />
+          </>
+        )}
+      />
+      {editing && <FamilyModal club={club} family={editing.family} onSave={save} onClose={() => setEditing(null)} />}
+      {deleting && (
+        <ConfirmModal
+          title="Delete this family?"
+          message={`${parentName(deleting)}'s family, its contacts, and its sign-in will be removed. Players stay on their teams.`}
+          error={deleteError}
+          onConfirm={async () => {
+            try {
+              await api.deleteFamily(site.site_id, deleting.family_id);
+              keep(null, deleting.family_id);
+              setDeleting(null);
+            } catch (e) {
+              setDeleteError(e.message);
+            }
+          }}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </>
+  );
+}
+
 // Edit Access: everyone who can sign in. Staff are edited here; family come
 // from club data (Edit Players, Edit Teams). Anyone's access can be disabled
 // and re-enabled without losing roles or links.
 export function StaffSection({ club, setClub, myEmail }) {
-  const { site, staff, teams, players = [], blocks = [] } = club;
+  const { site, staff, teams, players = [], families = [], blocks = [] } = club;
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
@@ -431,7 +805,7 @@ export function StaffSection({ club, setClub, myEmail }) {
   const [busy, setBusy] = useState(false);
   const [accessError, setAccessError] = useState("");
   const [sort, setSort] = useState({ key: "name", dir: "asc" });
-  const [viewing, setViewing] = useState(null); // { kind: "parent" | "player", row }
+  const [viewing, setViewing] = useState(null); // { kind: "player", row }
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -454,16 +828,27 @@ export function StaffSection({ club, setClub, myEmail }) {
     rolesOf(m).forEach((r) => p.roles.add(r));
     teams.filter((t) => (t.coach_emails || []).includes(m.email)).forEach((t) => p.teamIds.add(t.team_id));
   }
+  // Parents: each family's parent and the contacts who may sign in (Parents).
+  const playerById = Object.fromEntries(players.map((pl) => [pl.player_id, pl]));
+  for (const f of families) {
+    const signIn = [f.parent || {}, ...(f.contacts || []).filter((c) => c.can_sign_in)].filter((x) => x.email);
+    const linked = familyPlayers(f)
+      .map((id) => playerById[id])
+      .filter(Boolean);
+    const kids = [...new Set(linked.map(childName))];
+    const teamIds = linked.map((pl) => pl.team_id).filter(Boolean);
+    const access = familyAccess(f, todayIso());
+    for (const x of signIn) {
+      const p = person(x.email);
+      p.name ||= x.name || "";
+      p.roles.add("parent");
+      teamIds.forEach((id) => p.teamIds.add(id));
+      if (kids.length) p.notes.push(`Family of ${kids.join(", ")}`);
+      if (access.off) p.notes.push(`Family ${access.label.toLowerCase()}`);
+    }
+  }
   for (const pl of players) {
     const child = [pl.first_name, pl.last_name].filter(Boolean).join(" ") || "a player";
-    for (const g of pl.guardians || []) {
-      if (!g.email) continue;
-      const p = person(g.email);
-      p.name ||= g.name || "";
-      p.roles.add("parent");
-      p.teamIds.add(pl.team_id);
-      p.notes.push(`Parent of ${child}`);
-    }
     if (pl.email) {
       const p = person(pl.email);
       p.name ||= child;
@@ -480,29 +865,32 @@ export function StaffSection({ club, setClub, myEmail }) {
     }
   }
 
-  const rows = [...people.values()]
-    .map((p) => ({
-      ...(p.member || {}),
-      email: p.email,
-      name: p.name,
-      allRoles: ALL_ROLES.filter((r) => p.roles.has(r)),
-      teamIds: [...p.teamIds].filter(Boolean),
-      notes: p.notes,
-      isStaff: !!p.member,
-      accessDisabled: blocked.has(p.email) || p.member?.disabled === true,
-    }))
+  const rows = [...people.values()].map((p) => ({
+    ...(p.member || {}),
+    email: p.email,
+    name: p.name,
+    allRoles: ALL_ROLES.filter((r) => p.roles.has(r)),
+    teamIds: [...p.teamIds].filter(Boolean),
+    notes: p.notes,
+    isStaff: !!p.member,
+    accessDisabled: blocked.has(p.email) || p.member?.disabled === true,
+  }));
   const words = search.trim().toLowerCase();
   const shown = rows.filter(
     (r) =>
       (!words || `${r.name} ${r.email}`.toLowerCase().includes(words)) &&
       (!roleFilter || r.allRoles.includes(roleFilter)) &&
-      (!teamFilter || (teamFilter === "none" ? r.teamIds.length === 0 : r.teamIds.includes(teamFilter)))
+      (!teamFilter || (teamFilter === "none" ? r.teamIds.length === 0 : r.teamIds.includes(teamFilter))),
   );
   // Sorted by the chosen header (empty values last either way), then by
   // name, then paged.
   const sortValue = {
     name: (r) => (r.name || r.email).toLowerCase(),
-    roles: (r) => r.allRoles.map((role) => WORKSPACES[role].label).join(", ").toLowerCase(),
+    roles: (r) =>
+      r.allRoles
+        .map((role) => WORKSPACES[role].label)
+        .join(", ")
+        .toLowerCase(),
     teams: (r) => r.teamIds.map(teamName).filter(Boolean).sort().join(", ").toLowerCase(),
     details: (r) => [r.accessDisabled ? "access disabled" : "", ...r.notes].join(" ").trim().toLowerCase(),
   }[sort.key];
@@ -561,7 +949,7 @@ export function StaffSection({ club, setClub, myEmail }) {
     <>
       <RecordSection
         title="Access"
-        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents and players come from Edit Players (guardian and player emails) and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Edit Players (player emails), and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
         toolbar={
           <>
             <input
@@ -595,9 +983,7 @@ export function StaffSection({ club, setClub, myEmail }) {
                 <option value="none">No team</option>
               </select>
             </label>
-            <span className="muted small">
-              {shown.length === rows.length ? `${rows.length} people` : `${shown.length} of ${rows.length} people`}
-            </span>
+            <span className="muted small">{shown.length === rows.length ? `${rows.length} people` : `${shown.length} of ${rows.length} people`}</span>
           </>
         }
         items={pageRows}
@@ -679,9 +1065,9 @@ export function StaffSection({ club, setClub, myEmail }) {
         rowActions={(r) => (
           <>
             {r.allRoles.includes("parent") && (
-              <button className="btn btn-sm" onClick={() => setViewing({ kind: "parent", row: r })}>
-                Parent info
-              </button>
+              <a className="btn btn-sm" href={workspaceHref(site.site_id, "admin", "parents")}>
+                Family
+              </a>
             )}
             {r.allRoles.includes("player") && !r.allRoles.includes("parent") && !r.isStaff && (
               <button className="btn btn-sm" onClick={() => setViewing({ kind: "player", row: r })}>
@@ -696,20 +1082,9 @@ export function StaffSection({ club, setClub, myEmail }) {
             ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
             : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
           { name: "name", label: "Name", type: "text", half: true },
-          {
-            name: "roles",
-            label: "Roles",
-            type: "checklist",
-            options: ROLE_ORDER.map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]),
-          },
+          { name: "roles", label: "Roles", type: "checklist", options: ROLE_ORDER.map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]) },
           { name: "title", label: "Title on the website", type: "text", placeholder: "e.g. Head Coach, 14U" },
-          {
-            name: "show_on_site",
-            label: "Website",
-            type: "checkbox",
-            text: "Show on the website (Contact blocks)",
-            half: true,
-          },
+          { name: "show_on_site", label: "Website", type: "checkbox", text: "Show on the website (Contact blocks)", half: true },
           { name: "show_email", label: "Public email", type: "checkbox", text: "Show their email", half: true },
           { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
           // Cropped square when picked, as Staff and Contact blocks show it.
@@ -742,15 +1117,6 @@ export function StaffSection({ club, setClub, myEmail }) {
         }}
       />
       {accessError && !disabling && <p className="error-text">{accessError}</p>}
-      {viewing?.kind === "parent" && (
-        <ParentModal
-          club={club}
-          setClub={setClub}
-          email={viewing.row.email}
-          disabled={viewing.row.accessDisabled}
-          onClose={() => setViewing(null)}
-        />
-      )}
       {viewing?.kind === "player" && <PlayerInfoModal club={club} email={viewing.row.email} onClose={() => setViewing(null)} />}
       {disabling && (
         <ConfirmModal
@@ -1828,10 +2194,9 @@ const PLAYER_FIELDS = [
   "birth_date_public",
   "email",
   "phone",
-  "guardians",
-];
+  ];
 
-const PLAYER_BLANKS = { guardians: [], birth_date_public: false };
+const PLAYER_BLANKS = { birth_date_public: false };
 
 function pickPlayer(values) {
   return Object.fromEntries(PLAYER_FIELDS.map((f) => [f, values[f] ?? PLAYER_BLANKS[f] ?? ""]));
@@ -1868,6 +2233,14 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
   const [filesFor, setFilesFor] = useState(null); // a saved player
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+  // Rows whose parents' phones and emails are showing (per row, this visit).
+  const [contactsShown, setContactsShown] = useState(() => new Set());
+  const toggleContacts = (key) =>
+    setContactsShown((was) => {
+      const next = new Set(was);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
   const canEdit = myTeamIds.has(teamId);
 
   const roster = players
@@ -1896,7 +2269,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
   }
 
   function addRow() {
-    const values = { ...pickPlayer({}), team_id: teamId, guardians: [] };
+    const values = { ...pickPlayer({}), team_id: teamId, };
     setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
   }
 
@@ -1908,7 +2281,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
       const saved = row.player
         ? await api.updatePlayer(site.site_id, row.player.player_id, fields)
         : await api.createPlayer(site.site_id, fields);
-      setClub((c) => ({ ...c, players: replaceIn(c.players, "player_id", saved) }));
+      // Parents come from Families (the club GET adds them); keep them.
+      setClub((c) => ({ ...c, players: replaceIn(c.players, "player_id", { ...saved, guardians: row.player?.guardians || [] }) }));
       undo(row);
     } catch (e) {
       setErrors((all) => ({ ...all, [row.key]: e.message }));
@@ -1942,7 +2316,14 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
       ) : (
         <span>{v[field] || ""}</span>
       );
-    const filled = v.photo || v.bio || v.birth_date || v.email || v.phone || (v.guardians || []).length;
+    const filled = v.photo || v.bio || v.birth_date || v.email || v.phone || (row.player?.guardians || []).length;
+    // "Show contact information": every parent's phone and email, the
+    // player's own phone and email, and a birth date hidden from the website.
+    const guardians = row.player?.guardians || [];
+    const ownDetails = [v.phone, v.email].filter(Boolean);
+    const hiddenBirthDate = v.birth_date && v.birth_date_public !== true;
+    const hasContactInfo = ownDetails.length > 0 || hiddenBirthDate || guardians.some((g) => g.phone || (g.name && g.email));
+    const shown = contactsShown.has(row.key);
     return (
       <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
         <td className="photo-cell">
@@ -1953,7 +2334,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
             aria-label={v.photo ? "Change photo" : "Add a photo"}
             title={v.photo ? "Change photo" : "Add a photo"}
             disabled={!canEdit}
-            onClick={() => setMore({ key: row.key, values: { ...v, guardians: structuredClone(v.guardians || []) } })}
+            onClick={() => setMore({ key: row.key, values: { ...v, } })}
           >
             {v.photo ? <img src={v.photo} alt="" /> : <span aria-hidden="true">+</span>}
           </button>
@@ -1965,6 +2346,56 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
         <td>{input("grade", "e.g. 8", { inputMode: "numeric", "aria-label": "Grade" })}</td>
         <td>{input("height", "5'10\"")}</td>
         <td>{input("weight", "e.g. 150", { inputMode: "numeric", "aria-label": "Weight in pounds" })}</td>
+        <td className="small">
+          {/* Public birth dates show; hidden ones wait for "Show contact information". */}
+          {!v.birth_date ? (
+            <span className="muted">—</span>
+          ) : !hiddenBirthDate ? (
+            formatDate(v.birth_date)
+          ) : shown ? (
+            <>
+              {formatDate(v.birth_date)}
+              <div className="muted">Hidden on website</div>
+            </>
+          ) : (
+            <span className="muted">Hidden</span>
+          )}
+        </td>
+        <td className="parents-cell">
+          {/* Parents from Families (linking this player); coaches get them, and
+              the player's private details, for their own teams only. */}
+          {guardians.length ? (
+            guardians.map((g, i) => (
+              <div key={i} className="small">
+                {g.name || g.email}
+                {g.relationship && <span className="muted"> ({g.relationship})</span>}
+                {shown &&
+                  [g.phone, g.name && g.email].filter(Boolean).map((x) => (
+                    <div key={x} className="muted">
+                      {x}
+                    </div>
+                  ))}
+              </div>
+            ))
+          ) : (
+            <span className="muted small">No parents linked</span>
+          )}
+          {shown && ownDetails.length > 0 && (
+            <div className="small">
+              Player
+              {ownDetails.map((x) => (
+                <div key={x} className="muted">
+                  {x}
+                </div>
+              ))}
+            </div>
+          )}
+          {hasContactInfo && (
+            <button type="button" className="link-button small" aria-expanded={shown} onClick={() => toggleContacts(row.key)}>
+              {shown ? "Hide contact information" : "Show contact information"}
+            </button>
+          )}
+        </td>
         <td className="row-actions">
           {canEdit && row.player && (
             <IconButton icon="file" label="Files (contracts, forms)" onClick={() => setFilesFor(row.player)} />
@@ -1975,7 +2406,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
                 icon="more"
                 label={filled ? "Photo, bio, contacts (filled in)" : "Photo, bio, contacts"}
                 className={filled ? "has-more" : ""}
-                onClick={() => setMore({ key: row.key, values: { ...v, guardians: structuredClone(v.guardians || []) } })}
+                onClick={() => setMore({ key: row.key, values: { ...v, } })}
               />
               {dirty(row) ? (
                 <>
@@ -2066,6 +2497,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
             <div className="table-wrap">
               <table className="record-table games-grid players-grid">
                 <colgroup>
+                  <col className="col-photo" />
                   <col className="col-number" />
                   <col />
                   <col />
@@ -2073,6 +2505,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
                   <col className="col-grade" />
                   <col className="col-size" />
                   <col className="col-size" />
+                  <col className="col-birth" />
+                  <col className="col-parents" />
                   <col className="col-actions" />
                 </colgroup>
                 <thead>
@@ -2085,6 +2519,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
                     <th>Grade</th>
                     <th>Height</th>
                     <th>Weight (lb)</th>
+                    <th>Birth date</th>
+                    <th>Parents &amp; contacts</th>
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -2110,8 +2546,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
               <button
                 className="btn btn-primary"
                 onClick={() => {
-                  const { photo, bio, birth_date, birth_date_public, email, phone, guardians } = more.values;
-                  setValues(moreRow, { photo, bio, birth_date, birth_date_public, email, phone, guardians });
+                  const { photo, bio, birth_date, birth_date_public, email, phone } = more.values;
+                  setValues(moreRow, { photo, bio, birth_date, birth_date_public, email, phone });
                   setMore(null);
                 }}
               >
@@ -2126,33 +2562,31 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
               { name: "photo", label: "Photo (public)", type: "image", crop: 1 },
               { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
               { name: "birth_date", label: "Birth date", type: "date", half: true },
-              {
-                name: "birth_date_public",
-                label: "Birth date on website",
-                type: "checkbox",
-                text: "Public (shown on Roster blocks)",
-                half: true,
-              },
+              { name: "birth_date_public", label: "Birth date on website", type: "checkbox", text: "Public (shown on Roster blocks)", half: true },
               { name: "phone", label: "Player phone (private)", type: "text", half: true },
               { name: "email", label: "Player email (private)", type: "text", half: true },
-              {
-                name: "guardians",
-                label: "Parents / guardians (private)",
-                type: "list",
-                itemLabel: "Contact",
-                fields: [
-                  { name: "name", label: "Name", type: "text", half: true },
-                  { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
-                  { name: "phone", label: "Phone", type: "text", half: true },
-                  { name: "email", label: "Email", type: "text", half: true },
-                ],
-                newItem: { name: "", relationship: "", phone: "", email: "" },
-              },
             ]}
             values={more.values}
             onChange={(values) => setMore((m) => ({ ...m, values }))}
           />
-          <p className="muted small">Then Save the row to keep these.</p>
+          <h3 className="modal-subheading">Family (private)</h3>
+          {(moreRow.player?.guardians || []).length ? (
+            <ul className="family-children">
+              {moreRow.player.guardians.map((g, i) => (
+                <li key={i}>
+                  {[g.name || g.email, g.relationship && `(${g.relationship})`].filter(Boolean).join(" ")}
+                  {g.phone && <span className="muted small"> · {g.phone}</span>}
+                  {g.email && g.name && <span className="muted small"> · {g.email}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">No family linked yet.</p>
+          )}
+          <p className="muted small">
+            Parents and contacts are kept in <strong>Parents</strong> (club admins), where a child is linked to this player. Save the row to keep the changes
+            above.
+          </p>
         </Modal>
       )}
 

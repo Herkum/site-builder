@@ -448,7 +448,7 @@ export default function Preview({
   return (
     <div ref={stageRef} className={`preview-stage preview-${device}`}>
       {/* No allow-same-origin: the preview runs user content and must not
-          reach the editor's sessionStorage token. */}
+          reach the editor's localStorage token. */}
       <iframe ref={iframeRef} title="Page preview" sandbox="allow-scripts" srcDoc={html} style={frameStyle} />
     </div>
   );

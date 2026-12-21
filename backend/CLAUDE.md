@@ -12,29 +12,35 @@ read Staff), and its routes in `local.routes`.
 Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
 `staff_member`, `club_for_role`, `access_blocked`, `query_all`,
-`valid_date`, `refresh_site`. Import them (`from common import ...`); don't
-copy them into a handler, and don't name a function's file like one in
+`valid_date`, `refresh_site`, and for parents `caller_families`,
+`family_open`, `family_sign_in_emails`, `family_guardians`, `save_family`.
+Import them (`from common import ...`); don't copy them into a handler, and don't name a function's file like one in
 `backend/common`.
 
 Tests: `python3 -m unittest discover backend/tests` (in-memory fakes, no
 AWS; the parity test needs `node`). Lint: `.venv/bin/ruff check backend`.
 One-off data scripts in `scripts/` are dry runs unless `--apply`.
 
-## Player files
+## Player and family files
 
 Private, **versioned** bucket (`infra/s3_files.tf`: no CloudFront, public
-access blocked, SSE, TLS-only) at `files/<site_id>/<player_id>/<file_id>`,
-read only by the **files** Lambda. PDF, JPEG, PNG up to 10 MB.
+access blocked, SSE, TLS-only) at `files/<site_id>/<player_id>/<file_id>`
+or `files/<site_id>/families/<family_id>/<file_id>`, read only by the
+**files** Lambda. PDF, JPEG, PNG up to 10 MB. Routes under
+`.../players/{player_id}/files` or `.../families/{family_id}/files`; rows
+carry `player_id` or `family_id` (indexes `by_player`, `by_family`).
 
 - Admins add, replace, rename, delete: presigned POST, then
   `PUT ... {"confirm": true}` records the S3 version (`head_object`).
   Replace = new version; delete = delete marker. Only admins get old
   versions or deleted files.
-- Admins, the team's coaches, and guardians download the current version
-  via a 5-minute presigned GET (`Content-Disposition: attachment`).
+- Admins, the team's coaches, and families linking the player (a family's
+  own files: that family) download the current version via a 5-minute
+  presigned GET (`Content-Disposition: attachment`). Families count only
+  while they may sign in.
 - **FileLog** records every change and download; the Lambda may only
   `PutItem` it. Only deleting the club removes it.
-- A player with files can't be deleted.
+- A player or family with files can't be deleted.
 
 ## Publishing and automatic updates
 
@@ -77,9 +83,11 @@ theme).
   `_club_data` *and* `_fingerprint`.
 - **Check disabled access wherever access is granted**: use `staff_member()`
   / `club_for_role()` for staff, `access_blocked()` before any family role.
-- **The Family table grants nothing**: re-check the player or team row (as
-  the family Lambda's `_access` and sites' `_family_roles` do). Anything
-  writing guardian, player, or team-parent emails must call `_sync_family`.
+- **The Family table grants nothing**: re-check the player, family, or
+  team row (as `caller_families`, the family Lambda's `_access`, and sites'
+  `_family_roles` do). Anything writing player, family, or team-parent
+  emails must update the index (`save_player`, `save_family`,
+  `_sync_family`).
 - **Player files never touch the sites bucket or CloudFront**; keep FileLog
   append-only (no `UpdateItem`/`DeleteItem` in IAM) and `FILE_TYPES` in
   api.js matching the Lambda's `TYPES`.

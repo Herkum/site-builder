@@ -38,6 +38,7 @@ locals {
     SPONSORS_TABLE_NAME        = aws_dynamodb_table.sponsors.name
     PUBLISHED_PAGES_TABLE_NAME = aws_dynamodb_table.published_pages.name
     FAMILY_TABLE_NAME          = aws_dynamodb_table.family.name
+    FAMILIES_TABLE_NAME        = aws_dynamodb_table.families.name
     PLAYER_FILES_TABLE_NAME    = aws_dynamodb_table.player_files.name
     FILE_LOG_TABLE_NAME        = aws_dynamodb_table.file_log.name
     ACCESS_BLOCKS_TABLE_NAME   = aws_dynamodb_table.access_blocks.name
@@ -51,7 +52,14 @@ locals {
     Resource = aws_dynamodb_table.access_blocks.arn
   }
 
-  # Players and teams keep the Family index in step with their emails.
+  # Families' sign-in emails reach a Parent's checks (common.caller_families).
+  families_read_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:GetItem", "dynamodb:Query"]
+    Resource = aws_dynamodb_table.families.arn
+  }
+
+  # Players, teams, and families keep the Family index in step with their emails.
   family_write_statement = {
     Effect   = "Allow"
     Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
@@ -85,6 +93,7 @@ locals {
             aws_dynamodb_table.schedule.arn,
             aws_dynamodb_table.published_pages.arn,
             aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.families.arn,
             aws_dynamodb_table.locations.arn,
             aws_dynamodb_table.albums.arn,
             aws_dynamodb_table.sponsors.arn,
@@ -263,6 +272,8 @@ locals {
           Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn]
         },
         local.family_write_statement,
+        # New team parents must be in one of the team's families.
+        local.families_read_statement,
       ]
     }
 
@@ -369,14 +380,53 @@ locals {
             aws_dynamodb_table.locations.arn,
           ]
         },
-        # Parents edit their family's contacts.
+        # Parents edit their children's details and their family's phones.
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
-          Resource = aws_dynamodb_table.players.arn
+          Resource = [aws_dynamodb_table.players.arn, aws_dynamodb_table.families.arn]
         },
+        local.families_read_statement,
         local.family_write_statement,
         local.access_blocks_read_statement,
+      ]
+    }
+
+    # Families (the Parents section): admins only.
+    families = {
+      env = local.club_tables_env
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        # Query: a parent's email heads one family (_email_taken).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.families.arn
+        },
+        # Children are player rows: the form adds and edits them (on the
+        # club's teams), and the site refreshes (rosters).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.players.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.teams.arn
+        },
+        local.invoke_publish_statement,
+        local.family_write_statement,
+        # A family with files can't be deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = "${aws_dynamodb_table.player_files.arn}/index/*"
+        },
       ]
     }
 
@@ -405,6 +455,13 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
           Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
+        },
+        # Parents' access comes from their families (common.caller_families).
+        local.families_read_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
         },
         {
           Effect   = "Allow"

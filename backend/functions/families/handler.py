@@ -1,0 +1,266 @@
+import os
+import re
+import time
+import uuid
+
+import boto3
+
+from common import (caller_email, family_players, family_sign_in_emails, json_body, json_response, owner_files, query_all, refresh_site,
+                    save_family, save_player, staff_member, staff_roles, valid_date)
+
+dynamodb = boto3.resource("dynamodb")
+sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
+players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
+families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
+files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
+
+# Families (admins only; the Parents section): a household the club keeps.
+# - parent: the main parent, who signs in with their email
+# - contacts: spouses, partners, grandparents...; `notify` marks who gets
+#   club messages, `can_sign_in` (needs an email) lets them sign in too
+# - player_ids: the children, as their player rows (one per team). The form
+#   edits them as `children` (name, birth date, email, phone, team), which
+#   this Lambda writes to the Players table (_apply_children)
+# - sign_in "off" stops everyone's sign-in; `access_until` ends it after that
+#   day (common.family_open)
+# The Family index holds each sign-in email (kind "family"), re-put on every
+# save. Billing will hang off family_id.
+PERSON_TEXT = {"name": 100, "relationship": 30, "email": 254, "phone": 40}
+MAX_CONTACTS = 6
+MAX_PLAYERS = 20
+# What the Parents form edits on a child's player row; the rest (number,
+# position, photo...) is Edit Players'.
+CHILD_TEXT = {"first_name": 50, "last_name": 50, "email": 254, "phone": 40}
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _now():
+    return int(time.time() * 1000)
+
+
+def _person(value):
+    entry = {field: str(value.get(field) or "").strip()[:limit] for field, limit in PERSON_TEXT.items()}
+    if entry["email"] and not EMAIL_RE.fullmatch(entry["email"]):
+        raise ValueError(f"Check the email for {entry['name'] or entry['email']}.")
+    return entry
+
+
+def _apply_fields(family, body, site_id):
+    """Copies the editable fields from body onto family; returns an error or
+    None."""
+    try:
+        if "parent" in body:
+            if not isinstance(body["parent"], dict):
+                return "Invalid parent."
+            family["parent"] = _person(body["parent"])
+            # Stored for later (messaging), as on children; nothing reads it yet.
+            family["parent"]["hide_contact"] = body["parent"].get("hide_contact") is True
+        if "contacts" in body:
+            contacts = body.get("contacts") or []
+            if not isinstance(contacts, list) or len(contacts) > MAX_CONTACTS or not all(isinstance(c, dict) for c in contacts):
+                return f"Up to {MAX_CONTACTS} other contacts."
+            cleaned = []
+            for c in contacts:
+                entry = _person(c)
+                if not any(entry.values()):
+                    continue
+                entry["notify"] = c.get("notify") is True
+                entry["can_sign_in"] = c.get("can_sign_in") is True
+                entry["hide_contact"] = c.get("hide_contact") is True
+                if entry["can_sign_in"] and not entry["email"]:
+                    return f"{entry['name'] or 'A contact'} needs an email to sign in."
+                cleaned.append(entry)
+            family["contacts"] = cleaned
+        # Older rows kept `children` [{player_ids}].
+        if "children" in family:
+            family["player_ids"] = family_players(family)
+            del family["children"]
+        # Linking existing players only (the form sends `children`).
+        if "player_ids" in body and "children" not in body:
+            links = body.get("player_ids") or []
+            if not isinstance(links, list) or len(links) > MAX_PLAYERS:
+                return f"Up to {MAX_PLAYERS} players per family."
+            club_players = {p["player_id"] for p in query_all(players_table, site_id)}
+            family["player_ids"] = sorted({str(p) for p in links} & club_players)
+    except ValueError as e:
+        return str(e)
+    if "sign_in" in body:
+        family["sign_in"] = "off" if body.get("sign_in") == "off" else "on"
+    if "access_until" in body:
+        until = str(body.get("access_until") or "")
+        if until and not valid_date(until):
+            return "The access end date must be YYYY-MM-DD."
+        family["access_until"] = until
+    parent = family.get("parent") or {}
+    if not parent.get("name") and not parent.get("email"):
+        return "Add the parent's name or email."
+    emails = [e for e in [parent.get("email")] + [c["email"] for c in family.get("contacts") or []] if e]
+    if len({e.lower() for e in emails}) != len(emails):
+        return "Each person in a family needs their own email."
+    return None
+
+
+def _player_emails(player):
+    """The Family index links a player row holds: the player's own email."""
+    own = str(player.get("email") or "").strip().lower()
+    return {"player": {own} if own else set()}
+
+
+def _apply_children(family, children, site_id):
+    """The form's children -> player rows. Each child is {player_id?,
+    first_name, last_name, birth_date, birth_date_public, hide_contact,
+    email, phone, team_id ("" = none)}:
+    a known player_id edits that row; a new child reuses the team's player
+    of the same name, else becomes a new player row. A child taken out
+    stays on the roster (Edit Players deletes). Returns (error, writes):
+    nothing is written here; writes are (player, links before, after)."""
+    if not isinstance(children, list) or len(children) > MAX_PLAYERS or not all(isinstance(c, dict) for c in children):
+        return f"Up to {MAX_PLAYERS} children (one per team they play on).", []
+    players = {p["player_id"]: p for p in query_all(players_table, site_id)}
+    teams = {t["team_id"] for t in query_all(teams_table, site_id)}
+    writes, ids = [], []
+    for c in children:
+        entry = {field: str(c.get(field) or "").strip()[:limit] for field, limit in CHILD_TEXT.items()}
+        name = " ".join(filter(None, (entry["first_name"], entry["last_name"])))
+        if not name:
+            return "Add each child's name.", []
+        birth_date = str(c.get("birth_date") or "")
+        if birth_date and not valid_date(birth_date):
+            return f"{name}: birth dates are YYYY-MM-DD.", []
+        if entry["email"] and not EMAIL_RE.fullmatch(entry["email"]):
+            return f"Check {name}'s email.", []
+        # "" = no team: a player row on no roster (a sibling not in the club).
+        team_id = str(c.get("team_id") or "")
+        if team_id and team_id not in teams:
+            return f"{name}'s team no longer exists. Pick another.", []
+        player = players.get(str(c.get("player_id") or ""))
+        if player is None and team_id:
+            same = [p for p in players.values() if p.get("team_id") == team_id and p["player_id"] not in ids
+                    and (str(p.get("first_name") or "").lower(), str(p.get("last_name") or "").lower())
+                    == (entry["first_name"].lower(), entry["last_name"].lower())]
+            player = same[0] if same else None
+        if player is None:
+            player = {"site_id": site_id, "player_id": str(uuid.uuid4()), "number": "", "birth_date_public": False,
+                      "sign_in_allowed": False, "grade": "", "weight": "", "position": "", "height": "", "photo": "",
+                      "bio": ""}
+            before = {}
+        elif player["player_id"] in ids:
+            return f"{name} is listed twice.", []
+        else:
+            before = _player_emails(player)
+            player = dict(player)
+        changed = {**entry, "birth_date": birth_date, "team_id": team_id}
+        if "birth_date_public" in c:  # Roster blocks show it only when true
+            changed["birth_date_public"] = c.get("birth_date_public") is True
+        if "hide_contact" in c:  # stored for later (messaging); nothing reads it yet
+            changed["hide_contact"] = c.get("hide_contact") is True
+        ids.append(player["player_id"])
+        if before and all(player.get(k, "") == v for k, v in changed.items()):
+            continue
+        player.update(changed)
+        if before and _player_emails(player) != before:
+            player["sign_in_allowed"] = False  # a parent's approval was for the old address
+        writes.append((player, before, _player_emails(player)))
+    family["player_ids"] = ids
+    return None, writes
+
+
+def _parent_email(family):
+    return str((family.get("parent") or {}).get("email") or "").lower()
+
+
+def _email_taken(site_id, family):
+    """An error if the family's parent email is already another family's
+    parent, else None (that's the same household twice). Contacts may be in
+    several families: a grandparent of two families' children."""
+    mine = _parent_email(family)
+    for other in query_all(families_table, site_id) if mine else []:
+        if other["family_id"] != family["family_id"] and _parent_email(other) == mine:
+            return f"{family['parent']['email']} is already the parent of another family. Add them as a contact instead."
+    return None
+
+
+def _links(family):
+    return {"family": family_sign_in_emails(family)}
+
+
+def _save_children(site_id, writes):
+    """Writes the children's player rows after the family (readers skip a
+    link to a row that failed to save). Rosters are on the website, so the
+    site refreshes."""
+    for player, before, after in writes:
+        error = save_player(dynamodb, player, before, after)
+        if error:
+            return error
+    if writes:
+        refresh_site(site_id)
+    return None
+
+
+def handler(event, context):
+    email = caller_email(event)
+    if not email:
+        return json_response(401, {"error": "unauthorized"})
+
+    method = event["requestContext"]["http"]["method"]
+    params = event.get("pathParameters") or {}
+    site_id, family_id = params.get("site_id"), params.get("family_id")
+
+    member = staff_member(site_id, email)
+    if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
+        return json_response(404, {"error": "not found"})
+    # Parents' contact details are admin-only (as guardian emails were).
+    if "admin" not in staff_roles(member):
+        return json_response(403, {"error": "Only club admins can manage families."})
+
+    if method == "POST" and not family_id:
+        family = {
+            "site_id": site_id,
+            "family_id": str(uuid.uuid4()),
+            "parent": {field: "" for field in PERSON_TEXT},
+            "contacts": [],
+            "player_ids": [],
+            "sign_in": "on",
+            "access_until": "",
+            "created_at": _now(),
+            "created_by": email,
+        }
+        body = json_body(event)
+        error = _apply_fields(family, body, site_id) or _email_taken(site_id, family)
+        writes = []
+        if not error and "children" in body:
+            error, writes = _apply_children(family, body["children"], site_id)
+        if error:
+            return json_response(400, {"error": error})
+        family.update(updated_at=family["created_at"], updated_by=email)
+        error = save_family(dynamodb, family, {}, _links(family)) or _save_children(site_id, writes)
+        return error or json_response(201, {**family, "players": [w[0] for w in writes]})
+
+    family = families_table.get_item(Key={"site_id": site_id, "family_id": family_id}).get("Item") if family_id else None
+    if family is None:
+        return json_response(404, {"error": "not found"})
+
+    if method == "PUT":
+        before = _links(family)
+        body = json_body(event)
+        error = _apply_fields(family, body, site_id) or _email_taken(site_id, family)
+        writes = []
+        if not error and "children" in body:
+            error, writes = _apply_children(family, body["children"], site_id)
+        if error:
+            return json_response(400, {"error": error})
+        family.update(updated_at=_now(), updated_by=email)
+        error = save_family(dynamodb, family, before, _links(family)) or _save_children(site_id, writes)
+        return error or json_response(200, {**family, "players": [w[0] for w in writes]})
+
+    if method == "DELETE":
+        # Files are records (contracts): an admin deletes them first, and
+        # their history stays in the log.
+        count = sum(1 for f in owner_files(files_table, "family_id", family_id) if f.get("status") == "ready")
+        if count:
+            return json_response(400, {"error": f"This family has {count} file(s). Delete them first."})
+        error = save_family(dynamodb, family, _links(family), {}, delete=True)
+        return error or json_response(204, {})
+
+    return json_response(400, {"error": "unsupported request"})

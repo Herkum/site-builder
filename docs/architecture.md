@@ -16,7 +16,7 @@ Visitors            --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
 
 Editor and published sites use **separate CloudFront distributions and
 buckets**: published pages are user-authored, and the editor keeps its
-Cognito token in `sessionStorage`, which a same-origin page could read. For
+Cognito token in `localStorage` (shared by its tabs; `auth.js`), which a same-origin page could read. For
 the same reason the preview iframe is `sandbox="allow-scripts"` without
 `allow-same-origin`. Don't merge them or loosen the sandbox.
 
@@ -54,14 +54,22 @@ Same accounts and home screen, no Staff row: roles come from **verified
 email on club data**, served by the **family** Lambda (`FamilyPortal.jsx`,
 workspaces with `family: true`).
 
-- **Parent**: email in a player's `guardians`. Sees each child's profile,
-  team schedule, and files; edits phones and the player's email; approves an
-  under-13's sign-in. Guardian emails are admin-only.
+- **Parent**: the parent or a `can_sign_in` contact of a **Family** (Admins'
+  **Parents** section, `ParentsSection`; families Lambda), while its
+  `sign_in` isn't `"off"` and `access_until` hasn't passed in the club's
+  time zone (`family_open`, `caller_families` in common.py). Sees the family
+  record and files, and each linked child's profile, team schedule, and
+  files; edits phone numbers (theirs and their contacts', the child's) and
+  the child's email; approves an under-13's sign-in. Families are
+  admin-only. The club GET gives players a read-only `guardians` list made
+  from the families linking them (`family_guardians`), for Edit Players,
+  coaches, and team-parent picks.
 - **Player**: the player's `email`, if 13+ by `birth_date` or a parent set
   `sign_in_allowed` (COPPA; no birth date = under 13). Changing the email
   clears the approval. Sees profile (no guardians) and team schedule.
 - **Team Parent**: email in a team's `team_parent_emails` (picked from the
-  team's parents). Sees the team contact list and manages the team's
+  family parents and contacts of the team's players). Their contact list
+  shows each player's parent and notified contacts. Sees the team contact list and manages the team's
   `event` rows through the schedule Lambda.
 
 The **Family** table (`email` + `link`) is only an email -> club index,
@@ -110,7 +118,7 @@ like Club Info. Stripe Connect is next (TODO.md).
 ### Disabling access
 
 Edit Access has no Delete. **Disable access** turns off everything an email
-can do in **that club only**, keeping roles, profile, teams, and guardian
+can do in **that club only**, keeping roles, profile, teams, and family
 links for **Enable access**. `PUT .../access/{email}` sets:
 
 - the Staff row's `disabled`: `staff_member()` treats it as not on the
@@ -123,11 +131,13 @@ You can't disable yourself or the last enabled admin. Re-adding a disabled
 person as staff keeps them disabled. The club GET returns `blocks` to
 admins.
 
-### Player files
+### Player and family files
 
-Contracts and forms in a private, versioned bucket only the files Lambda
-reads (`backend/CLAUDE.md`). Admins, the team's coaches, and guardians
-download; every change and download goes to FileLog.
+Contracts, forms, and release forms in a private, versioned bucket only the
+files Lambda reads (`backend/CLAUDE.md`), owned by a player or a family.
+Admins manage them. A player's files download for the team's coaches and
+the families linking the player; a family's for that family. Every change
+and download goes to FileLog.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -151,8 +161,8 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   can't start, end, or open/close registration in the past (edits are
   exempt); "today" is UTC-12 (`_earliest_today`).
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
-  `coach_emails` (staff only), `team_parent_emails` (up to 6, must be the
-  team's parents/guardians; existing ones kept), `photo`, `description`,
+  `coach_emails` (staff only), `team_parent_emails` (up to 6, must be a
+  family parent or contact of the team's players; existing ones kept), `photo`, `description`,
   `order` (set on create).
 - **News** - `site_id` + `post_id`. Stories: `title`, `date`, `end_date`,
   `image`, `body` (plain text), `album_id`. Shows from `date` to `end_date`
@@ -199,30 +209,51 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 
   Games and practices need a team; a team with rows can't be deleted.
 - **Players** - `site_id` + `player_id`, one row per player per team
-  (`team_id`). Public: `first_name`, `last_name`, `number` (≤3 digits),
+  (`team_id`; `""` = no team: a child added in Parents, on no roster,
+  admins only). Public: `first_name`, `last_name`, `number` (≤3 digits),
   `position`, `grade` (≤2), `height`, `weight` (≤3; old free text shown
   as is), `photo`, `bio`. Private: `birth_date`, `email`, `phone`,
-  `guardians` (up to 4 `{name, relationship, phone, email}`),
-  `sign_in_allowed` (set by a parent only). `birth_date_public: true` shows
+  `sign_in_allowed` (set by a parent only). Parents are in Families (old
+  rows' `guardians` were moved by
+  `backend/scripts/migrate_guardians_to_families.py`).
+- **Families** - `site_id` + `family_id`. `parent` `{name, relationship,
+  email, phone}` (the email signs in), `contacts` (up to 6, each also
+  `notify`, `can_sign_in` (needs an email)); the parent, contacts, and
+  children each have `hide_contact` (stored for later, nothing reads it), `player_ids` (up to
+  20: the children, as their player rows, one per team; older rows'
+  `children` `[{player_ids}]` are read by `family_players` and converted
+  on the next save). The Parents form sends `children` (`{player_id?,
+  first_name, last_name, team_id, birth_date, birth_date_public, email,
+  phone, hide_contact}`; the form shows "Hide birth date on the website";
+  `hide_contact` is only stored, for later) and the
+  families Lambda writes those player rows (`_apply_children`: a new child
+  reuses the team's player of the same name, else is added to the roster;
+  one taken out stays on the roster; the site refreshes), `sign_in`
+  `on`/`off`, `access_until` (date; empty = no end), created/updated at
+  and by. A parent's email heads one family per club
+  (`_email_taken`); contacts (a grandparent) may be in several. A family with files can't be deleted. Billing will attach to
+  `family_id`. `birth_date_public: true` shows
   the birth date in Roster blocks. Private fields never reach a page: the
   publish Lambda drops them (`_public_player`), the renderers read only
   public ones (and check `birth_date_public` themselves, since the preview
   has everything), and the sites Lambda strips them from a coach's GET for
   other teams. A team with players can't be deleted.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
-- **Family** - `email` + `link` (`<site_id>#parent|player#<player_id>` or
-  `<site_id>#team_parent#<team_id>`), `site_id`, `kind`, `ref_id`. GSI
-  `by_site`. Index only. Player and guardian changes write the player
-  and corresponding Family links in one transaction. A conditional
-  `family_revision` rejects overlapping writes to the same player.
-- **PlayerFiles** - `site_id` + `file_id`. `player_id`, `name`,
+- **Family** - `email` + `link` (`<site_id>#player#<player_id>`,
+  `<site_id>#family#<family_id>`, or `<site_id>#team_parent#<team_id>`),
+  `site_id`, `kind`, `ref_id`. GSI `by_site`. Index only; rows of the old
+  `parent` kind grant nothing. Player and family changes write the row and
+  its Family links in one transaction (`save_player`, `save_family`). A
+  conditional `family_revision` rejects overlapping writes to the same row.
+- **PlayerFiles** - `site_id` + `file_id`. `player_id` or `family_id`, `name`,
   `filename`, `content_type`, `size`, `status` (uploading/ready/deleted),
   `version_id`, `versions` (`[{version_id, filename, content_type, size,
-  at, by}]`), `pending`, created/updated/deleted at and by. GSI
-  `by_player`.
-- **FileLog** - `site_id` + `log_id` (`<ISO time>#<uuid>`). `player_id`,
-  `file_id`, `action` (created/replaced/deleted/downloaded), `email`, `at`,
-  `name`, `filename`, `version_id`. GSI `by_player`.
+  at, by}]`), `pending`, created/updated/deleted at and by. GSIs
+  `by_player`, `by_family`.
+- **FileLog** - `site_id` + `log_id` (`<ISO time>#<uuid>`). `player_id` or
+  `family_id`, `file_id`, `action` (created/replaced/deleted/downloaded),
+  `email`, `at`, `name`, `filename`, `version_id`. GSIs `by_player`,
+  `by_family`.
 - **PublishedPages** - Two slots per club, keyed by `site_id` and
   `site_id#alternate`. Publish stages pages in the inactive slot, writes
   S3, then switches `Sites.snapshot_key` with the frozen style and fingerprint.
@@ -279,8 +310,9 @@ Every route is JWT-protected; visitors read static files, not the API.
 | `POST .../players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for their teams |
 | `POST .../locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST .../albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
-| `GET .../family`, `PUT .../family/players/{player_id}` | `family` | parents, players, team parents |
-| `GET/POST .../players/{player_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins; download also coaches and guardians |
+| `GET .../family`, `PUT .../family/players/{player_id}`, `PUT .../family/families/{family_id}` | `family` | parents, players, team parents |
+| `POST .../families`, `PUT/DELETE .../families/{family_id}` | `families` | admin |
+| `GET/POST .../players/{player_id}/files` or `.../families/{family_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins; download also coaches and families (players'), the family (families') |
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{sponsor_id}`, `PUT .../sponsor-tiers` | `sponsors` | admin, content editor |
 | `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB with `video: true`; `preview: true` adds a JPEG preview) |
 

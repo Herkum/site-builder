@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 
 // Native <dialog> rather than alert()/confirm(): those block the whole tab,
 // including for browser automation.
-export function Modal({ title, children, onClose, footer, wide = false }) {
+// `className` adds to the dialog's own (e.g. a fixed size for tabbed forms).
+export function Modal({ title, children, onClose, footer, wide = false, className = "" }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -14,7 +15,7 @@ export function Modal({ title, children, onClose, footer, wide = false }) {
   return (
     <dialog
       ref={ref}
-      className={wide ? "modal modal-wide" : "modal"}
+      className={["modal", wide && "modal-wide", className].filter(Boolean).join(" ")}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

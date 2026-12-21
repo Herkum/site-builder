@@ -21,10 +21,9 @@ PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "height": 12, 
 WHOLE_NUMBERS = {"grade": (re.compile(r"[0-9]{1,2}"), "Grade is a number (e.g. 8)."),
                  "weight": (re.compile(r"[0-9]{1,3}"), "Weight is a number of pounds (e.g. 150).")}
 PRIVATE_TEXT = {"email": 254, "phone": 40}
-# birth_date is private unless birth_date_public is true.
-PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
-GUARDIAN_TEXT = {"name": 100, "relationship": 30, "phone": 40, "email": 254}
-MAX_GUARDIANS = 4
+# birth_date is private unless birth_date_public is true. Parents are in
+# Families (the families Lambda), not on the player.
+PRIVATE_FIELDS = ("birth_date", "email", "phone")
 NUMBER_RE = re.compile(r"[0-9]{1,3}")
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -53,21 +52,6 @@ def _apply_fields(player, body):
         if value and not valid_date(value):
             return "Birth date must be YYYY-MM-DD."
         player["birth_date"] = value
-    if "guardians" in body:
-        guardians = body.get("guardians") or []
-        if not isinstance(guardians, list) or len(guardians) > MAX_GUARDIANS:
-            return f"Up to {MAX_GUARDIANS} parents or guardians."
-        cleaned = []
-        for g in guardians:
-            if not isinstance(g, dict):
-                return "Invalid parent or guardian."
-            entry = {field: str(g.get(field) or "").strip()[:limit] for field, limit in GUARDIAN_TEXT.items()}
-            if not any(entry.values()):
-                continue
-            if entry["email"] and not EMAIL_RE.fullmatch(entry["email"]):
-                return f"Check the email for {entry['name'] or 'a parent or guardian'}."
-            cleaned.append(entry)
-        player["guardians"] = cleaned
     if player.get("email") and not EMAIL_RE.fullmatch(player["email"]):
         return "Check the player's email."
     if not player.get("first_name") and not player.get("last_name"):
@@ -76,11 +60,10 @@ def _apply_fields(player, body):
 
 
 def _family_emails(player):
-    """Who the row lets sign in: guardians as parents, the player's email as
-    player (the family Lambda checks 13+ or approval)."""
-    parents = {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []} - {""}
+    """Who the row lets sign in: the player's own email (the family Lambda
+    checks 13+ or approval). Parents sign in through Families."""
     own = str(player.get("email") or "").strip().lower()
-    return {"parent": parents, "player": {own} if own else set()}
+    return {"player": {own} if own else set()}
 
 
 def handler(event, context):
@@ -98,13 +81,16 @@ def handler(event, context):
     is_admin = "admin" in staff_roles(member)
 
     def may_use(team_id):
-        """Admins manage every roster; coaches the teams they coach."""
+        """Admins manage every roster; coaches the teams they coach. Only
+        admins reach players on no team (children added in Parents)."""
+        if not team_id:
+            return is_admin
         team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item") if team_id else None
         return team is not None and (is_admin or email in (team.get("coach_emails") or []))
 
     if method == "POST" and not player_id:
         body = json_body(event)
-        if not may_use(body.get("team_id")):
+        if not body.get("team_id") or not may_use(body.get("team_id")):
             return json_response(400 if is_admin else 403, {"error": "Choose one of your teams."})
         player = {
             "site_id": site_id,
@@ -117,7 +103,6 @@ def handler(event, context):
             "sign_in_allowed": False,
             "grade": "",
             "weight": "",
-            "guardians": [],
             **{field: "" for field in {**PUBLIC_TEXT, **PRIVATE_TEXT}},
         }
         error = _apply_fields(player, body)

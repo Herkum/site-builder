@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
+import { api, familyFiles, playerFiles } from "../api.js";
 import { ACTIONS, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
 import { FilesList } from "./PlayerFiles.jsx";
@@ -57,13 +57,100 @@ function PlayerFacts({ player, team }) {
   );
 }
 
-// A parent's child: facts, contacts they can edit, approving the child's
+// The family the club keeps (Parents section): its people, with phone
+// numbers the parent can change, its children, and its files.
+function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
+  const people = [family.parent, ...(family.contacts || [])];
+  const [phones, setPhones] = useState(() => people.map((p) => p.phone || ""));
+  const [files, setFiles] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.listFiles(siteId, familyFiles(family.family_id)).then((r) => setFiles(r.files), () => setFiles([]));
+  }, [siteId, family.family_id]);
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      onSaved(
+        await api.updateMyFamily(siteId, family.family_id, {
+          parent: { phone: phones[0] },
+          contacts: phones.slice(1).map((phone) => ({ phone })),
+        })
+      );
+      setMessage("Phone numbers saved.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article className="family-card">
+      <h2>{family.parent.name || family.parent.email || "Your family"}</h2>
+      {family.access_until && <p className="muted small">Your family's access runs through {formatDate(family.access_until)}.</p>}
+      <h3>Family contacts</h3>
+      <div className="field-grid">
+        {people.map((p, i) => (
+          <label key={i} className="field half">
+            <span>
+              {p.name || "Parent"}
+              {p.relationship && ` (${p.relationship})`}
+            </span>
+            <input
+              value={phones[i]}
+              maxLength={40}
+              placeholder="Phone"
+              onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+            <small>{p.email || "No email"}</small>
+          </label>
+        ))}
+      </div>
+      <p className="muted small">Names, emails, and who's in your family are managed by the club; ask an admin to change them.</p>
+      <button
+        className="btn btn-primary btn-sm"
+        disabled={busy || phones.every((x, i) => x === (people[i].phone || ""))}
+        onClick={save}
+      >
+        {busy ? "Saving…" : "Save phone numbers"}
+      </button>
+      {message && <p className="muted small">{message}</p>}
+      {error && <p className="error-text">{error}</p>}
+      {kids.length > 0 && (
+        <>
+          <h3>Children</h3>
+          <ul className="family-children">
+            {kids.map((c) => (
+              <li key={c.player_id}>
+                {fullName(c)}
+                <span className="muted small"> · {teamById[c.team_id]?.name || "No team"}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h3>Family files</h3>
+      {files === null ? (
+        <p className="muted small">Loading…</p>
+      ) : (
+        <FilesList siteId={siteId} owner={familyFiles(family.family_id)} files={files} emptyText="No files from the club yet." />
+      )}
+    </article>
+  );
+}
+
+// A parent's child: facts, the child's own contacts, approving the child's
 // own sign-in, files, and the team's schedule.
 function ChildCard({ siteId, child, team, data, onSaved }) {
   const [values, setValues] = useState(() => ({
     phone: child.phone || "",
     email: child.email || "",
-    guardians: (child.guardians || []).map((g) => ({ phone: g.phone || "" })),
   }));
   const [files, setFiles] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -72,7 +159,7 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
   const first = child.first_name || "your child";
 
   useEffect(() => {
-    api.listFiles(siteId, child.player_id).then((r) => setFiles(r.files), () => setFiles([]));
+    api.listFiles(siteId, playerFiles(child.player_id)).then((r) => setFiles(r.files), () => setFiles([]));
   }, [siteId, child.player_id]);
 
   async function save(fields, done) {
@@ -89,17 +176,14 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
     }
   }
 
-  const changed =
-    values.phone !== (child.phone || "") ||
-    values.email !== (child.email || "") ||
-    values.guardians.some((g, i) => g.phone !== (child.guardians[i]?.phone || ""));
+  const changed = values.phone !== (child.phone || "") || values.email !== (child.email || "");
 
   return (
     <article className="family-card">
       <h2>{fullName(child)}</h2>
       <PlayerFacts player={child} team={team} />
 
-      <h3>Contacts</h3>
+      <h3>{first}'s contacts</h3>
       <div className="field-grid">
         <label className="field half">
           <span>{first}'s phone</span>
@@ -109,25 +193,7 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
           <span>{first}'s email</span>
           <input value={values.email} maxLength={254} onChange={(e) => setValues({ ...values, email: e.target.value })} />
         </label>
-        {(child.guardians || []).map((g, i) => (
-          <label key={i} className="field half">
-            <span>
-              {g.name || "Parent / guardian"}
-              {g.relationship && ` (${g.relationship})`}
-            </span>
-            <input
-              value={values.guardians[i].phone}
-              maxLength={40}
-              placeholder="Phone"
-              onChange={(e) =>
-                setValues({ ...values, guardians: values.guardians.map((x, j) => (j === i ? { phone: e.target.value } : x)) })
-              }
-            />
-            <small>{g.email || "No email"}</small>
-          </label>
-        ))}
       </div>
-      <p className="muted small">Names and parent emails are managed by the club; ask an admin to change them.</p>
       <button className="btn btn-primary btn-sm" disabled={busy || !changed} onClick={() => save(values, "Contacts saved.")}>
         {busy ? "Saving…" : "Save contacts"}
       </button>
@@ -163,7 +229,7 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
       {files === null ? (
         <p className="muted small">Loading…</p>
       ) : (
-        <FilesList siteId={siteId} playerId={child.player_id} files={files} emptyText="No files from the club yet." />
+        <FilesList siteId={siteId} owner={playerFiles(child.player_id)} files={files} emptyText="No files from the club yet." />
       )}
 
       <h3>Upcoming</h3>
@@ -176,6 +242,16 @@ function FamilySection({ siteId, data, setData }) {
   const teamById = Object.fromEntries(data.teams.map((t) => [t.team_id, t]));
   return (
     <div className="family-cards">
+      {(data.families || []).map((family) => (
+        <FamilyCard
+          key={family.family_id}
+          siteId={siteId}
+          family={family}
+          kids={(family.player_ids || []).map((id) => data.children.find((c) => c.player_id === id)).filter(Boolean)}
+          teamById={teamById}
+          onSaved={(saved) => setData((d) => ({ ...d, families: replaceIn(d.families, "family_id", saved) }))}
+        />
+      ))}
       {data.children.map((child) => (
         <ChildCard
           key={child.player_id}
@@ -234,7 +310,7 @@ function TeamParentSection({ siteId, data, setData }) {
                   <thead>
                     <tr>
                       <th>Player</th>
-                      <th>Parents / guardians</th>
+                      <th>Family contacts</th>
                     </tr>
                   </thead>
                   <tbody>

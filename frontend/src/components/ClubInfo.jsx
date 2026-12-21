@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
 import { api } from "../api.js";
 import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
@@ -8,14 +8,14 @@ import { FieldList } from "./Fields.jsx";
 // site via {{club.*}} tags. Live data: saving refreshes the site. The sites
 // Lambda checks social links.
 
-export const INFO_FIELDS = [
+const CONTACT_FIELDS = [
   { name: "email", label: "Contact email", type: "text", placeholder: "e.g. info@yourclub.org", half: true },
   { name: "phone", label: "Contact phone", type: "text", half: true },
   {
     name: "street_address",
     label: "Street address",
     type: "textarea",
-    rows: 2,
+    rows: 5,
     hint: "Where the club is: its gym, field, or office. On the website it links to Google Maps.",
     half: true,
   },
@@ -23,25 +23,93 @@ export const INFO_FIELDS = [
     name: "mailing_address",
     label: "Mailing address",
     type: "textarea",
-    rows: 2,
+    rows: 5,
     hint: "Where post goes, if it's different (a PO box, say). Shown as plain text.",
     half: true,
   },
-  { name: "website", label: "Main website", type: "url", placeholder: "https://… (if the club has its own)" },
-  { name: "instagram", label: "Instagram", type: "url", placeholder: "https://instagram.com/yourclub", half: true },
-  { name: "x", label: "X (Twitter)", type: "url", placeholder: "https://x.com/yourclub", half: true },
-  { name: "facebook", label: "Facebook", type: "url", placeholder: "https://facebook.com/yourclub", half: true },
-  { name: "tiktok", label: "TikTok", type: "url", placeholder: "https://tiktok.com/@yourclub", half: true },
-  { name: "youtube", label: "YouTube", type: "url", placeholder: "https://youtube.com/@yourclub", half: true },
-  { name: "threads", label: "Threads", type: "url", placeholder: "https://threads.net/@yourclub", half: true },
 ];
+const WEBSITE_FIELDS = [
+  { name: "website", label: "Main website", type: "url", placeholder: "https://… (if the club has its own)" },
+];
+const SOCIAL_FIELDS = [
+  { name: "instagram", label: "Instagram", domain: "instagram.com" },
+  { name: "x", label: "X (Twitter)", domain: "x.com", alias: "twitter.com" },
+  { name: "facebook", label: "Facebook", domain: "facebook.com", alias: "fb.com" },
+  { name: "tiktok", label: "TikTok", domain: "tiktok.com", handle: true },
+  { name: "youtube", label: "YouTube", domain: "youtube.com", alias: "youtu.be", handle: true },
+  { name: "threads", label: "Threads", domain: "threads.net", alias: "threads.com", handle: true },
+];
+export const INFO_FIELDS = [...CONTACT_FIELDS, ...WEBSITE_FIELDS, ...SOCIAL_FIELDS];
+
+// Keep full URLs in the draft for tags and publishing. Older links may
+// use a different supported domain or a channel path instead of a handle.
+function socialParts(field, value) {
+  const match = value.match(/^(https?:\/\/([^/]+)\/)(.*)$/i);
+  if (!match) return null;
+  const host = match[2].toLowerCase();
+  if (![field.domain, field.alias].some((domain) => domain && (host === domain || host.endsWith("." + domain)))) return null;
+  const path = match[3];
+  const fixed = path.match(/^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i)?.[0] || "";
+  return { prefix: match[1] + fixed, account: path.slice(fixed.length) };
+}
+
+function SocialAccount({ field, value, onChange }) {
+  const [error, setError] = useState("");
+  const { prefix, account } = socialParts(field, value) || {
+    prefix: "https://" + field.domain + (field.handle ? "/@" : "/"),
+    account: "",
+  };
+
+  function change(text) {
+    setError("");
+    const input = text.trim();
+    if (/^https?:\/\//i.test(input) || /^(?:www\.)?[a-z0-9.-]+\.[a-z]+\//i.test(input)) {
+      const url = /^https?:\/\//i.test(input) ? input : "https://" + input;
+      const parts = socialParts(field, url);
+      if (!parts?.account) {
+        setError(`Enter a ${field.label} account or paste its profile link.`);
+        return;
+      }
+      onChange(url);
+      return;
+    }
+    const name = input.replace(/^@+/, "");
+    onChange(name ? prefix + name : "");
+  }
+
+  return (
+    <label className="field half">
+      <span>{field.label}</span>
+      <div className="input-prefix social-account">
+        <span title={prefix}>{prefix}</span>
+        <input
+          aria-label={field.label}
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="yourclub"
+          value={account}
+          onChange={(event) => change(event.target.value)}
+          onPaste={(event) => {
+            const text = event.clipboardData.getData("text").trim();
+            if (text.includes("/")) {
+              event.preventDefault();
+              change(text);
+            }
+          }}
+        />
+      </div>
+      {error && <small role="alert" className="error-text">{error}</small>}
+    </label>
+  );
+}
+
 // The club's own policy texts. Each is published as a page of the website
 // (legal/privacy/, legal/terms/) linked from every page's footer.
 const LEGAL_HINT =
   "Published as its own page, linked from the footer of every page. Leave empty for none. Markdown: # headings, **bold**, - lists, [link](https://…).";
 export const LEGAL_FIELDS = [
-  { name: "privacy", label: "Privacy policy", type: "textarea", rows: 10, hint: LEGAL_HINT },
-  { name: "terms", label: "Terms", type: "textarea", rows: 10, hint: LEGAL_HINT },
+  { name: "privacy", label: "Privacy policy", type: "textarea", half: true, rows: 15, hint: LEGAL_HINT },
+  { name: "terms", label: "Terms", type: "textarea", half: true, rows: 15, hint: LEGAL_HINT },
 ];
 // Ways to pay the club. No money goes through us. Venmo, Cash App, PayPal
 // store only the name; a check shows the mailing address. The sites Lambda
@@ -76,117 +144,239 @@ const QR_HINTS = {
   paypal: "PayPal's QR code: in the PayPal app, find \"Get paid\" / your QR code, and save it.",
 };
 
-// The fields of one payment method. A check shows the mailing address
-// it'll go to, from Club Info above.
-export function paymentFields(mailingAddress) {
-  return [
-    {
-      name: "payments",
-      label: "Payment methods",
-      type: "list",
-      itemLabel: "Payment method",
-      fields: [
-        {
-          name: "kind",
-          label: "Type",
-          type: "select",
-          options: [
-            ["venmo", "Venmo"],
-            ["paypal", "PayPal"],
-            ["zelle", "Zelle"],
-            ["cashapp", "Cash App"],
-            ["check", "Check by mail"],
-            ["link", "Payment link (card payments, donation sites)"],
-          ],
-          half: true,
-        },
-        { name: "label", label: "Name", type: "text", placeholder: "e.g. Donate by card", half: true, showIf: (v) => v.kind === "link" },
-        {
-          name: "account",
-          label: (v) => ACCOUNT_LABELS[v.kind] || "Registered to",
-          type: "text",
-          placeholder: (v) => ACCOUNT_PLACEHOLDERS[v.kind] || "",
-          hint: (v) => ACCOUNT_HINTS[v.kind],
-          half: true,
-          showIf: (v) => v.kind !== "link",
-        },
-        {
-          name: "url",
-          label: "Payment link",
-          type: "url",
-          placeholder: "https://… (Stripe, Square, Zeffy, GoFundMe…)",
-          hint: "A page the club already has for taking payments. It must start with https://.",
-          showIf: (v) => v.kind === "link",
-        },
-        {
-          name: "url",
-          label: "Zelle link (optional)",
-          type: "url",
-          placeholder: "https://enroll.zellepay.com/qr-codes?data=…",
-          hint: "Scan the club's Zelle QR code with a phone camera and copy the link it opens. The website adds an \"Open Zelle\" link.",
-          showIf: (v) => v.kind === "zelle",
-        },
-        {
-          name: "qr",
-          label: "QR code (optional)",
-          type: "image",
-          hint: (v) => QR_HINTS[v.kind],
-          showIf: (v) => Object.hasOwn(QR_HINTS, v.kind),
-        },
-        {
-          name: "mailed_to",
-          label: "Mailed to",
-          readOnly: true,
-          display: () => mailingAddress || "Add the club's mailing address above.",
-          hint: "The club's mailing address (above): the website shows it with the check details.",
-          showIf: (v) => v.kind === "check",
-        },
-        {
-          name: "purposes",
-          label: "Use for",
-          type: "checklist",
-          options: [
-            ["support", "Support payments"],
-            ["donation", "Donations"],
-          ],
-        },
-        { name: "note", label: "Note (optional)", type: "text", placeholder: "e.g. Put your player's name in the memo." },
-      ],
-      newItem: { kind: "venmo", account: "", purposes: ["support", "donation"], note: "" },
-    },
-  ];
+const PAYMENT_TYPES = {
+  venmo: "Venmo",
+  paypal: "PayPal",
+  zelle: "Zelle",
+  cashapp: "Cash App",
+  check: "Check by mail",
+  link: "Payment link",
+};
+const MAX_PAYMENTS = 10;
+
+function paymentFields(kind, mailingAddress) {
+  const details = kind === "link"
+    ? [
+        { name: "label", label: "Name", type: "text", placeholder: "Donate by card" },
+        { name: "url", label: "Payment link", type: "url", placeholder: "https://…", hint: "Use the https link from your payment provider." },
+      ]
+    : [{
+        name: "account", label: ACCOUNT_LABELS[kind], type: "text",
+        placeholder: ACCOUNT_PLACEHOLDERS[kind], hint: ACCOUNT_HINTS[kind],
+      }];
+  if (kind === "zelle") {
+    details.push({
+      name: "url", label: "Zelle link (optional)", type: "url", placeholder: "https://enroll.zellepay.com/qr-codes?data=…",
+      hint: "Scan the club's Zelle QR code and copy the link it opens.",
+    });
+  }
+  details.push({ name: "note", label: "Note (optional)", type: "text", placeholder: "e.g. Include the player's name" });
+
+  const options = [{
+    name: "purposes", label: "Use for", type: "checklist",
+    options: [["support", "Support payments"], ["donation", "Donations"]],
+  }];
+  if (QR_HINTS[kind]) {
+    options.push({ name: "qr", label: "QR code (optional)", type: "image", hint: QR_HINTS[kind] });
+  } else if (kind === "check") {
+    options.push({
+      name: "mailed_to", label: "Mail checks to", readOnly: true,
+      display: () => mailingAddress || "Add a mailing address on Overview.",
+      hint: "Update this address on Overview.",
+    });
+  }
+  return [details, options];
+}
+
+function PaymentMethods({ methods, mailingAddress, onChange }) {
+  const id = useId();
+  const [selected, setSelected] = useState(0);
+  // Stable keys keep an in-progress QR upload with its payment method.
+  const keys = useRef(methods.map((_, i) => i));
+  const nextKey = useRef(methods.length);
+  const latest = useRef(methods);
+  latest.current = methods;
+
+  function add(kind) {
+    if (!kind || methods.length >= MAX_PAYMENTS) return;
+    keys.current.push(nextKey.current++);
+    setSelected(methods.length);
+    onChange([...methods, { kind, account: "", purposes: ["support", "donation"], note: "" }]);
+  }
+
+  function move(delta) {
+    const to = selected + delta;
+    const next = [...methods];
+    const ids = keys.current;
+    [next[selected], next[to]] = [next[to], next[selected]];
+    [ids[selected], ids[to]] = [ids[to], ids[selected]];
+    setSelected(to);
+    onChange(next);
+  }
+
+  function remove() {
+    keys.current.splice(selected, 1);
+    setSelected(Math.max(0, Math.min(selected, methods.length - 2)));
+    onChange(methods.filter((_, i) => i !== selected));
+  }
+
+  function update(key, before, after) {
+    const index = keys.current.indexOf(key);
+    if (index < 0) return;
+    const patch = Object.fromEntries(Object.entries(after).filter(([k, v]) => before[k] !== v));
+    onChange(latest.current.map((item, i) => i === index ? { ...item, ...patch } : item));
+  }
+
+  const names = methods.map((item) => (item.kind === "link" && item.label?.trim()) || PAYMENT_TYPES[item.kind]);
+  const labels = names.map((name, i) => names.indexOf(name) === names.lastIndexOf(name)
+    ? name : name + " " + names.slice(0, i + 1).filter((n) => n === name).length);
+
+  return (
+    <div className="payment-methods">
+      <div className="payment-heading">
+        {methods.length ? (
+          <div className="segmented" role="tablist" aria-label="Payment methods">
+            {labels.map((label, i) => (
+              <button
+                key={keys.current[i]}
+                id={id + i}
+                role="tab"
+                aria-selected={selected === i}
+                aria-controls={id + i + "-panel"}
+                tabIndex={selected === i ? 0 : -1}
+                className={selected === i ? "active" : ""}
+                onClick={() => setSelected(i)}
+                onKeyDown={(event) => {
+                  const next = nextTabIndex(event, i, methods.length);
+                  if (next === undefined) return;
+                  setSelected(next);
+                  document.getElementById(id + next).focus();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : <span className="muted">Add a payment method to show it on the website.</span>}
+        <select aria-label="Add payment method" value="" disabled={methods.length >= MAX_PAYMENTS} onChange={(e) => add(e.target.value)}>
+          <option disabled value="">{methods.length >= MAX_PAYMENTS ? "10 methods added" : "+ Add method"}</option>
+          {Object.entries(PAYMENT_TYPES).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+        </select>
+      </div>
+      {methods.map((item, i) => {
+        const key = keys.current[i];
+        return (
+          <div key={key} role="tabpanel" id={id + i + "-panel"} aria-labelledby={id + i} hidden={selected !== i}>
+            <div className="payment-fields">
+              {paymentFields(item.kind, mailingAddress).map((fields) => (
+                <FieldList key={fields[0].name} fields={fields} values={item} onChange={(next) => update(key, item, next)} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {methods.length > 0 && (
+        <div className="payment-order">
+          <span>Website order {selected + 1} of {methods.length}</span>
+          <button className="icon-btn" aria-label="Move earlier" title="Move earlier" disabled={!selected} onClick={() => move(-1)}>←</button>
+          <button className="icon-btn" aria-label="Move later" title="Move later" disabled={selected === methods.length - 1} onClick={() => move(1)}>→</button>
+          <button className="btn btn-sm btn-ghost danger-text" onClick={remove}>Remove method</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function nextTabIndex(event, index, count) {
+  const next = {
+    ArrowLeft: (index + count - 1) % count,
+    ArrowRight: (index + 1) % count,
+    Home: 0,
+    End: count - 1,
+  }[event.key];
+  if (next !== undefined) event.preventDefault();
+  return next;
 }
 
 const LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
 
-const IDENTITY_FIELDS = [
-  { name: "name", label: "Club name", type: "text" },
-  { name: "description", label: "Club description", type: "textarea", rows: 3, hint: "Used by search engines and link previews." },
+const TABS = {
+  overview: "Overview",
+  links: "Website & social",
+  payments: "Payments",
+  policies: "Policies",
+  tags: "Website tags",
+};
+const TAB_KEYS = Object.keys(TABS);
+const PROFILE_FIELDS = [
+  { name: "name", label: "Club name", type: "text", half: true },
+  { name: "timezone", label: "Club time zone", type: "select", options: CLUB_TIME_ZONES, half: true },
+  { name: "description", half: true, label: "Club description", type: "textarea", rows: 4, hint: "Used by search engines and link previews." },
   {
     name: "logo",
+    half: true,
     label: "Club icon",
     type: "image",
     hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
   },
 ];
+const BLANK_INFO = Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
+function clubIdentity(site) {
+  return Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""]));
+}
+
 export function ClubInfoSection({ site, onSaved }) {
-  const blank = Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, ""]));
-  const [identity, setIdentity] = useState(() => Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""])));
+  const id = useId();
+  const header = useRef(null);
+  const [tab, setTab] = useState("overview");
+
+  function selectTab(key) {
+    setTab(key);
+    const scroller = header.current.closest(".club-section");
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  function moveTab(event, key) {
+    const next = TAB_KEYS[nextTabIndex(event, TAB_KEYS.indexOf(key), TAB_KEYS.length)];
+    if (!next) return;
+    selectTab(next);
+    document.getElementById(id + next).focus();
+  }
+
+  const [identity, setIdentity] = useState(() => clubIdentity(site));
   const timezone = clubTimeZone(site.info?.timezone);
-  const [values, setValues] = useState({ ...blank, ...site.info, timezone });
+  const [values, setValues] = useState({ ...BLANK_INFO, ...site.info, timezone });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   // Someone else saved Club Info since this screen loaded: who, until the
   // user reloads or saves theirs anyway.
   const [conflictBy, setConflictBy] = useState(null);
-  const changed =
-    values.timezone !== timezone ||
-    CLUB_INFO_KEYS.some((k) => (values[k] || "") !== (site.info?.[k] || "")) ||
-    JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []) ||
-    IDENTITY_KEYS.some((k) => (identity[k] || "") !== (site[k] || ""));
+  const dirty = (fields) => fields.some(({ name }) => (values[name] || "") !== (site.info?.[name] || ""));
+  const changes = {
+    overview: values.timezone !== timezone || dirty(CONTACT_FIELDS) || IDENTITY_KEYS.some((k) => identity[k] !== (site[k] || "")),
+    links: dirty(WEBSITE_FIELDS) || dirty(SOCIAL_FIELDS),
+    policies: dirty(LEGAL_FIELDS),
+    payments: JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []),
+  };
+  const changed = Object.values(changes).some(Boolean);
+
+  // Merge only the changed field. An upload can finish after the user
+  // has already edited another field or switched tabs.
+  function edit(previous, next, update) {
+    const patch = Object.fromEntries(Object.entries(next).filter(([key, value]) => previous[key] !== value));
+    update((current) => ({ ...current, ...patch }));
+    setMessage("");
+  }
+
+  const profile = { ...identity, timezone: values.timezone };
+  function editProfile(next) {
+    if (next.timezone !== profile.timezone) edit(values, { timezone: next.timezone }, setValues);
+    else edit(profile, next, setIdentity);
+  }
+  const editInfo = (next) => edit(values, next, setValues);
 
   // Saves on the loaded version (info_updated_at); if someone saved since,
   // the server refuses. `anyway` overwrites.
@@ -195,7 +385,10 @@ export function ClubInfoSection({ site, onSaved }) {
     setError("");
     setMessage("");
     try {
-      if (!identity.name.trim()) throw new Error("Give your club a name.");
+      if (!identity.name.trim()) {
+        selectTab("overview");
+        throw new Error("Give your club a name.");
+      }
       const base = anyway ? {} : { base_info_updated_at: site.info_updated_at ?? null };
       const saved = await api.updateSite(site.site_id, { ...identity, info: values, ...base });
       onSaved(saved);
@@ -208,6 +401,9 @@ export function ClubInfoSection({ site, onSaved }) {
       if (values.timezone !== saved.info?.timezone) {
         throw new Error("The server did not save the club time zone. Update the backend and try again.");
       }
+      // Use the server's trimmed values without losing edits made during the request.
+      setIdentity((current) => current === identity ? clubIdentity(saved) : current);
+      setValues((current) => current === values ? { ...BLANK_INFO, ...saved.info } : current);
       setMessage("Saved. The website updates with it.");
     } catch (e) {
       if (e.status === 409 && e.data?.conflict) setConflictBy(e.data.updated_by || "");
@@ -219,59 +415,100 @@ export function ClubInfoSection({ site, onSaved }) {
 
   return (
     <div className="record-section club-info">
-      <div className="dashboard-heading">
-        <div>
+      <div className="club-info-header" ref={header}>
+        <div className="dashboard-heading">
           <h1>Club Info</h1>
-          <p className="muted">
-            The club's identity and how to reach it. Pages show the name and icon in their header, and can use the rest
-            through tags like <code>{"{{club.email}}"}</code> in any block; integrations can read it too. Saving updates
-            the live website right away.
-          </p>
+          <div className="club-info-actions">
+            <span className="muted small" role="status">{changed ? "Unsaved changes" : message}</span>
+            <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>
+              {busy ? "Saving…" : "Save changes"}
+            </button>
+          </div>
         </div>
-      </div>
-      <h2 className="modal-subheading">Club identity</h2>
-      <FieldList fields={IDENTITY_FIELDS} values={identity} onChange={setIdentity} />
-      <FieldList fields={[{
-        name: "timezone", label: "Club time zone for the website and preview", type: "select",
-        options: CLUB_TIME_ZONES,
-      }]} values={values} onChange={setValues} />
-      <h2 className="modal-subheading">Contact &amp; social</h2>
-      <FieldList fields={INFO_FIELDS} values={values} onChange={setValues} />
-      <h2 className="modal-subheading">Privacy policy &amp; terms</h2>
-      <FieldList fields={LEGAL_FIELDS} values={values} onChange={setValues} />
-      <p className="muted small">
-        Every site also has a Cookie policy page, linked from the footer. Site Builder writes it and keeps it up to date, so there's
-        nothing to fill in.
-      </p>
-      <h2 className="modal-subheading">Payment methods</h2>
-      <p className="muted small">
-        How people can pay the club, and what each is for. Payments blocks on the website show them (the Donate page has
-        one). No money goes through Site Builder.
-      </p>
-      <FieldList fields={paymentFields(values.mailing_address)} values={values} onChange={setValues} />
-      <div className="club-info-actions">
-        <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>
-          {busy ? "Saving…" : "Save"}
-        </button>
-        {message && <span className="muted small">{message}</span>}
-      </div>
-      {error && <p className="error-text">{error}</p>}
-      {conflictBy !== null && (
-        <div className="banner-conflict" role="alert">
-          <span>
-            Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren't
-            saved.
-          </span>
-          <button className="btn btn-sm btn-primary" onClick={() => window.location.reload()}>
-            Reload to see theirs
-          </button>
-          <button className="btn btn-sm" disabled={busy} onClick={() => save(true)}>
-            Save mine anyway
-          </button>
+        <div className="tabs" role="tablist" aria-label="Club information">
+          {TAB_KEYS.map((key) => (
+            <button
+              key={key}
+              id={id + key}
+              role="tab"
+              aria-selected={tab === key}
+              aria-controls={id + key + "-panel"}
+              tabIndex={tab === key ? 0 : -1}
+              className={tab === key ? "active" : ""}
+              onClick={() => selectTab(key)}
+              onKeyDown={(event) => moveTab(event, key)}
+            >
+              {TABS[key]}
+              {changes[key] && <span className="club-info-dot" aria-label="Unsaved changes" />}
+            </button>
+          ))}
         </div>
-      )}
-      <h2 className="modal-subheading">Tags for the website</h2>
-      <ClubTagList site={{ ...site, name: identity.name, info: values }} />
+        {error && <p className="error-text" role="alert">{error}</p>}
+        {conflictBy !== null && (
+          <div className="banner-conflict" role="alert">
+            <span>
+              Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren't
+              saved.
+            </span>
+            <button className="btn btn-sm btn-primary" onClick={() => window.location.reload()}>
+              Reload to see theirs
+            </button>
+            <button className="btn btn-sm" disabled={busy} onClick={() => save(true)}>
+              Save mine anyway
+            </button>
+          </div>
+        )}
+      </div>
+      {TAB_KEYS.map((key) => (
+        <section key={key} role="tabpanel" id={id + key + "-panel"} aria-labelledby={id + key} hidden={tab !== key}>
+          {key === "overview" && (
+            <>
+              <FieldList fields={PROFILE_FIELDS} values={profile} onChange={editProfile} />
+              <h2>Contact details</h2>
+              <div className="club-contact">
+                <FieldList fields={CONTACT_FIELDS} values={values} onChange={editInfo} />
+              </div>
+            </>
+          )}
+          {key === "links" && (
+            <>
+              <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
+              <h2>Social accounts</h2>
+              <p className="muted small">Enter an account name or paste a profile link. Leave unused accounts blank.</p>
+              <div className="field-grid">
+                {SOCIAL_FIELDS.map((field) => (
+                  <SocialAccount
+                    key={field.name}
+                    field={field}
+                    value={values[field.name] || ""}
+                    onChange={(url) => editInfo({ [field.name]: url })}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {key === "payments" && (
+            <PaymentMethods
+              methods={values.payments || []}
+              mailingAddress={values.mailing_address}
+              onChange={(payments) => editInfo({ payments })}
+            />
+          )}
+          {key === "policies" && (
+            <>
+              <p className="muted">The footer links to each policy you fill in. Site Builder maintains the cookie policy automatically.</p>
+              <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
+            </>
+          )}
+          {key === "tags" && (
+            <>
+              <p className="muted">Select a tag to copy it, then paste it into a website block to show the club's current details.</p>
+              <ClubTagList site={{ ...site, name: identity.name, info: values }} />
+            </>
+          )}
+        </section>
+      ))}
+      <p className="muted small">Saving updates the live website with changes from all tabs.</p>
     </div>
   );
 }

@@ -294,8 +294,8 @@ function PhotosField({ field, value, onChange }) {
 }
 
 // A list of items, each a small form. With `collapsible`, each item folds
-// to its header (its first field's value, e.g. a card's title); new items
-// start open.
+// to its header (`itemTitle(item)`, else its first field's value, e.g. a
+// card's title); new items start open.
 function ListField({ field, value, onChange }) {
   const items = Array.isArray(value) ? value : [];
   const [open, setOpen] = useState(() => new Set());
@@ -326,7 +326,7 @@ function ListField({ field, value, onChange }) {
     <div className="list-field">
       {items.map((item, index) => {
         const shut = field.collapsible && !open.has(index);
-        const name = String(item?.[field.fields[0].name] || "").trim();
+        const name = String((field.itemTitle ? field.itemTitle(item || {}) : item?.[field.fields[0].name]) || "").trim();
         return (
           <div key={index} className={shut ? "list-item shut" : "list-item"} role="group" aria-label={`${field.itemLabel} ${index + 1}`}>
             <div className="list-item-head">
@@ -368,8 +368,8 @@ function ListField({ field, value, onChange }) {
           </div>
         );
       })}
-      <button type="button" className="btn btn-sm" onClick={add}>
-        + Add {field.itemLabel.toLowerCase()}
+      <button type="button" className="btn btn-sm" disabled={!!field.max && items.length >= field.max} onClick={add}>
+        {field.max && items.length >= field.max ? `Up to ${field.max}` : `+ Add ${field.itemLabel.toLowerCase()}`}
       </button>
     </div>
   );

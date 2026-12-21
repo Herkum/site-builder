@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { FILE_TYPES, api } from "../api.js";
+import { FILE_TYPES, api, playerFiles } from "../api.js";
 import { IconButton } from "./Icons.jsx";
 import { Modal } from "./Modal.jsx";
 
-// Private player files (files Lambda). Admins add, replace, rename, delete,
-// and see old versions, deleted files, and the log; the team's coaches and
-// guardians download the current version. Every download is logged.
+// Private files of a player or a family (files Lambda; `owner` is
+// playerFiles(id) or familyFiles(id) from api.js). Admins add, replace,
+// rename, delete, and see old versions, deleted files, and the log; the
+// player's coaches and families, or the family itself, download the current
+// version. Every download is logged.
 
 const ACCEPT = Object.keys(FILE_TYPES).join(",");
 const ACTION_LABELS = { created: "Added", replaced: "Replaced", deleted: "Deleted", downloaded: "Downloaded" };
@@ -46,7 +48,7 @@ function PickFile({ label, className = "btn btn-sm", disabled, onPick }) {
 
 // The current files, each with a Download button (everyone who can see
 // them); `actions` adds admin controls per file.
-export function FilesList({ siteId, playerId, files, actions, emptyText = "No files." }) {
+export function FilesList({ siteId, owner, files, actions, emptyText = "No files." }) {
   const [error, setError] = useState("");
   if (!files.length) return <p className="muted small">{emptyText}</p>;
   return (
@@ -64,7 +66,7 @@ export function FilesList({ siteId, playerId, files, actions, emptyText = "No fi
               <IconButton
                 icon="download"
                 label={`Download ${f.name}`}
-                onClick={() => api.downloadFile(siteId, playerId, f.file_id).catch((e) => setError(e.message))}
+                onClick={() => api.downloadFile(siteId, owner, f.file_id).catch((e) => setError(e.message))}
               />
               {actions?.(f)}
             </span>
@@ -77,20 +79,52 @@ export function FilesList({ siteId, playerId, files, actions, emptyText = "No fi
 }
 
 export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
+  const name = [player.first_name, player.last_name].filter(Boolean).join(" ") || "Player";
+  return (
+    <FilesModal
+      siteId={siteId}
+      owner={playerFiles(player.player_id)}
+      title={name}
+      isAdmin={isAdmin}
+      onClose={onClose}
+      who={`only club admins, ${name}'s coaches, and the parents of families ${name} is linked to (Parents) can download these.`}
+      emptyText="No files yet. Add a contract, medical form, or anything else for this player."
+    />
+  );
+}
+
+// The files of one owner in a dialog: `who` says who can download them.
+export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, onClose }) {
+  return (
+    <Modal
+      title={`${title} · Files`}
+      wide
+      onClose={onClose}
+      footer={
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      <FilesPanel siteId={siteId} owner={owner} who={who} emptyText={emptyText} isAdmin={isAdmin} />
+    </Modal>
+  );
+}
+
+// The files of one owner, for a dialog or a tab (the family's Parent tab).
+// `showLog={false}` leaves the log out (the family's Access/Logs tab shows it).
+export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, showLog = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState("");
   const [renaming, setRenaming] = useState(null); // { file_id, name }
   const [deleting, setDeleting] = useState(null); // file_id awaiting confirmation
-  const playerId = player.player_id;
-  const name = [player.first_name, player.last_name].filter(Boolean).join(" ") || "Player";
-
-  const load = () => api.listFiles(siteId, playerId).then(setData, (e) => setError(e.message));
+  const load = () => api.listFiles(siteId, owner).then(setData, (e) => setError(e.message));
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteId, playerId]);
+  }, [siteId, owner]);
 
   async function run(work) {
     setBusy(true);
@@ -108,7 +142,7 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
   const adminActions = (f) =>
     deleting === f.file_id ? (
       <>
-        <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => run(() => api.deleteFile(siteId, playerId, f.file_id)).then(() => setDeleting(null))}>
+        <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => run(() => api.deleteFile(siteId, owner, f.file_id)).then(() => setDeleting(null))}>
           Delete
         </button>
         <button className="btn btn-sm" onClick={() => setDeleting(null)}>
@@ -120,7 +154,7 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
         <PickFile
           label="Replace"
           disabled={busy}
-          onPick={(file) => run(() => api.uploadPlayerFile(siteId, playerId, file, { fileId: f.file_id }))}
+          onPick={(file) => run(() => api.uploadFile(siteId, owner, file, { fileId: f.file_id }))}
         />
         <button className="btn btn-sm" disabled={busy} onClick={() => setRenaming({ file_id: f.file_id, name: f.name })}>
           Rename
@@ -130,28 +164,18 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
     );
 
   return (
-    <Modal
-      title={`${name} · Files`}
-      wide
-      onClose={onClose}
-      footer={
-        <button className="btn" onClick={onClose}>
-          Close
-        </button>
-      }
-    >
+    <>
       <p className="muted small">
-        Private: only club admins, {name}'s coaches, and their parents or guardians (by the emails on the player) can download
-        these. {isAdmin ? "Every change and download is logged below." : "Downloads are logged."}
+        Private: {who} {isAdmin ? "Every change and download is logged below." : "Downloads are logged."}
       </p>
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (
         <FilesList
           siteId={siteId}
-          playerId={playerId}
+          owner={owner}
           files={data.files}
           actions={isAdmin ? adminActions : undefined}
-          emptyText={isAdmin ? "No files yet. Add a contract, medical form, or anything else for this player." : "No files."}
+          emptyText={isAdmin ? emptyText : "No files."}
         />
       )}
 
@@ -161,7 +185,7 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
           <button
             className="btn btn-sm btn-primary"
             disabled={busy || !renaming.name.trim()}
-            onClick={() => run(() => api.renameFile(siteId, playerId, renaming.file_id, renaming.name)).then(() => setRenaming(null))}
+            onClick={() => run(() => api.renameFile(siteId, owner, renaming.file_id, renaming.name)).then(() => setRenaming(null))}
           >
             Save name
           </button>
@@ -176,14 +200,14 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
           <input
             value={newName}
             maxLength={100}
-            placeholder="Name, e.g. 2027 player contract"
+            placeholder="Name, e.g. 2027 contract or release form"
             onChange={(e) => setNewName(e.target.value)}
           />
           <PickFile
             label={busy ? "Uploading…" : "Choose file and add"}
             className="btn btn-sm btn-primary"
             disabled={busy || !newName.trim()}
-            onPick={(file) => run(() => api.uploadPlayerFile(siteId, playerId, file, { name: newName.trim() })).then(() => setNewName(""))}
+            onPick={(file) => run(() => api.uploadFile(siteId, owner, file, { name: newName.trim() })).then(() => setNewName(""))}
           />
           <span className="muted small">PDF, JPEG, or PNG up to 10 MB.</span>
         </div>
@@ -213,7 +237,7 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
                         <IconButton
                           icon="download"
                           label={`Download this version of ${f.name}`}
-                          onClick={() => api.downloadFile(siteId, playerId, f.file_id, v.version_id).catch((e) => setError(e.message))}
+                          onClick={() => api.downloadFile(siteId, owner, f.file_id, v.version_id).catch((e) => setError(e.message))}
                         />
                       </li>
                     ))
@@ -221,37 +245,54 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
               </ul>
             </details>
           )}
-          <details className="file-history">
-            <summary>Log ({data.log.length})</summary>
-            {data.log.length === 0 ? (
-              <p className="muted small">Nothing yet.</p>
-            ) : (
-              <table className="record-table file-log">
-                <thead>
-                  <tr>
-                    <th>When</th>
-                    <th>What</th>
-                    <th>File</th>
-                    <th>Who</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.log.map((e) => (
-                    <tr key={e.log_id}>
-                      <td>{when(e.at)}</td>
-                      <td>{ACTION_LABELS[e.action] || e.action}</td>
-                      <td>
-                        {e.name} <span className="muted small">{e.filename}</span>
-                      </td>
-                      <td>{e.email}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </details>
+          {showLog && (
+            <details className="file-history">
+              <summary>Log ({data.log.length})</summary>
+              <FileLogTable log={data.log} />
+            </details>
+          )}
         </>
       )}
-    </Modal>
+    </>
   );
+}
+
+// Who changed or downloaded an owner's files, newest first (admins).
+function FileLogTable({ log }) {
+  if (!log.length) return <p className="muted small">Nothing yet.</p>;
+  return (
+    <table className="record-table file-log">
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>What</th>
+          <th>File</th>
+          <th>Who</th>
+        </tr>
+      </thead>
+      <tbody>
+        {log.map((e) => (
+          <tr key={e.log_id}>
+            <td>{when(e.at)}</td>
+            <td>{ACTION_LABELS[e.action] || e.action}</td>
+            <td>
+              {e.name} <span className="muted small">{e.filename}</span>
+            </td>
+            <td>{e.email}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// The file log alone, loaded on its own (the family's Access/Logs tab).
+export function FileLog({ siteId, owner }) {
+  const [log, setLog] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.listFiles(siteId, owner).then((r) => setLog(r.log), (e) => setError(e.message));
+  }, [siteId, owner]);
+  if (error) return <p className="error-text">{error}</p>;
+  return log ? <FileLogTable log={log} /> : <p className="muted small">Loading…</p>;
 }

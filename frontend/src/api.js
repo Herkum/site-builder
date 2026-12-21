@@ -32,9 +32,12 @@ async function apiFetch(path, { method = "GET", body } = {}) {
 // editor checks first so nobody waits through an upload that will fail).
 export const UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 30 * 1024 * 1024 };
 
-// Player files (the files Lambda's TYPES and MAX_BYTES).
+// Player and family files (the files Lambda's TYPES and MAX_BYTES), and
+// the owners that hold them.
 export const FILE_TYPES = { "application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG" };
 const FILE_LIMIT = 10 * 1024 * 1024;
+export const playerFiles = (playerId) => `players/${playerId}`;
+export const familyFiles = (familyId) => `families/${familyId}`;
 
 // Why a file can't be uploaded because of its size, or "".
 export function tooLarge(file) {
@@ -97,20 +100,28 @@ export const api = {
   getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),
   updateChild: (siteId, playerId, fields) =>
     apiFetch(`/sites/${siteId}/family/players/${playerId}`, { method: "PUT", body: fields }),
+  // A parent's phone numbers on their family record.
+  updateMyFamily: (siteId, familyId, fields) =>
+    apiFetch(`/sites/${siteId}/family/families/${familyId}`, { method: "PUT", body: fields }),
 
-  // Private player files (contracts, forms): see the files Lambda.
-  listFiles: (siteId, playerId) => apiFetch(`/sites/${siteId}/players/${playerId}/files`),
-  renameFile: (siteId, playerId, fileId, name) =>
-    apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}`, { method: "PUT", body: { name } }),
-  deleteFile: (siteId, playerId, fileId) =>
-    apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}`, { method: "DELETE" }),
+  // Families (the Parents section; admins).
+  createFamily: (siteId, family) => apiFetch(`/sites/${siteId}/families`, { method: "POST", body: family }),
+  updateFamily: (siteId, familyId, fields) => apiFetch(`/sites/${siteId}/families/${familyId}`, { method: "PUT", body: fields }),
+  deleteFamily: (siteId, familyId) => apiFetch(`/sites/${siteId}/families/${familyId}`, { method: "DELETE" }),
+
+  // Private files (contracts, forms) of an owner: playerFiles(id) or
+  // familyFiles(id). See the files Lambda.
+  listFiles: (siteId, owner) => apiFetch(`/sites/${siteId}/${owner}/files`),
+  renameFile: (siteId, owner, fileId, name) =>
+    apiFetch(`/sites/${siteId}/${owner}/files/${fileId}`, { method: "PUT", body: { name } }),
+  deleteFile: (siteId, owner, fileId) => apiFetch(`/sites/${siteId}/${owner}/files/${fileId}`, { method: "DELETE" }),
 
   // A new file (name) or a new version of one (fileId): presigned POST to
   // the private bucket, then confirm so the server records the version.
-  async uploadPlayerFile(siteId, playerId, file, { name, fileId } = {}) {
+  async uploadFile(siteId, owner, file, { name, fileId } = {}) {
     if (!FILE_TYPES[file.type]) throw new Error(`${file.name}: files can be PDF, JPEG, or PNG.`);
     if (file.size > FILE_LIMIT) throw new Error(`${file.name} is over 10 MB.`);
-    const base = `/sites/${siteId}/players/${playerId}/files`;
+    const base = `/sites/${siteId}/${owner}/files`;
     const { file_id, upload } = await apiFetch(base, {
       method: "POST",
       body: { name, file_id: fileId, filename: file.name, content_type: file.type },
@@ -121,8 +132,8 @@ export const api = {
 
   // Opens a short-lived download link (logged by the server). versionId:
   // an older version (admins only).
-  async downloadFile(siteId, playerId, fileId, versionId) {
-    const { url } = await apiFetch(`/sites/${siteId}/players/${playerId}/files/${fileId}/download`, {
+  async downloadFile(siteId, owner, fileId, versionId) {
+    const { url } = await apiFetch(`/sites/${siteId}/${owner}/files/${fileId}/download`, {
       method: "POST",
       body: versionId ? { version_id: versionId } : {},
     });

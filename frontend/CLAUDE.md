@@ -83,15 +83,28 @@ state, edit actions, and layout.
 `ClubSections.jsx`, mostly on `RecordSection.jsx` (table + modal form).
 Schedule (`GamesGrid`) and Players are inline-editable grids (per-row
 drafts, Save / Enter / Save all, details behind "More"); Players shows one
-team at a time. Coaches get Edit Content (their teams), Edit Players (all
+team at a time, with Birth date and Parents & contacts columns (players'
+`guardians`; a birth date hidden from the website reads "Hidden", and each
+row's "Show contact information" reveals it plus every phone and email,
+the player's own included). Coaches get Edit Content (their teams), Edit Players (all
 rosters visible, theirs editable), Edit Teams.
 
+**Parents** (Admins, `ParentsSection`): one row per family (search, Team
+and Sign-in filters, sortable, paged 10/25/50, `compact` rows): parent, email, contacts,
+children. `FamilyModal` edits the parent, contacts (notify, can sign in),
+children (their player rows, edited like contacts: name, team or none,
+birth date, email, phone; saved to the rosters by the families Lambda;
+`familyPlayers` reads older rows), in tabs Parent (+ `FilesPanel`),
+Contacts, Children, Access/Logs (sign-in, end date, `FileLog`), at a
+fixed size (`modal-tabbed`); files go
+on its Parent tab (`familyFiles`). After a save, `familyGuardians`
+rebuilds players' read-only `guardians`.
+
 **Edit Access**: everyone who can sign in, in one table (search, Role and
-Team filters, sortable, paged 10/25/50): staff (edited here), parents,
-players with their own email, team parents. **Parent info** edits a
-guardian on every child's record at once through the players Lambda (a new
-email also moves team-parent assignments and access blocks). Players get a
-read-only View. Disabling rules: docs/architecture.md.
+Team filters, sortable, paged 10/25/50): staff (edited here), family
+parents and sign-in contacts (**Family** opens Parents), players with
+their own email, team parents. Players get a read-only View. Disabling
+rules: docs/architecture.md.
 
 `auth.js` is basketball-website's PKCE flow (`?code=` handled on the root
 URL).

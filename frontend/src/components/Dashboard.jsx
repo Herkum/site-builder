@@ -41,7 +41,7 @@ function NewSiteModal({ onClose, onCreated }) {
   }
 
   return (
-    <Modal title="New club" onClose={onClose}>
+    <Modal title="Register a new club" onClose={onClose}>
       <form onSubmit={submit} className="stack">
         <label className="field">
           <span>Club name</span>
@@ -126,10 +126,9 @@ function ClubActions({ site }) {
   );
 }
 
-export default function Dashboard({ email }) {
+export default function Dashboard({ email, registering }) {
   const [sites, setSites] = useState(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -173,9 +172,9 @@ export default function Dashboard({ email }) {
             <h1>Your clubs</h1>
             <p className="muted">Choose what you want to do in each club.</p>
           </div>
-          <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            + New club
-          </button>
+          {sites?.some((site) => rolesOf(site).includes("admin")) && (
+            <a className="btn btn-primary" href="#/register">+ New club</a>
+          )}
         </div>
 
         {import.meta.env.DEV && <ImpersonationPanel />}
@@ -185,15 +184,11 @@ export default function Dashboard({ email }) {
 
         {sites && sites.length === 0 && (
           <div className="empty-state">
-            <h2>No clubs yet</h2>
+            <h2>No clubs linked yet</h2>
             <p>
-              Create your club to get started. Its website comes ready-made with Home, About, Schedule, News, Sponsors,
-              Store, Donate, and Register pages for you to fill in. If a club added you to its staff, or added this
-              email as a parent, player, or team parent, it will appear here.
+              Ask your club to add <strong>{email}</strong> to its records, or sign out and use the email your club has on file.
             </p>
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              Create a club
-            </button>
+            <a href="#/register">Register a new club</a>
           </div>
         )}
 
@@ -233,8 +228,11 @@ export default function Dashboard({ email }) {
         )}
       </main>
 
-      {creating && (
-        <NewSiteModal onClose={() => setCreating(false)} onCreated={(site) => (window.location.hash = workspaceHref(site.site_id, "admin"))} />
+      {registering && sites && (
+        <NewSiteModal
+          onClose={() => window.location.replace("#/members")}
+          onCreated={(site) => window.location.replace(workspaceHref(site.site_id, "admin"))}
+        />
       )}
       {deleting && (
         <ConfirmModal

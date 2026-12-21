@@ -256,9 +256,11 @@ resource "aws_dynamodb_table" "albums" {
 }
 
 # Family access index: one row per (email, club, grant), written by the
-# players and teams Lambdas. `link` is "<site_id>#parent|player#<player_id>"
-# or "<site_id>#team_parent#<team_id>". It only finds clubs; Lambdas re-check
-# the player or team row. by_site cleans up deleted clubs.
+# players, teams, and families Lambdas. `link` is
+# "<site_id>#player#<player_id>", "<site_id>#team_parent#<team_id>", or
+# "<site_id>#family#<family_id>" (a family's parent and sign-in contacts).
+# It only finds clubs; Lambdas re-check the player, team, or family row.
+# by_site cleans up deleted clubs.
 resource "aws_dynamodb_table" "family" {
   name         = "${var.project_name}-Family"
   billing_mode = "PAY_PER_REQUEST"
@@ -292,8 +294,33 @@ resource "aws_dynamodb_table" "family" {
   }
 }
 
-# Player file records (names, current version, history); files are in
-# s3_files.tf. by_player lists a player's files.
+# Families (the Parents section): a household's parent, contacts, and
+# children (linked to player rows or not), sign-in switch and end date.
+# Admins edit them; parents change phone numbers.
+resource "aws_dynamodb_table" "families" {
+  name         = "${var.project_name}-Families"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "family_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "family_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Player and family file records (names, current version, history); files
+# are in s3_files.tf. by_player / by_family list an owner's files (a row has
+# one of player_id, family_id).
 resource "aws_dynamodb_table" "player_files" {
   name         = "${var.project_name}-PlayerFiles"
   billing_mode = "PAY_PER_REQUEST"
@@ -313,6 +340,18 @@ resource "aws_dynamodb_table" "player_files" {
   attribute {
     name = "player_id"
     type = "S"
+  }
+
+  attribute {
+    name = "family_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by_family"
+    hash_key        = "family_id"
+    range_key       = "file_id"
+    projection_type = "ALL"
   }
 
   global_secondary_index {
@@ -349,6 +388,18 @@ resource "aws_dynamodb_table" "file_log" {
   attribute {
     name = "player_id"
     type = "S"
+  }
+
+  attribute {
+    name = "family_id"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "by_family"
+    hash_key        = "family_id"
+    range_key       = "log_id"
+    projection_type = "ALL"
   }
 
   global_secondary_index {

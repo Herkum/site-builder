@@ -3,6 +3,12 @@
 
 const config = () => window.APP_CONFIG;
 
+// The sign-in (and a dev impersonation) is in localStorage, so tabs opened
+// from the editor share it; it lasts until the token expires (1 hour) or
+// Sign out. The PKCE verifier and return hash stay per tab (sessionStorage).
+const TOKEN_KEYS = ["id_token", "expires_at", "impersonator_token", "impersonator_expires_at"];
+const store = window.localStorage;
+
 function base64UrlEncode(bytes) {
   let binary = "";
   for (const b of new Uint8Array(bytes)) binary += String.fromCharCode(b);
@@ -15,11 +21,11 @@ async function sha256Base64Url(input) {
 }
 
 export function getIdToken() {
-  return sessionStorage.getItem("id_token");
+  return store.getItem("id_token");
 }
 
 export function tokenExpiresAt() {
-  return Number(sessionStorage.getItem("expires_at") || 0);
+  return Number(store.getItem("expires_at") || 0);
 }
 
 export function isLoggedIn() {
@@ -76,8 +82,8 @@ export async function exchangeCodeForTokens(code) {
   if (!response.ok) throw new Error(`Sign-in failed (${response.status}). Please try again.`);
 
   const tokens = await response.json();
-  sessionStorage.setItem("id_token", tokens.id_token);
-  sessionStorage.setItem("expires_at", String(Date.now() + tokens.expires_in * 1000));
+  store.setItem("id_token", tokens.id_token);
+  store.setItem("expires_at", String(Date.now() + tokens.expires_in * 1000));
   sessionStorage.removeItem("pkce_verifier");
   const returnHash = sessionStorage.getItem("return_hash");
   sessionStorage.removeItem("return_hash");
@@ -87,31 +93,40 @@ export async function exchangeCodeForTokens(code) {
 // Impersonation: the impersonator's own token is kept aside; the dev server
 // checks it on every switch.
 export function impersonatorToken() {
-  return sessionStorage.getItem("impersonator_token") || getIdToken();
+  return store.getItem("impersonator_token") || getIdToken();
 }
 
 export function isImpersonating() {
-  return !!sessionStorage.getItem("impersonator_token");
+  return !!store.getItem("impersonator_token");
 }
 
 export function startImpersonating({ id_token, expires_in }) {
   if (!isImpersonating()) {
-    sessionStorage.setItem("impersonator_token", getIdToken());
-    sessionStorage.setItem("impersonator_expires_at", String(tokenExpiresAt()));
+    store.setItem("impersonator_token", getIdToken());
+    store.setItem("impersonator_expires_at", String(tokenExpiresAt()));
   }
-  sessionStorage.setItem("id_token", id_token);
-  sessionStorage.setItem("expires_at", String(Math.min(Date.now() + expires_in * 1000, Number(sessionStorage.getItem("impersonator_expires_at")))));
+  store.setItem("id_token", id_token);
+  store.setItem("expires_at", String(Math.min(Date.now() + expires_in * 1000, Number(store.getItem("impersonator_expires_at")))));
 }
 
 export function stopImpersonating() {
   if (!isImpersonating()) return;
-  sessionStorage.setItem("id_token", sessionStorage.getItem("impersonator_token"));
-  sessionStorage.setItem("expires_at", sessionStorage.getItem("impersonator_expires_at"));
-  sessionStorage.removeItem("impersonator_token");
-  sessionStorage.removeItem("impersonator_expires_at");
+  store.setItem("id_token", store.getItem("impersonator_token"));
+  store.setItem("expires_at", store.getItem("impersonator_expires_at"));
+  store.removeItem("impersonator_token");
+  store.removeItem("impersonator_expires_at");
+}
+
+// Another tab signed in, out, or switched account: `onChange` runs (the app
+// reloads to follow).
+export function onTokenChange(onChange) {
+  const listener = (e) => e.storageArea === store && (e.key === null || e.key === "id_token") && onChange();
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
 }
 
 export function logout() {
+  TOKEN_KEYS.forEach((k) => store.removeItem(k));
   sessionStorage.clear();
   const params = new URLSearchParams({ client_id: config().clientId, logout_uri: config().logoutUri });
   window.location.href = `${config().cognitoDomain}/logout?${params}`;

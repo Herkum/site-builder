@@ -9,8 +9,9 @@ import os
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -101,6 +102,78 @@ def access_blocked(site_id, email):
     return bool(_table("ACCESS_BLOCKS_TABLE_NAME").get_item(Key={"site_id": site_id, "email": email}).get("Item"))
 
 
+# Families (the Parents section; families Lambda): a household the club
+# keeps. Its parent and the contacts with `can_sign_in` sign in as Parents of
+# its children (`player_ids`: the player rows, one per team), while `sign_in` isn't "off" and `access_until` (if
+# set) hasn't passed in the club's time zone. The Family index finds them by
+# email (kind "family"); everything is re-checked against the Families row.
+def _lower(value):
+    return str(value or "").strip().lower()
+
+
+def club_today(site):
+    """Today's date (ISO) in the club's time zone."""
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(club_timezone(site))).date().isoformat()
+
+
+def family_sign_in_emails(family):
+    emails = {_lower((family.get("parent") or {}).get("email"))}
+    emails |= {_lower(c.get("email")) for c in family.get("contacts") or [] if c.get("can_sign_in") is True}
+    return emails - {""}
+
+
+def family_open(family, today):
+    """Whether the family may sign in today (ISO date)."""
+    until = family.get("access_until") or ""
+    return family.get("sign_in") != "off" and (not until or until >= today)
+
+
+def family_players(family):
+    """The player rows a family's children are. Families saved before
+    children became player links have `children` [{player_ids}] instead
+    (the next save converts them)."""
+    if "player_ids" in family:
+        return list(family.get("player_ids") or [])
+    return [pid for c in family.get("children") or [] for pid in c.get("player_ids") or []]
+
+
+def family_player_ids(families):
+    return {pid for f in families for pid in family_players(f)}
+
+
+def caller_families(site, email):
+    """The club's families this email may sign in for right now; none if an
+    admin disabled their access (Edit Access)."""
+    site_id = site["site_id"]
+    if access_blocked(site_id, email):
+        return []
+    today = club_today(site)
+    found = []
+    for link in _table("FAMILY_TABLE_NAME").query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
+        if link.get("site_id") != site_id or link.get("kind") != "family":
+            continue
+        family = _table("FAMILIES_TABLE_NAME").get_item(Key={"site_id": site_id, "family_id": link.get("ref_id")}).get("Item")
+        if family and email in family_sign_in_emails(family) and family_open(family, today):
+            found.append(family)
+    return found
+
+
+def family_guardians(families, player_id, notify_only=False):
+    """A player's parents and contacts from the families linking them, in
+    the shape players' `guardians` had: {name, relationship, phone, email}.
+    `notify_only` leaves out contacts not marked to be notified."""
+    out = []
+    for f in families:
+        if player_id not in family_players(f):
+            continue
+        people = [f.get("parent") or {}] + [c for c in f.get("contacts") or [] if not notify_only or c.get("notify") is True]
+        for person in people:
+            entry = {k: str(person.get(k) or "") for k in ("name", "relationship", "phone", "email")}
+            if any(entry.values()):
+                out.append(entry)
+    return out
+
+
 def club_for_role(event, site_id, allowed=()):
     """(site, error_response): the club if the caller holds one of `allowed`
     (admins always do). Not on the staff = 404."""
@@ -122,7 +195,14 @@ def query_all(table, site_id, **extra):
 
 
 def player_files(table, player_id):
-    return _query_pages(table, IndexName="by_player", KeyConditionExpression=Key("player_id").eq(player_id))
+    return owner_files(table, "player_id", player_id)
+
+
+def owner_files(table, field, owner_id):
+    """A player's or family's files (or log rows): field is player_id or
+    family_id, each with its own index (by_player, by_family)."""
+    index = {"player_id": "by_player", "family_id": "by_family"}[field]
+    return _query_pages(table, IndexName=index, KeyConditionExpression=Key(field).eq(owner_id))
 
 
 def _query_pages(table, **kwargs):
@@ -191,32 +271,47 @@ def club_lock(table, site_id, field):
 def save_player(dynamodb, player, before, after, *, delete=False):
     """Commit the player and all changed Family links in one transaction.
     The resource client serializes native DynamoDB values, including maps."""
-    site_id, player_id = player["site_id"], player["player_id"]
-    key = {"site_id": site_id, "player_id": player_id}
-    write = {"TableName": os.environ["PLAYERS_TABLE_NAME"]}
-    if "family_revision" in player:
-        write.update(ConditionExpression="family_revision = :old", ExpressionAttributeValues={":old": player["family_revision"]})
+    return _save_linked(dynamodb, "PLAYERS_TABLE_NAME", "player_id", player, before, after, delete,
+                        "Could not save the player. Reload and try again.")
+
+
+def save_family(dynamodb, family, before, after, *, delete=False):
+    """Commit a Families row and its Family index links ({"family": emails
+    who may sign in}) in one transaction."""
+    return _save_linked(dynamodb, "FAMILIES_TABLE_NAME", "family_id", family, before, after, delete,
+                        "Someone else changed this family. Reload and try again.")
+
+
+def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, conflict):
+    """Writes `row` (conditional on the revision it was read at) with the
+    Family index rows for {kind: emails}: removed emails deleted, current
+    ones re-put (so a failed write repairs itself)."""
+    site_id, ref_id = row["site_id"], row[id_field]
+    key = {"site_id": site_id, id_field: ref_id}
+    write = {"TableName": os.environ[table_env]}
+    if "family_revision" in row:
+        write.update(ConditionExpression="family_revision = :old", ExpressionAttributeValues={":old": row["family_revision"]})
     else:
-        write["ConditionExpression"] = ("attribute_exists(player_id) AND attribute_not_exists(family_revision)"
-                                        if before else "attribute_not_exists(player_id)")
+        write["ConditionExpression"] = (f"attribute_exists({id_field}) AND attribute_not_exists(family_revision)"
+                                        if before else f"attribute_not_exists({id_field})")
     if delete:
         write["Key"] = key
     else:
-        write["Item"] = {**player, "family_revision": uuid.uuid4().hex}
+        write["Item"] = {**row, "family_revision": uuid.uuid4().hex}
     actions = [{"Delete" if delete else "Put": write}]
     table = os.environ["FAMILY_TABLE_NAME"]
     for kind in before.keys() | after.keys():
-        link = f"{site_id}#{kind}#{player_id}"
+        link = f"{site_id}#{kind}#{ref_id}"
         for email in before.get(kind, set()) - after.get(kind, set()):
             actions.append({"Delete": {"TableName": table, "Key": {"email": email, "link": link}}})
         for email in after.get(kind, set()):
-            item = {"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": player_id}
+            item = {"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": ref_id}
             actions.append({"Put": {"TableName": table, "Item": item}})
     try:
         dynamodb.meta.client.transact_write_items(TransactItems=actions)
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "TransactionCanceledException":
-            return json_response(409, {"error": "Could not save the player. Reload and try again."})
+            return json_response(409, {"error": conflict})
         raise
     if not delete:
-        player.update(write["Item"])
+        row.update(write["Item"])

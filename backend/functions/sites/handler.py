@@ -8,7 +8,9 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import CLUB_TIME_ZONES, PACIFIC, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, json_body, json_response, query_all, refresh_site, staff_member, staff_roles
+from common import (CLUB_TIME_ZONES, PACIFIC, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, club_today,
+                    family_guardians, family_open, family_sign_in_emails, json_body, json_response, query_all, refresh_site,
+                    staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -25,13 +27,15 @@ locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
+families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 
-# Players' contact details and birth dates (see the players Lambda). Coaches
-# only get them for the teams they coach.
+# Players' contact details and birth dates (see the players Lambda), and
+# `guardians`, their families' people (made from Families on every GET).
+# Coaches only get them for the teams they coach.
 PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
@@ -321,12 +325,17 @@ def _family_roles(email):
         if kind == "team_parent":
             team = teams_table.get_item(Key={"site_id": site_id, "team_id": ref_id}).get("Item") or {}
             holds = email in (team.get("team_parent_emails") or [])
-        else:
+        elif kind == "family":
+            # A parent or sign-in contact, while the family may sign in.
+            site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
+            family = families_table.get_item(Key={"site_id": site_id, "family_id": ref_id}).get("Item") or {}
+            holds = bool(site and family) and email in family_sign_in_emails(family) and family_open(family, club_today(site))
+            kind = "parent"
+        elif kind == "player":
             player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
-            if kind == "parent":
-                holds = email in {str(g.get("email") or "").strip().lower() for g in player.get("guardians") or []}
-            else:
-                holds = str(player.get("email") or "").strip().lower() == email and _player_may_sign_in(player, today)
+            holds = str(player.get("email") or "").strip().lower() == email and _player_may_sign_in(player, today)
+        else:
+            holds = False  # an index row from before Families
         if holds:
             found.setdefault(site_id, set()).add(kind)
     # Clubs where an admin disabled this person's access (Edit Access).
@@ -508,6 +517,7 @@ def _delete_club(site):
         (schedule_table, "game_id"),
         (published_table, "page_id"),
         (players_table, "player_id"),
+        (families_table, "family_id"),
         (locations_table, "location_id"),
         (albums_table, "album_id"),
         (sponsors_table, "sponsor_id"),
@@ -557,7 +567,8 @@ def handler(event, context):
     site["info"] = {**(site.get("info") or {}), "timezone": club_timezone(site)}
     if method == "GET":
         teams = query_all(teams_table, site_id)
-        players = query_all(players_table, site_id)
+        families = query_all(families_table, site_id)
+        players = [{**p, "guardians": family_guardians(families, p["player_id"])} for p in query_all(players_table, site_id)]
         if "admin" not in _roles(member):
             mine = {t["team_id"] for t in teams if member["email"] in (t.get("coach_emails") or [])}
             players = [
@@ -579,6 +590,8 @@ def handler(event, context):
             "staff": query_all(staff_table, site_id),
             # Emails whose access an admin disabled (Edit Access).
             "blocks": query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
+            # Parents' records (the Parents section) are admin-only.
+            "families": families if "admin" in _roles(member) else [],
         })
 
     # Club settings (name, description, icon, theme) are design: admins and
