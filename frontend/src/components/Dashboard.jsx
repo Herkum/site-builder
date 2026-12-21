@@ -97,9 +97,11 @@ function ClubActions({ site }) {
   const tiles = [];
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role)) {
-      if (seen.has(action)) continue;
+      // A coach who is also a parent needs both the read-only team
+      // directory and the household editor.
+      if (seen.has(action) && !(action === "players" && role === "parent")) continue;
       seen.add(action);
-      tiles.push({ role, action, label, description, soon });
+      tiles.push({ role, action, label: action === "players" && role === "parent" && tiles.some((t) => t.action === action) ? "My players" : label, description, soon });
     }
   }
   if (!tiles.length) return null;
@@ -108,14 +110,14 @@ function ClubActions({ site }) {
       <div className="role-tiles">
         {tiles.map(({ role, action, label, description, soon }) =>
           soon ? (
-            <div key={action} className="role-tile soon" aria-disabled="true">
+            <div key={role + action} className="role-tile soon" aria-disabled="true">
               <strong>
                 {label} <span className="pill">Coming soon</span>
               </strong>
               <span>{description}</span>
             </div>
           ) : (
-            <a key={action} className="role-tile" href={workspaceHref(site.site_id, role, action)}>
+            <a key={role + action} className="role-tile" href={workspaceHref(site.site_id, role, action)}>
               <strong>{label}</strong>
               <span>{description}</span>
             </a>

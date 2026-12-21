@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import (access_blocked, caller_email, caller_families, family_guardians, family_player_ids, family_players,
-                    family_sign_in_emails, json_body, json_response, query_all, save_family, save_player)
+from common import (ROSTER_FIELDS, access_blocked, apply_roster, caller_email, caller_families, family_guardians,
+                    family_player_ids, family_players, family_sign_in_emails, json_body, json_response, query_all,
+                    refresh_site, save_family, save_player)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -25,18 +26,18 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 # - team_parent: in team_parent_emails: schedule and contact list (events via
 #   the schedule Lambda)
 # The Family table only finds candidates; everything is re-checked against
-# Families, player, and team rows. Families are edited by admins; parents
-# change only phone numbers.
+# Families, player, and team rows. Parents and players can edit roster details.
+# Only parents can approve player access. Admins control family membership.
 SIGN_IN_AGE = 13
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 SITE_FIELDS = ("site_id", "name", "slug", "logo", "theme", "published_at")
 TEAM_FIELDS = ("team_id", "name", "division", "season_id", "photo", "description")
 # The player's own view of their record: no guardians.
 OWN_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight",
-              "photo", "bio", "birth_date", "birth_date_public", "email", "phone")
+              "photo", "bio", "birth_date", "birth_date_public", "email", "contact_email", "phone")
 CONTACT_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number")
 # What a parent sees of their family: everything but who changed it.
-FAMILY_FIELDS = ("family_id", "parent", "contacts", "access_until")
+FAMILY_FIELDS = ("family_id", "family_revision", "parent", "contacts", "access_until")
 
 
 def _today():
@@ -118,14 +119,20 @@ def _get(site, access):
     # Their teams' schedule, plus club-wide events.
     schedule = [g for g in query_all(schedule_table, site_id) if g.get("team_id") in team_ids or g.get("team_id") == ""]
     rosters = {}
-    if team_parent:
-        mine = {t["team_id"] for t in team_parent}
-        # Each player's parent and the contacts marked to be notified.
+    teammates = []
+    own_ids = {child["player_id"] for child in children}
+    child_teams = {child["team_id"] for child in children if child.get("team_id")}
+    mine = {t["team_id"] for t in team_parent}
+    if mine or child_teams:
         families = query_all(families_table, site_id)
         for p in query_all(players_table, site_id):
+            if p.get("team_id") in child_teams and p["player_id"] not in own_ids:
+                row = {k: p.get(k, "") for k in (*CONTACT_FIELDS, *ROSTER_FIELDS, "photo", "bio")}
+                row["guardians"] = [] if p.get("hide_contact") else family_guardians(families, p["player_id"], visible_only=True)
+                teammates.append(row)
             if p.get("team_id") in mine:
                 row = {f: p.get(f, "") for f in CONTACT_FIELDS}
-                row["guardians"] = family_guardians(families, p["player_id"], notify_only=True)
+                row["guardians"] = [] if p.get("hide_contact") else family_guardians(families, p["player_id"], notify_only=True, visible_only=True)
                 rosters.setdefault(p["team_id"], []).append(row)
     return json_response(200, {
         "site": {f: site.get(f) for f in SITE_FIELDS},
@@ -139,12 +146,28 @@ def _get(site, access):
         "schedule": schedule,
         "locations": query_all(locations_table, site_id),
         "rosters": rosters,
+        "teammates": teammates,
     })
 
 
-def _update_child(site_id, player, body):
-    """A parent's edits: the player's phone and email, under-13 approval.
-    Everything else stays with admins and coaches."""
+def _update_child(site_id, player, body, email, sub, *, parent):
+    if not parent and body.keys() - {*ROSTER_FIELDS, "phone", "contact_email", "photo"}:
+        return json_response(403, {"error": "Players can only edit roster details, photo and contact information."})
+    original = dict(player)
+    error = apply_roster(player, body)
+    if error:
+        return json_response(400, {"error": error})
+    if "photo" in body:
+        photo = str(body["photo"] or "").strip()
+        prefix = f"{os.environ['SITES_ORIGIN']}/uploads/{sub}/"
+        if photo and (not sub or not photo.startswith(prefix) or not re.fullmatch(r"[0-9a-f-]{36}\.(jpg|png|webp|gif)", photo[len(prefix):])):
+            return json_response(400, {"error": "Upload a player photo using the photo picker."})
+        player["photo"] = photo
+    if "contact_email" in body:
+        address = str(body["contact_email"] or "").strip()
+        if address and (len(address) > 254 or not EMAIL_RE.fullmatch(address)):
+            return json_response(400, {"error": "Check the contact email."})
+        player["contact_email"] = address
     before = _own_email(player)
     if "phone" in body:
         player["phone"] = str(body.get("phone") or "").strip()[:40]
@@ -157,29 +180,40 @@ def _update_child(site_id, player, body):
             player["sign_in_allowed"] = False  # an approval was for the old address
     if "sign_in_allowed" in body:
         player["sign_in_allowed"] = body.get("sign_in_allowed") is True
-    error = save_player(dynamodb, player, {"player": {before} - {""}}, {"player": {_own_email(player)} - {""}})
+    error = save_player(dynamodb, player, {"player": {before} - {""}}, {"player": {_own_email(player)} - {""}},
+                        actor=email, original=original)
     if error:
         return error
-    return json_response(200, _child_view(player, _today()))
+    if any(original.get(k) != player.get(k) for k in (*ROSTER_FIELDS, "photo")):
+        refresh_site(site_id)
+    return json_response(200, _child_view(player, _today()) if parent else {k: player.get(k, "") for k in OWN_FIELDS})
 
 
-def _update_family(family, body):
-    """A parent's edits to their family: phone numbers only (the parent's and
-    each contact's, in order). Everything else is the club's."""
-    if "parent" in body:
-        if not isinstance(body["parent"], dict):
-            return json_response(400, {"error": "Invalid parent."})
-        if "phone" in body["parent"]:
-            family["parent"]["phone"] = str(body["parent"].get("phone") or "").strip()[:40]
-    if "contacts" in body:
-        contacts, current = body.get("contacts"), family.get("contacts") or []
-        if not isinstance(contacts, list) or len(contacts) != len(current) or not all(isinstance(c, dict) for c in contacts):
-            return json_response(400, {"error": "Invalid contacts."})
-        for entry, change in zip(current, contacts):
-            if "phone" in change:
-                entry["phone"] = str(change.get("phone") or "").strip()[:40]
+def _update_family(family, body, email):
+    """A contact address can change without transferring sign-in rights.
+    Family membership, sign-in emails and access settings remain admin-only."""
+    if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
+        return json_response(409, {"error": "Family contacts changed. Reload before editing."})
+    original = dict(family)
+    parent = body.get("parent", {})
+    contacts = family.get("contacts") or []
+    edits = body.get("contacts", [{} for _ in contacts])
+    if (not isinstance(parent, dict) or not isinstance(edits, list) or len(edits) != len(contacts)
+            or not all(isinstance(c, dict) for c in edits)):
+        return json_response(400, {"error": "Reload the family before editing contacts."})
+    people = [dict(family["parent"]), *(dict(c) for c in contacts)]
+    for person, changes in zip(people, [parent, *edits]):
+        for field, limit in (("phone", 40), ("name", 100), ("relationship", 30), ("contact_email", 254)):
+            if field in changes:
+                value = str(changes[field] or "").strip()[:limit]
+                if field == "contact_email" and value and not EMAIL_RE.fullmatch(value):
+                    return json_response(400, {"error": "Check the contact email."})
+                person[field] = value
+        if "hide_contact" in changes:
+            person["hide_contact"] = changes["hide_contact"] is True
+    family.update(parent=people[0], contacts=people[1:], updated_at=int(datetime.now(timezone.utc).timestamp() * 1000), updated_by=email)
     links = {"family": family_sign_in_emails(family)}
-    error = save_family(dynamodb, family, links, links)
+    error = save_family(dynamodb, family, links, links, actor=email, original=original)
     if error:
         return error
     return json_response(200, _family_view(family))
@@ -208,12 +242,16 @@ def handler(event, context):
         family = next((f for f in access["families"] if f["family_id"] == family_id), None)
         if family is None:
             return json_response(404, {"error": "not found"})
-        return _update_family(family, json_body(event))
+        return _update_family(family, json_body(event), email)
 
     if method == "PUT" and player_id:
         player = next((p for p in access["parent"] if p["player_id"] == player_id), None)
+        parent = player is not None
+        if not parent:
+            player = next((p for p in access["player"] if p["player_id"] == player_id), None)
         if player is None:
             return json_response(404, {"error": "not found"})
-        return _update_child(site_id, player, json_body(event))
+        sub = event["requestContext"]["authorizer"]["jwt"]["claims"].get("sub")
+        return _update_child(site_id, player, json_body(event), email, sub, parent=parent)
 
     return json_response(400, {"error": "unsupported request"})

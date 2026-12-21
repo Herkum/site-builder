@@ -72,7 +72,7 @@ def _apply_fields(team, body, site_id, fields):
                 g["email"].strip().lower()
                 for p in query_all(players_table, site_id)
                 if p.get("team_id") == team.get("team_id")
-                for g in family_guardians(families, p["player_id"])
+                for g in family_guardians(families, p["player_id"], for_assignment=True)
             }
             if added - parents:
                 return "Team parents must be a parent or contact of one of the team's players (Parents)."

@@ -79,7 +79,7 @@ const IMAGE_SHAPES = [
   ["Square", 1],
   ["Portrait", 4 / 5],
 ];
-function ImageField({ field = {}, value, onChange }) {
+export function ImageField({ field = {}, value, onChange, onBusy }) {
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -98,6 +98,7 @@ function ImageField({ field = {}, value, onChange }) {
   async function upload(file) {
     if (!file) return;
     setBusy(true);
+    onBusy?.(true);
     setError("");
     try {
       onChange(await api.uploadImage(file));
@@ -105,6 +106,7 @@ function ImageField({ field = {}, value, onChange }) {
       setError(e.message);
     } finally {
       setBusy(false);
+      onBusy?.(false);
       inputRef.current.value = "";
     }
   }
@@ -141,12 +143,12 @@ function ImageField({ field = {}, value, onChange }) {
         hidden
         onChange={(e) => pick(e.target.files[0])}
       />
-      <input
+      {!field.uploadOnly && <input
         className="image-url"
         placeholder="…or paste an image URL"
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
-      />
+      />}
       {error && <p className="error-text">{error}</p>}
     </div>
   );

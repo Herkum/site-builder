@@ -36,7 +36,7 @@ FILES_BUCKET = os.environ["FILES_BUCKET"]
 # Players' contact details and birth dates (see the players Lambda), and
 # `guardians`, their families' people (made from Families on every GET).
 # Coaches only get them for the teams they coach.
-PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "phone", "guardians")
+PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "contact_email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
 
@@ -569,11 +569,12 @@ def handler(event, context):
         teams = query_all(teams_table, site_id)
         families = query_all(families_table, site_id)
         players = [{**p, "guardians": family_guardians(families, p["player_id"])} for p in query_all(players_table, site_id)]
-        if "admin" not in _roles(member):
-            mine = {t["team_id"] for t in teams if member["email"] in (t.get("coach_emails") or [])}
+        roles = _roles(member)
+        if "admin" not in roles:
+            mine = {t["team_id"] for t in teams if "coach" in roles and member["email"] in (t.get("coach_emails") or [])}
             players = [
                 p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
-                for p in players
+                for p in players if "coach" not in roles or "site_builder" in roles or p.get("team_id") in mine
             ]
         return json_response(200, {
             "site": site,

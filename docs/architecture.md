@@ -29,16 +29,20 @@ not on the staff = 404. Roles (`ROLES` / `staff_roles()` in
 `backend/common/common.py`; old rows have one `role`, and every reader,
 renderers included, accepts both):
 
-- **Admin** (`admin`): everything. The last admin can't lose the role or be
-  deleted.
+- **Admin** (`admin`): manages the club. Only a linked parent can approve a
+  child's sign-in. See [Player and family permissions](#player-and-family-permissions).
+  The last admin can't lose the role or be deleted.
 - **Web Builder** (`site_builder`): pages, Website Style (theme),
   publishing. Club name/description/icon are Club Info (admins).
 - **Content Editor** (`content_editor`): news and the schedule for every
   team, club-wide events included. Reaches the site through automatic
   updates, not Publish.
 - **Coach** (`coach`): reads the club, edits `description`/`photo` of teams
-  whose `coach_emails` list them, and those teams' schedule and roster
-  (private player details too). Only Coach-role staff can be in
+  whose `coach_emails` list them, and those teams' schedules. Coaches have
+  read-only access to assigned rosters, private player profiles, guardian
+  contacts (including those hidden from other parents) and player files.
+  Coaches have no access to private family documents through this role.
+  Only Coach-role staff can be in
   `coach_emails`; losing the role unassigns them.
 
 Adding staff just writes their row (no invite, no email yet); keying by
@@ -59,17 +63,22 @@ workspaces with `family: true`).
   `sign_in` isn't `"off"` and `access_until` hasn't passed in the club's
   time zone (`family_open`, `caller_families` in common.py). Sees the family
   record and files, and each linked child's profile, team schedule, and
-  files; edits phone numbers (theirs and their contacts', the child's) and
-  the child's email; approves an under-13's sign-in. Families are
-  admin-only. The club GET gives players a read-only `guardians` list made
-  from the families linking them (`family_guardians`), for Edit Players,
-  coaches, and team-parent picks.
+  files. Parents can edit their child's number, position, grade, height,
+  weight, photo, email and phone, and approve an under-13's sign-in. They can
+  edit family contacts, including a separate `contact_email` that leaves
+  login addresses and team-parent eligibility unchanged. Players also shows
+  a read-only roster of teammates and their shared guardians. Hidden contacts,
+  teammates' birth dates, player contact details and files are excluded.
 - **Player**: the player's `email`, if 13+ by `birth_date` or a parent set
   `sign_in_allowed` (COPPA; no birth date = under 13). Changing the email
-  clears the approval. Sees profile (no guardians) and team schedule.
+  clears the approval. Players can view their schedule and edit their own
+  number, position, grade, height, weight, phone, contact email and photo.
+  The separate contact email leaves sign-in and approval unchanged. The
+  family API accepts photo uploads from the caller's own uploads folder.
+  The sites distribution serves photos publicly.
 - **Team Parent**: email in a team's `team_parent_emails` (picked from the
   family parents and contacts of the team's players). Their contact list
-  shows each player's parent and notified contacts. Sees the team contact list and manages the team's
+  shows each player's visible parent and notified contacts. Sees the team contact list and manages the team's
   `event` rows through the schedule Lambda.
 
 The **Family** table (`email` + `link`) is only an email -> club index,
@@ -78,6 +87,47 @@ the player or team row before granting anything. Published sites' "Sign
 in" link (`sign_in_url`/`signInUrl`, from the publish Lambda's
 `APP_ORIGIN`) opens `#/club/<site_id>`; the hash survives the Cognito
 redirect (`return_hash` in `auth.js`).
+
+### Player and family permissions
+
+Each column shows what one role grants within a club. **All** means the
+entire club. **Linked children** are players attached to a family the
+parent can currently access. A coach who is also a parent can edit their
+linked children through the parent workspace. Their coach workspace stays
+read-only for player and family records.
+
+| Action | Parent | Player | Coach | Admin |
+| --- | --- | --- | --- | --- |
+| View roster details | Linked children and their teammates | Self | Assigned teams | All |
+| View private player details | Linked children | Self | Assigned teams | All |
+| View guardian contacts | Own family and shared teammate contacts | No | Assigned teams, including hidden contacts | All |
+| Edit roster details, phone and contact email | Linked children | Self | No | All |
+| Upload, change or remove a player photo | Linked children | Self | No | All |
+| Edit player name, birth date, team or bio | No | No | No | All |
+| Change player sign-in email | Linked children | No | No | All |
+| Approve or revoke a child's sign-in | Linked children | No | No | No |
+| Edit existing family contacts and visibility | Own family | No | No | All |
+| Manage family membership and sign-in settings | No | No | No | All |
+| Download current player documents | Linked children | No | Assigned teams | All |
+| Download current family documents | Own family | No | No | All |
+| Upload new documents | Linked children and own family | No | No | All |
+| Replace, rename or delete documents | No | No | No | All |
+| View activity logs, previous versions and deleted files | No | No | No | All |
+
+- **Players** lets parents edit jersey number, position, grade, height,
+  weight, phone, contact email and photo. Players edit the same fields in
+  **My Profile**. Photos are public uploads. [Player and family files](#player-and-family-files)
+  are private documents.
+- **My Family** lets parents manage sign-in approval for children under 13
+  or missing a birth date. Changing the player's sign-in email clears the
+  previous approval. Changing the contact email preserves it.
+- **Contact visibility** applies to other parents, including Team Parents.
+  A teammate's private phone, email, birth date and documents are excluded
+  from the parent directory. Coaches can read assigned players' private
+  details and guardian contacts without access to family documents.
+- **Activity logs** record the actor, time and action. Profile edits include
+  changed field names without their values. Document changes and download
+  requests are also recorded.
 
 ### Club Info and {{club.*}} tags
 
@@ -135,9 +185,11 @@ admins.
 
 Contracts, forms, and release forms in a private, versioned bucket only the
 files Lambda reads (`backend/CLAUDE.md`), owned by a player or a family.
-Admins manage them. A player's files download for the team's coaches and
-the families linking the player; a family's for that family. Every change
-and download goes to FileLog.
+Parents may add new files for their family and linked players. They can
+confirm only their own pending uploads. Only admins can replace, rename or
+delete files. Assigned coaches and linked families can download player
+files. Family documents are available to that family and admins. Every
+change and download goes to FileLog.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -236,8 +288,8 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   the birth date in Roster blocks. Private fields never reach a page: the
   publish Lambda drops them (`_public_player`), the renderers read only
   public ones (and check `birth_date_public` themselves, since the preview
-  has everything), and the sites Lambda strips them from a coach's GET for
-  other teams. A team with players can't be deleted.
+  has everything). The sites Lambda limits coach rosters to assigned teams.
+  Staff with a separate site builder role can also preview public roster fields. A team with players can't be deleted.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
 - **Family** - `email` + `link` (`<site_id>#player#<player_id>`,
   `<site_id>#family#<family_id>`, or `<site_id>#team_parent#<team_id>`),
@@ -251,8 +303,10 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   at, by}]`), `pending`, created/updated/deleted at and by. GSIs
   `by_player`, `by_family`.
 - **FileLog** - `site_id` + `log_id` (`<ISO time>#<uuid>`). `player_id` or
-  `family_id`, `file_id`, `action` (created/replaced/deleted/downloaded),
-  `email`, `at`, `name`, `filename`, `version_id`. GSIs `by_player`,
+  `family_id`, `action`, `email` and `at`. File events include file ID,
+  name, filename and version for uploads, replacements, renames, deletions
+  and downloads. Player and family events record changed field names without
+  values. Changes and log entries commit together. GSIs `by_player` and
   `by_family`.
 - **PublishedPages** - Two slots per club, keyed by `site_id` and
   `site_id#alternate`. Publish stages pages in the inactive slot, writes
@@ -307,12 +361,12 @@ Every route is JWT-protected; visitors read static files, not the API.
 | `POST .../teams`, `PUT/DELETE .../teams/{team_id}` | `teams` | admin; coaches `PUT` their teams |
 | `POST .../news`, `PUT/DELETE .../news/{post_id}` | `news` | admin, content editor |
 | `POST .../schedule`, `PUT/DELETE .../schedule/{game_id}` | `schedule` | admin, content editor; coaches for their teams (not club-wide) |
-| `POST .../players`, `PUT/DELETE .../players/{player_id}` | `players` | admin; coaches for their teams |
+| `POST .../players`, `PUT/DELETE .../players/{player_id}` | `players` | admin |
 | `POST .../locations`, `PUT/DELETE .../locations/{location_id}` | `locations` | admin, content editor |
 | `POST .../albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
 | `GET .../family`, `PUT .../family/players/{player_id}`, `PUT .../family/families/{family_id}` | `family` | parents, players, team parents |
 | `POST .../families`, `PUT/DELETE .../families/{family_id}` | `families` | admin |
-| `GET/POST .../players/{player_id}/files` or `.../families/{family_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins; download also coaches and families (players'), the family (families') |
+| `GET/POST .../players/{player_id}/files` or `.../families/{family_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins manage files, linked families add and download, assigned coaches download player files |
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{sponsor_id}`, `PUT .../sponsor-tiers` | `sponsors` | admin, content editor |
 | `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB with `video: true`; `preview: true` adds a JPEG preview) |
 

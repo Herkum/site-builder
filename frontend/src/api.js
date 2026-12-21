@@ -100,7 +100,7 @@ export const api = {
   getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),
   updateChild: (siteId, playerId, fields) =>
     apiFetch(`/sites/${siteId}/family/players/${playerId}`, { method: "PUT", body: fields }),
-  // A parent's phone numbers on their family record.
+  // Parent and contact details. Sign-in addresses stay admin-managed.
   updateMyFamily: (siteId, familyId, fields) =>
     apiFetch(`/sites/${siteId}/family/families/${familyId}`, { method: "PUT", body: fields }),
 

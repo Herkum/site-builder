@@ -4,7 +4,6 @@
 //
 // Flags for the club sections:
 // - scheduleAll: every team's schedule, club-wide events, News
-// - playersAll: every roster (coaches edit their own)
 // - teamsAll: add, rename, assign coaches
 // - pages: page editor and design
 // - publish: the Publish button
@@ -15,7 +14,7 @@ export const ACTIONS = {
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
   info: { label: "Club Info", description: "Contact details and social links, usable on the website through tags." },
   schedule: { label: "Edit Content", description: "Games, practices, events, and news for every team." },
-  players: { label: "Edit Players", description: "Rosters and family contacts for every team." },
+  players: { label: "Players", description: "Rosters and family contacts for every team." },
   parents: { label: "Parents", description: "Families: parents, other contacts, children, files, and sign-in." },
   teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
@@ -24,7 +23,7 @@ export const ACTIONS = {
   // Family portal actions (FamilyPortal.jsx).
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
-  me: { label: "My Profile", description: "Your profile and your team's schedule." },
+  me: { label: "My Profile", description: "Edit your player profile and view your team’s schedule." },
   // Planned (TODO.md): listed so each role shows its full set, but they don't
   // open yet.
   registration: {
@@ -52,7 +51,6 @@ export const WORKSPACES = {
     actions: ["info", "pages", "schedule", "sponsors", "players", "parents", "teams", "seasons", "staff", "signups", "billing"],
     describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
     scheduleAll: true,
-    playersAll: true,
     teamsAll: true,
     pages: true,
     publish: true,
@@ -81,7 +79,7 @@ export const WORKSPACES = {
     actions: ["schedule", "players", "teams"],
     describe: {
       schedule: "Your teams' games, practices, events, and scores.",
-      players: "Your teams' rosters and family contacts.",
+      players: "View your teams’ rosters, family contacts and files.",
       teams: "Your teams' descriptions and photos.",
     },
   },
@@ -93,8 +91,8 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "registration", "signups"],
-    describe: { signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
+    actions: ["family", "players", "registration", "signups"],
+    describe: { players: "Edit your children’s profiles, add files and find teammates.", signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
     family: true,
   },
   team_parent: {

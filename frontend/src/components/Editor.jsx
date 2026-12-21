@@ -5,7 +5,8 @@ import { externalLink, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
 import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
-import { ParentsSection, PlayersSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import PlayersPage from "./PlayersPage.jsx";
+import { ParentsSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -679,7 +680,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
           {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} myEmail={myEmail} />}
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
-          {section === "players" && <PlayersSection club={club} setClub={setClub} isAdmin={!!ws.playersAll} myEmail={myEmail} />}
+          {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
           {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}

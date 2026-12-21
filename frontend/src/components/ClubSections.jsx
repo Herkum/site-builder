@@ -47,7 +47,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
     const byEmail = new Map();
     for (const p of club.players || []) {
       if (!team || p.team_id !== team.team_id) continue;
-      for (const g of p.guardians || []) {
+      for (const g of familyGuardians(club.families || [], p.player_id, { forAssignment: true })) {
         const email = (g.email || "").trim().toLowerCase();
         if (!email) continue;
         const child = [p.first_name, p.last_name].filter(Boolean).join(" ");
@@ -222,7 +222,7 @@ const lower = (email) => String(email || "").trim().toLowerCase();
 const childName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
 // A player with their own email: read-only here (players are edited in
-// Edit Players).
+// Players).
 function PlayerInfoModal({ club, email, onClose }) {
   const { players, teams } = club;
   const rows = players.filter((p) => lower(p.email) === email);
@@ -274,7 +274,7 @@ function PlayerInfoModal({ club, email, onClose }) {
           </div>
         </div>
       ))}
-      <p className="muted small">Edit players in Edit Players.</p>
+      <p className="muted small">Edit players in Players.</p>
     </Modal>
   );
 }
@@ -282,19 +282,20 @@ function PlayerInfoModal({ club, email, onClose }) {
 // Families (the Parents section, admins; families Lambda). A family is a
 // parent who signs in, other contacts (spouses, grandparents...: who gets
 // notified, who may sign in), and children: `player_ids`, their player rows
-// (one per team; Edit Players has the details). Sign-in can be switched off
+// (one per team; Players has the details). Sign-in can be switched off
 // or end on a date. Players' `guardians` are made from these by the club
 // GET; familyGuardians() keeps them in step after a save here.
 // Families saved before children were player links have `children`
 // [{player_ids}] (common.family_players); the next save converts them.
 export const familyPlayers = (f) => f.player_ids ?? (f.children || []).flatMap((c) => c.player_ids || []);
 
-export function familyGuardians(families, playerId) {
+export function familyGuardians(families, playerId, { forAssignment = false } = {}) {
   const out = [];
   for (const f of families) {
     if (!familyPlayers(f).includes(playerId)) continue;
     for (const person of [f.parent || {}, ...(f.contacts || [])]) {
       const entry = Object.fromEntries(["name", "relationship", "phone", "email"].map((k) => [k, person[k] || ""]));
+      if (!forAssignment) entry.email = person.contact_email || entry.email;
       if (Object.values(entry).some(Boolean)) out.push(entry);
     }
   }
@@ -344,13 +345,14 @@ function FamilyModal({ club, family, onSave, onClose }) {
   const personFields = [
     { name: "name", label: "Name", type: "text", half: true },
     { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
-    { name: "email", label: "Email", type: "text", half: true },
+    { name: "email", label: "Email on file", type: "text", half: true },
+    { name: "contact_email", label: "Contact email override", type: "text", half: true },
     { name: "phone", label: "Phone", type: "text", half: true },
     {
       name: "hide_contact",
       type: "checkbox",
       text: "Hide contact information",
-      hint: "Saved for later (e.g. club messages); nothing uses it yet.",
+      hint: "Hide this contact from other parents in Players.",
       half: true,
     },
   ];
@@ -452,7 +454,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
       )}
       {tab === "children" && (
         <>
-          <p className="muted small">One entry per team a child plays on, or one with no team. Number, position, photo, and the rest are in Edit Players.</p>
+          <p className="muted small">One entry per team a child plays on, or one with no team. Number, position, photo, and the rest are in Players.</p>
           <FieldList
             fields={[
               {
@@ -471,7 +473,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
                     name: "hide_birth_date",
                     type: "checkbox",
                     text: "Hide birth date on the website",
-                    hint: 'Unchecked, Roster blocks show it (Edit Players\' "Birth date on website").',
+                    hint: 'Unchecked, Roster blocks show it (Players\' "Birth date on website").',
                     half: true,
                   },
                   {
@@ -486,7 +488,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
                     name: "hide_contact",
                     type: "checkbox",
                     text: "Hide contact information",
-                    hint: "Saved with the child for later (e.g. club messages); nothing uses it yet.",
+                    hint: "Hide this child’s guardian details from other parents in Players.",
                     half: true,
                   },
                 ],
@@ -607,7 +609,7 @@ export function ParentsSection({ club, setClub }) {
       access_until,
     };
     const { players: changed = [], ...saved } = editing.family
-      ? await api.updateFamily(site.site_id, editing.family.family_id, body)
+      ? await api.updateFamily(site.site_id, editing.family.family_id, { ...body, family_revision: editing.family.family_revision })
       : await api.createFamily(site.site_id, body);
     // The children's player rows it added or changed.
     if (changed.length) setClub((c) => ({ ...c, players: changed.reduce((list, p) => replaceIn(list, "player_id", p), c.players) }));
@@ -794,7 +796,7 @@ export function ParentsSection({ club, setClub }) {
 }
 
 // Edit Access: everyone who can sign in. Staff are edited here; family come
-// from club data (Edit Players, Edit Teams). Anyone's access can be disabled
+// from club data (Players, Edit Teams). Anyone's access can be disabled
 // and re-enabled without losing roles or links.
 export function StaffSection({ club, setClub, myEmail }) {
   const { site, staff, teams, players = [], families = [], blocks = [] } = club;
@@ -949,7 +951,7 @@ export function StaffSection({ club, setClub, myEmail }) {
     <>
       <RecordSection
         title="Access"
-        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Edit Players (player emails), and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parents from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
         toolbar={
           <>
             <input

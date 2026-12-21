@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
 import { ACTIONS, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
-import { FilesList } from "./PlayerFiles.jsx";
+import PlayersPage, { PlayerEditor } from "./PlayersPage.jsx";
+import { FilesPanel } from "./PlayerFiles.jsx";
 import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
@@ -62,14 +63,9 @@ function PlayerFacts({ player, team }) {
 function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
   const people = [family.parent, ...(family.contacts || [])];
   const [phones, setPhones] = useState(() => people.map((p) => p.phone || ""));
-  const [files, setFiles] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    api.listFiles(siteId, familyFiles(family.family_id)).then((r) => setFiles(r.files), () => setFiles([]));
-  }, [siteId, family.family_id]);
 
   async function save() {
     setBusy(true);
@@ -78,6 +74,7 @@ function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
     try {
       onSaved(
         await api.updateMyFamily(siteId, family.family_id, {
+          family_revision: family.family_revision,
           parent: { phone: phones[0] },
           contacts: phones.slice(1).map((phone) => ({ phone })),
         })
@@ -108,11 +105,11 @@ function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
               placeholder="Phone"
               onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))}
             />
-            <small>{p.email || "No email"}</small>
+            <small>{p.contact_email || p.email || "No email"}</small>
           </label>
         ))}
       </div>
-      <p className="muted small">Names, emails, and who's in your family are managed by the club; ask an admin to change them.</p>
+      <p className="muted small">Edit names and contact details in Players. Ask an admin to update sign-in emails or family membership.</p>
       <button
         className="btn btn-primary btn-sm"
         disabled={busy || phones.every((x, i) => x === (people[i].phone || ""))}
@@ -136,11 +133,7 @@ function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
         </>
       )}
       <h3>Family files</h3>
-      {files === null ? (
-        <p className="muted small">Loading…</p>
-      ) : (
-        <FilesList siteId={siteId} owner={familyFiles(family.family_id)} files={files} emptyText="No files from the club yet." />
-      )}
+      <FilesPanel siteId={siteId} owner={familyFiles(family.family_id)} canAdd who="Club admins and this family can download these files." />
     </article>
   );
 }
@@ -152,15 +145,10 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
     phone: child.phone || "",
     email: child.email || "",
   }));
-  const [files, setFiles] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const first = child.first_name || "your child";
-
-  useEffect(() => {
-    api.listFiles(siteId, playerFiles(child.player_id)).then((r) => setFiles(r.files), () => setFiles([]));
-  }, [siteId, child.player_id]);
 
   async function save(fields, done) {
     setBusy(true);
@@ -226,11 +214,7 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
       {error && <p className="error-text">{error}</p>}
 
       <h3>Files</h3>
-      {files === null ? (
-        <p className="muted small">Loading…</p>
-      ) : (
-        <FilesList siteId={siteId} owner={playerFiles(child.player_id)} files={files} emptyText="No files from the club yet." />
-      )}
+      <FilesPanel siteId={siteId} owner={playerFiles(child.player_id)} canAdd who="Club admins, assigned coaches and linked families can download these files." />
 
       <h3>Upcoming</h3>
       <ScheduleList schedule={data.schedule} teamId={child.team_id} locations={data.locations} />
@@ -266,14 +250,25 @@ function FamilySection({ siteId, data, setData }) {
   );
 }
 
-function PlayerSection({ data }) {
+function PlayerSection({ data, setData }) {
+  const [editing, setEditing] = useState(null);
+  async function save(fields) {
+    const saved = await api.updateChild(data.site.site_id, editing.player_id, fields);
+    setData((d) => ({ ...d, me: replaceIn(d.me, "player_id", saved) }));
+  }
   const teamById = Object.fromEntries(data.teams.map((t) => [t.team_id, t]));
   return (
     <div className="family-cards">
+      {editing && <PlayerEditor player={editing} self onSave={save} onClose={() => setEditing(null)} />}
       {data.me.map((p) => (
         <article key={p.player_id} className="family-card">
-          <h2>{fullName(p)}</h2>
+          <div className="players-heading">
+            {p.photo && <img className="image-thumb" src={p.photo} alt="" />}
+            <h2>{fullName(p)}</h2>
+            <button className="btn btn-primary" onClick={() => setEditing(p)}>Edit player</button>
+          </div>
           <PlayerFacts player={p} team={teamById[p.team_id]} />
+          <p>{[p.height, p.weight && p.weight + " lb", p.contact_email || p.email, p.phone].filter(Boolean).join(" · ")}</p>
           {p.bio && <p>{p.bio}</p>}
           <h3>Upcoming</h3>
           <ScheduleList schedule={data.schedule} teamId={p.team_id} locations={data.locations} />
@@ -457,8 +452,9 @@ export default function FamilyPortal({ siteId, workspace, action }) {
         </div>
       </header>
       <main className="club-section">
+        {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
-        {section === "me" && <PlayerSection data={data} />}
+        {section === "me" && <PlayerSection data={data} setData={setData} />}
         {section === "team" && <TeamParentSection siteId={siteId} data={data} setData={setData} />}
       </main>
     </div>

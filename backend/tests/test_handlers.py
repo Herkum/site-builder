@@ -1049,7 +1049,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         call(self.staff, "POST", body={"email": BOB, "roles": ["coach", "content_editor"]}, site_id=sid)
         mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
-        self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": mine, "first_name": "Kid"}, site_id=sid)[0], 201)
+        self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": mine, "first_name": "Kid"}, site_id=sid)[0], 403)
         self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 201)
         self.assertEqual(call(self.sites, "GET", user=BOB)[1][0]["roles"], ["content_editor", "coach"])
         # Only Coach-role staff can be assigned to teams, and losing the role unassigns them.
@@ -1616,14 +1616,14 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((view["me"], view["rosters"]), ([], {}))
         self.assertEqual(call(self.family, "GET", user=CAROL, site_id=sid)[0], 404)
 
-        # The child: phone, the player's email, and the sign-in approval; nothing else.
+        # The child: phone, the player's email, and the sign-in approval.
         status, child = call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={
             "phone": "555-9999", "first_name": "Hacked", "birth_date": "2000-01-01", "sign_in_allowed": True})
         self.assertEqual(status, 200, child)
         saved = self.tables["Players"].items[(sid, pid)]
         self.assertEqual((saved["phone"], saved["first_name"], saved["birth_date"]), ("555-9999", "Sam", "2016-05-01"))
         self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"email": "nope"})[0], 400)
-        # The family: phone numbers only.
+        # Contact edits preserve sign-in rights and family membership.
         fid = fam["family_id"]
         status, fam = call(self.family, "PUT", user=FRAN, site_id=sid, family_id=fid, body={
             "parent": {"phone": "555-0001", "email": "evil@x.com"}, "contacts": [{"phone": "555-0002", "can_sign_in": False}, {}],
@@ -1640,6 +1640,60 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.family, "PUT", user=ERIN, site_id=sid, player_id=pid, body={"phone": "1"})[0], 404)
         self.assertEqual(call(self.family, "PUT", user=ERIN, site_id=sid, family_id=fid, body={"parent": {"phone": "1"}})[0], 404)
 
+    def test_parent_directory_scope_and_edits(self):
+        sid, team, other, child = self.family_club()
+        pid = child["player_id"]
+        fields = {"number": "00", "position": "Guard", "grade": "6", "height": "60 in", "weight": "90"}
+        status, saved = call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body=dict(fields, team_id=other["team_id"]))
+        self.assertEqual(status, 200)
+        self.assertEqual({k: saved[k] for k in fields}, fields)
+        self.assertEqual(saved["team_id"], team["team_id"])
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"grade": "abc"})[0], 400)
+        fam = call(self.family, "GET", user=DAN, site_id=sid)[1]["families"][0]
+        status, saved = call(self.family, "PUT", user=DAN, site_id=sid, family_id=fam["family_id"], body={
+            "parent": {"name": "Danny", "contact_email": "contact@example.org"},
+            "contacts": [{"hide_contact": True}, {"relationship": "Grandparent"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["parent"]["email"], "Dan@Example.com")
+        stale = {"family_revision": fam["family_revision"], "contacts": fam["contacts"]}
+        for module, user in ((self.family, DAN), (self.families, ALICE)):
+            self.assertEqual(call(module, "PUT", user=user, site_id=sid, family_id=fam["family_id"], body=stale)[0], 409)
+        self.assertEqual(call(self.family, "GET", user="contact@example.org", site_id=sid)[0], 404)
+        self.assertEqual(call(self.teams, "PUT", site_id=sid, team_id=team["team_id"],
+                              body={"team_parent_emails": ["contact@example.org"]})[0], 400)
+        view = call(self.family, "GET", user=ERIN, site_id=sid)[1]
+        self.assertEqual([p["player_id"] for p in view["teammates"]], [pid])
+        sam = view["teammates"][0]
+        self.assertFalse({"birth_date", "phone", "email", "sign_in_allowed"} & sam.keys())
+        self.assertEqual([g["email"] for g in sam["guardians"]], ["contact@example.org", "gran@example.com"])
+        coach = call(self.sites, "GET", user=BOB, site_id=sid)[1]
+        profile = next(p for p in coach["players"] if p["player_id"] == pid)
+        self.assertEqual(profile["email"], KID)
+        self.assertIn(FRAN, [g["email"] for g in profile["guardians"]])
+        self.assertEqual([g["email"] for g in next(p for p in view["rosters"][team["team_id"]] if p["player_id"] == pid)["guardians"]],
+                         ["contact@example.org"])
+        self.assertEqual(call(self.files, "GET", user=ERIN, site_id=sid, player_id=pid)[0], 404)
+        self.assertEqual(call(self.family, "PUT", user=ERIN, site_id=sid, player_id=pid, body=fields)[0], 404)
+
+    def test_player_activity_and_audit_failure(self):
+        sid, _, _, child = self.family_club()
+        pid = child["player_id"]
+        self.assertEqual(call(self.players, "PUT", site_id=sid, player_id=pid, body={"phone": "555-4567"})[0], 200)
+        doc = self.add_file(sid, pid)
+        self.assertEqual(call(self.files, "PUT", site_id=sid, player_id=pid, file_id=doc["file_id"], body={"name": "Form"})[0], 200)
+        log = call(self.files, "GET", site_id=sid, player_id=pid)[1]["log"]
+        update = next(e for e in log if e["action"] == "player_updated")
+        self.assertEqual((update["email"], update["fields"]), (ALICE, ["phone"]))
+        self.assertNotIn("555-4567", str(update))
+        self.assertTrue(any(e["action"] == "renamed" and e["email"] == ALICE for e in log))
+
+        def fail(**kwargs):
+            raise ClientError("ProvisionedThroughputExceededException")
+
+        self.tables["FileLog"].put_item = fail
+        self.assertEqual(call(self.players, "PUT", site_id=sid, player_id=pid, body={"phone": "changed"})[0], 409)
+        self.assertEqual(self.tables["Players"].items[(sid, pid)]["phone"], "555-4567")
+
     def test_young_players_sign_in_once_a_parent_approves(self):
         sid, team, _, player = self.family_club()
         pid = player["player_id"]
@@ -1649,8 +1703,23 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, view["roles"], view["me"][0]["first_name"]), (200, ["player"], "Sam"))
         self.assertNotIn("guardians", view["me"][0])
         self.assertEqual(call(self.sites, "GET", user=KID)[1][0]["family_roles"], ["player"])
-        # Players don't edit; a new address needs a new approval.
-        self.assertEqual(call(self.family, "PUT", user=KID, site_id=sid, player_id=pid, body={"phone": "1"})[0], 404)
+        # Self-service contact edits leave sign-in and approval untouched.
+        photo = call(self.uploads, "POST", user=KID, body={"content_type": "image/jpeg"})[1]["url"]
+        fields = {"phone": "1", "number": "00", "contact_email": "player@example.org", "photo": photo}
+        status, saved = call(self.family, "PUT", user=KID, site_id=sid, player_id=pid, body=fields)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual({k: saved[k] for k in fields}, fields)
+        self.assertNotIn("sign_in_allowed", saved)
+        self.assertEqual(saved["email"], KID)
+        for body in ({"sign_in_allowed": False}, {"email": CAROL}, {"team_id": ""}, {"birth_date_public": True}):
+            self.assertEqual(call(self.family, "PUT", user=KID, site_id=sid, player_id=pid, body=body)[0], 403)
+        self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 200)
+        self.assertEqual(call(self.family, "GET", user="player@example.org", site_id=sid)[0], 404)
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"photo": photo})[0], 400)
+        parent_photo = call(self.uploads, "POST", user=DAN, body={"content_type": "image/png"})[1]["url"]
+        self.assertEqual(call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"photo": parent_photo})[0], 200)
+        self.assertEqual(call(self.family, "PUT", user=KID, site_id=sid, player_id=pid, body={"photo": ""})[0], 200)
+        # Changing the sign-in address requires new approval.
         call(self.family, "PUT", user=DAN, site_id=sid, player_id=pid, body={"email": "sam2@example.com"})
         self.assertEqual(call(self.family, "GET", user="sam2@example.com", site_id=sid)[0], 404)
         self.assertEqual(call(self.family, "GET", user=KID, site_id=sid)[0], 404)
@@ -1932,6 +2001,27 @@ class HandlerTest(unittest.TestCase):
 
     # Player files
 
+    def test_parent_document_uploads_are_add_only(self):
+        sid, _, _, child = self.family_club()
+        family = call(self.family, "GET", user=DAN, site_id=sid)[1]["families"][0]
+        for owner in ({"player_id": child["player_id"]}, {"family_id": family["family_id"]}):
+            body = {"name": "Contract", "filename": "contract.pdf", "content_type": "application/pdf"}
+            status, pending = call(self.files, "POST", user=DAN, site_id=sid, body=body, **owner)
+            self.assertEqual(status, 201)
+            fid = pending["file_id"]
+            self.s3.upload_version(pending["upload"]["fields"]["key"])
+            confirm = {"confirm": True}
+            self.assertEqual(call(self.files, "PUT", user=FRAN, site_id=sid, file_id=fid, body=confirm, **owner)[0], 404)
+            status, saved = call(self.files, "PUT", user=DAN, site_id=sid, file_id=fid, body=confirm, **owner)
+            self.assertEqual(status, 200)
+            self.assertNotIn("versions", saved)
+            self.assertEqual(call(self.files, "POST", user=DAN, site_id=sid, body=dict(body, file_id=fid), **owner)[0], 403)
+            for method, change in (("PUT", confirm), ("PUT", {"name": "Another"}), ("DELETE", {})):
+                self.assertEqual(call(self.files, method, user=DAN, site_id=sid, file_id=fid, body=change, **owner)[0], 403)
+            listing = call(self.files, "GET", site_id=sid, **owner)[1]
+            self.assertEqual(len(listing["files"][0]["versions"]), 1)
+            self.assertEqual([(e["action"], e["email"]) for e in listing["log"] if e.get("file_id") == fid], [("created", DAN)])
+
     def test_player_files(self):
         sid, team, _, player = self.family_club()
         pid = player["player_id"]
@@ -1940,8 +2030,8 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((f["name"], f["filename"], f["size"], f["status"]), ("2027 contract", "contract.pdf", 100, "ready"))
         self.assertEqual(self.s3.presigned[f"files/{sid}/{pid}/{fid}"][1], ["content-length-range", 1, 10 * 1024 * 1024])
 
-        # Only admins add, replace, rename, and delete.
-        for user in (BOB, DAN, ERIN, KID):
+        # Unlinked users and coaches cannot add documents.
+        for user in (BOB, ERIN, KID):
             self.assertIn(call(self.files, "POST", user=user, site_id=sid, player_id=pid,
                                body={"name": "x", "filename": "x.pdf", "content_type": "application/pdf"})[0], (403, 404))
             self.assertIn(call(self.files, "DELETE", user=user, site_id=sid, player_id=pid, file_id=fid)[0], (403, 404))
@@ -1988,7 +2078,7 @@ class HandlerTest(unittest.TestCase):
         # The log: every change and download, newest first, who and when.
         log = call(self.files, "GET", site_id=sid, player_id=pid)[1]["log"]
         self.assertEqual(call(self.files, "GET", user=BOB, site_id=sid, player_id=pid)[1].get("log"), None)  # admins only
-        actions = [(e["action"], e["email"], e["version_id"]) for e in reversed(log)]
+        actions = [(e["action"], e["email"], e["version_id"]) for e in reversed(log) if "file_id" in e]
         self.assertEqual(actions[0], ("created", ALICE, "v1"))
         self.assertIn(("downloaded", DAN, "v1"), actions)
         self.assertIn(("replaced", ALICE, "v2"), actions)
@@ -2022,10 +2112,10 @@ class HandlerTest(unittest.TestCase):
         for user in ("gran@example.com", BOB, ERIN, KID, CAROL):
             self.assertEqual(files_call("POST", user=user, file_id=f["file_id"], download=True)[0], 404, user)
             self.assertEqual(files_call("GET", user=user)[0], 404, user)
-        self.assertEqual(files_call("POST", user=DAN, body={"name": "x", "filename": "x.pdf", "content_type": "application/pdf"})[0], 403)
+        self.assertEqual(files_call("POST", user=DAN, body={"file_id": f["file_id"], "content_type": "application/pdf"})[0], 403)
         listing = files_call("GET")[1]
         self.assertEqual([x["name"] for x in listing["files"]], ["Release form"])
-        self.assertEqual([e["action"] for e in reversed(listing["log"])], ["created", "downloaded", "downloaded", "downloaded"])
+        self.assertEqual([e["action"] for e in reversed(listing["log"]) if "file_id" in e], ["created", "downloaded", "downloaded", "downloaded"])
         self.assertTrue(all(e["family_id"] == fid for e in listing["log"]))
         # Not reachable as the child's player file, and the player's list doesn't show it.
         self.assertEqual(self.download(sid, player["player_id"], f["file_id"])[0], 404)
@@ -2145,14 +2235,17 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("roster", body["error"])
 
-    def test_coaches_manage_only_their_rosters_and_see_only_their_families(self):
+    def test_coaches_read_only_their_teams_private_details(self):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "coach")
         mine = call(self.teams, "POST", body={"name": "Mine", "coach_emails": [BOB]}, site_id=sid)[1]["team_id"]
         other = call(self.teams, "POST", body={"name": "Other"}, site_id=sid)[1]["team_id"]
         private = {"birth_date": "2012-01-01", "email": "kid@x.com", "phone": "555"}
         self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": other, "first_name": "A"}, site_id=sid)[0], 403)
-        status, my_player = call(self.players, "POST", user=BOB, body=dict(private, team_id=mine, first_name="Mine"), site_id=sid)
+        self.assertEqual(call(self.players, "POST", user=BOB, body={"team_id": mine, "first_name": "Mine"}, site_id=sid)[0], 403)
+        status, my_player = call(self.players, "POST", body=dict(private, team_id=mine, first_name="Mine"), site_id=sid)
+        for method in ("PUT", "DELETE"):
+            self.assertEqual(call(self.players, method, user=BOB, site_id=sid, player_id=my_player["player_id"], body={"number": "5"})[0], 403)
         self.assertEqual(status, 201)
         other_player = call(self.players, "POST", body=dict(private, team_id=other, first_name="Theirs"), site_id=sid)[1]
         self.assertEqual(call(self.players, "PUT", user=BOB, body={"first_name": "x"}, site_id=sid, player_id=other_player["player_id"])[0], 403)
@@ -2164,8 +2257,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(players["Mine"]["guardians"], [{"name": "Parent", "relationship": "", "phone": "", "email": ""}])
         self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["families"], [])  # families are admins'
         self.assertEqual(call(self.families, "POST", user=BOB, body={"parent": {"name": "P"}}, site_id=sid)[0], 403)
-        for field in ("birth_date", "email", "phone", "guardians"):
-            self.assertNotIn(field, players["Theirs"])
+        self.assertNotIn("Theirs", players)
         # Admins see everything.
         admin_view = {p["first_name"]: p for p in call(self.sites, "GET", site_id=sid)[1]["players"]}
         self.assertEqual(admin_view["Theirs"]["email"], "kid@x.com")

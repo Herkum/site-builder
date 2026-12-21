@@ -7,10 +7,14 @@ import { Modal } from "./Modal.jsx";
 // playerFiles(id) or familyFiles(id) from api.js). Admins add, replace,
 // rename, delete, and see old versions, deleted files, and the log; the
 // player's coaches and families, or the family itself, download the current
-// version. Every download is logged.
+// version. Linked parents can also add new documents. Every download is logged.
 
 const ACCEPT = Object.keys(FILE_TYPES).join(",");
-const ACTION_LABELS = { created: "Added", replaced: "Replaced", deleted: "Deleted", downloaded: "Downloaded" };
+const ACTION_LABELS = {
+  player_created: "Player added", player_updated: "Player edited", player_deleted: "Player deleted",
+  family_created: "Family added", family_updated: "Family edited", family_deleted: "Family deleted",
+  renamed: "Renamed", created: "Added", replaced: "Replaced", deleted: "Deleted", downloaded: "Downloaded",
+};
 
 function fileSize(bytes) {
   const n = Number(bytes) || 0;
@@ -94,7 +98,7 @@ export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
 }
 
 // The files of one owner in a dialog: `who` says who can download them.
-export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, onClose }) {
+export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, canAdd, onClose }) {
   return (
     <Modal
       title={`${title} · Files`}
@@ -106,14 +110,14 @@ export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, onCl
         </button>
       }
     >
-      <FilesPanel siteId={siteId} owner={owner} who={who} emptyText={emptyText} isAdmin={isAdmin} />
+      <FilesPanel siteId={siteId} owner={owner} who={who} emptyText={emptyText} isAdmin={isAdmin} canAdd={canAdd} />
     </Modal>
   );
 }
 
 // The files of one owner, for a dialog or a tab (the family's Parent tab).
 // `showLog={false}` leaves the log out (the family's Access/Logs tab shows it).
-export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, showLog = true }) {
+export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, showLog = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -195,9 +199,10 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, showLog = t
         </div>
       )}
 
-      {isAdmin && data && (
+      {(isAdmin || canAdd) && data && (
         <div className="file-add">
           <input
+            aria-label="Document name"
             value={newName}
             maxLength={100}
             placeholder="Name, e.g. 2027 contract or release form"
@@ -209,7 +214,7 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, showLog = t
             disabled={busy || !newName.trim()}
             onPick={(file) => run(() => api.uploadFile(siteId, owner, file, { name: newName.trim() })).then(() => setNewName(""))}
           />
-          <span className="muted small">PDF, JPEG, or PNG up to 10 MB.</span>
+          <span className="muted small">PDF, JPEG, or PNG up to 10 MB. {!isAdmin && "Only admins can replace existing documents."}</span>
         </div>
       )}
       {error && <p className="error-text">{error}</p>}
@@ -266,7 +271,7 @@ function FileLogTable({ log }) {
         <tr>
           <th>When</th>
           <th>What</th>
-          <th>File</th>
+          <th>File or fields</th>
           <th>Who</th>
         </tr>
       </thead>
@@ -276,7 +281,7 @@ function FileLogTable({ log }) {
             <td>{when(e.at)}</td>
             <td>{ACTION_LABELS[e.action] || e.action}</td>
             <td>
-              {e.name} <span className="muted small">{e.filename}</span>
+              {e.fields ? e.fields.map((k) => k.replaceAll("_", " ")).join(", ") : <>{e.name} <span className="muted small">{e.filename}</span></>}
             </td>
             <td>{e.email}</td>
           </tr>

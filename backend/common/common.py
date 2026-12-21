@@ -6,6 +6,7 @@ function has every table."""
 import functools
 import json
 import os
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -158,7 +159,7 @@ def caller_families(site, email):
     return found
 
 
-def family_guardians(families, player_id, notify_only=False):
+def family_guardians(families, player_id, notify_only=False, visible_only=False, *, for_assignment=False):
     """A player's parents and contacts from the families linking them, in
     the shape players' `guardians` had: {name, relationship, phone, email}.
     `notify_only` leaves out contacts not marked to be notified."""
@@ -168,7 +169,12 @@ def family_guardians(families, player_id, notify_only=False):
             continue
         people = [f.get("parent") or {}] + [c for c in f.get("contacts") or [] if not notify_only or c.get("notify") is True]
         for person in people:
+            if visible_only and person.get("hide_contact"):
+                continue
             entry = {k: str(person.get(k) or "") for k in ("name", "relationship", "phone", "email")}
+            # A directory address cannot grant team-parent access.
+            if not for_assignment:
+                entry["email"] = person.get("contact_email") or entry["email"]
             if any(entry.values()):
                 out.append(entry)
     return out
@@ -268,21 +274,48 @@ def club_lock(table, site_id, field):
                 raise
 
 
-def save_player(dynamodb, player, before, after, *, delete=False):
+ROSTER_FIELDS = ("number", "position", "grade", "height", "weight")
+
+
+def apply_roster(player, body):
+    """Shared validation for admin and parent edits. Preserve jersey zeroes."""
+    for field, size, message in (
+        ("number", 3, "Jersey numbers are up to three digits."),
+        ("grade", 2, "Grade is a number (e.g. 8)."),
+        ("weight", 3, "Weight is a number of pounds (e.g. 150)."),
+    ):
+        if field in body:
+            value = str(body[field] if body[field] is not None else "").strip()
+            if value and not re.fullmatch(r"[0-9]{1,%d}" % size, value):
+                return message
+            player[field] = value
+    for field, limit in (("position", 30), ("height", 12)):
+        if field in body:
+            player[field] = str(body.get(field) or "").strip()[:limit]
+    return None
+
+
+def activity(site_id, field, owner, actor, action):
+    now = datetime.now(timezone.utc)
+    return {"site_id": site_id, field: owner, "log_id": f"{now.isoformat(timespec='microseconds')}#{uuid.uuid4()}",
+            "at": int(now.timestamp() * 1000), "email": actor, "action": action}
+
+
+def save_player(dynamodb, player, before, after, *, actor, original=None, delete=False):
     """Commit the player and all changed Family links in one transaction.
     The resource client serializes native DynamoDB values, including maps."""
-    return _save_linked(dynamodb, "PLAYERS_TABLE_NAME", "player_id", player, before, after, delete,
+    return _save_linked(dynamodb, "PLAYERS_TABLE_NAME", "player_id", player, before, after, delete, actor, original,
                         "Could not save the player. Reload and try again.")
 
 
-def save_family(dynamodb, family, before, after, *, delete=False):
+def save_family(dynamodb, family, before, after, *, actor, original=None, delete=False):
     """Commit a Families row and its Family index links ({"family": emails
     who may sign in}) in one transaction."""
-    return _save_linked(dynamodb, "FAMILIES_TABLE_NAME", "family_id", family, before, after, delete,
+    return _save_linked(dynamodb, "FAMILIES_TABLE_NAME", "family_id", family, before, after, delete, actor, original,
                         "Someone else changed this family. Reload and try again.")
 
 
-def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, conflict):
+def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, actor, original, conflict):
     """Writes `row` (conditional on the revision it was read at) with the
     Family index rows for {kind: emails}: removed emails deleted, current
     ones re-put (so a failed write repairs itself)."""
@@ -299,6 +332,14 @@ def _save_linked(dynamodb, table_env, id_field, row, before, after, delete, conf
     else:
         write["Item"] = {**row, "family_revision": uuid.uuid4().hex}
     actions = [{"Delete" if delete else "Put": write}]
+    # Store names of changed fields, never their private values. No data
+    # change can commit without its audit entry.
+    operation = "deleted" if delete else "updated" if before else "created"
+    event = activity(site_id, id_field, ref_id, actor, id_field[:-3] + "_" + operation)
+    ignored = {"family_revision", "site_id", id_field, "created_at", "created_by", "updated_at", "updated_by"}
+    original = original or {}
+    event["fields"] = sorted(k for k in (row.keys() | original.keys()) - ignored if row.get(k) != original.get(k)) if not delete else []
+    actions.append({"Put": {"TableName": os.environ["FILE_LOG_TABLE_NAME"], "Item": event}})
     table = os.environ["FAMILY_TABLE_NAME"]
     for kind in before.keys() | after.keys():
         link = f"{site_id}#{kind}#{ref_id}"

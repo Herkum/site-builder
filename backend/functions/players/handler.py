@@ -4,7 +4,7 @@ import uuid
 
 import boto3
 
-from common import save_player, player_files, caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
+from common import apply_roster, save_player, player_files, caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -16,15 +16,10 @@ files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 # blocks; PRIVATE_FIELDS never do, and coaches see them only for their teams.
 # Keep minors' data minimal.
 PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "height": 12, "photo": 500, "bio": 2000}
-# Whole numbers only (weight in pounds).
-# Rows saved before this may hold free text, which renders as is.
-WHOLE_NUMBERS = {"grade": (re.compile(r"[0-9]{1,2}"), "Grade is a number (e.g. 8)."),
-                 "weight": (re.compile(r"[0-9]{1,3}"), "Weight is a number of pounds (e.g. 150).")}
-PRIVATE_TEXT = {"email": 254, "phone": 40}
+PRIVATE_TEXT = {"email": 254, "contact_email": 254, "phone": 40}
 # birth_date is private unless birth_date_public is true. Parents are in
 # Families (the families Lambda), not on the player.
-PRIVATE_FIELDS = ("birth_date", "email", "phone")
-NUMBER_RE = re.compile(r"[0-9]{1,3}")
+PRIVATE_FIELDS = ("birth_date", "email", "contact_email", "phone")
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
@@ -34,17 +29,9 @@ def _apply_fields(player, body):
         if field in body:
             value = str(body.get(field) or "")
             player[field] = value[:limit] if field == "bio" else value.strip()[:limit]
-    if "number" in body:
-        number = str(body.get("number") if body.get("number") is not None else "").strip()
-        if number and not NUMBER_RE.fullmatch(number):
-            return "Jersey numbers are up to three digits."
-        player["number"] = number
-    for field, (pattern, message) in WHOLE_NUMBERS.items():
-        if field in body:
-            value = str(body.get(field) if body.get(field) is not None else "").strip()
-            if value and not pattern.fullmatch(value):
-                return message
-            player[field] = value
+    error = apply_roster(player, body)
+    if error:
+        return error
     if "birth_date_public" in body:
         player["birth_date_public"] = body.get("birth_date_public") is True
     if "birth_date" in body:
@@ -52,7 +39,7 @@ def _apply_fields(player, body):
         if value and not valid_date(value):
             return "Birth date must be YYYY-MM-DD."
         player["birth_date"] = value
-    if player.get("email") and not EMAIL_RE.fullmatch(player["email"]):
+    if any(player.get(k) and not EMAIL_RE.fullmatch(player[k]) for k in ("email", "contact_email")):
         return "Check the player's email."
     if not player.get("first_name") and not player.get("last_name"):
         return "Add the player's name."
@@ -78,20 +65,16 @@ def handler(event, context):
     member = staff_member(site_id, email)
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return json_response(404, {"error": "not found"})
-    is_admin = "admin" in staff_roles(member)
+    if "admin" not in staff_roles(member):
+        return json_response(403, {"error": "Only admins can manage players here."})
 
     def may_use(team_id):
-        """Admins manage every roster; coaches the teams they coach. Only
-        admins reach players on no team (children added in Parents)."""
-        if not team_id:
-            return is_admin
-        team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item") if team_id else None
-        return team is not None and (is_admin or email in (team.get("coach_emails") or []))
+        return not team_id or bool(teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"))
 
     if method == "POST" and not player_id:
         body = json_body(event)
         if not body.get("team_id") or not may_use(body.get("team_id")):
-            return json_response(400 if is_admin else 403, {"error": "Choose one of your teams."})
+            return json_response(400, {"error": "Choose one of your teams."})
         player = {
             "site_id": site_id,
             "player_id": str(uuid.uuid4()),
@@ -108,7 +91,7 @@ def handler(event, context):
         error = _apply_fields(player, body)
         if error:
             return json_response(400, {"error": error})
-        error = save_player(dynamodb, player, {}, _family_emails(player))
+        error = save_player(dynamodb, player, {}, _family_emails(player), actor=email)
         if error:
             return error
         refresh_site(site_id)
@@ -117,14 +100,13 @@ def handler(event, context):
     player = players_table.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item") if player_id else None
     if player is None:
         return json_response(404, {"error": "not found"})
-    if not may_use(player.get("team_id")):
-        return json_response(403, {"error": "You can only change your own teams' rosters."})
+    original = dict(player)
 
     if method == "PUT":
         body = json_body(event)
         if "team_id" in body and body["team_id"] != player.get("team_id"):
             if not may_use(body.get("team_id")):
-                return json_response(400 if is_admin else 403, {"error": "Choose one of your teams."})
+                return json_response(400, {"error": "Choose one of your teams."})
             player["team_id"] = body["team_id"]
         before = _family_emails(player)
         error = _apply_fields(player, body)
@@ -133,7 +115,7 @@ def handler(event, context):
         if _family_emails(player)["player"] != before["player"]:
             # A parent's approval was for the old address.
             player["sign_in_allowed"] = False
-        error = save_player(dynamodb, player, before, _family_emails(player))
+        error = save_player(dynamodb, player, before, _family_emails(player), actor=email, original=original)
         if error:
             return error
         refresh_site(site_id)
@@ -146,7 +128,7 @@ def handler(event, context):
         count = sum(1 for f in files if f.get("status") == "ready")
         if count:
             return json_response(400, {"error": f"This player has {count} file(s). Delete them first."})
-        error = save_player(dynamodb, player, _family_emails(player), {}, delete=True)
+        error = save_player(dynamodb, player, _family_emails(player), {}, actor=email, delete=True)
         if error:
             return error
         refresh_site(site_id)

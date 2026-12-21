@@ -24,6 +24,12 @@ locals {
     Resource = local.publish_function_arn
   }
 
+  record_activity_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:PutItem"]
+    Resource = aws_dynamodb_table.file_log.arn
+  }
+
   club_tables_env = {
     SITES_TABLE_NAME           = aws_dynamodb_table.sites.name
     PAGES_TABLE_NAME           = aws_dynamodb_table.pages.name
@@ -321,6 +327,7 @@ locals {
     players = {
       env = local.club_tables_env
       statements = [
+        local.record_activity_statement,
         local.invoke_publish_statement,
         {
           Effect   = "Allow"
@@ -362,8 +369,10 @@ locals {
 
     # The family portal: Parents, Players, and Team Parents (not staff).
     family = {
-      env = local.club_tables_env
+      env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
+        local.record_activity_statement,
+        local.invoke_publish_statement,
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
@@ -380,7 +389,7 @@ locals {
             aws_dynamodb_table.locations.arn,
           ]
         },
-        # Parents edit their children's details and their family's phones.
+        # Parents edit their children's details and their family's contact information.
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
@@ -396,6 +405,7 @@ locals {
     families = {
       env = local.club_tables_env
       statements = [
+        local.record_activity_statement,
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]

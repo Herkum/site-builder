@@ -2,12 +2,12 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
 
 import boto3
 from botocore.client import Config
+from botocore.exceptions import ClientError
 
-from common import (caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member,
+from common import (activity, caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member,
                     staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
@@ -45,7 +45,7 @@ def _now():
 
 
 def _access(site, email, field, owner):
-    """"admin", "viewer", or None. Viewers: a player's team coaches and the
+    """"admin", "parent", "viewer", or None. Viewers: a player's team coaches and the
     families linking the player; a family's own parent and sign-in contacts.
     Families count only while they may sign in (caller_families)."""
     site_id = site["site_id"]
@@ -53,12 +53,14 @@ def _access(site, email, field, owner):
     if "admin" in roles:
         return "admin"
     if field == "player_id":
-        if "coach" in roles:
+        if owner["player_id"] in family_player_ids(caller_families(site, email)):
+            return "parent"
+        if "coach" in roles and owner.get("team_id"):
             team = teams_table.get_item(Key={"site_id": site_id, "team_id": owner.get("team_id")}).get("Item") or {}
             if email in (team.get("coach_emails") or []):
                 return "viewer"
-        return "viewer" if owner["player_id"] in family_player_ids(caller_families(site, email)) else None
-    return "viewer" if any(f["family_id"] == owner["family_id"] for f in caller_families(site, email)) else None
+        return None
+    return "parent" if any(f["family_id"] == owner["family_id"] for f in caller_families(site, email)) else None
 
 
 def _owner_field(f):
@@ -72,21 +74,23 @@ def _key(f):
     return f"files/{f['site_id']}/{folder}/{f['file_id']}"
 
 
-def _log(f, action, email, version_id=""):
-    now = datetime.now(timezone.utc)
+def _log(f, action, email, version_id="", *, commit=False):
     field = _owner_field(f)
-    log_table.put_item(Item={
-        "site_id": f["site_id"],
-        "log_id": f"{now.isoformat(timespec='microseconds')}#{uuid.uuid4()}",
-        field: f[field],
-        "file_id": f["file_id"],
-        "action": action,
-        "email": email,
-        "at": int(now.timestamp() * 1000),
-        "name": f.get("name", ""),
-        "filename": f.get("filename", ""),
-        "version_id": version_id,
-    })
+    entry = activity(f["site_id"], field, f[field], email, action)
+    entry.update(file_id=f["file_id"], name=f.get("name", ""), filename=f.get("filename", ""), version_id=version_id)
+    if commit:
+        write = {"TableName": files_table.name, "Item": f}
+        if action == "created":
+            # Concurrent confirmations must never overwrite a ready file.
+            write.update(ConditionExpression="#status = :pending AND created_by = :creator",
+                         ExpressionAttributeNames={"#status": "status"},
+                         ExpressionAttributeValues={":pending": "uploading", ":creator": f["created_by"]})
+        dynamodb.meta.client.transact_write_items(TransactItems=[
+            {"Put": write},
+            {"Put": {"TableName": log_table.name, "Item": entry}},
+        ])
+    else:
+        log_table.put_item(Item=entry)
 
 
 def _view(f, access):
@@ -146,7 +150,7 @@ def _start_upload(site_id, field, owner_id, body, email):
     return json_response(201, {"file_id": f["file_id"], "upload": upload})
 
 
-def _confirm_upload(f, email):
+def _confirm_upload(f, email, access):
     """Records the version the browser just uploaded as the current one."""
     pending = f.get("pending")
     if not pending:
@@ -178,9 +182,13 @@ def _confirm_upload(f, email):
         "updated_by": email,
     })
     f.pop("pending", None)
-    files_table.put_item(Item=f)
-    _log(f, action, email, version_id)
-    return json_response(200, _view(f, "admin"))
+    try:
+        _log(f, action, email, version_id, commit=True)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "TransactionCanceledException":
+            return json_response(409, {"error": "File changed. Reload and try again."})
+        raise
+    return json_response(200, _view(f, access))
 
 
 def _download(f, access, body, email):
@@ -232,13 +240,19 @@ def handler(event, context):
         if method == "GET":
             return _list(field, owner_id, access)
         if method == "POST":
-            if access != "admin":
-                return json_response(403, {"error": "Only club admins can add files."})
-            return _start_upload(site_id, field, owner_id, json_body(event), email)
+            body = json_body(event)
+            if access == "viewer" or (access == "parent" and body.get("file_id")):
+                return json_response(403, {"error": "Only admins can replace files. Parents may add new files."})
+            return _start_upload(site_id, field, owner_id, body, email)
         return json_response(400, {"error": "unsupported request"})
 
     f = files_table.get_item(Key={"site_id": site_id, "file_id": file_id}).get("Item")
-    if not f or f.get(field) != owner_id or (access != "admin" and f.get("status") != "ready"):
+    if not f or f.get(field) != owner_id:
+        return json_response(404, {"error": "not found"})
+    if access == "parent" and f.get("status") == "uploading" and f.get("created_by") == email:
+        if method == "PUT" and json_body(event).get("confirm") is True:
+            return _confirm_upload(f, email, access)
+    if access != "admin" and f.get("status") != "ready":
         return json_response(404, {"error": "not found"})
 
     if method == "POST" and is_download:
@@ -249,13 +263,14 @@ def handler(event, context):
     if method == "PUT":
         body = json_body(event)
         if body.get("confirm") is True:
-            return _confirm_upload(f, email)
+            return _confirm_upload(f, email, access)
         if "name" in body and f.get("status") == "ready":
             name = str(body.get("name") or "").strip()[:NAME_LIMIT]
             if not name:
                 return json_response(400, {"error": "Give the file a name."})
             f["name"] = name
-            files_table.put_item(Item=f)
+            f.update(updated_at=_now(), updated_by=email)
+            _log(f, "renamed", email, f.get("version_id", ""), commit=True)
             return json_response(200, _view(f, "admin"))
         return json_response(400, {"error": "unsupported request"})
 
@@ -265,8 +280,7 @@ def handler(event, context):
         # A delete marker: the versions stay, for admins and the log.
         s3.delete_object(Bucket=FILES_BUCKET, Key=_key(f))
         f.update({"status": "deleted", "deleted_at": _now(), "deleted_by": email})
-        files_table.put_item(Item=f)
-        _log(f, "deleted", email, f.get("version_id", ""))
+        _log(f, "deleted", email, f.get("version_id", ""), commit=True)
         return json_response(204, {})
 
     return json_response(400, {"error": "unsupported request"})
