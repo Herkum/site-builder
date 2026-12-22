@@ -39,8 +39,9 @@ republishing; dev impersonation.
 
 ## Members and portal
 
-- [ ] Portal tiles still "Coming soon" (`workspaces.js`): Registration
-      (Parent), Volunteer Sign-up (Admin, Team Parent, Parent), Billing
+- [x] Parent Registration prototype with sample programs and payment plan preview.
+- [ ] Portal tiles still "Coming soon" (`workspaces.js`): Volunteer Sign-up
+      (Admin, Team Parent, Parent), Billing
       (Admin). Remove `soon` when each ships.
 - [ ] Invite emails when someone is added (staff, guardians, team parents);
       needs SES.
@@ -66,10 +67,11 @@ republishing; dev impersonation.
       payments via Checkout on the club's account; webhooks, receipts,
       refunds in Stripe.
 - [ ] **Player Registration** (Parent portal action, as Jersey Watch sites
-      require an account): pick a program (season, price, deadline,
-      open/invite), pick or add a child, details and waivers, discount code,
-      Stripe Checkout, confirmation email. Admins set up programs and see
-      submissions.
+      require an account). Done: programs with divisions (team, fee,
+      capacity), parents pick or add a child, admins accept (onto the team),
+      waitlist, or decline, fees marked paid by hand. Still open: waivers and
+      extra questions, invite-only programs, discount codes, Stripe Checkout,
+      confirmation emails (SES).
   - [ ] **Registration block**: program cards (name, deadline, price,
         status by the registration window) sending visitors to the portal;
         until then, link out.

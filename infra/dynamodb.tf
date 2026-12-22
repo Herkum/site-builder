@@ -318,6 +318,51 @@ resource "aws_dynamodb_table" "families" {
   }
 }
 
+# Registration programs (season offerings with divisions, fees, and
+# capacities) and registrations (one child in one division; status, fee,
+# paid). The registrations Lambda; admins and parents.
+resource "aws_dynamodb_table" "programs" {
+  name         = "${var.project_name}-Programs"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "program_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "program_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+resource "aws_dynamodb_table" "registrations" {
+  name         = "${var.project_name}-Registrations"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "registration_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "registration_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Player and family file records (names, current version, history); files
 # are in s3_files.tf. by_player / by_family list an owner's files (a row has
 # one of player_id, family_id).

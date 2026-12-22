@@ -31,6 +31,8 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
+programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
+registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 
 # Players' contact details and birth dates (see the players Lambda), and
@@ -527,6 +529,8 @@ def _delete_club(site):
         (files_table, "file_id"),
         (file_log_table, "log_id"),
         (blocks_table, "email"),
+        (programs_table, "program_id"),
+        (registrations_table, "registration_id"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
@@ -596,6 +600,9 @@ def handler(event, context):
             "blocks": query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
             # Parents' records (the Parents section) are admin-only.
             "families": families if "admin" in _roles(member) else [],
+            # Registration (the registrations Lambda) is admin-only too.
+            "programs": query_all(programs_table, site_id) if "admin" in _roles(member) else [],
+            "registrations": query_all(registrations_table, site_id) if "admin" in _roles(member) else [],
         })
 
     # Club settings (name, description, icon, theme) are design: admins and

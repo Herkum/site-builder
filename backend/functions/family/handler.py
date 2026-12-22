@@ -1,5 +1,6 @@
 import os
 import re
+import uuid
 from datetime import datetime, timezone
 
 import boto3
@@ -7,7 +8,7 @@ from boto3.dynamodb.conditions import Key
 
 from common import (ROSTER_FIELDS, access_blocked, apply_roster, caller_email, caller_families, family_guardians,
                     family_player_ids, family_players, family_sign_in_emails, json_body, json_response, query_all,
-                    refresh_site, save_family, save_player)
+                    refresh_site, save_family, save_player, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -26,7 +27,10 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 # Parents may have an extra flag to manage events for a linked child’s team.
 # The Family table only finds candidates; everything is re-checked against
 # Families, player, and team rows. Parents and players can edit roster details.
-# Only parents can approve player access. Admins control family membership.
+# Only parents can approve player access. Parents may add and remove their
+# family's contacts (one with an email can sign in) and add children (on no
+# team); sign-in emails of existing people, family sign-in and teams are
+# admins'.
 SIGN_IN_AGE = 13
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 SITE_FIELDS = ("site_id", "name", "slug", "logo", "theme", "published_at")
@@ -37,6 +41,8 @@ OWN_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "posi
 CONTACT_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number")
 # What a parent sees of their family: everything but who changed it.
 FAMILY_FIELDS = ("family_id", "family_revision", "parent", "contacts", "access_until")
+MAX_CONTACTS = 6
+MAX_PLAYERS = 20
 
 
 def _today():
@@ -183,17 +189,54 @@ def _update_child(site_id, player, body, email, sub, *, parent):
     return json_response(200, _child_view(player, _today()) if parent else {k: player.get(k, "") for k in OWN_FIELDS})
 
 
-def _update_family(family, body, email):
-    """A contact address can change without transferring sign-in rights.
-    Family membership, sign-in emails and access settings remain admin-only."""
+def _new_contact(value):
+    """A contact a parent adds: with an email they can sign in, and they get
+    club messages."""
+    person = {f: str(value.get(f) or "").strip()[:limit]
+              for f, limit in (("name", 100), ("relationship", 30), ("email", 254), ("phone", 40), ("contact_email", 254))}
+    if not person["name"] and not person["email"]:
+        raise ValueError("Add the contact's name or email.")
+    for field in ("email", "contact_email"):
+        if person[field] and not EMAIL_RE.fullmatch(person[field]):
+            raise ValueError(f"Check the email for {person['name'] or person[field]}.")
+    return {**person, "notify": True, "can_sign_in": bool(person["email"]), "hide_contact": value.get("hide_contact") is True}
+
+
+def _new_child(site_id, value):
+    """A child a parent adds: on no team until the club places them."""
+    child = {"site_id": site_id, "player_id": str(uuid.uuid4()), "team_id": "", "number": "", "grade": "",
+             "weight": "", "position": "", "height": "", "photo": "", "bio": "", "birth_date_public": False,
+             "sign_in_allowed": False, "email": "", "phone": "",
+             "first_name": str(value.get("first_name") or "").strip()[:50],
+             "last_name": str(value.get("last_name") or "").strip()[:50],
+             "birth_date": str(value.get("birth_date") or "")}
+    if not child["first_name"]:
+        raise ValueError("Add the child's first name.")
+    if not valid_date(child["birth_date"]):
+        raise ValueError(f"Add {child['first_name']}'s birth date.")
+    return child
+
+
+def _update_family(site_id, family, kids, body, email):
+    """Edits the family's people (`parent`, `contacts`: one entry per current
+    contact), removes contacts (`remove_contacts`: their indexes), adds
+    contacts (`add_contacts`) and children (`add_children`). A sign-in email
+    already on file can't be changed here (that would hand someone else the
+    family's access); sign-in settings and teams remain admin-only."""
     if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
         return json_response(409, {"error": "Family contacts changed. Reload before editing."})
     original = dict(family)
     parent = body.get("parent", {})
     contacts = family.get("contacts") or []
     edits = body.get("contacts", [{} for _ in contacts])
+    removed = body.get("remove_contacts") or []
+    added = body.get("add_contacts") or []
+    new_kids = body.get("add_children") or []
     if (not isinstance(parent, dict) or not isinstance(edits, list) or len(edits) != len(contacts)
-            or not all(isinstance(c, dict) for c in edits)):
+            or not all(isinstance(c, dict) for c in edits)
+            or not isinstance(removed, list) or not all(isinstance(i, int) and 0 <= i < len(contacts) for i in removed)
+            or not isinstance(added, list) or not all(isinstance(c, dict) for c in added)
+            or not isinstance(new_kids, list) or not all(isinstance(c, dict) for c in new_kids)):
         return json_response(400, {"error": "Reload the family before editing contacts."})
     people = [dict(family["parent"]), *(dict(c) for c in contacts)]
     for person, changes in zip(people, [parent, *edits]):
@@ -205,12 +248,35 @@ def _update_family(family, body, email):
                 person[field] = value
         if "hide_contact" in changes:
             person["hide_contact"] = changes["hide_contact"] is True
-    family.update(parent=people[0], contacts=people[1:], updated_at=int(datetime.now(timezone.utc).timestamp() * 1000), updated_by=email)
-    links = {"family": family_sign_in_emails(family)}
-    error = save_family(dynamodb, family, links, links, actor=email, original=original)
+    kept = [c for i, c in enumerate(people[1:]) if i not in set(removed)]
+    try:
+        kept += [_new_contact(c) for c in added]
+        children = [_new_child(site_id, c) for c in new_kids]
+    except ValueError as e:
+        return json_response(400, {"error": str(e)})
+    if len(kept) > MAX_CONTACTS:
+        return json_response(400, {"error": f"A family can have up to {MAX_CONTACTS} other contacts."})
+    emails = [e.lower() for e in [people[0].get("email"), *(c.get("email") for c in kept)] if e]
+    if len(set(emails)) != len(emails):
+        return json_response(400, {"error": "Each person in a family needs their own email."})
+    names = {(str(k.get("first_name", "")).lower(), str(k.get("last_name", "")).lower()) for k in kids}
+    for child in children:
+        name = (child["first_name"].lower(), child["last_name"].lower())
+        if name in names:
+            return json_response(400, {"error": f"{child['first_name']} is already in your family."})
+        names.add(name)
+    player_ids = family_players(family)
+    if len(player_ids) + len(children) > MAX_PLAYERS:
+        return json_response(400, {"error": "Ask the club to add more children."})
+    family.update(parent=people[0], contacts=kept, updated_at=int(datetime.now(timezone.utc).timestamp() * 1000), updated_by=email)
+    if children:
+        family["player_ids"] = player_ids + [c["player_id"] for c in children]
+        family.pop("children", None)
+    error = save_family(dynamodb, family, {"family": family_sign_in_emails(original)}, {"family": family_sign_in_emails(family)},
+                        actor=email, original=original, children=[(c, {}, {"player": set()}, {}) for c in children])
     if error:
         return error
-    return json_response(200, _family_view(family))
+    return json_response(200, {**_family_view(family), "added_children": [_child_view(c, _today()) for c in children]})
 
 
 def handler(event, context):
@@ -236,7 +302,8 @@ def handler(event, context):
         family = next((f for f in access["families"] if f["family_id"] == family_id), None)
         if family is None:
             return json_response(404, {"error": "not found"})
-        return _update_family(family, json_body(event), email)
+        kids = [p for p in access["parent"] if p["player_id"] in family_players(family)]
+        return _update_family(site_id, family, kids, json_body(event), email)
 
     if method == "PUT" and player_id:
         player = next((p for p in access["parent"] if p["player_id"] == player_id), None)

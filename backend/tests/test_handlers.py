@@ -242,6 +242,8 @@ TABLE_KEYS = {
     "PlayerFiles": ("site_id", "file_id"),
     "FileLog": ("site_id", "log_id"),
     "AccessBlocks": ("site_id", "email"),
+    "Programs": ("site_id", "program_id"),
+    "Registrations": ("site_id", "registration_id"),
 }
 
 
@@ -308,6 +310,8 @@ def install_fakes():
             "PLAYER_FILES_TABLE_NAME": "PlayerFiles",
             "FILE_LOG_TABLE_NAME": "FileLog",
             "ACCESS_BLOCKS_TABLE_NAME": "AccessBlocks",
+            "PROGRAMS_TABLE_NAME": "Programs",
+            "REGISTRATIONS_TABLE_NAME": "Registrations",
             "FILES_BUCKET": "files-bucket",
             "IMPERSONATION_SECRET_PARAM": "/site-builder/impersonation-secret",
             "MEDIACONVERT_ROLE_ARN": "arn:aws:iam::1:role/mediaconvert",
@@ -1677,6 +1681,52 @@ class HandlerTest(unittest.TestCase):
                          ["contact@example.org"])
         self.assertEqual(call(self.files, "GET", user=ERIN, site_id=sid, player_id=pid)[0], 404)
         self.assertEqual(call(self.family, "PUT", user=ERIN, site_id=sid, player_id=pid, body=fields)[0], 404)
+
+    def test_parents_add_and_remove_contacts_and_children(self):
+        sid, team, _, child = self.family_club()
+        fam = call(self.family, "GET", user=DAN, site_id=sid)[1]["families"][0]
+        fid = fam["family_id"]
+
+        def put(body, user=DAN):
+            return call(self.family, "PUT", user=user, site_id=sid, family_id=fid, body=body)
+
+        bad = [
+            {"add_contacts": [{}]},
+            {"add_contacts": [{"name": "Al", "email": "not-an-email"}]},
+            {"add_contacts": [{"name": "Al", "email": FRAN}]},  # already in the family
+            {"add_contacts": [{"name": str(i)} for i in range(5)]},  # 2 + 5 > 6
+            {"remove_contacts": [2]},
+            {"remove_contacts": ["0"]},
+            {"add_children": [{"first_name": "Ava"}]},  # birth date needed
+            {"add_children": [{"first_name": "Sam", "last_name": "Lee", "birth_date": "2016-05-01"}]},  # already theirs
+        ]
+        for body in bad:
+            self.assertEqual(put(body)[0], 400, body)
+        # FRAN (a sign-in contact) removes Gran and adds an uncle, who can sign in.
+        status, saved = put({"remove_contacts": [1], "add_children": [
+            {"first_name": "Ava", "last_name": "Lee", "birth_date": "2018-03-02"}],
+            "add_contacts": [{"name": "Uncle Al", "relationship": "Uncle", "email": "al@example.com", "phone": "555"}]},
+            user=FRAN)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual([c["name"] for c in saved["contacts"]], ["Fran Lee", "Uncle Al"])
+        self.assertEqual((saved["contacts"][1]["can_sign_in"], saved["contacts"][1]["notify"]), (True, True))
+        ava = saved["added_children"][0]
+        row = self.tables["Players"].items[(sid, ava["player_id"])]
+        self.assertEqual((row["team_id"], row["birth_date"], ava["needs_approval"]), ("", "2018-03-02", True))
+        self.assertEqual(saved["player_ids"], [child["player_id"], ava["player_id"]])
+        self.assertEqual(call(self.family, "GET", user="al@example.com", site_id=sid)[0], 200)
+        self.assertEqual(len(call(self.family, "GET", user=DAN, site_id=sid)[1]["children"]), 2)
+        # Removing a sign-in contact ends their access to this family only.
+        self.assertEqual(put({"remove_contacts": [1]})[0], 200)
+        self.assertEqual(call(self.family, "GET", user="al@example.com", site_id=sid)[0], 404)
+        # Sign-in emails on file and the family's sign-in settings stay admins'.
+        status, saved = put({"parent": {"email": "new@example.com"}, "contacts": [{"email": "x@example.com",
+                             "can_sign_in": False}], "sign_in": "off"})
+        self.assertEqual((saved["parent"]["email"], saved["contacts"][0]["email"], saved["contacts"][0]["can_sign_in"]),
+                         ("Dan@Example.com", FRAN, True))
+        self.assertEqual(call(self.family, "GET", user=FRAN, site_id=sid)[0], 200)
+        log = call(self.files, "GET", site_id=sid, family_id=fid)[1]["log"]
+        self.assertTrue(any(e["action"] == "family_updated" and e["email"] == FRAN and "contacts" in e["fields"] for e in log))
 
     def test_player_activity_and_audit_failure(self):
         sid, _, _, child = self.family_club()

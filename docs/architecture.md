@@ -64,9 +64,13 @@ workspaces with `family: true`).
   time zone (`family_open`, `caller_families` in common.py). Sees the family
   record and files, and each linked child's profile, team schedule, and
   files. Parents can edit their child's number, position, grade, height,
-  weight, photo, email and phone, and approve an under-13's sign-in. They can
-  edit family contacts, including a separate `contact_email` that leaves
-  login addresses and team-parent eligibility unchanged. Players also shows
+  weight, photo, email and phone, and approve an under-13's sign-in. In **My
+  Family** they edit each person's name, relationship, phone, a separate
+  `contact_email` and visibility, add contacts (one with an email can sign
+  in; parents can't restrict that), remove contacts (ending only that
+  person's access to this family; a stale Team Parent flag grants nothing),
+  and add children (on no team, birth date required), all in one save
+  (`_update_family`). Sign-in emails already on file stay admin-only. Players also shows
   a read-only roster of teammates and their shared guardians. Hidden contacts,
   teammates' birth dates, player contact details and files are excluded.
 - **Player**: the player's `email`, if 13+ by `birth_date` or a parent set
@@ -77,10 +81,12 @@ workspaces with `family: true`).
   family API accepts photo uploads from the caller's own uploads folder.
   The sites distribution serves photos publicly.
 - **Team parent flag**. In **Parents**, select **Edit** on a family row and open
-  **Team Parent**. Choose the primary parent or a contact with sign-in access, check
-  one or more of their children's teams, then select **Save**. Clear
-  a checkbox to remove that assignment. The table shows a **Team Parent**
-  label with team names. Family edits, player rows, team changes, email
+  **Access/Logs**. Use the **Team Parent** dropdown to select one or more
+  teams for the primary parent. Each team appears once with the names of
+  the children who play on it. Select **×** beside a team to
+  remove it, then **Save**. Use **Edit Teams** for other sign-in contacts.
+  The table shows a **Team Parent**
+  label with team and child names. Family edits, player rows, team changes, email
   links and activity entries save together. **Edit Teams** also manages
   the same flags. Each team can have up to six team parents.
   The parent keeps **My Family** and **Players**. **My Team** appears in the
@@ -123,8 +129,9 @@ read-only for player and family records.
 | Edit player name, birth date, team or bio | No | No | No | All |
 | Change player sign-in email | Linked children | No | No | All |
 | Approve or revoke a child's sign-in | Linked children | No | No | No |
-| Edit existing family contacts and visibility | Own family | No | No | All |
-| Manage family membership and sign-in settings | No | No | No | All |
+| Edit family contacts and visibility | Own family | No | No | All |
+| Add or remove family contacts, add children (no team) | Own family | No | No | All |
+| Change existing sign-in emails, family sign-in settings, teams | No | No | No | All |
 | Download current player documents | Linked children | No | Assigned teams | All |
 | Download current family documents | Own family | No | No | All |
 | Upload new documents | Linked children and own family | No | No | All |
@@ -181,6 +188,15 @@ data**, not a draft: it's in `_club_data` and `_fingerprint`, and saving it
 **No money goes through the platform.** The **Payments** block (`purpose`
 all/donation/support, `layout` cards/list) shows them as plain links. Live
 like Club Info. Stripe Connect is next (TODO.md).
+
+### Registration prototype
+
+Parents open **Registration** from Home or the parent navigation
+(`#/sites/<site_id>/parent/registration`). `Registration.jsx` uses a fixed
+sample catalog. Status, schedules, fees and availability are illustrative.
+The player picker uses only the signed-in parent's linked children and a
+sample player. Completing the preview discards the selection on close.
+There are no reservations, enrollment records, charges or emails.
 
 ### Disabling access
 
@@ -307,6 +323,30 @@ Dates are ISO `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   public ones (and check `birth_date_public` themselves, since the preview
   has everything). The sites Lambda limits coach rosters to assigned teams.
   Staff with a separate site builder role can also preview public roster fields. A team with players can't be deleted.
+- **Programs** - `site_id` + `program_id`. What families register for
+  (registrations Lambda; admins): `name`, `season_id`, `location`,
+  `summary`, `status` (`draft` hidden / `open` / `closed`),
+  `registration_opens`/`_closes` (unset = the season's), fees: `fee_cents`
+  (registration, once) and `monthly_cents` for `months` (0 = until they
+  withdraw), `divisions` (up to 20 `{division_id, name, team_id ("" = a camp
+  or clinic), capacity (0 = no limit), schedule}`, plus `fee_cents` /
+  `monthly_cents` only when the division has its own; `_fees`). A division or program with
+  registrations can't be removed.
+- **Registrations** - `site_id` + `registration_id`. One child in one
+  division: `program_id`, `division_id`, `family_id`, `player_id`, the
+  child's name and birth date, `status` (pending / accepted / waitlisted /
+  declined / withdrawn), `fee_cents`, `monthly_cents`, `months` (copied at
+  submit and on a division change), `paid` (the registration fee;
+  `paid_at`/`paid_by`, set by admins; **no payments yet**; monthly payments
+  are for Billing), `note`
+  (family's), `admin_note`, `roster_player_id`, `revision`. Parents submit
+  from the portal (an existing child, or a new one added to the family on
+  no team) while the program is open; one active registration per child
+  per division (several divisions of a program are fine); a full division waitlists. Parents may withdraw until
+  accepted. **Accepting** (`_place`) puts the child on the division's team:
+  their row on it, else their no-team row moved onto it, else a new row
+  with their details that the family links (one transaction with the
+  family). Declining later leaves the roster alone.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
 - **Family** - `email` + `link` (`<site_id>#player#<player_id>`,
   `<site_id>#family#<family_id>`, or `<site_id>#team_parent#<team_id>`),
@@ -383,6 +423,8 @@ Every route is JWT-protected; visitors read static files, not the API.
 | `POST .../albums`, `PUT/DELETE .../albums/{album_id}` | `albums` | admin, content editor |
 | `GET .../family`, `PUT .../family/players/{player_id}`, `PUT .../family/families/{family_id}` | `family` | parents and players |
 | `POST .../families`, `PUT/DELETE .../families/{family_id}` | `families` | admin |
+| `POST .../programs`, `PUT/DELETE .../programs/{program_id}`, `POST .../registrations`, `PUT/DELETE .../registrations/{registration_id}` | `registrations` | admin |
+| `GET/POST .../family/registrations`, `PUT .../family/registrations/{registration_id}` | `registrations` | parents (withdraw only) |
 | `GET/POST .../players/{player_id}/files` or `.../families/{family_id}/files`, `PUT/DELETE .../files/{file_id}`, `POST .../files/{file_id}/download` | `files` | admins manage files, linked families add and download, assigned coaches download player files |
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{sponsor_id}`, `PUT .../sponsor-tiers` | `sponsors` | admin, content editor |
 | `POST /uploads` | `uploads` | any signed-in user (images 10 MB; videos 30 MB with `video: true`; `preview: true` adds a JPEG preview) |

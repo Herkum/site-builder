@@ -888,22 +888,17 @@ textarea {
 @media (max-width: 560px) {
   .modal-tabbed .tabs {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
     margin-bottom: 0;
     border: none;
   }
 
   .modal-tabbed .tabs button {
-    grid-column: span 2;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     font-size: var(--fs-sm);
-  }
-
-  .modal-tabbed .tabs button:nth-child(n+4) {
-    grid-column: span 3;
   }
 
   .modal-tabbed .tabs button.active {
@@ -1799,27 +1794,6 @@ textarea {
   white-space: normal;
 }
 
-.team-parent-email {
-  overflow-wrap: anywhere;
-}
-
-.team-parent-options {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0;
-}
-
-.team-parent-options label {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.team-parent-options label:has(:checked) {
-  border-color: var(--accent);
-}
-
 .parent-sections {
   display: flex;
   flex-wrap: wrap;
@@ -1860,6 +1834,37 @@ textarea {
 .family-children {
   margin: 0 0 8px;
   padding-left: 20px;
+}
+
+/* One person or new child in the portal's My Family form. */
+.family-person {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.family-person-head,
+.family-person-removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.family-person-head {
+  margin-bottom: 8px;
+}
+
+.family-person-removed {
+  background: var(--accent-soft);
+}
+
+.family-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .family-schedule {
@@ -4645,4 +4650,322 @@ button.publish-status:disabled {
   .player-profile {
     padding: 14px;
   }
+}
+
+/* Parent registration prototype */
+.parent-sections:has(+ .registration),
+.registration {
+  max-width: 1060px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.reg-preview {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.reg-filter-toggle {
+  display: none;
+}
+
+.reg-line,
+.reg-info,
+.reg-info > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reg-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.registration .tabs {
+  margin: 18px 0 16px;
+}
+
+.registration .tabs button {
+  flex: none;
+  padding: 10px 18px;
+}
+
+.reg-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.reg-filters label {
+  min-width: 0;
+  color: var(--text-soft);
+  font-weight: 500;
+}
+
+.reg-filters select {
+  font-weight: 400;
+  color: var(--text);
+}
+
+.reg-program {
+  margin-bottom: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.reg-heading {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 20px 22px 12px;
+  gap: 14px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.reg-ball {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.reg-title,
+.reg-status,
+.reg-price,
+.reg-summary {
+  display: grid;
+  gap: 3px;
+}
+
+.reg-title {
+  flex: 1;
+}
+
+.reg-title strong {
+  font-size: var(--fs-xl);
+}
+
+.reg-heading:hover .reg-title strong {
+  color: var(--accent);
+}
+
+.reg-season {
+  color: var(--accent-hover);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+
+.reg-status {
+  justify-items: end;
+  color: var(--text-soft);
+}
+
+.reg-open {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.reg-chevron {
+  width: 9px;
+  height: 9px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  margin: 0 4px;
+}
+
+.reg-heading[aria-expanded="true"] .reg-chevron {
+  transform: rotate(225deg);
+}
+
+.reg-info {
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  font-size: var(--fs-md);
+  padding: 0 22px 16px;
+  color: var(--text-soft);
+}
+
+.reg-description {
+  padding: 0 22px 16px;
+  margin: 0;
+  color: var(--muted);
+}
+
+.reg-division {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1.4fr 100px;
+  align-items: center;
+  padding: 13px 22px;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.reg-division > span {
+  color: var(--text-soft);
+  font-size: var(--fs-md);
+}
+
+.reg-closed {
+  text-align: center;
+}
+
+.reg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.reg-mine {
+  grid-template-columns: 1fr 2fr 1fr 180px;
+}
+
+.reg-waiting {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.reg-muted {
+  text-decoration: line-through;
+}
+
+.reg-notice {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.registration-admin > .segmented {
+  margin-bottom: 18px;
+}
+
+.reg-summary,
+.reg-cost {
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+
+.reg-cost .reg-line + .reg-line {
+  margin-top: 8px;
+}
+
+@media (max-width: 760px) {
+  .registration .tabs button {
+    flex: 1;
+    padding: 8px 2px;
+    font-size: var(--fs-md);
+  }
+
+  .reg-filter-toggle {
+    display: inline-flex;
+    float: right;
+    padding: 4px 12px;
+    margin-top: -6px;
+  }
+
+  .reg-filter-toggle[aria-expanded="false"] + .reg-filters {
+    display: none;
+  }
+
+  .reg-filters {
+    clear: both;
+    padding-top: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .reg-filters .btn {
+    grid-column: 1 / -1;
+  }
+
+  .reg-heading {
+    padding: 14px;
+    gap: 10px;
+    display: grid;
+    grid-template-columns: 42px 1fr auto;
+  }
+
+  .reg-ball {
+    height: 42px;
+    width: 42px;
+  }
+
+  .reg-status {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .reg-info,
+  .reg-description {
+    padding: 0 14px 12px;
+  }
+
+  .reg-division {
+    grid-template-columns: 1fr auto;
+    padding: 14px;
+    gap: 4px 10px;
+  }
+
+  .reg-division > span:first-of-type {
+    grid-area: 2 / 1;
+  }
+
+  .reg-price {
+    grid-area: 3 / 1;
+    margin-top: 4px;
+  }
+
+  .reg-division > :last-child {
+    grid-area: 1 / 2 / 4;
+  }
+}
+
+/* My Family and Registration share the Players directory layout. */
+.parent-sections:has(+ .players-page) {
+  max-width: 1240px;
+  margin-inline: auto;
+}
+
+.players-actions,
+.player-directory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.player-profile .reg-division {
+  padding-inline: 0;
+}
+
+.reg-child {
+  padding: 12px 0 4px;
+}
+
+.reg-child + .reg-child {
+  border-top: 1px solid var(--border);
+}
+
+.reg-child h4 {
+  margin: 0 0 4px;
 }

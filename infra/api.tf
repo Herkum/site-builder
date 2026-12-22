@@ -85,6 +85,16 @@ locals {
     "PUT /sites/{site_id}/families/{family_id}"        = "families"
     "DELETE /sites/{site_id}/families/{family_id}"     = "families"
 
+    "POST /sites/{site_id}/programs"                              = "registrations"
+    "PUT /sites/{site_id}/programs/{program_id}"                  = "registrations"
+    "DELETE /sites/{site_id}/programs/{program_id}"               = "registrations"
+    "POST /sites/{site_id}/registrations"                         = "registrations"
+    "PUT /sites/{site_id}/registrations/{registration_id}"        = "registrations"
+    "DELETE /sites/{site_id}/registrations/{registration_id}"     = "registrations"
+    "GET /sites/{site_id}/family/registrations"                   = "registrations"
+    "POST /sites/{site_id}/family/registrations"                  = "registrations"
+    "PUT /sites/{site_id}/family/registrations/{registration_id}" = "registrations"
+
     "GET /sites/{site_id}/players/{player_id}/files"                     = "files"
     "POST /sites/{site_id}/players/{player_id}/files"                    = "files"
     "PUT /sites/{site_id}/players/{player_id}/files/{file_id}"           = "files"

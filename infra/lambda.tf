@@ -48,6 +48,8 @@ locals {
     PLAYER_FILES_TABLE_NAME    = aws_dynamodb_table.player_files.name
     FILE_LOG_TABLE_NAME        = aws_dynamodb_table.file_log.name
     ACCESS_BLOCKS_TABLE_NAME   = aws_dynamodb_table.access_blocks.name
+    PROGRAMS_TABLE_NAME        = aws_dynamodb_table.programs.name
+    REGISTRATIONS_TABLE_NAME   = aws_dynamodb_table.registrations.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
   }
 
@@ -108,6 +110,8 @@ locals {
             aws_dynamodb_table.player_files.arn,
             aws_dynamodb_table.file_log.arn,
             aws_dynamodb_table.access_blocks.arn,
+            aws_dynamodb_table.programs.arn,
+            aws_dynamodb_table.registrations.arn,
           ]
         },
         # Club edits (Club Info, Website Style) are conditional updates of
@@ -443,6 +447,40 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
           Resource = "${aws_dynamodb_table.player_files.arn}/index/*"
+        },
+      ]
+    }
+
+    # Registration: admins manage programs and registrations; parents
+    # register their children (common.caller_families). Accepting puts the
+    # child on the division's team (a player row the family links).
+    registrations = {
+      env = local.club_tables_env
+      statements = [
+        local.record_activity_statement,
+        local.access_blocks_read_statement,
+        local.families_read_statement,
+        local.family_write_statement,
+        local.invoke_publish_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Query"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = [aws_dynamodb_table.programs.arn, aws_dynamodb_table.registrations.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+          Resource = [aws_dynamodb_table.players.arn, aws_dynamodb_table.families.arn]
         },
       ]
     }

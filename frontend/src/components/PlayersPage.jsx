@@ -7,13 +7,13 @@ import { Modal } from "./Modal.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
 
 const nameOf = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
-const roster = [
+export const roster = [
   ["number", "Number"], ["position", "Position"], ["grade", "Grade"], ["height", "Height"], ["weight", "Weight (lb)"],
 ];
 const text = (name, label) => ({ name, label, type: "text", half: true });
 const personEmail = (p) => p.contact_email || p.email || "";
 
-function Contact({ person, title }) {
+export function Contact({ person, title }) {
   const email = personEmail(person);
   return (
     <div className="player-contact">
@@ -26,7 +26,7 @@ function Contact({ person, title }) {
   );
 }
 
-function EditDetails({ title, onClose, onSave, children, uploading = false }) {
+export function EditDetails({ title, onClose, onSave, children, uploading = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function save() {

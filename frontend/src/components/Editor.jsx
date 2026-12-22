@@ -6,7 +6,8 @@ import { currentEmail } from "../auth.js";
 import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
-import { ParentsSection, ScheduleNewsSection, SeasonsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import RegistrationAdmin from "./RegistrationAdmin.jsx";
+import { ParentsSection, ScheduleNewsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -75,6 +76,8 @@ export default function Editor({ siteId, workspace, action }) {
     sponsor_tiers: null,
     blocks: [],
     families: [],
+    programs: [],
+    registrations: [],
   });
   const [section, setSection] = useState(null); // an action: "pages" | "schedule" | "players" | ...
   const myEmail = (currentEmail() || "").toLowerCase();
@@ -158,6 +161,8 @@ export default function Editor({ siteId, workspace, action }) {
           sponsor_tiers: data.site.sponsor_tiers || null,
           blocks: data.blocks || [],
           families: data.families || [],
+          programs: data.programs || [],
+          registrations: data.registrations || [],
         });
       },
       (e) => setLoadError(e.message),
@@ -565,11 +570,9 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families } = update({
-        site,
-        ...current,
-      });
-      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families };
+      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families, programs, registrations } =
+        update({ site, ...current });
+      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families, programs, registrations };
     });
 
   const where = (() => {
@@ -681,7 +684,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} myEmail={myEmail} />}
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
-          {section === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
+          {section === "registration" && <RegistrationAdmin club={club} setClub={setClub} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "info" && (

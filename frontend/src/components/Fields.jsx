@@ -468,10 +468,10 @@ function MultiSelectField({ field, value, onChange }) {
       {field.options.length === 0 ? (
         <p className="muted small">{field.emptyText}</p>
       ) : (
-        <select value="" disabled={full || remaining.length === 0} onChange={(e) => e.target.value && onChange([...selected, e.target.value])}>
-          <option value="">{full ? `Up to ${field.max}` : remaining.length ? field.placeholder || "Add…" : "Everyone is added"}</option>
-          {remaining.map(([v, label]) => (
-            <option key={v} value={v}>
+        <select aria-label={field.label} value="" disabled={field.disabled || full || remaining.length === 0} onChange={(e) => e.target.value && onChange([...selected, e.target.value])}>
+          <option value="">{full ? `Up to ${field.max}` : remaining.length ? field.placeholder || "Add…" : field.allSelectedText || "Everyone is added"}</option>
+          {remaining.map(([v, label, disabled]) => (
+            <option key={v} value={v} disabled={disabled}>
               {label}
             </option>
           ))}

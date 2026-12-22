@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
 import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
-import PlayersPage, { PlayerEditor } from "./PlayersPage.jsx";
-import { FilesPanel } from "./PlayerFiles.jsx";
+import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./PlayersPage.jsx";
+import Registration from "./Registration.jsx";
+import { FilesModal } from "./PlayerFiles.jsx";
+import { FieldList } from "./Fields.jsx";
+import { ConfirmModal } from "./Modal.jsx";
+import { teamLabel } from "../teams.js";
 import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
@@ -58,105 +62,113 @@ function PlayerFacts({ player, team }) {
   );
 }
 
-// The family the club keeps (Parents section): its people, with phone
-// numbers the parent can change, its children, and its files.
-function FamilyCard({ siteId, family, kids, teamById, onSaved }) {
-  const people = [family.parent, ...(family.contacts || [])];
-  const [phones, setPhones] = useState(() => people.map((p) => p.phone || ""));
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+// My Family, laid out like Players: the family's people and children in a
+// directory, the selected one's details beside it, edits in a modal. Parents
+// edit their people, add (one with an email can sign in) and remove
+// contacts, add children (on no team until the club places them), and edit
+// their children like Players does. Sign-in emails already on file and
+// sign-in settings stay with admins.
+const MAX_CONTACTS = 6;
+const PERSON_FIELDS = ["name", "relationship", "phone", "contact_email"];
+const blankContact = { name: "", relationship: "", email: "", phone: "", contact_email: "", hide_contact: false };
+const blankChild = { first_name: "", last_name: "", birth_date: "" };
+const personForm = (p) => ({ ...Object.fromEntries(PERSON_FIELDS.map((f) => [f, p[f] || ""])), hide_contact: p.hide_contact === true });
+const personFields = (email) => [
+  { name: "name", label: "Name", type: "text", half: true },
+  { name: "relationship", label: "Relationship", type: "text", half: true, placeholder: "e.g. Mother, Grandfather" },
+  { name: "phone", label: "Phone", type: "text", half: true },
+  { name: "contact_email", label: "Contact email", type: "text", half: true, placeholder: email || "If different from the sign-in email" },
+  { name: "hide_contact", type: "checkbox", text: "Hide phone and email from other families" },
+];
+const signsIn = (person, i) => i === 0 || person.can_sign_in;
 
-  async function save() {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      onSaved(
-        await api.updateMyFamily(siteId, family.family_id, {
-          family_revision: family.family_revision,
-          parent: { phone: phones[0] },
-          contacts: phones.slice(1).map((phone) => ({ phone })),
-        })
-      );
-      setMessage("Phone numbers saved.");
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function PersonModal({ person, index, onSave, onClose }) {
+  const [values, setValues] = useState(() => personForm(person));
   return (
-    <article className="family-card">
-      <h2>{family.parent.name || family.parent.email || "Your family"}</h2>
-      {family.access_until && <p className="muted small">Your family's access runs through {formatDate(family.access_until)}.</p>}
-      <h3>Family contacts</h3>
-      <div className="field-grid">
-        {people.map((p, i) => (
-          <label key={i} className="field half">
-            <span>
-              {p.name || "Parent"}
-              {p.relationship && ` (${p.relationship})`}
-            </span>
-            <input
-              value={phones[i]}
-              maxLength={40}
-              placeholder="Phone"
-              onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))}
-            />
-            <small>{p.contact_email || p.email || "No email"}</small>
-          </label>
-        ))}
+    <EditDetails title={person.name || (index ? "Contact" : "Parent")} onClose={onClose}
+      onSave={() => onSave(index === 0 ? { parent: values } : { contacts: { [index - 1]: values } })}>
+      <p className="muted small">
+        {signsIn(person, index) ? `Signs in with ${person.email || "—"}. Ask a club admin to change a sign-in email.` : "Gets club updates; doesn't sign in."}
+      </p>
+      <FieldList fields={personFields(person.email)} values={values} onChange={setValues} />
+    </EditDetails>
+  );
+}
+
+function AddContactModal({ onSave, onClose }) {
+  const [values, setValues] = useState({ ...blankContact });
+  const fields = [
+    ...personFields().slice(0, 2),
+    { name: "email", label: "Sign-in email", type: "text", placeholder: "Optional" },
+    ...personFields().slice(2),
+  ];
+  return (
+    <EditDetails title="Add a contact" onClose={onClose} onSave={() => onSave({ add_contacts: [values] })}>
+      <p className="muted small">With a sign-in email, they can sign in and see your children's details and family files.</p>
+      <FieldList fields={fields} values={values} onChange={setValues} />
+    </EditDetails>
+  );
+}
+
+function AddChildModal({ onSave, onClose }) {
+  const [values, setValues] = useState({ ...blankChild });
+  const fields = [
+    { name: "first_name", label: "First name", type: "text", half: true },
+    { name: "last_name", label: "Last name", type: "text", half: true },
+    { name: "birth_date", label: "Birth date", type: "date", half: true },
+  ];
+  return (
+    <EditDetails title="Add a child" onClose={onClose} onSave={() => onSave({ add_children: [values] })}>
+      <p className="muted small">The club puts children on teams, or register them for a program.</p>
+      <FieldList fields={fields} values={values} onChange={setValues} />
+    </EditDetails>
+  );
+}
+
+function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFiles }) {
+  return (
+    <article className="player-profile">
+      <div className="players-heading">
+        <div>
+          <h2>{person.name || person.email || (index ? "Contact" : "Parent")}</h2>
+          <span className="muted">
+            {[person.relationship || (index ? "Contact" : "Parent"), multiple && (family.parent.name || "Family")].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+        <span className="players-actions">
+          {index > 0 && <button className="btn btn-ghost" onClick={onRemove}>Remove</button>}
+          <button className="btn btn-primary" onClick={onEdit}>Edit contact</button>
+        </span>
       </div>
-      <p className="muted small">Edit names and contact details in Players. Ask an admin to update sign-in emails or family membership.</p>
-      <button
-        className="btn btn-primary btn-sm"
-        disabled={busy || phones.every((x, i) => x === (people[i].phone || ""))}
-        onClick={save}
-      >
-        {busy ? "Saving…" : "Save phone numbers"}
-      </button>
-      {message && <p className="muted small">{message}</p>}
-      {error && <p className="error-text">{error}</p>}
-      {kids.length > 0 && (
-        <>
-          <h3>Children</h3>
-          <ul className="family-children">
-            {kids.map((c) => (
-              <li key={c.player_id}>
-                {fullName(c)}
-                <span className="muted small"> · {teamById[c.team_id]?.name || "No team"}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <h3>Family files</h3>
-      <FilesPanel siteId={siteId} owner={familyFiles(family.family_id)} canAdd who="Club admins and this family can download these files." />
+      <dl className="player-stats">
+        <div><dt>Phone</dt><dd>{person.phone || "—"}</dd></div>
+        <div><dt>Contact email</dt><dd>{person.contact_email || person.email || "—"}</dd></div>
+        <div><dt>Sign-in</dt><dd>{signsIn(person, index) ? person.email || "—" : "Doesn't sign in"}</dd></div>
+        <div><dt>Other families</dt><dd>{person.hide_contact ? "Hidden" : "Shared"}</dd></div>
+      </dl>
+      {family.access_until && <p className="muted small">Your family's access runs through {formatDate(family.access_until)}.</p>}
+      <section>
+        <h3>Family files</h3>
+        <p className="muted small">Club admins and this family can download these files.</p>
+        <button className="btn" onClick={onFiles}>Family files</button>
+      </section>
     </article>
   );
 }
 
-// A parent's child: facts, the child's own contacts, approving the child's
-// own sign-in, files, and the team's schedule.
-function ChildCard({ siteId, child, team, data, onSaved }) {
-  const [values, setValues] = useState(() => ({
-    phone: child.phone || "",
-    email: child.email || "",
-  }));
+function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const first = child.first_name || "your child";
 
-  async function save(fields, done) {
+  async function approve(allowed) {
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      onSaved(await api.updateChild(siteId, child.player_id, fields));
-      setMessage(done);
+      onSaved(await api.updateChild(siteId, child.player_id, { sign_in_allowed: allowed }));
+      setMessage(allowed ? `${first} can now sign in.` : `${first} can no longer sign in.`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -164,88 +176,170 @@ function ChildCard({ siteId, child, team, data, onSaved }) {
     }
   }
 
-  const changed = values.phone !== (child.phone || "") || values.email !== (child.email || "");
-
   return (
-    <article className="family-card">
-      <h2>{fullName(child)}</h2>
-      <PlayerFacts player={child} team={team} />
-
-      <h3>{first}'s contacts</h3>
-      <div className="field-grid">
-        <label className="field half">
-          <span>{first}'s phone</span>
-          <input value={values.phone} maxLength={40} onChange={(e) => setValues({ ...values, phone: e.target.value })} />
-        </label>
-        <label className="field half">
-          <span>{first}'s email</span>
-          <input value={values.email} maxLength={254} onChange={(e) => setValues({ ...values, email: e.target.value })} />
-        </label>
+    <article className="player-profile">
+      <div className="players-heading">
+        {child.photo && <img src={child.photo} alt="" />}
+        <div>
+          <h2>{fullName(child)}</h2>
+          <span className="muted">{team ? teamLabel(team) : "No team yet"}</span>
+        </div>
+        <button className="btn btn-primary" onClick={onEdit}>Edit player</button>
       </div>
-      <button className="btn btn-primary btn-sm" disabled={busy || !changed} onClick={() => save(values, "Contacts saved.")}>
-        {busy ? "Saving…" : "Save contacts"}
-      </button>
-
+      <dl className="player-stats">
+        {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{child[key] || "—"}</dd></div>)}
+      </dl>
+      {child.bio && <p>{child.bio}</p>}
+      <h3>Player contact</h3>
+      <div className="player-contacts">
+        <Contact person={child} title={fullName(child)} />
+        <div className="player-contact"><strong>Birth date</strong>{child.birth_date ? formatDate(child.birth_date) : "—"}</div>
+      </div>
       {child.needs_approval && (
-        <div className="family-approval">
+        <section>
+          <h3>Sign-in</h3>
           {child.email ? (
             <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={child.sign_in_allowed}
-                disabled={busy || values.email !== (child.email || "")}
-                onChange={(e) =>
-                  save(
-                    { sign_in_allowed: e.target.checked },
-                    e.target.checked ? `${first} can now sign in.` : `${first} can no longer sign in.`
-                  )
-                }
-              />
+              <input type="checkbox" checked={child.sign_in_allowed === true} disabled={busy} onChange={(e) => approve(e.target.checked)} />
               Allow {first} to sign in with {child.email} and see their profile and team schedule.
             </label>
           ) : (
-            <span className="muted small">
-              {first} is under 13 (or has no birth date on file). To let them sign in, add their email above, then allow it here.
-            </span>
+            <p className="muted small">
+              {first} is under 13 (or has no birth date on file). To let them sign in, add their sign-in email with Edit player, then allow it here.
+            </p>
           )}
-        </div>
+          {message && <p className="muted small">{message}</p>}
+          {error && <p className="error-text">{error}</p>}
+        </section>
       )}
-      {message && <p className="muted small">{message}</p>}
-      {error && <p className="error-text">{error}</p>}
-
-      <h3>Files</h3>
-      <FilesPanel siteId={siteId} owner={playerFiles(child.player_id)} canAdd who="Club admins, assigned coaches and linked families can download these files." />
-
-      <h3>Upcoming</h3>
-      <ScheduleList schedule={data.schedule} teamId={child.team_id} locations={data.locations} />
+      <section>
+        <h3>Upcoming</h3>
+        <ScheduleList schedule={data.schedule} teamId={child.team_id} locations={data.locations} />
+      </section>
+      <button className="btn" onClick={onFiles}>Player files</button>
     </article>
   );
 }
 
 function FamilySection({ siteId, data, setData }) {
+  const [selected, setSelected] = useState("");
+  const [search, setSearch] = useState("");
+  const [modal, setModal] = useState(null);
+  const [files, setFiles] = useState(null);
+  const [removing, setRemoving] = useState(null);
+  const [removeError, setRemoveError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const families = data.families || [];
+  const multiple = families.length > 1;
   const teamById = Object.fromEntries(data.teams.map((t) => [t.team_id, t]));
+
+  // One entry per person and per child (a child listed by two families once).
+  const seen = new Set();
+  const entries = families.flatMap((family) => [
+    ...[family.parent, ...(family.contacts || [])].map((person, index) => ({
+      key: `${family.family_id}:${index}`, kind: "person", family, person, index,
+      name: person.name || person.email || (index ? "Contact" : "Parent"),
+      sub: [person.relationship || (index ? "Contact" : "Parent"), signsIn(person, index) ? "Signs in" : "Club updates", multiple && (family.parent.name || "Family")],
+    })),
+    ...(family.player_ids || []).map((id) => data.children.find((c) => c.player_id === id))
+      .filter((c) => c && !seen.has(c.player_id) && seen.add(c.player_id))
+      .map((child) => ({
+        key: `child:${child.player_id}`, kind: "child", family, child,
+        name: fullName(child),
+        sub: [child.number && "#" + child.number, teamById[child.team_id] ? teamLabel(teamById[child.team_id]) : "No team yet", "Your child"],
+      })),
+  ]);
+  const list = entries.filter((e) => e.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const entry = list.find((e) => e.key === selected) || list[0];
+  const family = entry?.family || families[0];
+
+  // Every family edit is one save: only the changes it names (the Lambda
+  // keeps whatever a body leaves out).
+  async function saveFamily(target, { contacts: edits, ...changes }, select) {
+    const count = (target.contacts || []).length;
+    const body = { family_revision: target.family_revision, ...changes };
+    if (edits) body.contacts = Array.from({ length: count }, (_, i) => edits[i] || {});
+    const { added_children: addedKids = [], ...saved } = await api.updateMyFamily(siteId, target.family_id, body);
+    setData((d) => ({ ...d, families: replaceIn(d.families, "family_id", saved), children: [...d.children, ...addedKids] }));
+    if (select === "contact") setSelected(`${saved.family_id}:${(saved.contacts || []).length}`);
+    if (select === "child" && addedKids[0]) setSelected(`child:${addedKids[0].player_id}`);
+    setSearch("");
+  }
+
+  async function remove() {
+    setBusy(true);
+    setRemoveError("");
+    try {
+      await saveFamily(removing.family, { remove_contacts: [removing.index - 1] });
+      setSelected(`${removing.family.family_id}:0`);
+      setRemoving(null);
+    } catch (e) {
+      setRemoveError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveChild(fields) {
+    const child = modal.child;
+    const saved = await api.updateChild(siteId, child.player_id, fields);
+    setData((d) => ({ ...d, children: replaceIn(d.children, "player_id", { ...child, ...saved }) }));
+  }
+
+  const contactCount = (family?.contacts || []).length;
   return (
-    <div className="family-cards">
-      {(data.families || []).map((family) => (
-        <FamilyCard
-          key={family.family_id}
-          siteId={siteId}
-          family={family}
-          kids={(family.player_ids || []).map((id) => data.children.find((c) => c.player_id === id)).filter(Boolean)}
-          teamById={teamById}
-          onSaved={(saved) => setData((d) => ({ ...d, families: replaceIn(d.families, "family_id", saved) }))}
-        />
-      ))}
-      {data.children.map((child) => (
-        <ChildCard
-          key={child.player_id}
-          siteId={siteId}
-          child={child}
-          team={teamById[child.team_id]}
-          data={data}
-          onSaved={(saved) => setData((d) => ({ ...d, children: replaceIn(d.children, "player_id", saved) }))}
-        />
-      ))}
+    <div className="players-page">
+      <div className="players-heading">
+        <h1>My Family</h1>
+      </div>
+      <p className="muted">Your family's contacts, children and files. Changes are shared with the club right away.</p>
+      <div className="player-layout">
+        <aside className="player-directory">
+          <input type="search" aria-label="Search family" placeholder="Name" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="player-list" aria-label="Family">
+            {list.map((e) => (
+              <button key={e.key} aria-pressed={entry === e} onClick={() => setSelected(e.key)}>
+                <strong>{e.name}</strong>
+                <span>{e.sub.filter(Boolean).join(" · ")}</span>
+              </button>
+            ))}
+            {!list.length && <p className="muted small">No one matches.</p>}
+          </div>
+          {family && (
+            <div className="player-directory-actions">
+              <button className="btn btn-sm" disabled={contactCount >= MAX_CONTACTS} onClick={() => setModal({ add: "contact" })}>
+                + Add contact
+              </button>
+              <button className="btn btn-sm" onClick={() => setModal({ add: "child" })}>+ Add child</button>
+            </div>
+          )}
+        </aside>
+        {!entry ? (
+          <p className="muted">{entries.length ? "No one matches this search." : "Your family isn't set up yet. Ask a club admin."}</p>
+        ) : entry.kind === "person" ? (
+          <PersonProfile person={entry.person} index={entry.index} family={entry.family} multiple={multiple}
+            onEdit={() => setModal({ person: entry.person, index: entry.index, family: entry.family })}
+            onRemove={() => { setRemoveError(""); setRemoving(entry); }}
+            onFiles={() => setFiles({ owner: familyFiles(entry.family.family_id), title: "Family", who: "Club admins and this family can download these files." })} />
+        ) : (
+          <ChildProfile siteId={siteId} child={entry.child} team={teamById[entry.child.team_id]} data={data}
+            onSaved={(saved) => setData((d) => ({ ...d, children: replaceIn(d.children, "player_id", saved) }))}
+            onEdit={() => setModal({ child: entry.child })}
+            onFiles={() => setFiles({ owner: playerFiles(entry.child.player_id), title: fullName(entry.child), who: "Club admins, assigned coaches and linked families can download these files." })} />
+        )}
+      </div>
+      {modal?.person && (
+        <PersonModal person={modal.person} index={modal.index} onClose={() => setModal(null)} onSave={(changes) => saveFamily(modal.family, changes)} />
+      )}
+      {modal?.child && <PlayerEditor player={modal.child} onSave={saveChild} onClose={() => setModal(null)} />}
+      {modal?.add === "contact" && <AddContactModal onClose={() => setModal(null)} onSave={(changes) => saveFamily(family, changes, "contact")} />}
+      {modal?.add === "child" && <AddChildModal onClose={() => setModal(null)} onSave={(changes) => saveFamily(family, changes, "child")} />}
+      {removing && (
+        <ConfirmModal title="Remove contact" confirmLabel="Remove" busy={busy} error={removeError}
+          message={`${removing.name} will lose access to this family. Their own account stays.`}
+          onConfirm={remove} onClose={() => setRemoving(null)} />
+      )}
+      {files && <FilesModal siteId={siteId} {...files} canAdd emptyText="No files yet." onClose={() => setFiles(null)} />}
     </div>
   );
 }
@@ -462,6 +556,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
             ))}
           </nav>
         )}
+        {section === "registration" && <Registration siteId={siteId} />}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}

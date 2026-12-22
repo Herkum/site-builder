@@ -100,7 +100,8 @@ export const api = {
   getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),
   updateChild: (siteId, playerId, fields) =>
     apiFetch(`/sites/${siteId}/family/players/${playerId}`, { method: "PUT", body: fields }),
-  // Parent and contact details. Sign-in addresses stay admin-managed.
+  // Parent and contact details, adding/removing contacts and adding children.
+  // Sign-in addresses already on file stay admin-managed.
   updateMyFamily: (siteId, familyId, fields) =>
     apiFetch(`/sites/${siteId}/family/families/${familyId}`, { method: "PUT", body: fields }),
 
@@ -108,6 +109,21 @@ export const api = {
   createFamily: (siteId, family) => apiFetch(`/sites/${siteId}/families`, { method: "POST", body: family }),
   updateFamily: (siteId, familyId, fields) => apiFetch(`/sites/${siteId}/families/${familyId}`, { method: "PUT", body: fields }),
   deleteFamily: (siteId, familyId) => apiFetch(`/sites/${siteId}/families/${familyId}`, { method: "DELETE" }),
+
+  // Registration (registrations Lambda). Programs and registrations come
+  // with the club GET (admins).
+  createProgram: (siteId, program) => apiFetch(`/sites/${siteId}/programs`, { method: "POST", body: program }),
+  updateProgram: (siteId, programId, fields) => apiFetch(`/sites/${siteId}/programs/${programId}`, { method: "PUT", body: fields }),
+  deleteProgram: (siteId, programId) => apiFetch(`/sites/${siteId}/programs/${programId}`, { method: "DELETE" }),
+  createRegistration: (siteId, fields) => apiFetch(`/sites/${siteId}/registrations`, { method: "POST", body: fields }),
+  updateRegistration: (siteId, registrationId, fields) =>
+    apiFetch(`/sites/${siteId}/registrations/${registrationId}`, { method: "PUT", body: fields }),
+  deleteRegistration: (siteId, registrationId) => apiFetch(`/sites/${siteId}/registrations/${registrationId}`, { method: "DELETE" }),
+  // Parents: open programs, their registrations, and their children.
+  getMyRegistrations: (siteId) => apiFetch(`/sites/${siteId}/family/registrations`),
+  register: (siteId, fields) => apiFetch(`/sites/${siteId}/family/registrations`, { method: "POST", body: fields }),
+  withdrawRegistration: (siteId, registrationId) =>
+    apiFetch(`/sites/${siteId}/family/registrations/${registrationId}`, { method: "PUT", body: { status: "withdrawn" } }),
 
   // Private files (contracts, forms) of an owner: playerFiles(id) or
   // familyFiles(id). See the files Lambda.

@@ -213,6 +213,11 @@ const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
 const lower = (email) => String(email || "").trim().toLowerCase();
 const childName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
+function familyTeamLabel(team, children) {
+  const names = children.filter((child) => child.team_id === team.team_id).map(childName);
+  return [teamLabel(team), names.join(", ")].filter(Boolean).join(" — ");
+}
+
 // A player with their own email: read-only here (players are edited in
 // Players).
 function PlayerInfoModal({ club, email, onClose }) {
@@ -303,7 +308,6 @@ const FAMILY_TABS = [
   ["parent", "Parent"],
   ["contacts", "Contacts"],
   ["children", "Children"],
-  ["teamParent", "Team Parent"],
   ["access", "Access/Logs"],
 ];
 
@@ -365,27 +369,29 @@ function FamilyModal({ club, family, onSave, onClose }) {
   const [tab, setTab] = useState("parent");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [parentEmail, setParentEmail] = useState("");
-  const [changes, setChanges] = useState({});
-  const parents = signInParents(values);
-  const dirty = Object.keys(changes).length > 0;
-  const email = dirty || parents.some((p) => lower(p.email) === parentEmail) ? parentEmail : lower(parents[0]?.email);
-  const available = club.teams.filter((t) => values.children.some((child) => child.team_id === t.team_id));
+  const [selection, setSelection] = useState(null);
+  const email = lower(values.parent.email);
+  const teams = [...club.teams].sort((a, b) => (a.order || 0) - (b.order || 0));
+  const teamOptions = teams.map((t) => [t.team_id, teamLabel(t)]);
+  const childTeams = new Set(values.children.map((child) => child.team_id).filter(Boolean));
+  const available = teams.filter((team) => childTeams.has(team.team_id));
+  const assigned = (team) => !!email && (team.team_parent_emails || []).includes(email);
   const inactive = familyAccess(values, familyToday(club.site)).off || club.blocks?.some((b) => b.email === email);
-  const invalidSelection = dirty && (!parents.some((p) => lower(p.email) === email) ||
-    Object.keys(changes).some((id) => !available.some((t) => t.team_id === id)));
+  // Only submit differences for the current primary parent and their children's teams.
+  const selected = available.filter((team) => {
+    const pending = selection?.email === email ? selection.changes[team.team_id] : undefined;
+    return assigned(team) ? pending !== false : pending === true && !inactive;
+  }).map((team) => team.team_id);
 
-  function toggle(id, value) {
-    setParentEmail(email);
-    setChanges((current) => {
-      const next = { ...current };
-      if (id in current) delete next[id];
-      else next[id] = value;
-      return next;
-    });
+  function chooseTeams(ids) {
+    const changes = {};
+    for (const team of available) {
+      const checked = ids.includes(team.team_id);
+      if (checked !== assigned(team)) changes[team.team_id] = checked;
+    }
+    setSelection({ email, changes });
   }
 
-  const teamOptions = [...club.teams].sort((a, b) => (a.order || 0) - (b.order || 0)).map((t) => [t.team_id, teamLabel(t)]);
   const teamName = (id) => club.teams.find((t) => t.team_id === id)?.name || "";
   const personFields = [
     { name: "name", label: "Name", type: "text", half: true },
@@ -405,20 +411,17 @@ function FamilyModal({ club, family, onSave, onClose }) {
   async function save() {
     // A parent heads one family; contacts may be in several (the families
     // Lambda checks too).
-    if (invalidSelection) {
-      setTab("teamParent");
-      setError("The parent or team changed. Reset the team selection and choose again.");
-      return;
-    }
-    const mine = lower(values.parent.email);
-    if (mine && (club.families || []).some((f) => f.family_id !== family?.family_id && lower(f.parent?.email) === mine)) {
+    if (email && (club.families || []).some((f) => f.family_id !== family?.family_id && lower(f.parent?.email) === email)) {
       setError(`${values.parent.email.trim()} is already the parent of another family. Add them as a contact instead.`);
       return;
     }
     setBusy(true);
     setError("");
     try {
-      await onSave(values, dirty ? { email, changes } : undefined);
+      const changes = Object.fromEntries(available
+        .filter((team) => selected.includes(team.team_id) !== assigned(team))
+        .map((team) => [team.team_id, selected.includes(team.team_id)]));
+      await onSave(values, Object.keys(changes).length ? { email, changes } : undefined);
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -549,47 +552,6 @@ function FamilyModal({ club, family, onSave, onClose }) {
           />
         </>
       )}
-      {tab === "teamParent" && (
-        <>
-          <p className="muted small">Choose where this parent can manage team events and view shared team contacts. Leave all teams unchecked for regular parent access.</p>
-          {!parents.length ? <p>Add a parent sign-in email on the Parent tab first.</p> : (
-            <>
-              <label className="field">Parent
-                <select value={email} disabled={busy || dirty} onChange={(e) => setParentEmail(e.target.value)}>
-                  {parents.map((p) => <option key={lower(p.email)} value={lower(p.email)}>{p.name || p.email}{p === values.parent ? " (Primary)" : ""}</option>)}
-                </select>
-                <span className="small muted team-parent-email">{email}</span>
-              </label>
-              {inactive && <p className="muted small">Access is inactive. You can remove assignments or enable access before adding teams.</p>}
-              {!available.length && <p>Link a child to a team on the Children tab first.</p>}
-              <div className="team-parent-options">
-                {available.map((t) => {
-                  const emails = t.team_parent_emails || [];
-                  const assigned = emails.includes(email);
-                  const full = !assigned && emails.length >= 6;
-                  const kids = values.children.filter((p) => p.team_id === t.team_id).map(childName);
-                  return (
-                    <label className="checkbox" key={t.team_id}>
-                      <input type="checkbox" checked={changes[t.team_id] ?? assigned} disabled={busy || (!assigned && inactive && !changes[t.team_id]) || full}
-                        onChange={(e) => toggle(t.team_id, e.target.checked)} />
-                      <span><strong>{teamLabel(t)}</strong><br />
-                        <span className="small muted">{kids.join(", ")}{full && " · All six team parent spots are filled"}</span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </>
-          )}
-          {dirty && (
-            <button type="button" className="btn btn-sm" onClick={() => {
-              setChanges({});
-              setParentEmail("");
-              setError("");
-            }}>Reset team selection</button>
-          )}
-        </>
-      )}
       {tab === "access" && (
         <>
           <FieldList
@@ -612,13 +574,31 @@ function FamilyModal({ club, family, onSave, onClose }) {
                 hint: "After this day nobody in the family can sign in, e.g. when their term ends. The family stays on file.",
                 half: true,
               },
+              {
+                name: "teamParentTeams",
+                label: "Team Parent",
+                type: "multiselect",
+                placeholder: !email ? "Add a parent email first" : inactive ? "Enable parent access first" : "Select a team…",
+                emptyText: "Assign a child to a team on the Children tab first.",
+                allSelectedText: "All teams selected",
+                disabled: busy || !email || inactive,
+                options: available.map((team) => {
+                  const full = !assigned(team) && (team.team_parent_emails || []).length >= 6;
+                  return [team.team_id, familyTeamLabel(team, values.children) + (full ? " (full)" : ""), full];
+                }),
+              },
             ]}
-            values={values}
-            onChange={(next) => setValues((v) => ({ ...v, sign_in: next.sign_in, access_until: next.access_until }))}
+            values={{ ...values, teamParentTeams: selected }}
+            onChange={(next) => {
+              if (next.teamParentTeams !== selected) chooseTeams(next.teamParentTeams);
+              else setValues((v) => ({ ...v, sign_in: next.sign_in, access_until: next.access_until }));
+            }}
           />
           <p className="muted small">Billing will be set up per family (coming soon).</p>
-          <h3 className="modal-subheading">File log</h3>
-          {family ? <FileLog siteId={club.site.site_id} owner={familyFiles(family.family_id)} /> : <p className="muted small">Nothing yet.</p>}
+          <h3>Activity log</h3>
+          <div className="table-wrap">
+            {family ? <FileLog siteId={club.site.site_id} owner={familyFiles(family.family_id)} /> : <p className="muted small">Nothing yet.</p>}
+          </div>
         </>
       )}
     </Modal>
@@ -815,11 +795,13 @@ export function ParentsSection({ club, setClub }) {
                 {f.parent?.phone && <span className="muted small"> · {f.parent.phone}</span>}
                 {signInParents(f).map((person) => {
                   const email = lower(person.email);
-                  const names = sortedTeams.filter((t) => f.teamIds.includes(t.team_id) && t.team_parent_emails?.includes(email)).map(teamLabel);
+                  const names = sortedTeams
+                    .filter((t) => f.teamIds.includes(t.team_id) && t.team_parent_emails?.includes(email))
+                    .map((t) => familyTeamLabel(t, f.kids));
                   return names.length > 0 && (
                     <div key={email}>
                       <span className="pill team-parent-label">
-                        {person !== f.parent && (person.name || email) + " · "}Team Parent · {names.join(", ")}
+                        {person !== f.parent && (person.name || email) + " · "}Team Parent · {names.join(" · ")}
                         {(f.access.off || blocked.has(email)) && " (inactive)"}
                       </span>
                     </div>

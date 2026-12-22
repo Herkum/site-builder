@@ -100,6 +100,21 @@ fixed size (`modal-tabbed`); files go
 on its Parent tab (`familyFiles`). After a save, `familyGuardians`
 rebuilds players' read-only `guardians`.
 
+**Registration** (Admins, `RegistrationAdmin`; tabs Programs (opens
+first), Registrations, Seasons): programs with a registration fee, monthly
+fee, and months, and divisions (team or none, their own fees or blank for
+the program's, capacity, schedule); registrations filtered by program and
+status, with Accept / Waitlist / Decline and a Paid box per row (edit:
+division, status, fee, admin note). Parents' **Registration** tab
+(`Registration.jsx`, its own GET): the Players directory layout, open
+programs or My registrations on the left; on the right, Your registrations:
+each child's active registrations (withdraw until accepted), then the
+divisions they can still take (several per program, each once), and
+"Register another child" (pick or add one). **My Family** (`FamilyPortal.jsx`) uses the
+same layout: people and children on the left, edits in modals
+(`EditDetails`, `PlayerEditor` from PlayersPage). Fees are
+cents in the API (`registration.js`: `money`, `toCents`).
+
 **Edit Access**: everyone who can sign in, in one table (search, Role and
 Team filters, sortable, paged 10/25/50): staff (edited here), family
 parents and sign-in contacts (**Family** opens Parents), players with

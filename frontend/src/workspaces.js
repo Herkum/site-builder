@@ -24,13 +24,12 @@ export const ACTIONS = {
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
   me: { label: "My Profile", description: "Edit your player profile and view your team’s schedule." },
-  // Planned (TODO.md): listed so each role shows its full set, but they don't
-  // open yet.
   registration: {
     label: "Registration",
-    description: "Register your children for the club's programs and seasons, and pay.",
-    soon: true,
+    description: "Programs, divisions, and fees; registering children and reviewing registrations.",
   },
+  // Planned (TODO.md): listed so each role shows its full set, but they don't
+  // open yet.
   billing: {
     label: "Billing",
     description: "Bills, recurring schedules, discount codes, payments, and balances.",
@@ -48,7 +47,7 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["info", "pages", "schedule", "sponsors", "players", "parents", "teams", "seasons", "staff", "signups", "billing"],
+    actions: ["info", "pages", "schedule", "sponsors", "players", "parents", "teams", "registration", "staff", "signups", "billing"],
     describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
     scheduleAll: true,
     teamsAll: true,
