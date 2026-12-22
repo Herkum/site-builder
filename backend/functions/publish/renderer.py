@@ -259,6 +259,7 @@ LAYOUT_BARS = ("black", "accent", "secondary", "custom")
 # - List / Calendar switch ([data-view-pane])
 # - paging ([data-page]), counting only rows the team filter left, back to
 #   page 1 when it changes
+# - calendar: one month at a time with ‹ › and arrow keys ([data-cal-hidden])
 # - Sponsor Spotlight: one random sponsor per visit ([data-spotlight])
 # - carousels: ‹ › buttons ([data-carousel-go]) and moving on one item every
 #   N ms ([data-carousel])
@@ -354,8 +355,6 @@ SITE_SCRIPT = """(function () {
       pane.toggleAttribute("data-view-hidden", pane.getAttribute("data-view-pane") !== want);
     });
   });
-  // Schedule calendar: one month at a time ([data-cal-hidden] on the
-  // others), changed with its ‹ › buttons or the arrow keys.
   function calMonth(cal, step) {
     var months = cal.querySelectorAll(".sb-cal-month");
     var at = -1;
@@ -396,10 +395,6 @@ SITE_SCRIPT = """(function () {
       });
     });
   });
-  // Carousels with data-carousel move on one item every that many ms, the
-  // clock starting over while hovered or focused; their dots follow along.
-  // One timer looks them up each tick, so carousels put in later (the
-  // editor's preview) work too.
   setInterval(function () {
     var now = Date.now();
     document.querySelectorAll(".sb-carousel").forEach(function (box) {
@@ -414,7 +409,6 @@ SITE_SCRIPT = """(function () {
       carouselDots(box);
     });
   }, 250);
-  // How far one item moves a carousel's track.
   function carouselWidth(track) {
     return track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
   }
@@ -422,7 +416,6 @@ SITE_SCRIPT = """(function () {
     var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     track.scrollTo({ left: left, behavior: still ? "auto" : "smooth" });
   }
-  // A carousel's track one item back (-1) or on (1), wrapping at the ends.
   function carouselStep(track, dir) {
     if (!track || !track.firstElementChild || track.scrollWidth <= track.clientWidth) return;
     var step = carouselWidth(track);
@@ -430,9 +423,6 @@ SITE_SCRIPT = """(function () {
     var atStart = track.scrollLeft <= 2;
     carouselGo(track, dir > 0 ? (atEnd ? 0 : track.scrollLeft + step) : atStart ? track.scrollWidth : track.scrollLeft - step);
   }
-  // A carousel's dots (.sb-carousel-dots): one per place the row can stop
-  // (fewer than the items when several show at once), the current one
-  // marked; hidden when everything fits.
   function carouselDots(box) {
     var dots = box.querySelector(".sb-carousel-dots");
     var track = box.querySelector(".sb-carousel-track");
@@ -456,7 +446,6 @@ SITE_SCRIPT = """(function () {
       else dots.children[j].removeAttribute("aria-current");
     }
   }
-  // Its ‹ › buttons and dots.
   document.addEventListener("click", function (e) {
     var go = e.target.closest(".sb-carousel [data-carousel-go]");
     if (go) carouselStep(go.closest(".sb-carousel").querySelector(".sb-carousel-track"), Number(go.getAttribute("data-carousel-go")));
@@ -466,7 +455,6 @@ SITE_SCRIPT = """(function () {
       carouselGo(track, Number(dot.getAttribute("data-carousel-dot")) * carouselWidth(track));
     }
   });
-  // Dots keep up while the row is swiped or scrolled by hand.
   document.addEventListener("scroll", function (e) {
     var box = e.target.closest && e.target.closest(".sb-carousel");
     if (box) carouselDots(box);
@@ -1266,11 +1254,9 @@ def _news(block, p, ctx):
     return _section(block, [], _block_heading(p) + body + more)
 
 
-# Schedule (ctx["schedule"], ctx["teams"]), upcoming by ctx["today"], after
-# basketball-website's schedule: a month-grouped table with a team filter,
-# vs/at matchups, W/L results. Games are matchups with scores; events have a
-# name, optional end date, details, and link, and may be club-wide (no
-# team_id); practices are a time and place.
+# Schedule (ctx["schedule"], ctx["teams"]; upcoming by ctx["today"]): a
+# month-grouped table with a team filter, vs/at matchups, W/L results. Events
+# may run several days and be club-wide (no team_id).
 
 WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 LONG_MONTHS = [
@@ -2855,10 +2841,9 @@ SPAN_SIXTHS = {"2-3": 4, "1-2": 3, "1-3": 2}
 
 def _rows(rendered):
     """Blocks with a Block width share a row (`sb-row`) of columns
-    (`sb-col`): the first blocks that fit across start the columns; each
-    later block stacks under the column of its own width with the fewest
-    blocks (the leftmost on a tie). A block with no column of its width
-    starts a new row. Mirrors rows."""
+    (`sb-col`): the first that fit start the columns; each later one stacks
+    under the column of its width with the fewest blocks (leftmost on a
+    tie); none of its width starts a new row. Mirrors rows."""
     out, cols, used, line_done = [], None, 0, False
 
     def close():

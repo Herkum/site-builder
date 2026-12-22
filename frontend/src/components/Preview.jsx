@@ -367,15 +367,15 @@ export default function Preview({
     [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers, today]
   );
 
-  // While the frame's <head> and page stay the same, edits are swapped in as
-  // new body content; otherwise it reloads (srcdoc). Updates wait for a ready
-  // frame.
   // The page's block ids in order (see previewScript); a change redraws the
   // page anyway, so it rides along with the content.
   const blockOrder = (Array.isArray(page?.blocks) ? page.blocks : []).map((b) => String(b?.id || ""));
   const loaded = useRef({ key: null, ready: false, pending: null });
   const send = (message) => iframeRef.current?.contentWindow?.postMessage(message, "*");
 
+  // While the frame's <head> and page stay the same, edits are swapped in as
+  // new body content; otherwise it reloads (srcdoc). Updates wait for a ready
+  // frame.
   useEffect(() => {
     const parts = splitPage(rendered);
     const key = `${page?.page_id}\n${parts.head}`;

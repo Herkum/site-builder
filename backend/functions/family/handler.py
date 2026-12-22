@@ -19,18 +19,13 @@ locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
 families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 
-# The family portal. Access from verified email on club data, not Staff:
-# - parent: the parent or a sign-in contact of a family (Families; while its
-#   sign-in is on and not past access_until): the family record, its linked
-#   children's profiles and team schedules, under-13 sign-in approval
-# - player: own email, if 13+ or approved: profile and team schedule
-# Parents may have an extra flag to manage events for a linked child’s team.
-# The Family table only finds candidates; everything is re-checked against
-# Families, player, and team rows. Parents and players can edit roster details.
-# Only parents can approve player access. Parents may add and remove their
-# family's contacts (one with an email can sign in) and add children (on no
-# team); sign-in emails of existing people, family sign-in and teams are
-# admins'.
+# The family portal: access from verified email on club data, not Staff
+# (docs/architecture.md, Family roles):
+# - parent: parent or sign-in contact of an open family: the family, its
+#   children's profiles and schedules, under-13 sign-in approval, contacts
+# - player: own email, if 13+ or approved: profile and schedule
+# The Family table only finds candidates; Families, player and team rows are
+# re-checked. Existing sign-in emails, family sign-in and teams are admins'.
 SIGN_IN_AGE = 13
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 SITE_FIELDS = ("site_id", "name", "slug", "logo", "theme", "published_at")
@@ -218,11 +213,11 @@ def _new_child(site_id, value):
 
 
 def _update_family(site_id, family, kids, body, email):
-    """Edits the family's people (`parent`, `contacts`: one entry per current
-    contact), removes contacts (`remove_contacts`: their indexes), adds
-    contacts (`add_contacts`) and children (`add_children`). A sign-in email
-    already on file can't be changed here (that would hand someone else the
-    family's access); sign-in settings and teams remain admin-only."""
+    """Applies only what `body` sends: edits to `parent` and `contacts` (one
+    entry per current contact), `remove_contacts` (indexes), `add_contacts`,
+    `add_children`. A sign-in email on file can't change here (that would
+    hand someone the family's access); sign-in settings and teams are
+    admins'."""
     if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
         return json_response(409, {"error": "Family contacts changed. Reload before editing."})
     original = dict(family)

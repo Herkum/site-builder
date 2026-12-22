@@ -39,7 +39,8 @@ republishing; dev impersonation.
 
 ## Members and portal
 
-- [x] Parent Registration prototype with sample programs and payment plan preview.
+- [x] Parent portal: My Family and Registration use the Players directory
+      layout; a child may register for several divisions of a program.
 - [ ] Portal tiles still "Coming soon" (`workspaces.js`): Volunteer Sign-up
       (Admin, Team Parent, Parent), Billing
       (Admin). Remove `soon` when each ships.

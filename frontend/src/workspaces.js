@@ -89,7 +89,11 @@ export const WORKSPACES = {
     label: "Parent",
     description: "Your family.",
     actions: ["family", "players", "team", "registration", "signups"],
-    describe: { players: "Edit your children’s profiles, add files and find teammates.", signups: "Sign up for snack duty, scorekeeping, and other volunteer slots." },
+    describe: {
+      players: "Edit your children’s profiles, add files and find teammates.",
+      registration: "Register your children for the club's programs and follow their registrations.",
+      signups: "Sign up for snack duty, scorekeeping, and other volunteer slots.",
+    },
     family: true,
   },
   player: {

@@ -473,8 +473,9 @@ locals {
           Resource = aws_dynamodb_table.family.arn
         },
         {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Effect = "Allow"
+          # UpdateItem: the program's accept_rev, bumped with every accept.
+          Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"]
           Resource = [aws_dynamodb_table.programs.arn, aws_dynamodb_table.registrations.arn]
         },
         {

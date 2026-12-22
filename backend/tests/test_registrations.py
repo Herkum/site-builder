@@ -177,6 +177,47 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid)[0], 400)
         self.assertEqual(len(th.call(self.sites, "GET", site_id=sid)[1]["registrations"]), 5)
 
+    def test_one_child_one_registration_per_division(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        pid = program["program_id"]
+        dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")
+        # "Add a child" with a name the family already has is that child.
+        status, reg = self.register(sid, program_id=pid, division_id=clinic, child={
+            "first_name": sam["first_name"], "last_name": sam["last_name"], "birth_date": "2016-05-01"})
+        self.assertEqual((status, reg["player_id"], reg["players"]), (201, sam["player_id"], []), reg)
+        after = self.tables["Families"].items[(sid, dan["family_id"])]
+        self.assertEqual(after["player_ids"], dan["player_ids"])
+        # A child two families share registers once per division, from either.
+        erin = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == th.ERIN)
+        erin["player_ids"] = [*erin["player_ids"], sam["player_id"]]
+        self.assertEqual(self.register(sid, user=th.ERIN, program_id=pid, division_id=clinic,
+                                       player_id=sam["player_id"])[0], 400)
+        self.assertEqual(self.register(sid, user=th.ERIN, program_id=pid, division_id=u14,
+                                       player_id=sam["player_id"])[0], 201)
+
+    def test_concurrent_accepts_conflict(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        pid = program["program_id"]
+        rid = self.register(sid, program_id=pid, division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
+        # Another accept lands after this one read the program: it must not
+        # count capacity on stale data.
+        real = self.registrations.query_all
+
+        def racing(table, site_id):
+            if table is self.registrations.registrations_table:
+                self.tables["Programs"].items[(sid, pid)]["accept_rev"] = "someone-else"
+            return real(table, site_id)
+
+        self.registrations.query_all = racing
+        try:
+            self.assertEqual(self.decide(sid, rid, status="accepted")[0], 409)
+        finally:
+            self.registrations.query_all = real
+        self.assertEqual(self.decide(sid, rid, status="accepted")[1]["status"], "accepted")
+        # Program edits still save once an accept set accept_rev.
+        self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid,
+                                   body={"location": "Main Gym"})[0], 200)
+
 
 if __name__ == "__main__":
     unittest.main()

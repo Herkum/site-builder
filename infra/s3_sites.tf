@@ -1,6 +1,6 @@
 # Published sites and uploads, on a separate distribution from the editor: a
 # security boundary, since published pages are user-authored and the editor's
-# token sits in sessionStorage. Never serve them from the app distribution.
+# token sits in localStorage. Never serve them from the app distribution.
 #
 # Layout: _assets/site.css and _assets/404.html, uploads/<owner
 # sub>/<uuid>.<ext>, <slug>/index.html, <slug>/<page path>/index.html.

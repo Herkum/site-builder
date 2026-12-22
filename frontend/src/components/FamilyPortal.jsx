@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
 import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
@@ -62,12 +62,9 @@ function PlayerFacts({ player, team }) {
   );
 }
 
-// My Family, laid out like Players: the family's people and children in a
-// directory, the selected one's details beside it, edits in a modal. Parents
-// edit their people, add (one with an email can sign in) and remove
-// contacts, add children (on no team until the club places them), and edit
-// their children like Players does. Sign-in emails already on file and
-// sign-in settings stay with admins.
+// My Family, laid out like Players: people and children in a directory,
+// details beside, edits in modals. Sign-in emails on file and sign-in
+// settings stay with admins.
 const MAX_CONTACTS = 6;
 const PERSON_FIELDS = ["name", "relationship", "phone", "contact_email"];
 const blankContact = { name: "", relationship: "", email: "", phone: "", contact_email: "", hide_contact: false };
@@ -500,9 +497,13 @@ export default function FamilyPortal({ siteId, workspace, action }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
 
+  const load = useCallback(
+    () => api.getFamily(siteId).then(setData, (e) => setError(e.message === "not found" ? "This club isn't linked to your email." : e.message)),
+    [siteId]
+  );
   useEffect(() => {
-    api.getFamily(siteId).then(setData, (e) => setError(e.message === "not found" ? "This club isn't linked to your email." : e.message));
-  }, [siteId]);
+    load();
+  }, [load]);
 
   const roles = FAMILY_ROLES.filter((r) => data?.roles.includes(r));
   const asked = workspaceBySlug(workspace);
@@ -556,7 +557,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
             ))}
           </nav>
         )}
-        {section === "registration" && <Registration siteId={siteId} />}
+        {section === "registration" && <Registration siteId={siteId} onFamilyChanged={load} />}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}

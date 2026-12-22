@@ -103,11 +103,10 @@ def access_blocked(site_id, email):
     return bool(_table("ACCESS_BLOCKS_TABLE_NAME").get_item(Key={"site_id": site_id, "email": email}).get("Item"))
 
 
-# Families (the Parents section; families Lambda): a household the club
-# keeps. Its parent and the contacts with `can_sign_in` sign in as Parents of
-# its children (`player_ids`: the player rows, one per team), while `sign_in` isn't "off" and `access_until` (if
-# set) hasn't passed in the club's time zone. The Family index finds them by
-# email (kind "family"); everything is re-checked against the Families row.
+# Families: the parent and `can_sign_in` contacts sign in as Parents of the
+# children (`player_ids`, one row per team) while `sign_in` isn't "off" and
+# `access_until` hasn't passed in the club's time zone. The Family index
+# finds them by email; the Families row is always re-checked.
 def _lower(value):
     return str(value or "").strip().lower()
 

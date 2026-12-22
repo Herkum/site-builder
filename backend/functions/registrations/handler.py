@@ -17,22 +17,12 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
 registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 
-# Registration (no payments yet: a registration records its fees, and admins
-# mark the registration fee paid; monthly payments are for Billing).
-# - Programs (admins): what families sign up for in a season ("Spring club
-#   teams"): a registration fee (`fee_cents`), a monthly fee
-#   (`monthly_cents`, for `months`; 0 = until they withdraw), and
-#   `divisions`, each a choice with an optional capacity, an optional team
-#   ("" = a camp or clinic, on no roster), and its own fees if set (a
-#   division without `fee_cents`/`monthly_cents` uses the program's).
-#   Parents see `open` programs; registration runs between the program's
-#   dates, else its season's.
-# - Registrations: one child in one division. Parents submit (pending, or
-#   waitlisted once the division is full) and may withdraw until accepted;
-#   admins accept, waitlist, or decline, and mark the fee paid. Accepting
-#   puts the child on the division's team (_place); declining later leaves
-#   the roster alone (remove them in Players).
-# Parent routes are under /family/registrations; the rest are admins'.
+# Programs and registrations (docs/architecture.md). No payments yet: fees
+# are recorded and admins mark them paid. Parents see `open` programs while
+# registration runs (the program's dates, else its season's), submit
+# (pending, or waitlisted when full) and withdraw until accepted; accepting
+# puts the child on the division's team (_place). Parent routes are under
+# /family/registrations; the rest are admins'.
 PROGRAM_TEXT = {"name": 100, "location": 100, "summary": 1000}
 DIVISION_TEXT = {"name": 60, "schedule": 100}
 PROGRAM_STATUSES = ("draft", "open", "closed")
@@ -74,11 +64,30 @@ def _same_child(a, b):
     return _name(a).lower() == _name(b).lower()
 
 
-def _duplicate(registrations, division_id, family_id, child, skip=None):
-    """The child's active registration for this division, if any."""
+def _duplicate(registrations, division_id, family, child, skip=None):
+    """The child's active registration for this division, if any, from any
+    family: the same player row (two families can share a child), or one
+    of this family's rows with the same name (a child has a row per team)."""
+    rows = set(family_players(family)) | {child["player_id"]}
     return next((r for r in registrations if r["division_id"] == division_id and r["status"] in ACTIVE
-                 and r["registration_id"] != skip and r["family_id"] == family_id
-                 and (r["player_id"] == child["player_id"] or _same_child(r, child))), None)
+                 and r["registration_id"] != skip
+                 and (r["player_id"] == child["player_id"]
+                      or ((r["family_id"] == family["family_id"] or r["player_id"] in rows) and _same_child(r, child)))), None)
+
+
+def _accept_lock(program):
+    """A transaction action that bumps the program's `accept_rev`, on
+    condition that no other accept changed it since `program` was read: so
+    two accepts can't both pass the capacity count."""
+    key = {"site_id": program["site_id"], "program_id": program["program_id"]}
+    update = {"TableName": programs_table.name, "Key": key, "UpdateExpression": "SET accept_rev = :new",
+              "ExpressionAttributeValues": {":new": uuid.uuid4().hex}}
+    if program.get("accept_rev"):
+        update["ConditionExpression"] = "accept_rev = :old"
+        update["ExpressionAttributeValues"][":old"] = program["accept_rev"]
+    else:
+        update["ConditionExpression"] = "attribute_not_exists(accept_rev)"
+    return {"Update": update}
 
 
 def _fees(program, division):
@@ -216,7 +225,15 @@ def _programs(site_id, body, email, program_id, method):
         if error:
             return json_response(400, {"error": error})
         program.update(updated_at=_now(), updated_by=email)
-        programs_table.put_item(Item=program)
+        # Don't put back an `accept_rev` an accept changed meanwhile.
+        check = ({"ConditionExpression": "accept_rev = :old", "ExpressionAttributeValues": {":old": program["accept_rev"]}}
+                 if program.get("accept_rev") else {"ConditionExpression": "attribute_not_exists(accept_rev)"})
+        try:
+            programs_table.put_item(Item=program, **check)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return json_response(409, {"error": "A registration was just accepted. Reload and save again."})
+            raise
         return json_response(200, program)
     if method == "DELETE":
         count = sum(1 for r in registrations if r["program_id"] == program_id)
@@ -242,7 +259,7 @@ def _new_registration(site_id, program, division, family, child, status, note, e
     }
 
 
-def _put(registration, family=None, writes=(), actor="", original=None):
+def _put(registration, family=None, writes=(), actor="", original=None, extra=()):
     """Writes the registration (conditional on the revision it was read at),
     with the family (as it was: `original`) and its children's player rows
     when they changed."""
@@ -257,9 +274,16 @@ def _put(registration, family=None, writes=(), actor="", original=None):
     if family is not None:
         links = {"family": family_sign_in_emails(family)}
         error = save_family(dynamodb, family, links, links, actor=actor, original=original,
-                            children=writes, team_actions=[{"Put": put}])
+                            children=writes, team_actions=[{"Put": put}, *extra])
         if error:
             return None, error
+    elif extra:
+        try:
+            dynamodb.meta.client.transact_write_items(TransactItems=[{"Put": put}, *extra])
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "TransactionCanceledException":
+                return None, json_response(409, {"error": "Registrations changed. Reload and try again."})
+            raise
     else:
         try:
             registrations_table.put_item(**{k: v for k, v in put.items() if k != "TableName"})
@@ -336,7 +360,9 @@ def _admin_registration(site_id, body, email, registration_id, method):
         division = _division(program, str(body["division_id"] or ""))
         if division is None:
             return json_response(400, {"error": "Pick one of the program's divisions."})
-        if _duplicate(query_all(registrations_table, site_id), division["division_id"], registration["family_id"], registration,
+        owner = families_table.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item") or {
+            "family_id": registration["family_id"]}
+        if _duplicate(query_all(registrations_table, site_id), division["division_id"], owner, registration,
                       skip=registration["registration_id"]):
             return json_response(400, {"error": f"{_name(registration)} is already registered for {division['name']}."})
         registration.update(division_id=division["division_id"], **_fees(program, division))
@@ -356,12 +382,13 @@ def _admin_registration(site_id, body, email, registration_id, method):
         if paid != registration.get("paid"):
             registration.update(paid=paid, paid_at=_now() if paid else 0, paid_by=email if paid else "")
 
-    family, original, writes = None, None, []
+    family, original, writes, lock = None, None, [], []
     status = body.get("status", registration["status"])
     if status not in STATUSES:
         return json_response(400, {"error": "Unknown status."})
     accepting = status == "accepted" and (registration["status"] != "accepted" or moved)
     if accepting:
+        lock = [_accept_lock(program)]  # `program` was read before the count below
         registrations = query_all(registrations_table, site_id)
         capacity = division.get("capacity") or 0
         taken = _accepted(registrations, division["division_id"], skip=registration["registration_id"])
@@ -381,7 +408,7 @@ def _admin_registration(site_id, body, email, registration_id, method):
         else:
             family.update(updated_at=_now(), updated_by=email)
     registration.update(status=status, updated_at=_now(), updated_by=email)
-    saved, error = _put(registration, family, writes, email, original)
+    saved, error = _put(registration, family, writes, email, original, lock)
     if error:
         return error
     if writes:
@@ -428,13 +455,20 @@ def _submit(site_id, family, body, email, *, admin=False):
             return json_response(400, {"error": "Add the child's first name."})
         if not valid_date(child["birth_date"]):
             return json_response(400, {"error": "Add the child's birth date."})
-        if len(family_players(family)) >= MAX_PLAYERS:
+        # A child the family already has (same name) is that child, not a
+        # second one.
+        rows = [players_table.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") for pid in family_players(family)]
+        known = next((r for r in rows if r and _same_child(r, child)), None)
+        if known:
+            child = known
+        elif len(family_players(family)) >= MAX_PLAYERS:
             return json_response(400, {"error": "Ask the club to add this child."})
-        writes = [(child, {}, {"player": set()}, {})]
+        else:
+            writes = [(child, {}, {"player": set()}, {})]
 
     registrations = query_all(registrations_table, site_id)
     # A child may take several divisions of a program, each once.
-    if _duplicate(registrations, division["division_id"], family["family_id"], child):
+    if _duplicate(registrations, division["division_id"], family, child):
         return json_response(400, {"error": f"{_name(child)} is already registered for {program['name']} · {division['name']}."})
     capacity = division.get("capacity") or 0
     full = capacity and _accepted(registrations, division["division_id"]) >= capacity

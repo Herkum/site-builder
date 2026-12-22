@@ -12,8 +12,11 @@ read Staff), and its routes in `local.routes`.
 Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
 `staff_member`, `club_for_role`, `access_blocked`, `query_all`,
-`valid_date`, `refresh_site`, and for parents `caller_families`,
-`family_open`, `family_sign_in_emails`, `family_guardians`, `save_family`.
+`valid_date`, `club_today`/`club_timezone`, `refresh_site`, `club_lock`,
+`activity`, `player_files`/`owner_files`, `apply_roster`, and for parents
+`caller_families`, `family_open`, `family_players`/`family_player_ids`,
+`team_parent_ids`, `family_sign_in_emails`, `family_guardians`,
+`save_player`, `save_family`.
 Import them (`from common import ...`); don't copy them into a handler, and don't name a function's file like one in
 `backend/common`.
 
@@ -59,8 +62,9 @@ theme).
   `{"site_id"}`): re-render from the snapshot + live data only if the
   fingerprint changed (else `"unchanged"`). A failed invoke doesn't fail the
   save.
-- **Nightly** (EventBridge, 00:10 UTC) sends `{"nightly": true}`, which fans
-  out one refresh per published club, so date windows roll over.
+- **Hourly** (EventBridge, minute 10 UTC; the input key is still
+  `{"nightly": true}`) fans out one refresh per published club, so date
+  windows roll over in each club's time zone.
 - Direct invokes have no `requestContext` (only IAM principals can send
   them). Clubs published before automatic updates need one manual Publish.
 

@@ -4,11 +4,10 @@ import { money, personName, priceText, statusClass, statusLabel } from "../regis
 import { formatDate } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
 
-// Parents' Registration (registrations Lambda): the club's open
-// programs, registering a child (one they have or a new one), and their
-// registrations, which they may withdraw until the club accepts. No
-// payment here yet: the club records the fee and marks it paid.
-// One entry per child: the family lists a row per team they play on.
+// Parents' Registration (registrations Lambda). No payments yet: the club
+// records fees and marks them paid.
+
+// One entry per child (the family has a player row per team).
 function uniqueChildren(children) {
   const seen = new Map();
   for (const c of children) {
@@ -174,10 +173,8 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
 const programStatus = (program) =>
   program.state === "open" ? "Open" : program.state === "upcoming" ? `Opens ${formatDate(program.registration_opens)}` : "Closed";
 
-// Parents' Registration, laid out like Players: programs in a directory
-// (open ones, or the ones the family registered for), the selected one
-// beside it with each child's registrations and the divisions they can
-// still sign up for (a child may take several divisions, each once).
+// The selected program: per child, their active registrations and the
+// divisions still open to them (several per program, each once).
 function ProgramProfile({ siteId, program, data, setData, onRegister }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -290,7 +287,9 @@ function ProgramProfile({ siteId, program, data, setData, onRegister }) {
   );
 }
 
-export default function Registration({ siteId }) {
+// `onFamilyChanged`: a child added here changed the family (its revision and
+// children), so the portal reloads it before My Family or Players save.
+export default function Registration({ siteId, onFamilyChanged }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [view, setView] = useState("");
@@ -317,6 +316,7 @@ export default function Registration({ siteId }) {
     );
     setRegistering(null);
     setSelected(saved.program_id);
+    if (players?.length) onFamilyChanged?.();
   }
 
   if (error) return <p className="error-text">{error}</p>;

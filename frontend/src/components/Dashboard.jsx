@@ -90,18 +90,22 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
-// Every action from the person's roles in the club, once. A shared action
-// opens through the first role in clubRoles order (staff first, Admin first).
+// Actions a staff role shares with the parent role but that open different
+// screens (a coach's team directory vs. the household editor; an admin's
+// programs vs. registering their own children): such a person gets both.
+const PARENT_COPIES = { players: "My players", registration: "My registrations" };
+
+// Every action from the person's roles in the club, once, through the first
+// role in clubRoles order (staff first, Admin first).
 function ClubActions({ site }) {
   const seen = new Set();
   const tiles = [];
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true)) {
-      // A coach who is also a parent needs both the read-only team
-      // directory and the household editor.
-      if (seen.has(action) && !(action === "players" && role === "parent")) continue;
+      const copy = role === "parent" && PARENT_COPIES[action];
+      if (seen.has(action) && !copy) continue;
       seen.add(action);
-      tiles.push({ role, action, label: action === "players" && role === "parent" && tiles.some((t) => t.action === action) ? "My players" : label, description, soon });
+      tiles.push({ role, action, label: copy && tiles.some((t) => t.action === action) ? copy : label, description, soon });
     }
   }
   if (!tiles.length) return null;

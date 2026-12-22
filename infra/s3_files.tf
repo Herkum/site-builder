@@ -1,7 +1,8 @@
 # Private player files: never public or on CloudFront; the files Lambda hands
 # out short-lived presigned URLs after checking access.
-# files/<site_id>/<player_id>/<file_id>; versioning keeps every old and
-# deleted copy.
+# files/<site_id>/<player_id>/<file_id> or
+# files/<site_id>/families/<family_id>/<file_id>; versioning keeps every old
+# and deleted copy.
 
 resource "aws_s3_bucket" "player_files" {
   bucket = "${var.project_name}-player-files-${local.account_id}"
