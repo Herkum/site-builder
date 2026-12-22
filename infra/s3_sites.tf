@@ -138,13 +138,27 @@ resource "aws_s3_bucket_policy" "sites" {
   })
 }
 
+# shared/site.css minified by `npm run build` (frontend/scripts/
+# build-site-css.js), which records the source's md5 beside it.
+locals {
+  site_css     = "${path.module}/build/site.css"
+  site_css_md5 = "${path.module}/build/site.css.md5"
+}
+
 resource "aws_s3_object" "site_css" {
   bucket        = aws_s3_bucket.sites.id
   key           = "_assets/site.css"
-  source        = "${path.module}/../shared/site.css"
-  etag          = filemd5("${path.module}/../shared/site.css")
+  source        = local.site_css
+  etag          = filemd5(local.site_css)
   content_type  = "text/css"
   cache_control = "no-cache"
+
+  lifecycle {
+    precondition {
+      condition     = fileexists(local.site_css_md5) && trimspace(try(file(local.site_css_md5), "")) == filemd5("${path.module}/../shared/site.css")
+      error_message = "infra/build/site.css is missing or older than shared/site.css - run `npm run build` in frontend/ before terraform plan."
+    }
+  }
 }
 
 resource "aws_s3_object" "not_found" {

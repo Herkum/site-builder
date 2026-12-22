@@ -13,8 +13,9 @@
 
 ## Deploying
 
-Build the editor first (a precondition fails the plan without
-`frontend/dist`):
+Build first: `npm run build` makes `frontend/dist` and the minified
+`infra/build/site.css` (preconditions fail the plan without them, or when
+`shared/site.css` changed since):
 
 ```
 cd frontend && npm install && npm run build

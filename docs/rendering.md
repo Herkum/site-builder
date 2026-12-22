@@ -230,8 +230,8 @@ Lambda queries the tables.
 ## Published layout
 
 Sites bucket: `<slug>/index.html`, `<slug>/<path>/index.html`,
-`<slug>/photos/<album_id>/index.html`, shared `_assets/site.css` (from
-`shared/site.css`, inlined in the preview) and `_assets/404.html`,
+`<slug>/photos/<album_id>/index.html`, shared `_assets/site.css` (`shared/site.css`
+minified by `npm run build`; inlined as is in the preview) and `_assets/404.html`,
 `uploads/<sub>/<uuid>.<ext>`. A CloudFront Function maps `/x/` to
 `/x/index.html` and redirects `/x` to `/x/`. Publishing writes every page
 with `Cache-Control: no-cache` and deletes keys under `<slug>/` it didn't
