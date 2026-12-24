@@ -119,11 +119,23 @@ default); classes only for non-default choices.
   card every `seconds` 2-60, else 15; `arrows` as `SPONSOR_CONTROLS`,
   unset = none, `on` = ‹ ›; `data-carousel`, paused on hover/focus; hand
   scroll without JS; 1-4 cards by block width, a container query on
-  `.sb-carousel`). `show` (tier, name, kind; unset = all) picks card text;
+  `.sb-carousel`). `show` (tier, name, kind, message; unset = all) picks
+  card text (the message as `_paragraphs` in `.sb-sponsor-message`);
   the logo (or name) links to the website. `logo_size` `m`/`l`
   (`sb-logo-*`: 160/240px; unset 96px). `thanks`: Markdown under the
   sponsors (tags filled; blank = none; unset = the old Spotlight-only
   "Thank you for supporting <club>.").
+- **Sponsor packages** (`packages`): the club's levels in tier order
+  (`sponsor_tiers` with `sponsor_levels` details, `clubLevels`/
+  `club_levels`; a level with only a name shows just its name)
+  offered on `today` (level `start_date`/`end_date`, `offeredLevels`/
+  `offered_levels`; in the fingerprint) as `cards`/`list`; `levels`
+  limits which; `show` price/description/benefits (unset = all); price
+  from whole cents (`packagePrice`/`package_price`: "$1,500",
+  "$750.50"); one button under the packages (`buttonText`/`buttonUrl`,
+  `sb-packages-cta`, default
+  `mailto:{{club.email}}`); `note` Markdown under. None: preview
+  placeholder, published pages skip it.
 - **Contact**: Club Info's email, phone, street address (Maps link),
   mailing address, socials (a block's own old values ignored); `show`
   picks which; `layout` list/cards/one line.
@@ -146,7 +158,9 @@ default); classes only for non-default choices.
     (`postWhen`), place (`postWhere`).
   - Every item opens a popup (`postDialog`, Card color, `sb-post-dialog`:
     tags, score, team on a one-team block, date, place with map link
-    (`place_html`; never stories), text, More info, album). List shows the
+    (`place_html`; never stories), text, "Sponsored by" for an event of a
+    sponsor showing today (`sponsor_html`, `sponsoredBy`/`_sponsored_by`),
+    More info, album). List shows the
     first paragraph (`sb-post-brief`); Compact one line with a snippet
     (`sb-post-snippet`); Table keeps Date/Time/Team/Location on one line
     (`sb-col-*`); Calendar shows start time, team, tag (`sb-cal-link`,

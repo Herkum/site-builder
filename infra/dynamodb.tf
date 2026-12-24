@@ -363,6 +363,32 @@ resource "aws_dynamodb_table" "registrations" {
   }
 }
 
+# Team messages (the messages Lambda; docs/architecture.md, Messages): one
+# table, msg_key m#<team>#<channel>#<message_id> (messages),
+# t#<team>#<channel> (one-to-one conversations), r#<email>#<team>#<channel>
+# (read markers). Deleted 90 days after the team's season ends (daily
+# cleanup in lambda.tf).
+resource "aws_dynamodb_table" "messages" {
+  name         = "${var.project_name}-Messages"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "msg_key"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "msg_key"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Player and family file records (names, current version, history); files
 # are in s3_files.tf. by_player / by_family list an owner's files (a row has
 # one of player_id, family_id).

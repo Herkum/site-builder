@@ -326,6 +326,50 @@ export const BLOCK_TYPES = {
     ],
     defaults: { heading: "Ways to give", purpose: "donation", layout: "cards" },
   },
+  packages: {
+    label: "Sponsor packages",
+    description: "Your sponsor levels with price, what's offered, and benefits, to invite new sponsors (from the Sponsors action)",
+    fields: [
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["cards", "Cards"],
+          ["list", "List"],
+        ],
+      },
+      {
+        name: "levels",
+        label: "Levels",
+        type: "checklist",
+        options: sponsorLevels,
+        hint: "Show only these levels. None ticked: every level. Levels show only between their start and end dates.",
+      },
+      {
+        name: "show",
+        label: "Show on each package",
+        type: "checklist",
+        options: [
+          ["price", "Price"],
+          ["description", "What's offered"],
+          ["benefits", "Benefits"],
+        ],
+        fallback: () => ["price", "description", "benefits"],
+      },
+      { name: "buttonText", label: "Button text", type: "text", hint: "One button under the packages, e.g. Become a sponsor. Leave empty for none.", half: true },
+      { name: "buttonUrl", label: "Button link", type: "url", hint: "e.g. mailto:{{club.email}} or a sign-up form.", half: true },
+      { name: "note", label: "Text under the packages", type: "textarea", rows: 3, hint: "Optional. {{club.email}} becomes your club's email. " + MARKDOWN_HINT },
+    ],
+    defaults: {
+      heading: "Become a sponsor",
+      layout: "cards",
+      buttonText: "Become a sponsor",
+      buttonUrl: "mailto:{{club.email}}",
+      note: "Questions? Email us at {{club.email}}.",
+    },
+  },
   sponsors: {
     label: "Sponsors",
     // Display and levels are in Content; then Layout, then the Button.
@@ -393,10 +437,11 @@ export const BLOCK_TYPES = {
           ["tier", "Level"],
           ["name", "Name"],
           ["kind", "Description"],
+          ["message", "Message"],
         ],
         // Blocks from before this setting show everything.
-        fallback: () => ["tier", "name", "kind"],
-        hint: "Untick what's already in the logo. The logo opens the sponsor's website when it has one. By level shows the level as headings instead.",
+        fallback: () => ["tier", "name", "kind", "message"],
+        hint: "Untick what's already in the logo. The logo opens the sponsor's website when it has one. By level shows the level as headings instead. Message is the sponsor's own message, from the Sponsors action.",
       },
       {
         name: "logo_size",

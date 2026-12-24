@@ -25,12 +25,43 @@ class ClientError(Exception):
         self.response = {"Error": {"Code": code}}
 
 
+class Cond(tuple):
+    """A key condition: unpacks to (name, value) for an equality, as the
+    older tests expect; `&` joins conditions; test(item) checks one."""
+
+    def __new__(cls, op, name, *values):
+        self = super().__new__(cls, (name, values[0]) if op == "eq" else (op, name))
+        self.op, self.attr, self.values = op, name, values
+        return self
+
+    def __and__(self, other):
+        return Cond("and", None, self, other)
+
+    def test(self, item):
+        if self.op == "and":
+            return all(c.test(item) for c in self.values)
+        value = item.get(self.attr)
+        if self.op == "eq":
+            return value == self.values[0]
+        if self.op == "begins_with":
+            return isinstance(value, str) and value.startswith(self.values[0])
+        if self.op == "between":
+            return value is not None and self.values[0] <= value <= self.values[1]
+        return self.attr in item
+
+
 class Key:
     def __init__(self, name):
         self.name = name
 
     def eq(self, value):
-        return (self.name, value)
+        return Cond("eq", self.name, value)
+
+    def begins_with(self, value):
+        return Cond("begins_with", self.name, value)
+
+    def between(self, low, high):
+        return Cond("between", self.name, low, high)
 
     def exists(self):
         return ("exists", self.name)
@@ -103,11 +134,26 @@ class FakeTable:
         # FilterExpression is ignored; callers re-check what they need.
         return {"Items": [json.loads(json.dumps(i)) for i in self.items.values()]}
 
-    def query(self, KeyConditionExpression, IndexName=None, **kwargs):
+    def query(self, KeyConditionExpression, IndexName=None, ScanIndexForward=True, Limit=None, Select=None,
+              ExclusiveStartKey=None, **kwargs):
         # Index queries filter on the index's key attribute, same as a
-        # table query in this fake.
-        name, value = KeyConditionExpression
-        return {"Items": [json.loads(json.dumps(i)) for i in self.items.values() if i.get(name) == value]}
+        # table query in this fake. Range-key conditions, Limit and reverse
+        # order sort by the range key (plain queries keep insertion order,
+        # which older tests read).
+        cond = KeyConditionExpression
+        items = [i for i in self.items.values() if cond.test(i)]
+        if len(self.keys) > 1 and (cond.op != "eq" or not ScanIndexForward or Limit is not None):
+            items.sort(key=lambda i: str(i.get(self.keys[1], "")), reverse=not ScanIndexForward)
+        if ExclusiveStartKey:
+            at = next(n for n, i in enumerate(items) if self._key(i) == self._key(ExclusiveStartKey))
+            items = items[at + 1:]
+        result = {}
+        if Limit is not None and len(items) > Limit:
+            items = items[:Limit]
+            result["LastEvaluatedKey"] = {k: items[-1][k] for k in self.keys}
+        if Select == "COUNT":
+            return dict(result, Count=len(items))
+        return dict(result, Items=[json.loads(json.dumps(i)) for i in items])
 
     def batch_writer(self):
         table = self
@@ -244,6 +290,7 @@ TABLE_KEYS = {
     "AccessBlocks": ("site_id", "email"),
     "Programs": ("site_id", "program_id"),
     "Registrations": ("site_id", "registration_id"),
+    "Messages": ("site_id", "msg_key"),
 }
 
 
@@ -312,6 +359,7 @@ def install_fakes():
             "ACCESS_BLOCKS_TABLE_NAME": "AccessBlocks",
             "PROGRAMS_TABLE_NAME": "Programs",
             "REGISTRATIONS_TABLE_NAME": "Registrations",
+            "MESSAGES_TABLE_NAME": "Messages",
             "FILES_BUCKET": "files-bucket",
             "IMPERSONATION_SECRET_PARAM": "/site-builder/impersonation-secret",
             "MEDIACONVERT_ROLE_ARN": "arn:aws:iam::1:role/mediaconvert",
@@ -382,6 +430,7 @@ class HandlerTest(unittest.TestCase):
         self.families = load_handler("families")
         self.sponsors = load_handler("sponsors")
         self.files = load_handler("files")
+        self.messages = load_handler("messages")
 
     def create_club(self, slug="my-club", user=ALICE):
         status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
@@ -541,6 +590,7 @@ class HandlerTest(unittest.TestCase):
         self.add_file(sid, kid["player_id"])
         self.set_access(sid, DAN, True)
         call(self.locations, "POST", body={"name": "Gym"}, site_id=sid)
+        self.tables["Messages"].put_item(Item={"site_id": sid, "msg_key": f"m#{team_id}#team#1", "team_id": team_id})
         call(self.publish, "POST", site_id=sid)
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
@@ -1966,7 +2016,7 @@ class HandlerTest(unittest.TestCase):
         e = event("PUT", body={"tiers": [" Gold ", "Silver", "Gold", ""]}, site_id=sid)
         e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
         result = self.sponsors.handler(e, None)
-        self.assertEqual(json.loads(result["body"]), {"sponsor_tiers": ["Gold", "Silver"]})
+        self.assertEqual(json.loads(result["body"]), {"sponsor_tiers": ["Gold", "Silver"], "sponsor_levels": [{"name": "Gold"}, {"name": "Silver"}]})
         self.assertEqual(call(self.sponsors, "POST", body={"name": "Cafe"}, site_id=sid)[1]["tier"], "Gold")
         call(self.sponsors, "PUT", body={"tier": "Silver"}, site_id=sid, sponsor_id=s1["sponsor_id"])
         club = call(self.sites, "GET", site_id=sid)[1]
@@ -1979,6 +2029,365 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.refresh(sid), "republished")
         self.assertIn("New Friend", self.s3.objects["my-club/index.html"].decode())
         self.assertEqual(call(self.sponsors, "DELETE", site_id=sid, sponsor_id=s1["sponsor_id"])[0], 204)
+
+    def set_levels(self, sid, levels):
+        e = event("PUT", body={"levels": levels}, site_id=sid)
+        e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
+        result = self.sponsors.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def test_new_clubs_start_without_sponsor_level_details(self):
+        sid, body = self.create_club()
+        self.assertNotIn("sponsor_levels", body["site"])
+        # The script's samples pass the sponsors Lambda's checks unchanged.
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+        try:
+            import sample_sponsor_levels as sample
+        finally:
+            sys.path.pop(0)
+        status, saved = self.set_levels(sid, sample.SAMPLE_SPONSOR_LEVELS)
+        self.assertEqual(status, 200, saved)
+        self.assertEqual(saved["sponsor_levels"], sample.SAMPLE_SPONSOR_LEVELS)
+
+    def msg(self, method, user, sid, team_id=None, channel=None, message_id=None, body=None, query=None):
+        path = {k: v for k, v in (("site_id", sid), ("team_id", team_id), ("channel", channel), ("message_id", message_id)) if v}
+        e = event(method, user=user, body=body, **path)
+        e["queryStringParameters"] = query
+        result = self.messages.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def team_view(self, user, sid, team_id):
+        status, body = self.msg("GET", user, sid)
+        self.assertEqual(status, 200, body)
+        return next((t for t in body["teams"] if t["team_id"] == team_id), None)
+
+    def test_messages_channels_by_role(self):
+        sid, team, other, sam = self.family_club()
+        tid = team["team_id"]
+        chans = lambda user: {c["id"]: c["can_post"] for c in self.team_view(user, sid, tid)["channels"]}  # noqa: E731
+        self.assertEqual(chans(BOB), {"announcements": True, "team": True, "coaches": True})
+        self.assertEqual(chans(DAN), {"announcements": False, "team": True, "parents": True})
+        self.assertEqual(chans(ERIN), {"announcements": True, "team": True, "parents": True, "coaches": True})
+        # Admins read every team's groups but post only through a membership.
+        admin = self.team_view(ALICE, sid, tid)
+        self.assertEqual({c["id"]: (c["joined"], c["can_post"]) for c in admin["channels"]},
+                         {k: (False, False) for k in ("announcements", "team", "parents", "coaches")})
+        self.assertIsNotNone(self.team_view(ALICE, sid, other["team_id"]))
+        self.assertIsNone(self.team_view(DAN, sid, other["team_id"]))
+        self.assertEqual([t["name"] for t in self.msg("GET", "x@y.com", sid)[1]["teams"]], ["U14"])
+        self.assertEqual(self.msg("GET", CAROL, sid)[0], 404)  # not in the club
+        # Sam is 10: in no team until a parent approves their sign-in; then
+        # Announcements only, read-only.
+        self.assertEqual(self.msg("GET", KID, sid)[0], 404)
+        self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
+        self.assertEqual(chans(KID), {"announcements": False})
+        self.assertEqual(self.team_view(KID, sid, tid)["people"], [])  # players can't start conversations
+        # The people list for conversations: other adults, without emails.
+        people = self.team_view(DAN, sid, tid)["people"]
+        self.assertEqual([(p["name"], p["role"]) for p in people], [("Coach", "Coach"), ("Erin", "Team Parent"), ("Fran Lee", "Parent")])
+        self.assertNotIn("@", json.dumps(self.msg("GET", DAN, sid)[1]))
+        # Disabled access (Edit Access): out of every team.
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
+        self.assertEqual(self.msg("GET", DAN, sid)[0], 404)
+
+    def test_messages_posting_reading_and_unread(self):
+        sid, team, _other, sam = self.family_club()
+        tid = team["team_id"]
+        self.assertEqual(self.msg("POST", DAN, sid, tid, "announcements", body={"body": "Hi"})[0], 403)
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "announcements", body={"body": "  "})[0], 400)
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "announcements", body={"body": "x" * 2001})[0], 400)
+        status, posted = self.msg("POST", BOB, sid, tid, "announcements", body={"body": " Practice moved to 6pm "})
+        self.assertEqual(status, 201, posted)
+        self.assertEqual((posted["message"]["body"], posted["message"]["author_role"], posted["message"]["mine"]),
+                         ("Practice moved to 6pm", "Coach", True))
+        unread = lambda user, ch: next(c["unread"] for c in self.team_view(user, sid, tid)["channels"] if c["id"] == ch)  # noqa: E731
+        self.assertEqual(unread(BOB, "announcements"), 0)  # your own messages are read
+        self.assertEqual(unread(DAN, "announcements"), 1)
+        self.assertEqual(self.msg("GET", DAN, sid, query={"summary": "1"})[1], {"unread": 1})
+        status, page = self.msg("GET", DAN, sid, tid, "announcements")
+        self.assertEqual((status, [m["body"] for m in page["messages"]], page["messages"][0]["mine"]), (200, ["Practice moved to 6pm"], False))
+        self.assertEqual(unread(DAN, "announcements"), 0)
+        # Who reads what.
+        self.assertEqual(self.msg("GET", BOB, sid, tid, "parents")[0], 404)
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "parents", body={"body": "x"})[0], 403)
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "coaches")[0], 404)
+        self.assertEqual(self.msg("POST", DAN, sid, tid, "parents", body={"body": "Carpool?"})[0], 201)
+        self.assertEqual(self.msg("GET", ALICE, sid, tid, "parents")[0], 200)
+        self.assertEqual(self.msg("POST", ALICE, sid, tid, "parents", body={"body": "x"})[0], 403)
+        self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
+        self.assertEqual(self.msg("GET", KID, sid, tid, "announcements")[0], 200)
+        self.assertEqual(self.msg("GET", KID, sid, tid, "team")[0], 404)
+        self.assertEqual(self.msg("GET", DAN, sid, "nope", "team")[0], 404)
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "bogus")[0], 404)
+        # Paging: 50 newest, oldest first, then older ones.
+        for n in range(55):
+            self.tables["Messages"].put_item(Item={"site_id": sid, "msg_key": f"m#{tid}#team#{n:013d}-aaaaaaaa", "team_id": tid,
+                                                   "channel": "team", "message_id": f"{n:013d}-aaaaaaaa", "at": n, "body": str(n),
+                                                   "author": BOB, "author_name": "Bob", "author_role": "Coach"})
+        page = self.msg("GET", DAN, sid, tid, "team")[1]
+        self.assertEqual((len(page["messages"]), page["messages"][0]["body"], page["messages"][-1]["body"], page["more"]), (50, "5", "54", True))
+        older = self.msg("GET", DAN, sid, tid, "team", query={"before": page["messages"][0]["message_id"]})[1]
+        self.assertEqual(([m["body"] for m in older["messages"]], older["more"]), (["0", "1", "2", "3", "4"], False))
+
+    def test_messages_conversations_and_removal(self):
+        sid, team, other, sam = self.family_club()
+        tid = team["team_id"]
+        people = {p["role"]: p["id"] for p in self.team_view(DAN, sid, tid)["people"]}
+        status, sent = self.msg("POST", DAN, sid, tid, "direct", body={"to": people["Coach"], "body": "Can Sam leave early?"})
+        self.assertEqual(status, 201, sent)
+        dm = sent["channel"]
+        self.assertTrue(dm.startswith("dm-"))
+        # The same pair always lands in the same conversation.
+        self.assertEqual(self.msg("POST", DAN, sid, tid, "direct", body={"to": people["Coach"], "body": "Thanks"})[1]["channel"], dm)
+        bob_dm = next(c for c in self.team_view(BOB, sid, tid)["channels"] if c["id"] == dm)
+        self.assertEqual((bob_dm["kind"], bob_dm["label"], bob_dm["unread"], bob_dm["can_post"]), ("direct", "Dan Lee", 2, True))
+        self.assertEqual(self.msg("POST", BOB, sid, tid, dm, body={"body": "Sure"})[0], 201)
+        self.assertEqual(self.msg("GET", FRAN, sid, tid, dm)[0], 404)
+        self.assertNotIn(dm, [c["id"] for c in self.team_view(FRAN, sid, tid)["channels"]])
+        self.assertEqual(len(self.msg("GET", ALICE, sid, tid, dm)[1]["messages"]), 3)  # admins read conversations
+        self.assertEqual(self.msg("POST", ALICE, sid, tid, dm, body={"body": "x"})[0], 403)
+        # Never to or from a player; only adults on the same team.
+        self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
+        self.assertEqual(self.msg("POST", KID, sid, tid, "direct", body={"to": people["Coach"], "body": "hi"})[0], 403)
+        kid_id = self.messages._person_id(sid, KID)
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "direct", body={"to": kid_id, "body": "hi"})[0], 403)
+        outsider = self.messages._person_id(sid, "x@y.com")
+        self.assertEqual(self.msg("POST", DAN, sid, tid, "direct", body={"to": outsider, "body": "hi"})[0], 403)
+        # Removing: the writer or an admin; the text is gone for everyone.
+        msgs = {m["body"]: m["message_id"] for m in self.msg("GET", BOB, sid, tid, dm)[1]["messages"]}
+        self.assertEqual(self.msg("DELETE", FRAN, sid, tid, dm, msgs["Thanks"])[0], 404)
+        self.assertEqual(self.msg("DELETE", BOB, sid, tid, dm, msgs["Thanks"])[0], 403)
+        status, removed = self.msg("DELETE", DAN, sid, tid, dm, msgs["Thanks"])
+        self.assertEqual((status, removed["message"]["removed"], removed["message"]["removed_by"], removed["message"]["body"]), (200, True, "writer", ""))
+        status, removed = self.msg("DELETE", ALICE, sid, tid, dm, msgs["Sure"])
+        self.assertEqual((status, removed["message"]["removed_by"]), (200, "admin"))
+        # (Messages written in the same millisecond may come in either order.)
+        self.assertEqual(sorted(m["body"] for m in self.msg("GET", DAN, sid, tid, dm)[1]["messages"]), ["", "", "Can Sam leave early?"])
+        # A parent whose family loses access leaves the conversation open to
+        # read for the coach, but closed to new messages.
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
+        bob_dm = next(c for c in self.team_view(BOB, sid, tid)["channels"] if c["id"] == dm)
+        self.assertFalse(bob_dm["can_post"])
+        self.assertEqual(self.msg("POST", BOB, sid, tid, dm, body={"body": "x"})[0], 403)
+
+    def attach(self, user, sid, tid, channel="players", content_type="application/pdf", filename="Zone press.pdf", upload=True):
+        e = event("POST", user=user, body={"filename": filename, "content_type": content_type}, site_id=sid, team_id=tid, channel=channel)
+        e["routeKey"] = "POST /sites/{site_id}/messages/{team_id}/{channel}/attachments"
+        result = self.messages.handler(e, None)
+        status, body = result["statusCode"], json.loads(result["body"])
+        if status == 201 and upload:
+            self.s3.upload_version(body["upload"]["fields"]["key"], size=1234, content_type=content_type)
+        return status, body
+
+    def download_attachment(self, user, sid, tid, channel, message_id, attachment_id):
+        e = event("POST", user=user, site_id=sid, team_id=tid, channel=channel, message_id=message_id, attachment_id=attachment_id)
+        e["routeKey"] = "POST /sites/{site_id}/messages/{team_id}/{channel}/{message_id}/attachments/{attachment_id}"
+        result = self.messages.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def test_messages_players_group_and_files(self):
+        sid, team, _other, sam = self.family_club()
+        tid = team["team_id"]
+        self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
+        chans = lambda user: {c["id"]: c["can_post"] for c in self.team_view(user, sid, tid)["channels"]}  # noqa: E731
+        # Off by default: players read Announcements only.
+        self.assertEqual(chans(KID), {"announcements": False})
+        self.assertNotIn("players", chans(BOB))
+        self.assertEqual(self.msg("GET", KID, sid, tid, "players")[0], 404)
+        # Only admins switch it on (a coach's save ignores it).
+        call(self.teams, "PUT", user=BOB, body={"players_group": True}, site_id=sid, team_id=tid)
+        self.assertNotIn("players_group", self.tables["Teams"].items[(sid, tid)])
+        self.assertEqual(call(self.teams, "PUT", body={"players_group": True}, site_id=sid, team_id=tid)[1]["players_group"], True)
+        self.assertEqual(chans(KID), {"announcements": False, "players": True})
+        bob = {c["id"]: c for c in self.team_view(BOB, sid, tid)["channels"]}
+        self.assertEqual((bob["players"]["can_post"], bob["players"]["can_attach"], bob["team"]["can_attach"]), (True, True, False))
+        self.assertNotIn("players", chans(DAN))  # no parents, Team Parent included
+        self.assertNotIn("players", chans(ERIN))
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "players")[0], 404)
+        admin = {c["id"]: c for c in self.team_view(ALICE, sid, tid)["channels"]}
+        self.assertEqual((admin["players"]["joined"], admin["players"]["can_post"]), (False, False))
+        # Players post text; only coaches attach.
+        self.assertEqual(self.msg("POST", KID, sid, tid, "players", body={"body": "What time is the bus?"})[0], 201)
+        self.assertEqual(self.attach(KID, sid, tid)[0], 403)
+        self.assertEqual(self.attach(BOB, sid, tid, channel="team")[0], 403)
+        self.assertEqual(self.attach(BOB, sid, tid, content_type="video/mp4")[0], 400)
+        status, pending = self.attach(BOB, sid, tid, upload=False)
+        self.assertEqual(status, 201, pending)
+        key = pending["upload"]["fields"]["key"]
+        self.assertEqual(key, f"files/{sid}/teams/{tid}/messages/{pending['attachment_id']}")
+        self.assertIn(["content-length-range", 1, 10 * 1024 * 1024], self.s3.presigned[key])
+        status, body = self.msg("POST", BOB, sid, tid, "players", body={"body": "Plays", "attachments": [pending["attachment_id"]]})
+        self.assertEqual((status, "didn't finish" in body["error"]), (400, True))
+        self.s3.upload_version(key, size=1234)
+        self.assertEqual(self.msg("POST", KID, sid, tid, "players", body={"body": "x", "attachments": [pending["attachment_id"]]})[0], 403)
+        status, posted = self.msg("POST", BOB, sid, tid, "players", body={"body": "", "attachments": [pending["attachment_id"]]})
+        self.assertEqual(status, 201, posted)
+        self.assertEqual(posted["message"]["attachments"], [{"id": pending["attachment_id"], "name": "Zone press.pdf",
+                                                             "content_type": "application/pdf", "size": 1234}])
+        # One message per file.
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "again", "attachments": [pending["attachment_id"]]})[0], 400)
+        mid = posted["message"]["message_id"]
+        # Anyone who reads the group downloads (logged); nobody else.
+        status, link = self.download_attachment(KID, sid, tid, "players", mid, pending["attachment_id"])
+        self.assertEqual((status, link["filename"]), (200, "Zone press.pdf"))
+        self.assertEqual(self.s3.signed["Key"], key)
+        self.assertEqual(self.s3.signed["ExpiresIn"], 300)
+        logs = [r for r in self.tables["FileLog"].items.values() if r.get("team_id") == tid]
+        self.assertEqual([(r["action"], r["email"]) for r in logs], [("message_file_downloaded", KID)])
+        self.assertEqual(self.download_attachment(DAN, sid, tid, "players", mid, pending["attachment_id"])[0], 404)
+        self.assertEqual(self.download_attachment(KID, sid, tid, "players", mid, "nope")[0], 404)
+        self.assertEqual(self.download_attachment(ALICE, sid, tid, "players", mid, pending["attachment_id"])[0], 200)
+        # Removing the message deletes its files, every version.
+        status, removed = self.msg("DELETE", ALICE, sid, tid, "players", mid)
+        self.assertEqual((status, removed["message"]["attachments"]), (200, []))
+        self.assertNotIn(key, self.s3.versions)
+        self.assertEqual(self.download_attachment(KID, sid, tid, "players", mid, pending["attachment_id"])[0], 404)
+        # Switched off: gone for members; admins still read what's there.
+        call(self.teams, "PUT", body={"players_group": False}, site_id=sid, team_id=tid)
+        self.assertEqual(chans(KID), {"announcements": False})
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "x"})[0], 403)
+        self.assertIn("players", {c["id"] for c in self.team_view(ALICE, sid, tid)["channels"]})
+        self.assertEqual(self.msg("GET", ALICE, sid, tid, "players")[0], 200)
+
+    def test_messages_cleanup_removes_files(self):
+        from datetime import datetime as dt, timedelta, timezone as tz
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        call(self.teams, "PUT", body={"players_group": True}, site_id=sid, team_id=tid)
+        # An upload never attached, from two days ago: deleted with its file.
+        stale = self.attach(BOB, sid, tid)[1]
+        row = self.tables["Messages"].items[(sid, f"a#{tid}#{stale['attachment_id']}")]
+        row["created_at"] -= 2 * 24 * 3600 * 1000
+        fresh = self.attach(BOB, sid, tid)[1]
+        attached = self.attach(BOB, sid, tid)[1]
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "x", "attachments": [attached["attachment_id"]]})[0], 201)
+        self.messages.handler({"cleanup": True}, None)
+        self.assertNotIn(stale["upload"]["fields"]["key"], self.s3.versions)
+        self.assertNotIn((sid, f"a#{tid}#{stale['attachment_id']}"), self.tables["Messages"].items)
+        self.assertIn(fresh["upload"]["fields"]["key"], self.s3.versions)
+        self.assertIn(attached["upload"]["fields"]["key"], self.s3.versions)
+        # Past the season's retention: every file of the team goes.
+        today = dt.now(tz.utc).date()
+        self.tables["Seasons"].put_item(Item={"site_id": sid, "season_id": "s1", "name": "Old", "start_date": "2020-01-01",
+                                              "end_date": (today - timedelta(days=200)).isoformat()})
+        self.tables["Teams"].items[(sid, tid)]["season_id"] = "s1"
+        self.messages.handler({"cleanup": True}, None)
+        self.assertFalse(any(k.startswith(f"files/{sid}/teams/") for k in self.s3.versions))
+        self.assertFalse(any(k[0] == sid for k in self.tables["Messages"].items))
+
+    def test_messages_after_the_season(self):
+        from datetime import datetime as dt, timedelta, timezone as tz
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        self.assertEqual(self.msg("POST", BOB, sid, tid, "announcements", body={"body": "Last game Saturday"})[0], 201)
+        today = dt.now(tz.utc).date()
+        season = {"site_id": sid, "season_id": "s1", "name": "Fall", "start_date": "2020-01-01", "end_date": (today - timedelta(days=10)).isoformat()}
+        self.tables["Seasons"].put_item(Item=season)
+        self.tables["Teams"].items[(sid, tid)]["season_id"] = "s1"
+        view = self.team_view(DAN, sid, tid)
+        self.assertEqual((view["state"], view["season_end"]), ("closed", season["end_date"]))
+        self.assertFalse(any(c["can_post"] for c in self.team_view(BOB, sid, tid)["channels"]))
+        status, body = self.msg("POST", BOB, sid, tid, "announcements", body={"body": "x"})
+        self.assertEqual((status, "read-only" in body["error"]), (403, True))
+        self.assertEqual(len(self.msg("GET", DAN, sid, tid, "announcements")[1]["messages"]), 1)
+        # Past the retention window: hidden, then deleted by the daily cleanup.
+        self.tables["Seasons"].items[(sid, "s1")]["end_date"] = (today - timedelta(days=self.messages.RETENTION_DAYS + 5)).isoformat()
+        self.assertIsNone(self.team_view(ALICE, sid, tid))
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "announcements")[0], 404)
+        self.assertTrue(any(k[0] == sid for k in self.tables["Messages"].items))
+        self.assertEqual(self.messages.handler({"cleanup": True}, None)["deleted"], 3)  # message + two read markers
+        self.assertFalse(any(k[0] == sid for k in self.tables["Messages"].items))
+        # A cleanup call can't come through the API.
+        e = event("GET", user=ALICE, site_id=sid)
+        e["cleanup"] = True
+        self.assertEqual(self.messages.handler(e, None)["statusCode"], 200)
+
+    def test_sponsor_levels_and_messages(self):
+        sid = self.published_club()
+        gold = {"name": " Gold ", "price_cents": 100000, "start_date": "2027-01-01", "end_date": " 2027-06-30 ", "description": "Our top level", "benefits": ["Large logo", " ", "3 events"],
+                "event_limit": 2, "message_limit": 20, "junk": "x"}
+        for bad in ([{"name": "A", "price_cents": -1}], [{"name": "A", "event_limit": "3"}], [{"name": "A", "message_limit": True}],
+                    [{"name": "A", "benefits": "x"}], [{"name": "A", "benefits": ["b"] * 13}], [{"name": str(i)} for i in range(11)],
+                    [{"name": "A", "start_date": "2027-02-30"}], [{"name": "A", "end_date": "1/1/2027"}],
+                    [{"name": "A", "start_date": "2027-06-01", "end_date": "2027-01-01"}]):
+            self.assertEqual(self.set_levels(sid, bad)[0], 400, bad)
+        status, saved = self.set_levels(sid, [gold, "Friend", {"name": "Gold"}, {"name": ""}])
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["sponsor_tiers"], ["Gold", "Friend"])
+        self.assertEqual(saved["sponsor_levels"][0], {"name": "Gold", "price_cents": 100000, "description": "Our top level",
+                                                       "benefits": ["Large logo", "3 events"], "event_limit": 2, "message_limit": 20,
+                                                       "start_date": "2027-01-01", "end_date": "2027-06-30"})
+        # The older names-only save keeps the details of levels it keeps.
+        e = event("PUT", body={"tiers": ["Friend", "Gold"]}, site_id=sid)
+        e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
+        levels = json.loads(self.sponsors.handler(e, None)["body"])["sponsor_levels"]
+        self.assertEqual((levels[0], levels[1]["event_limit"]), ({"name": "Friend"}, 2))
+        # Messages: up to the level's limit (none for Friend).
+        post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
+        self.assertEqual(post({"name": "Long", "tier": "Gold", "message": "x" * 21})[0], 400)
+        status, smiles = post({"name": "Smiles", "tier": "Gold", "message": "  Free checkups  ", "website": "https://smiles.example"})
+        self.assertEqual((status, smiles["message"]), (201, "Free checkups"))
+        status, friend = post({"name": "Friend Co", "tier": "Friend", "message": "y" * 300})
+        self.assertEqual(status, 201)
+        # Moving to a level with a shorter limit needs a shorter message.
+        self.assertEqual(call(self.sponsors, "PUT", site_id=sid, sponsor_id=friend["sponsor_id"], body={"tier": "Gold"})[0], 400)
+
+        # Sponsor events: admins and content editors link them; the level caps them.
+        self.add_staff(sid, BOB, "content_editor")
+        team_id = call(self.teams, "POST", site_id=sid, body={"name": "Black"})[1]["team_id"]
+        self.add_staff(sid, CAROL, "coach")
+        call(self.teams, "PUT", site_id=sid, team_id=team_id, body={"coach_emails": [CAROL]})
+        ev = lambda user=ALICE, **extra: call(self.schedule, "POST", user=user, site_id=sid,
+                                              body=dict({"kind": "event", "title": "Smile Day", "date": "2027-01-05", "sponsor_id": smiles["sponsor_id"]}, **extra))
+        self.assertEqual(ev(sponsor_id="nope")[0], 400)
+        status, first = ev(user=BOB)
+        self.assertEqual((status, first["sponsor_id"]), (201, smiles["sponsor_id"]))
+        status, coach_event = ev(user=CAROL, team_id=team_id)  # coaches can't link a sponsor
+        self.assertEqual((status, coach_event["sponsor_id"]), (201, ""))
+        self.assertEqual(ev()[0], 201)
+        status, body = ev()
+        self.assertEqual(status, 400)
+        self.assertIn("includes 2 events", body["error"])
+        # Editing a counted event is fine; a game drops the link.
+        self.assertEqual(call(self.schedule, "PUT", site_id=sid, game_id=first["game_id"], body={"title": "Smile Day!"})[0], 200)
+        status, game = call(self.schedule, "PUT", site_id=sid, game_id=first["game_id"], body={"kind": "game", "opponent": "X", "team_id": team_id})
+        self.assertEqual((status, game["sponsor_id"]), (200, ""))
+        self.assertEqual(ev()[0], 201)  # a slot opened
+        # Outside the sponsorship's dates: not counted.
+        call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"end_date": "2027-03-31"})
+        self.assertEqual(ev(date="2027-05-01")[0], 201)
+        # Friend has no limit set.
+        for _ in range(3):
+            self.assertEqual(ev(sponsor_id=friend["sponsor_id"])[0], 201)
+
+        # Live: the message on cards, "Sponsored by" in the event's popup.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
+             body={"blocks": [{"id": "s", "type": "sponsors", "props": {"layout": "cards"}},
+                              {"id": "f", "type": "feed", "props": {"types": ["events"]}}]})
+        call(self.publish, "POST", site_id=sid)
+        html = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn('<div class="sb-sponsor-message"><p>Free checkups</p></div>', html)
+        self.assertIn("Sponsored by <a", html)
+        call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"message": "New"})
+        self.assertEqual(self.refresh(sid), "republished")
+
+        # Sponsor packages: levels offered today, live like the sponsors.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
+             body={"blocks": [{"id": "k", "type": "packages", "props": {"buttonText": "Join", "buttonUrl": "mailto:{{club.email}}"}}]})
+        call(self.publish, "POST", site_id=sid)
+        html = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn('<h3>Friend</h3>', html)
+        self.assertNotIn('<h3>Gold</h3>', html)  # offered from 2027-01-01; today is 2026-12-10
+        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}])
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("$150", self.s3.objects["my-club/index.html"].decode())
+        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}, {"name": "Spring", "start_date": "2027-01-01"}])
+        self.refresh(sid)  # the level names changed (Sponsors blocks list by them)
+        self.assertNotIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())  # not offered yet
+        self.assertEqual(self.refresh(sid), "unchanged")
+        self.at("2027-01-01")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())
 
     # Club Info
 

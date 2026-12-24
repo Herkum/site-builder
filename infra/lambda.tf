@@ -50,6 +50,7 @@ locals {
     ACCESS_BLOCKS_TABLE_NAME   = aws_dynamodb_table.access_blocks.name
     PROGRAMS_TABLE_NAME        = aws_dynamodb_table.programs.name
     REGISTRATIONS_TABLE_NAME   = aws_dynamodb_table.registrations.name
+    MESSAGES_TABLE_NAME        = aws_dynamodb_table.messages.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
   }
 
@@ -112,6 +113,7 @@ locals {
             aws_dynamodb_table.access_blocks.arn,
             aws_dynamodb_table.programs.arn,
             aws_dynamodb_table.registrations.arn,
+            aws_dynamodb_table.messages.arn,
           ]
         },
         # Club edits (Club Info, Website Style) are conditional updates of
@@ -295,11 +297,12 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.locations.arn, aws_dynamodb_table.albums.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.locations.arn, aws_dynamodb_table.albums.arn, aws_dynamodb_table.sponsors.arn]
         },
+        # Query: counting a sponsor's events against its level's limit.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.schedule.arn
         },
         # Recheck parent access and current roster membership for team events.
@@ -482,6 +485,51 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
           Resource = [aws_dynamodb_table.players.arn, aws_dynamodb_table.families.arn]
+        },
+      ]
+    }
+
+    # Team messages: members come from club data on every request; the
+    # daily cleanup (below) scans clubs and deletes expired teams' rows.
+    messages = {
+      env = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      statements = [
+        # Downloads, uploads and removals of message files go to FileLog.
+        local.record_activity_statement,
+        local.access_blocks_read_statement,
+        local.families_read_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Scan"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:Query"]
+          Resource = [
+            aws_dynamodb_table.teams.arn,
+            aws_dynamodb_table.seasons.arn,
+            aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.access_blocks.arn,
+          ]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
+          Resource = aws_dynamodb_table.messages.arn
+        },
+        # Players + Coaches files: presigned upload and download, a check
+        # that the upload arrived, and deleting every version (removed
+        # messages, expired teams, abandoned uploads). Only under teams/.
+        {
+          Effect   = "Allow"
+          Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObjectVersion"]
+          Resource = "${aws_s3_bucket.player_files.arn}/files/*/teams/*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:ListBucketVersions"]
+          Resource = aws_s3_bucket.player_files.arn
         },
       ]
     }
@@ -726,6 +774,26 @@ resource "aws_lambda_permission" "nightly_refresh" {
   function_name = aws_lambda_function.function["publish"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.nightly_refresh.arn
+}
+
+# Daily: delete messages of teams whose season ended 90+ days ago.
+resource "aws_cloudwatch_event_rule" "messages_cleanup" {
+  name                = "${var.project_name}-messages-cleanup"
+  schedule_expression = "cron(30 9 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "messages_cleanup" {
+  rule  = aws_cloudwatch_event_rule.messages_cleanup.name
+  arn   = aws_lambda_function.function["messages"].arn
+  input = jsonencode({ cleanup = true })
+}
+
+resource "aws_lambda_permission" "messages_cleanup" {
+  statement_id  = "AllowMessagesCleanup"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["messages"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.messages_cleanup.arn
 }
 
 # MediaConvert's role: reads the original video, writes the MP4 and still

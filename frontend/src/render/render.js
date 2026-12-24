@@ -1472,7 +1472,7 @@ function postDialog(post, dialog, albums, basePath) {
     // Schedule & News posts bring their place with a map link (place_html,
     // renderer-built); others show their location as text.
     (typeof post.place_html === "string" ? where(post.place_html) : postWhere(post)) +
-    `${paragraphs(post.body)}${more}${strip}</div></dialog>`
+    `${paragraphs(post.body)}${typeof post.sponsor_html === "string" ? post.sponsor_html : ""}${more}${strip}</div></dialog>`
   );
 }
 
@@ -1880,7 +1880,7 @@ const SPONSOR_LAYOUTS = ["tiers", "cards", "spotlight", "carousel"];
 // A Sponsors carousel moves on one sponsor every 15 seconds.
 const SPONSOR_CAROUSEL_MS = 15000;
 // What each sponsor card shows besides its logo (`show`); unset = all.
-const SPONSOR_SHOW = ["tier", "name", "kind"];
+const SPONSOR_SHOW = ["tier", "name", "kind", "message"];
 // How tall logos may be (`logo_size`, `sb-logo-*`); unset = small (96px).
 const SPONSOR_LOGO_SIZES = ["m", "l"];
 function sponsorShow(p) {
@@ -1917,7 +1917,17 @@ function spotlight(sponsors, show = SPONSOR_SHOW) {
   return `<div class="sb-spotlight" data-spotlight>${cards}`;
 }
 
-// `show` picks the card's level, name, and description. The logo links to
+// "Sponsored by" for an event linked to a sponsor showing today (its name
+// links to its website when it has one); else "".
+function sponsoredBy(g, sponsors) {
+  const sponsor = g.kind === "event" && str(g.sponsor_id) ? sponsors.get(str(g.sponsor_id)) : undefined;
+  if (!sponsor) return "";
+  const site = safeUrl(sponsor.website);
+  const name = site && site !== "#" ? `<a href="${esc(site)}" rel="noopener">${esc(sponsor.name)}</a>` : esc(sponsor.name);
+  return `<p class="sb-post-sponsor">Sponsored by ${name}</p>`;
+}
+
+// `show` picks the card's level, name, description, and message. The logo links to
 // the website when there is one (the name does when there's no logo).
 function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
   const logo = safeUrl(s.logo);
@@ -1926,11 +1936,66 @@ function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
   let image = logo && logo !== "#" ? `<img class="sb-sponsor-logo" src="${esc(logo)}" alt="" loading="lazy">` : "";
   if (image && hasSite) image = `<a class="sb-sponsor-logo-link" href="${esc(site)}" rel="noopener" aria-label="${esc(str(s.name) || "Sponsor website")}">${image}</a>`;
   const name = !image && hasSite ? `<a href="${esc(site)}" rel="noopener">${esc(s.name)}</a>` : esc(s.name);
+  const message = show.includes("message") ? paragraphs(s.message) : "";
   const text =
     (show.includes("tier") && tier ? `<span class="sb-sponsor-tier">${esc(tier)}</span>` : "") +
     (show.includes("name") ? `<h3>${name}</h3>` : "") +
-    (show.includes("kind") && str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "");
+    (show.includes("kind") && str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "") +
+    (message ? `<div class="sb-sponsor-message">${message}</div>` : "");
   return `<div class="${cls}"${hidden ? " hidden" : ""}>${image}${text ? `<div class="sb-sponsor-text">${text}</div>` : ""}</div>`;
+}
+
+// Sponsor packages ("Become a sponsor"): the club's levels with details
+// (ctx.sponsor_levels) offered on `today` (their start_date/end_date; every
+// level without a today), as cards or a list. `levels` limits which; `show`
+// picks price, description, benefits (unset = all); a button per package
+// (`buttonText`/`buttonUrl`, tags filled, so mailto:{{club.email}} works);
+// `note` Markdown under them. Nothing to show: the preview says so;
+// published pages skip the block.
+const PACKAGE_LAYOUTS = ["cards", "list"];
+const PACKAGE_SHOW = ["price", "description", "benefits"];
+
+// Whole cents as "$1,500" or "$1,500.50"; "" unless a whole number 0 or more.
+export function packagePrice(value) {
+  if (!Number.isInteger(value) || value < 0) return "";
+  const dollars = String(Math.floor(value / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const cents = value % 100;
+  return cents ? `$${dollars}.${String(cents).padStart(2, "0")}` : `$${dollars}`;
+}
+
+// Named levels offered on `today` (all when today is empty), in order.
+// The club's levels in tier order (`sponsor_tiers`, else the defaults), each
+// with its `sponsor_levels` details, or just its name.
+export function clubLevels(tiers, levels) {
+  const names = Array.isArray(tiers) ? tiers.filter((t) => typeof t === "string" && t) : SPONSOR_TIERS;
+  const details = new Map();
+  for (const lv of list(levels)) {
+    const name = str(lv.name);
+    if (name && !details.has(name)) details.set(name, lv);
+  }
+  return names.map((name) => details.get(name) || { name });
+}
+
+export function offeredLevels(levels, today) {
+  const offered = (lv) => {
+    const start = parseDate(lv.start_date) ? str(lv.start_date) : "";
+    const end = parseDate(lv.end_date) ? str(lv.end_date) : "";
+    return !today || ((!start || start <= today) && (!end || today <= end));
+  };
+  return list(levels).filter((lv) => str(lv.name) && offered(lv));
+}
+
+function sponsorPackage(level, show) {
+  const price = show.includes("price") ? packagePrice(level.price_cents) : "";
+  const benefits = Array.isArray(level.benefits) ? level.benefits.filter((b) => typeof b === "string" && b) : [];
+  const description = show.includes("description") ? paragraphs(level.description) : "";
+  return (
+    `<div class="sb-package"><h3>${esc(level.name)}</h3>` +
+    (price ? `<p class="sb-package-price">${esc(price)}</p>` : "") +
+    (description ? `<div class="sb-package-desc">${description}</div>` : "") +
+    (show.includes("benefits") && benefits.length ? `<ul class="sb-package-benefits">${benefits.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : "") +
+    "</div>"
+  );
 }
 
 const RENDERERS = {
@@ -2083,6 +2148,24 @@ const RENDERERS = {
     const cards = methods.map((m) => paymentCard(m, info)).join("");
     const cls = `sb-pay sb-pay-${layout}` + (example ? " sb-pay-example" : "");
     return section(block, [], blockHeading(p) + `<div class="${cls}">${cards}</div>`);
+  },
+  packages(block, p, ctx) {
+    let levels = offeredLevels(clubLevels(ctx.sponsor_tiers, ctx.sponsor_levels), str(ctx.today));
+    const chosen = sponsorLevels(p.levels);
+    if (chosen) levels = levels.filter((lv) => chosen.includes(str(lv.name)));
+    const layout = PACKAGE_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const show = Array.isArray(p.show) ? p.show.filter((x) => PACKAGE_SHOW.includes(x)) : PACKAGE_SHOW;
+    if (!levels.length) {
+      if (!ctx.preview) return "";
+      return section(block, [], blockHeading(p) + placeholder(ctx, "No sponsor levels offered today. Check the levels and their dates in the Sponsors action."));
+    }
+    const noteHtml = markdown(str(p.note));
+    const note = noteHtml ? `<div class="sb-package-note">${noteHtml}</div>` : "";
+    const cards = levels.map((lv) => sponsorPackage(lv, show)).join("");
+    // One button for the whole block, under the packages.
+    const ctaHtml = button(p.buttonText, p.buttonUrl);
+    const cta = ctaHtml ? `<div class="sb-packages-cta">${ctaHtml}</div>` : "";
+    return section(block, [], blockHeading(p) + `<div class="sb-packages sb-packages-${layout}">${cards}</div>${cta}${note}`);
   },
   sponsors(block, p, ctx) {
     const tiers = Array.isArray(ctx.sponsor_tiers) ? ctx.sponsor_tiers.filter((t) => typeof t === "string" && t) : SPONSOR_TIERS;
@@ -2321,6 +2404,8 @@ const RENDERERS = {
 
     const albums = albumsById(ctx.albums);
     const places = placesById(ctx.locations);
+    // Sponsors showing today, for "Sponsored by" in a sponsor's event popup.
+    const sponsors = new Map(liveSponsors(ctx).map((s) => [str(s.sponsor_id), s]));
     // Table and Calendar: stories as rows of their own kind.
     const dated = [
       ...rows,
@@ -2352,6 +2437,7 @@ const RENDERERS = {
         // and the team when the title leaves it out (a one-team block).
         place_html: gameLocation(g, places),
         team: showTeam ? "" : label,
+        sponsor_html: sponsoredBy(g, sponsors),
       };
     };
     // The calendar: each item is its start time, team, and tag, and opens a

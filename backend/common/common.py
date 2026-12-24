@@ -158,6 +158,29 @@ def caller_families(site, email):
     return found
 
 
+SIGN_IN_AGE = 13  # younger players need a parent's approval (COPPA)
+
+
+def _age(birth_date, today):
+    try:
+        born = datetime.strptime(str(birth_date), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+
+
+def player_may_sign_in(player, today):
+    """A player signs in with their own email at 13 or older, or younger once
+    a parent approves (`sign_in_allowed`). No birth date counts as younger.
+    `today` is a date."""
+    age = _age(player.get("birth_date") or "", today)
+    return (age is not None and age >= SIGN_IN_AGE) or player.get("sign_in_allowed") is True
+
+
+# Sponsor level names every club starts with (no details).
+DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
+
+
 MAX_TEAM_PARENTS = 6
 
 

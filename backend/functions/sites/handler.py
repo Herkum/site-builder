@@ -8,7 +8,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (CLUB_TIME_ZONES, PACIFIC, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, club_today,
+from common import (CLUB_TIME_ZONES, PACIFIC, player_may_sign_in, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, club_today,
                     family_guardians, family_open, family_players, family_sign_in_emails, json_body, json_response, query_all, refresh_site,
                     staff_member, staff_roles, team_parent_ids)
 
@@ -33,6 +33,7 @@ file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
 registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
+messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 
 # Players' contact details and birth dates (see the players Lambda), and
@@ -299,23 +300,6 @@ def _club_template(site_id, name, slug):
 # Family roles (TODO.md §0), from the Family index. Kept in step with the
 # family Lambda's own checks.
 FAMILY_ROLES = ("parent", "player")
-SIGN_IN_AGE = 13  # younger players need a parent's approval (COPPA)
-
-
-def _age(birth_date, today):
-    try:
-        born = datetime.strptime(str(birth_date), "%Y-%m-%d").date()
-    except ValueError:
-        return None
-    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
-
-
-def _player_may_sign_in(player, today):
-    """A player signs in at 13 or older, or younger once a parent approves.
-    No birth date counts as younger."""
-    age = _age(player.get("birth_date") or "", today)
-    return (age is not None and age >= SIGN_IN_AGE) or player.get("sign_in_allowed") is True
-
 
 def _family_roles(email):
     """Find active family roles and the optional parent flag for each club."""
@@ -334,7 +318,7 @@ def _family_roles(email):
             kind = "parent"
         elif kind == "player":
             player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
-            holds = str(player.get("email") or "").strip().lower() == email and _player_may_sign_in(player, today)
+            holds = str(player.get("email") or "").strip().lower() == email and player_may_sign_in(player, today)
         else:
             holds = False  # an index row from before Families
         if holds:
@@ -531,6 +515,7 @@ def _delete_club(site):
         (blocks_table, "email"),
         (programs_table, "program_id"),
         (registrations_table, "registration_id"),
+        (messages_table, "msg_key"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:

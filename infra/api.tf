@@ -95,6 +95,13 @@ locals {
     "POST /sites/{site_id}/family/registrations"                  = "registrations"
     "PUT /sites/{site_id}/family/registrations/{registration_id}" = "registrations"
 
+    "GET /sites/{site_id}/messages"                                                               = "messages"
+    "GET /sites/{site_id}/messages/{team_id}/{channel}"                                           = "messages"
+    "POST /sites/{site_id}/messages/{team_id}/{channel}"                                          = "messages"
+    "DELETE /sites/{site_id}/messages/{team_id}/{channel}/{message_id}"                           = "messages"
+    "POST /sites/{site_id}/messages/{team_id}/{channel}/attachments"                              = "messages"
+    "POST /sites/{site_id}/messages/{team_id}/{channel}/{message_id}/attachments/{attachment_id}" = "messages"
+
     "GET /sites/{site_id}/players/{player_id}/files"                     = "files"
     "POST /sites/{site_id}/players/{player_id}/files"                    = "files"
     "PUT /sites/{site_id}/players/{player_id}/files/{file_id}"           = "files"

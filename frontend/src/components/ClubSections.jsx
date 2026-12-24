@@ -7,7 +7,7 @@ import { FileLog, FilesPanel, PlayerFilesModal } from "./PlayerFiles.jsx";
 import { IconButton, IconLabel } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
-import { sponsorActive } from "../render/render.js";
+import { clubLevels, eventUsage } from "../sponsors.js";
 import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
 
 // Club data screens. Each gets the club's state from the Editor and
@@ -20,7 +20,7 @@ export function formatDate(iso) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function dateRange(start, end) {
+export function dateRange(start, end) {
   return start || end ? `${formatDate(start)} – ${formatDate(end)}` : "—";
 }
 
@@ -98,6 +98,20 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         readOnly: locked,
         display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
+      // Players + Coaches messaging (the messages Lambda): admins only.
+      ...(isAdmin
+        ? [
+            {
+              name: "players_group",
+              label: "Players + Coaches messaging",
+              type: "checkbox",
+              text: "Turn on the Players + Coaches group",
+              hint:
+                "A private group for this team's players and coaches (no parents), where coaches can share plays as PDFs or images. " +
+                "For older teams, usually high school. Players under 13 join only once a parent allows their sign-in.",
+            },
+          ]
+        : []),
       // Cropped to 3:2 when picked: a group photo's usual shape.
       { name: "photo", label: "Team photo", type: "image", crop: 3 / 2 },
       { name: "description", label: "Description", type: "textarea", rows: 3 },
@@ -111,7 +125,15 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       items={sorted}
       rowKey={(t) => t.team_id}
       columns={[
-        { label: "Team", render: (t) => <strong>{t.name}</strong> },
+        {
+          label: "Team",
+          render: (t) => (
+            <>
+              <strong>{t.name}</strong>
+              {t.players_group === true && <div className="muted small">Players + Coaches group on</div>}
+            </>
+          ),
+        },
         { label: "Division", render: (t) => t.division || "—" },
         { label: "Season", render: (t) => seasonName(t.season_id) },
         { label: "Coaches", render: (t) => coachNames(coaches(t)) },
@@ -123,6 +145,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         division: "",
         coach_emails: [],
         team_parent_emails: [],
+        players_group: false,
         photo: "",
         description: "",
       }}
@@ -133,9 +156,9 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       canDelete={() => isAdmin}
       deleteMessage={(t) => `“${t.name}” will be removed from the club. This can't be undone.`}
       onSave={async (values, team) => {
-        const { name, season_id, division, coach_emails, team_parent_emails, photo, description } = values;
+        const { name, season_id, division, coach_emails, team_parent_emails, players_group, photo, description } = values;
         const body = isAdmin
-          ? { name, season_id, division, coach_emails, team_parent_emails: team_parent_emails || [], photo, description }
+          ? { name, season_id, division, coach_emails, team_parent_emails: team_parent_emails || [], players_group: players_group === true, photo, description }
           : { photo, description };
         const saved = team ? await api.updateTeam(site.site_id, team.team_id, body) : await api.createTeam(site.site_id, body);
         setClub((c) => ({ ...c, teams: replaceIn(c.teams, "team_id", saved) }));
@@ -1841,6 +1864,22 @@ function GamesGrid(props) {
   );
 }
 
+const sponsorName = (club, id) => (club.sponsors || []).find((s) => s.sponsor_id === id)?.name || "a removed sponsor";
+
+// Sponsors by level for an event's Sponsor field, with the events each has
+// used ("Bright Smiles · Gold (1 of 3 events)").
+function sponsorOptions(club, event) {
+  const levels = clubLevels(club).map((l) => l.name);
+  const rank = (s) => (levels.includes(s.tier) ? levels.indexOf(s.tier) : levels.length);
+  const sponsors = [...(club.sponsors || [])].sort((a, b) => rank(a) - rank(b) || (a.name || "").localeCompare(b.name || ""));
+  const options = sponsors.map((s) => {
+    const usage = eventUsage(club, s);
+    return [s.sponsor_id, `${s.name}${s.tier ? ` · ${s.tier}` : ""}${usage ? ` (${usage} events)` : ""}`];
+  });
+  if (event?.sponsor_id && !sponsors.some((s) => s.sponsor_id === event.sponsor_id)) options.push([event.sponsor_id, "A removed sponsor"]);
+  return [["", "None"], ...options];
+}
+
 function EventsList(props) {
   const { club, isAdmin } = props;
   const { sortedTeams, myTeams, myTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
@@ -1871,7 +1910,15 @@ function EventsList(props) {
             </>
           ),
         },
-        { label: "Event", render: (g) => <strong>{g.title}</strong> },
+        {
+          label: "Event",
+          render: (g) => (
+            <>
+              <strong>{g.title}</strong>
+              {g.sponsor_id && <div className="muted small">Sponsored by {sponsorName(club, g.sponsor_id)}</div>}
+            </>
+          ),
+        },
         { label: "For", render: (g) => teamName(g.team_id) },
         { label: "Location", render: venueLabel },
       ]}
@@ -1892,6 +1939,20 @@ function EventsList(props) {
           half: true,
         },
         { name: "album_id", label: "Photo album", type: "select", options: albumOptions(club.albums), half: true },
+        // A sponsor's event (admins and content editors): counts against
+        // its level's event limit, and says "Sponsored by" on the website.
+        ...(isAdmin
+          ? [
+              {
+                name: "sponsor_id",
+                label: "Sponsor",
+                type: "select",
+                options: sponsorOptions(club, event),
+                half: true,
+                hint: "Makes this a sponsor's event: it shows “Sponsored by” on the website and counts toward the events its level includes.",
+              },
+            ]
+          : []),
         { name: "details", label: "Details", type: "textarea", rows: 4, placeholder: "What families need to know" },
         { name: "link", label: "More info link", type: "url", placeholder: "Optional, e.g. https://… sign-up form" },
       ]}
@@ -1905,6 +1966,7 @@ function EventsList(props) {
         end_time: "",
         location_id: "",
         album_id: "",
+        sponsor_id: "",
         details: "",
         link: "",
       }}
@@ -1915,8 +1977,10 @@ function EventsList(props) {
       canDelete={mayChange}
       deleteMessage={(g) => `“${g.title}” will be removed from the schedule.`}
       onSave={async (values, game) => {
-        const { team_id, title, date, end_date, time, end_time, location_id, album_id = "", details, link } = values;
-        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, album_id, details, link }, game);
+        const { team_id, title, date, end_date, time, end_time, location_id, album_id = "", sponsor_id = "", details, link } = values;
+        // Only admins and content editors may change the sponsor.
+        const sponsor = isAdmin ? { sponsor_id } : {};
+        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, album_id, ...sponsor, details, link }, game);
       }}
       onDelete={remove}
     />
@@ -2028,199 +2092,6 @@ function AlbumsList({ club, setClub }) {
         setClub((c) => ({ ...c, albums: c.albums.filter((a) => a.album_id !== album.album_id) }));
       }}
     />
-  );
-}
-
-// Tiers until a club names its own.
-const DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
-
-function SponsorTiers({ club, setClub }) {
-  const saved = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
-  const [tiers, setTiers] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const changed = JSON.stringify(tiers) !== JSON.stringify(saved);
-  const move = (i, d) => {
-    const next = [...tiers];
-    [next[i], next[i + d]] = [next[i + d], next[i]];
-    setTiers(next);
-  };
-
-  async function save() {
-    setBusy(true);
-    setError("");
-    try {
-      const { sponsor_tiers } = await api.setSponsorTiers(club.site.site_id, tiers);
-      setTiers(sponsor_tiers);
-      setClub((c) => ({ ...c, sponsor_tiers }));
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="sponsor-tiers">
-      <h3>Levels</h3>
-      <p className="muted small">Sponsors blocks list sponsors by these levels, top first. Rename, reorder, add, or remove them.</p>
-      <ol>
-        {tiers.map((tier, i) => (
-          <li key={i}>
-            <input value={tier} maxLength={60} aria-label={`Level ${i + 1}`} onChange={(e) => setTiers(tiers.map((t, j) => (j === i ? e.target.value : t)))} />
-            <button className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-              ↑
-            </button>
-            <button className="icon-btn" title="Move down" disabled={i === tiers.length - 1} onClick={() => move(i, 1)}>
-              ↓
-            </button>
-            <button className="icon-btn" title="Remove" onClick={() => setTiers(tiers.filter((_, j) => j !== i))}>
-              ×
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div className="sponsor-tiers-actions">
-        <button className="btn btn-sm" disabled={tiers.length >= 10} onClick={() => setTiers([...tiers, ""])}>
-          + Level
-        </button>
-        <button className="btn btn-sm btn-primary" disabled={busy || !changed} onClick={save}>
-          {busy ? "Saving…" : "Save levels"}
-        </button>
-      </div>
-      {error && <p className="error-text">{error}</p>}
-    </div>
-  );
-}
-
-// The Sponsors action: a searchable table by tier then order; click to edit,
-// drag ☰ to reorder within a tier.
-export function SponsorsSection({ club, setClub }) {
-  const tiers = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
-  const [query, setQuery] = useState("");
-  const rank = (s) => (tiers.includes(s.tier) ? tiers.indexOf(s.tier) : tiers.length);
-  const sorted = [...(club.sponsors || [])].sort(
-    (a, b) => rank(a) - rank(b) || (a.order || 0) - (b.order || 0) || (a.name || "").localeCompare(b.name || "")
-  );
-  const q = query.trim().toLowerCase();
-  const shown = q ? sorted.filter((s) => [s.name, s.kind, s.tier, s.website].some((v) => (v || "").toLowerCase().includes(q))) : sorted;
-  const siteId = club.site.site_id;
-  const save = async (sponsor, body) => {
-    const saved = await api.updateSponsor(siteId, sponsor.sponsor_id, body);
-    setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
-  };
-
-  // Dropped on `target`: takes its place. Only the moved sponsor's order
-  // changes (between its neighbours), unless they're too close and the tier
-  // is renumbered.
-  async function move(dragged, target) {
-    const tier = sorted.filter((s) => rank(s) === rank(dragged) && s !== dragged);
-    const at = tier.indexOf(target) + (sorted.indexOf(dragged) < sorted.indexOf(target) ? 1 : 0);
-    const before = tier[at - 1]?.order;
-    const after = tier[at]?.order;
-    let order;
-    if (before === undefined && after === undefined) return;
-    if (before === undefined) order = after - 1000;
-    else if (after === undefined) order = before + 1000;
-    else if (after - before >= 2) order = Math.floor((before + after) / 2);
-    if (order !== undefined) return save(dragged, { order });
-    const next = [...tier.slice(0, at), dragged, ...tier.slice(at)];
-    for (const [i, s] of next.entries()) {
-      if (s.order !== (i + 1) * 1000) await save(s, { order: (i + 1) * 1000 });
-    }
-  }
-
-  return (
-    <>
-      <SponsorTiers key={JSON.stringify(tiers)} club={club} setClub={setClub} />
-      <RecordSection
-        title="Sponsors"
-        intro="Businesses and families supporting the club, listed by level. Add a Sponsors block to a page to show them by level, or one at a time as a Spotlight; changes go live on their own."
-        toolbar={
-          <>
-            <input type="search" className="access-search" placeholder="Search sponsors" aria-label="Search sponsors" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <span className="muted small">
-              {q ? `${shown.length} of ${sorted.length}` : sorted.length} sponsor{sorted.length === 1 ? "" : "s"}
-              {!q && sorted.length > 1 ? " · Drag ☰ to reorder within a level · click a row to edit" : ""}
-            </span>
-          </>
-        }
-        items={shown}
-        rowKey={(s) => s.sponsor_id}
-        rowOpens
-        // Reordering is within a level, and not while a search hides rows.
-        canMove={q ? () => false : (dragged, target) => rank(dragged) === rank(target)}
-        onMove={q ? undefined : move}
-        columns={[
-          {
-            label: "Sponsor",
-            render: (s) => (
-              <span className="sponsor-cell">
-                {s.logo && <img src={s.logo} alt="" />}
-                <strong>{s.name}</strong>
-              </span>
-            ),
-          },
-          {
-            label: "Level",
-            render: (s) => (tiers.includes(s.tier) ? <span className="tag">{s.tier}</span> : <span className="muted">{s.tier || "—"} (not a level)</span>),
-          },
-          { label: "Business", render: (s) => s.kind || <span className="muted">—</span> },
-          {
-            // When it shows on the website (start and end dates, either optional).
-            label: "Dates",
-            render: (s) => {
-              const today = todayIso();
-              const when =
-                s.start_date && s.end_date
-                  ? dateRange(s.start_date, s.end_date)
-                  : s.start_date
-                    ? `From ${formatDate(s.start_date)}`
-                    : s.end_date
-                      ? `Until ${formatDate(s.end_date)}`
-                      : "Always";
-              const status = sponsorActive(s, today) ? "" : s.end_date && s.end_date < today ? "Ended" : "Not started";
-              return (
-                <span>
-                  {when}
-                  {status && <span className="tag tag-stale"> {status}</span>}
-                </span>
-              );
-            },
-          },
-          { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(/^https?:\/\//, "")}</a> : "—") },
-        ]}
-        fields={(sponsor) => [
-          { name: "name", label: "Sponsor name", type: "text", half: true },
-          {
-            name: "tier",
-            label: "Level",
-            type: "select",
-            options: [...tiers.map((t) => [t, t]), ...(sponsor?.tier && !tiers.includes(sponsor.tier) ? [[sponsor.tier, `${sponsor.tier} (not a level)`]] : [])],
-            half: true,
-          },
-          { name: "kind", label: "Business", type: "text", placeholder: "e.g. Orthodontics · Thousand Oaks" },
-          { name: "website", label: "Website", type: "url", placeholder: "https://…" },
-          { name: "start_date", label: "Start date", type: "date", half: true, hint: "Shows on the website from this day. Empty: right away." },
-          { name: "end_date", label: "End date", type: "date", half: true, hint: "Last day it shows. Empty: until removed." },
-          { name: "logo", label: "Logo", type: "image" },
-        ]}
-        newRecord={{ name: "", tier: tiers[0] || "", kind: "", website: "", start_date: "", end_date: "", logo: "" }}
-        addLabel="Sponsor"
-        emptyText="No sponsors yet. Add a sponsor and Sponsors blocks on the website show them."
-        deleteMessage={(s) => `“${s.name}” will be removed from the website.`}
-        onSave={async (values, sponsor) => {
-          const { name, tier, kind, website, logo, start_date, end_date } = values;
-          const body = { name, tier, kind, website, logo, start_date: start_date || "", end_date: end_date || "" };
-          const saved = sponsor ? await api.updateSponsor(siteId, sponsor.sponsor_id, body) : await api.createSponsor(siteId, body);
-          setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
-        }}
-        onDelete={async (sponsor) => {
-          await api.deleteSponsor(siteId, sponsor.sponsor_id);
-          setClub((c) => ({ ...c, sponsors: c.sponsors.filter((s) => s.sponsor_id !== sponsor.sponsor_id) }));
-        }}
-      />
-    </>
   );
 }
 

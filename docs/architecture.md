@@ -158,6 +158,50 @@ portal's family data. Admins: **Registration** (programs, accept /
 waitlist / decline, paid). An admin who is also a parent gets both tiles.
 No payments or emails yet.
 
+### Messages (team messaging, in-app)
+
+**Messages** tile for admins, coaches, parents and players (`Messages.jsx`,
+its own GET; the **messages** Lambda). No email or SMS yet (TODO.md). Team
+membership is worked out from club data on every request (`_club`), never
+stored: coaches (Coach-role staff in `coach_emails`), parents (sign-in
+emails of open families with a child on the team), the Team Parent (a
+parent of the team in `team_parent_emails`), players (own email, 13+ or
+approved). Disabled people (Edit Access) are in no team.
+
+| Channel | Reads | Posts |
+| --- | --- | --- |
+| Announcements | everyone on the team, players too | coaches, Team Parent |
+| Parents & Coaches (`team`) | coaches, parents | same |
+| Parents | parents | same |
+| Coaches & Team Parents | coaches, Team Parent | same |
+| Players + Coaches (`players`) | the team's players and coaches (no parents) | same; only coaches attach files |
+| One-to-one (`dm-<id>`) | the two adults (coach or parent) | same, while both are still on the team |
+
+- **Never a message to a single player**: players read Announcements and
+  talk only in Players + Coaches.
+- **Players + Coaches** is off until an admin turns it on for the team
+  (`players_group`, Edit Teams; meant for high-school teams). Switched off,
+  members lose it; admins still read what's there.
+- **Files** (coaches, Players + Coaches): PDF, JPEG, PNG up to 10 MB, 5 per
+  message. `POST .../attachments` gives a presigned POST (row
+  `a#<team>#<id>`, `uploading`); the message naming it checks the upload
+  (`head_object`) and attaches it (once). Downloads: a 5-minute link for
+  anyone who reads the channel, logged in FileLog (`team_id`,
+  `message_file_downloaded`). Removing the message deletes its files
+  (every version); uploads never attached are deleted after a day.
+- **Admins** read every team (`joined: false`) and remove any message;
+  writers remove their own. Removing blanks the text and keeps the row
+  (`removed_by` writer/admin).
+- Members are shown by name and role only; responses carry opaque person
+  ids (`_person_id`), never sign-in emails.
+- **Season end** (the team's season `end_date`, club time zone): read-only;
+  hidden and deleted `RETENTION_DAYS` (90) later by a daily cleanup
+  (EventBridge, `{"cleanup": true}`), with teams that no longer exist,
+  their files included.
+- Unread counts come from read markers (the last message id seen; your own
+  posts count as read); Home's tile shows the club total
+  (`?summary=1`). The screen refreshes every 30-60s while visible.
+
 ### Disabling access
 
 Edit Access has no Delete. **Disable access** turns off everything an email
@@ -175,6 +219,39 @@ Private versioned bucket, read only by the files Lambda (backend/CLAUDE.md).
 Parents add files for their family and linked players and confirm only
 their own pending uploads; only admins replace, rename, delete. Every
 change and download goes to FileLog.
+
+## File storage (S3)
+
+Three buckets (`infra/s3_*.tf`, `site-builder-<name>-<account>`). S3 has
+no folders: the key's path is the only grouping.
+
+| Bucket | Key | What | Written by |
+| --- | --- | --- | --- |
+| `app` | `index.html`, `config.js`, `assets/*` | The editor | Terraform apply |
+| `sites` (public via CloudFront) | `<slug>/…/index.html`, `<slug>/photos/<album_id>/`, `<slug>/legal/…` | Published pages | publish Lambda |
+| `sites` | `_assets/site.css`, `_assets/404.html` | Shared by every site | Terraform apply |
+| `sites` | `uploads/<uploader's Cognito sub>/<uuid>.<ext>` | Every public image and video | uploads Lambda (presigned POST) |
+| `sites` | `uploads/<sub>/<uuid>.preview.jpg` | 800px album preview (`media.js`) | uploads Lambda |
+| `sites` | `uploads/<sub>/<uuid>-web.mp4`, `<uuid>-still.<n>.jpg` | Converted album videos | MediaConvert (albums, media Lambdas) |
+| `player-files` (private, versioned) | `files/<site_id>/<player_id>/<file_id>` | Player documents | files Lambda |
+| `player-files` | `files/<site_id>/families/<family_id>/<file_id>` | Family documents | files Lambda |
+| `player-files` | `files/<site_id>/teams/<team_id>/messages/<attachment_id>` | Players + Coaches message files | messages Lambda |
+
+Public uploads, by section (all `uploads/<sub>/…`; the record stores only
+the URL): Club Info logo and payment QR codes; Website Style background
+picture and block background photos; Image blocks (`src`, `images`);
+Teams photo; staff photo (Edit Access); News photo; player photo
+(Players; players and parents upload their own); Sponsors logo; Albums
+photos and videos (+ preview, converted MP4 and still).
+
+- **Public uploads aren't catalogued**: grouped by uploader, not club; no
+  table lists them. Replacing a photo or deleting an album, sponsor or
+  club leaves the file (only a converted video's original is deleted, by
+  the media Lambda, when no other album uses it).
+- **Private files are catalogued** (PlayerFiles row + FileLog per change
+  and download). Old versions and delete markers are kept (only
+  incomplete multipart uploads expire); deleting a club removes every
+  version under `files/<site_id>/` and its `<slug>/` pages.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
 
@@ -195,7 +272,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `registration_opens`/`_closes`. Not deletable with teams. New seasons
   can't have past dates ("today" is UTC-12, `_earliest_today`).
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
-  `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
+  `players_group` (Players + Coaches messaging; admins), `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
   with a child on the team when assigned), `photo`, `description`, `order`.
 - **News** - `site_id` + `post_id`. `title`, `date`, `end_date`, `image`,
   `body` (plain text), `album_id`. Shown `date`..`end_date` by `ctx.today`
@@ -217,10 +294,22 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
     (`album_pages()`). Stories, games, events link one by `album_id`; a
     linked album can't be deleted.
 - **Sponsors** - `site_id` + `sponsor_id`. `name`, `kind`, `website`,
-  `tier`, `logo`, `order`, `start_date`/`end_date` (shown only between,
+  `tier`, `logo`, `message` (plain text, up to the level's
+  `message_limit`), `order`, `start_date`/`end_date` (shown only between,
   `sponsor_active`; the fingerprint counts active ones). Tiers: the site's
-  `sponsor_tiers` (default Banner / Court / Friend of the Program).
-  `SponsorsSection` drags ☰ to reorder within a tier.
+  `sponsor_tiers` (names, what renderers read; default Banner / Court /
+  Friend of the Program) and `sponsor_levels` (`{name, price_cents,
+  description, benefits, event_limit, message_limit, start_date,
+  end_date}`, written together by
+  `PUT .../sponsor-tiers`; names-only saves keep kept levels' details).
+  Unset limits = none. Price and benefits are a record only.
+  New clubs start with the default names only;
+  `backend/scripts/sample_sponsor_levels.py` gives clubs without details
+  sample ones. `Sponsors.jsx` edits levels. A
+  level's dates (when it's offered) are copied onto a sponsor when it's
+  put at that level unless its dates were set by hand (`adjustValues`);
+  only the sponsor's own dates decide what shows. Drag
+  ☰ to reorder within a tier.
 - **Schedule** - `site_id` + `game_id`. `kind` game/practice/event,
   `team_id`, `date`, `time` (`HH:MM`, `clock()`/`_clock()`; old text
   passes through), `location_id` (old `location`/`address` only without
@@ -228,8 +317,12 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   - game: `opponent`, `home_away` (vs/at/vs), `tags` (up to 6; old `title`
     when none), `our_score`/`opponent_score` (digits), `notes`, `album_id`.
   - practice: `end_time`, `notes`.
-  - event: `title`, `end_time`, `end_date`, `details`, `link`, `album_id`;
+  - event: `title`, `end_time`, `end_date`, `details`, `link`, `album_id`,
+    `sponsor_id` (admins and content editors; others' saves ignore it);
     `team_id` `""` = club-wide (admins only). Past after its last day.
+    A sponsor's events dated within its sponsorship count against its
+    level's `event_limit` (`_sponsor_limit_error`, checked when an event
+    is linked or moves).
 
   Games and practices need a team; a team with rows can't be deleted.
 - **Players** - `site_id` + `player_id`, one row per player per team
@@ -275,6 +368,15 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   row on it, else their no-team row moved, else a new linked row (one
   transaction with the family). Declining leaves the roster alone.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
+- **Messages** - `site_id` + `msg_key`: messages
+  `m#<team_id>#<channel>#<message_id>` (`message_id` = 13-digit ms + `-` +
+  8 hex, so keys sort by time; `body` up to 2,000 chars, `author` email,
+  `author_name`/`author_role` as written, `removed_*`), conversations
+  `t#<team_id>#<dm-id>` (`members`, `names`, `last_at`), read markers
+  `r#<email>#<team_id>#<channel>` (`last`), files `a#<team_id>#<id>`
+  (`status` uploading/attached, `uploader`, `name`, `content_type`,
+  `s3_key`, `message_id`; the message lists `attachments` with
+  `version_id`). Every row has `team_id`.
 - **Family** - `email` + `link` (`<site_id>#player#<id>`,
   `#family#<id>`, `#team_parent#<team_id>`), `site_id`, `kind`, `ref_id`.
   GSI `by_site`. Index only (old `parent` rows grant nothing). Player and
@@ -334,4 +436,5 @@ The **media** Lambda has no routes (EventBridge).
 | `GET/POST .../family/registrations`, `PUT .../family/registrations/{id}` | registrations | parents (PUT: withdraw) |
 | `GET/POST .../players/{id}/files`, `.../families/{id}/files`, `PUT/DELETE .../files/{id}`, `POST .../files/{id}/download` | files | admins manage; linked families add, download; coaches download player files |
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{id}`, `PUT .../sponsor-tiers` | sponsors | admin, content editor |
+| `GET .../messages`, `GET/POST .../messages/{team_id}/{channel}`, `DELETE .../messages/{team_id}/{channel}/{message_id}`, `POST .../{channel}/attachments`, `POST .../{channel}/{message_id}/attachments/{attachment_id}` | messages | team members by channel; coaches attach; admins read all and remove |
 | `POST /uploads` | uploads | any user (images 10 MB; `video: true` 30 MB; `preview: true` adds a JPEG) |

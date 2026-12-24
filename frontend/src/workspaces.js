@@ -20,6 +20,7 @@ export const ACTIONS = {
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
   sponsors: { label: "Sponsors", description: "The club's sponsors and their levels, shown on the website by Sponsors blocks." },
   staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
+  messages: { label: "Messages", description: "Team announcements and conversations with coaches and parents." },
   // Family portal actions (FamilyPortal.jsx).
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
@@ -47,8 +48,11 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["info", "pages", "schedule", "sponsors", "players", "parents", "teams", "registration", "staff", "signups", "billing"],
-    describe: { signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up." },
+    actions: ["info", "pages", "schedule", "sponsors", "players", "parents", "teams", "registration", "messages", "staff", "signups", "billing"],
+    describe: {
+      messages: "Read every team's announcements and conversations, and remove messages.",
+      signups: "Create sign-up sheets and the tasks people sign up for, and see who's signed up.",
+    },
     scheduleAll: true,
     teamsAll: true,
     pages: true,
@@ -75,8 +79,9 @@ export const WORKSPACES = {
     slug: "coach",
     label: "Coach",
     description: "Your teams.",
-    actions: ["schedule", "players", "teams"],
+    actions: ["schedule", "players", "teams", "messages"],
     describe: {
+      messages: "Announcements and conversations with your teams' parents.",
       schedule: "Your teams' games, practices, events, and scores.",
       players: "View your teams’ rosters, family contacts and files.",
       teams: "Your teams' descriptions and photos.",
@@ -88,8 +93,9 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "players", "team", "registration", "signups"],
+    actions: ["family", "players", "team", "messages", "registration", "signups"],
     describe: {
+      messages: "Team announcements, and messages with coaches and other parents.",
       players: "Edit your children’s profiles, add files and find teammates.",
       registration: "Register your children for the club's programs and follow their registrations.",
       signups: "Sign up for snack duty, scorekeeping, and other volunteer slots.",
@@ -100,7 +106,8 @@ export const WORKSPACES = {
     slug: "player",
     label: "Player",
     description: "You.",
-    actions: ["me"],
+    actions: ["me", "messages"],
+    describe: { messages: "Your team's announcements." },
     family: true,
   },
 };

@@ -4,6 +4,7 @@ import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, worksp
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
 import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./PlayersPage.jsx";
 import Registration from "./Registration.jsx";
+import Messages from "./Messages.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
@@ -562,6 +563,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}
         {section === "team" && <TeamParentSection siteId={siteId} data={data} setData={setData} />}
+        {section === "messages" && <Messages siteId={siteId} />}
       </main>
     </div>
   );

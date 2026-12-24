@@ -88,6 +88,8 @@ def _club_data(site):
         # Sponsors and the club's tier names (live, like the rest).
         "sponsors": query_all(sponsors_table, site_id),
         "sponsor_tiers": site.get("sponsor_tiers"),
+        # Levels with details, for Sponsor packages blocks.
+        "sponsor_levels": site.get("sponsor_levels"),
     }
 
 
@@ -172,13 +174,16 @@ def _fingerprint(data, today):
         # republishes on the scheduled check.
         "sponsors": sorted(
             (
-                [s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order")]
+                [s.get(f) for f in ("sponsor_id", "name", "kind", "website", "tier", "logo", "order", "message")]
                 for s in data["sponsors"]
                 if renderer.sponsor_active(s, today)
             ),
             key=lambda row: str(row[0]),
         ),
         "sponsor_tiers": data["sponsor_tiers"] if isinstance(data["sponsor_tiers"], list) else None,
+        # Levels offered today (their dates), so one starting or ending
+        # republishes on the scheduled check.
+        "sponsor_levels": renderer.offered_levels(data["sponsor_levels"], today),
         "games": games,
         "staff": staff,
         "teams": teams,

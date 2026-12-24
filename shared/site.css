@@ -3185,6 +3185,78 @@ table.sb-roster {
   font-size: var(--sb-fs-md);
 }
 
+/* Sponsor packages: the club's levels as cards (a grid) or a list. */
+.sb-packages-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.sb-packages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sb-package {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--sb-radius-md);
+  background: var(--sb-surface, #fff);
+}
+
+.sb-package h3 {
+  margin: 0;
+}
+
+.sb-package-price {
+  margin: 0;
+  color: var(--sb-primary);
+  font-size: var(--sb-fs-xl);
+  font-weight: 700;
+}
+
+.sb-package-desc p {
+  margin: 0 0 6px;
+}
+
+.sb-package-benefits {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.sb-package-benefits li {
+  margin-bottom: 4px;
+}
+
+.sb-packages-cta {
+  margin-top: 24px;
+}
+
+.sb-package-note {
+  margin-top: 16px;
+}
+
+/* A sponsor's own message (Sponsors action), under its name. */
+.sb-sponsor-message {
+  font-size: var(--sb-fs-md);
+  line-height: 1.5;
+}
+
+.sb-sponsor-message p {
+  margin: 6px 0 0;
+}
+
+/* "Sponsored by …" in a sponsor's event popup. */
+.sb-post-sponsor {
+  font-size: var(--sb-fs-md);
+  font-style: italic;
+  opacity: 0.8;
+}
+
 .sb-sponsor-tier {
   display: block;
   margin-bottom: 4px;

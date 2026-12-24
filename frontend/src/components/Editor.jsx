@@ -7,7 +7,9 @@ import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspac
 import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
 import RegistrationAdmin from "./RegistrationAdmin.jsx";
-import { ParentsSection, ScheduleNewsSection, SponsorsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import Messages from "./Messages.jsx";
+import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
+import { SponsorsSection } from "./Sponsors.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import Preview from "./Preview.jsx";
@@ -74,6 +76,7 @@ export default function Editor({ siteId, workspace, action }) {
     albums: [],
     sponsors: [],
     sponsor_tiers: null,
+    sponsor_levels: null,
     blocks: [],
     families: [],
     programs: [],
@@ -159,6 +162,7 @@ export default function Editor({ siteId, workspace, action }) {
           albums: data.albums || [],
           sponsors: data.sponsors || [],
           sponsor_tiers: data.site.sponsor_tiers || null,
+          sponsor_levels: data.site.sponsor_levels || null,
           blocks: data.blocks || [],
           families: data.families || [],
           programs: data.programs || [],
@@ -570,9 +574,9 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families, programs, registrations } =
+      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations } =
         update({ site, ...current });
-      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, blocks, families, programs, registrations };
+      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations };
     });
 
   const where = (() => {
@@ -685,6 +689,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
           {section === "registration" && <RegistrationAdmin club={club} setClub={setClub} />}
+          {section === "messages" && <Messages siteId={siteId} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "info" && (
@@ -787,6 +792,7 @@ export default function Editor({ siteId, workspace, action }) {
               albums={clubData.albums}
               sponsors={clubData.sponsors}
               sponsorTiers={clubData.sponsor_tiers}
+              sponsorLevels={clubData.sponsor_levels}
               selectedBlockId={mode === "style" ? null : blockId}
               selectedLabel={
                 mode === "build" && block && BLOCK_TYPES[block.type]

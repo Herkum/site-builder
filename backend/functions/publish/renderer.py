@@ -1152,7 +1152,7 @@ def _post_dialog(post, dialog, albums, base_path):
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
         f'{_post_image(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{team}{_post_when(post)}{where}'
-        f"{_paragraphs(post.get('body'))}{more}{strip}</div></dialog>"
+        f"{_paragraphs(post.get('body'))}{post.get('sponsor_html') if isinstance(post.get('sponsor_html'), str) else ''}{more}{strip}</div></dialog>"
     )
 
 
@@ -2300,7 +2300,7 @@ SPONSOR_LAYOUTS = ("tiers", "cards", "spotlight", "carousel")
 # A Sponsors carousel moves on one sponsor every 15 seconds.
 SPONSOR_CAROUSEL_MS = 15000
 # What each sponsor card shows besides its logo (`show`); unset = all.
-SPONSOR_SHOW = ("tier", "name", "kind")
+SPONSOR_SHOW = ("tier", "name", "kind", "message")
 # How tall logos may be (`logo_size`, `sb-logo-*`); unset = small (96px).
 SPONSOR_LOGO_SIZES = ("m", "l")
 
@@ -2344,8 +2344,19 @@ def _spotlight(sponsors, show=SPONSOR_SHOW):
     return f'<div class="sb-spotlight" data-spotlight>{cards}'
 
 
+def _sponsored_by(g, sponsors):
+    """"Sponsored by" for an event linked to a sponsor showing today (its
+    name links to its website when it has one); else ""."""
+    sponsor = sponsors.get(_str(g.get("sponsor_id"))) if g.get("kind") == "event" and _str(g.get("sponsor_id")) else None
+    if sponsor is None:
+        return ""
+    site = safe_url(sponsor.get("website"))
+    name = f'<a href="{esc(site)}" rel="noopener">{esc(sponsor.get("name"))}</a>' if site and site != "#" else esc(sponsor.get("name"))
+    return f'<p class="sb-post-sponsor">Sponsored by {name}</p>'
+
+
 def _sponsor_card(s, cls, tier="", hidden=False, show=SPONSOR_SHOW):
-    """`show` picks the card's level, name, and description. The logo links
+    """`show` picks the card's level, name, description, and message. The logo links
     to the website when there is one (the name does when there's no logo)."""
     logo = safe_url(s.get("logo"))
     site = safe_url(s.get("website"))
@@ -2355,10 +2366,12 @@ def _sponsor_card(s, cls, tier="", hidden=False, show=SPONSOR_SHOW):
         label = _str(s.get("name")) or "Sponsor website"
         image = f'<a class="sb-sponsor-logo-link" href="{esc(site)}" rel="noopener" aria-label="{esc(label)}">{image}</a>'
     name = f'<a href="{esc(site)}" rel="noopener">{esc(s.get("name"))}</a>' if not image and has_site else esc(s.get("name"))
+    message = _paragraphs(s.get("message")) if "message" in show else ""
     text = (
         (f'<span class="sb-sponsor-tier">{esc(tier)}</span>' if "tier" in show and tier else "")
         + (f"<h3>{name}</h3>" if "name" in show else "")
         + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if "kind" in show and _str(s.get("kind")) else "")
+        + (f'<div class="sb-sponsor-message">{message}</div>' if message else "")
     )
     return f'<div class="{cls}"{" hidden" if hidden else ""}>{image}' + (f'<div class="sb-sponsor-text">{text}</div>' if text else "") + "</div>"
 
@@ -2443,6 +2456,82 @@ def _payments(block, p, ctx):
     cards = "".join(_payment_card(m, info) for m in methods)
     cls = f"sb-pay sb-pay-{layout}" + (" sb-pay-example" if example else "")
     return _section(block, [], _block_heading(p) + f'<div class="{cls}">{cards}</div>')
+
+
+# Sponsor packages ("Become a sponsor"): the club's levels with details
+# (ctx["sponsor_levels"]) offered on `today` (their start_date/end_date;
+# every level without a today), as cards or a list. `levels` limits which;
+# `show` picks price, description, benefits (unset = all); a button per
+# package (`buttonText`/`buttonUrl`, tags filled, so mailto:{{club.email}}
+# works); `note` Markdown under them. Nothing to show: the preview says so;
+# published pages skip the block.
+PACKAGE_LAYOUTS = ("cards", "list")
+PACKAGE_SHOW = ("price", "description", "benefits")
+
+
+def package_price(value):
+    """Whole cents as "$1,500" or "$1,500.50"; "" unless a whole number
+    0 or more."""
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)) or value != int(value) or value < 0:
+        return ""
+    cents = int(value)
+    dollars = f"{cents // 100:,}"
+    return f"${dollars}.{cents % 100:02d}" if cents % 100 else f"${dollars}"
+
+
+def club_levels(tiers, levels):
+    """The club's levels in tier order (`sponsor_tiers`, else the defaults),
+    each with its `sponsor_levels` details, or just its name."""
+    names = [t for t in tiers if isinstance(t, str) and t] if isinstance(tiers, list) else SPONSOR_TIERS
+    details = {}
+    for lv in _list(levels):
+        name = _str(lv.get("name"))
+        if name and name not in details:
+            details[name] = lv
+    return [details.get(name) or {"name": name} for name in names]
+
+
+def offered_levels(levels, today):
+    """Named levels offered on `today` (all when today is empty), in order."""
+    def offered(lv):
+        start = _str(lv.get("start_date")) if _parse_date(lv.get("start_date")) else ""
+        end = _str(lv.get("end_date")) if _parse_date(lv.get("end_date")) else ""
+        return not today or ((not start or start <= today) and (not end or today <= end))
+
+    return [lv for lv in _list(levels) if _str(lv.get("name")) and offered(lv)]
+
+
+def _package(level, show):
+    price = package_price(level.get("price_cents")) if "price" in show else ""
+    benefits = [b for b in level.get("benefits") if isinstance(b, str) and b] if isinstance(level.get("benefits"), list) else []
+    description = _paragraphs(level.get("description")) if "description" in show else ""
+    return (
+        f'<div class="sb-package"><h3>{esc(level.get("name"))}</h3>'
+        + (f'<p class="sb-package-price">{esc(price)}</p>' if price else "")
+        + (f'<div class="sb-package-desc">{description}</div>' if description else "")
+        + ('<ul class="sb-package-benefits">' + "".join(f"<li>{esc(b)}</li>" for b in benefits) + "</ul>" if "benefits" in show and benefits else "")
+        + "</div>"
+    )
+
+
+def _packages(block, p, ctx):
+    levels = offered_levels(club_levels(ctx.get("sponsor_tiers"), ctx.get("sponsor_levels")), _str(ctx.get("today")))
+    chosen = _sponsor_levels(p.get("levels"))
+    if chosen:
+        levels = [lv for lv in levels if _str(lv.get("name")) in chosen]
+    layout = p.get("layout") if p.get("layout") in PACKAGE_LAYOUTS else "cards"
+    show = [x for x in p["show"] if x in PACKAGE_SHOW] if isinstance(p.get("show"), list) else list(PACKAGE_SHOW)
+    if not levels:
+        if not ctx.get("preview"):
+            return ""
+        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No sponsor levels offered today. Check the levels and their dates in the Sponsors action."))
+    note_html = _markdown(_str(p.get("note")))
+    note = f'<div class="sb-package-note">{note_html}</div>' if note_html else ""
+    cards = "".join(_package(lv, show) for lv in levels)
+    # One button for the whole block, under the packages.
+    cta = _button(p.get("buttonText"), p.get("buttonUrl"))
+    cta = f'<div class="sb-packages-cta">{cta}</div>' if cta else ""
+    return _section(block, [], _block_heading(p) + f'<div class="sb-packages sb-packages-{layout}">{cards}</div>{cta}{note}')
 
 
 def _sponsors(block, p, ctx):
@@ -2600,6 +2689,8 @@ def _feed(block, p, ctx):
 
     albums = _albums_by_id(ctx.get("albums"))
     places = _places_by_id(ctx.get("locations"))
+    # Sponsors showing today, for "Sponsored by" in a sponsor's event popup.
+    sponsors = {_str(s.get("sponsor_id")): s for s in _live_sponsors(ctx)}
     # Table and Calendar: stories as rows of their own kind.
     story_rows = [
         ({"kind": "news", "game_id": post.get("post_id"), "title": post.get("title"), "date": post.get("date"), "details": post.get("body"),
@@ -2637,6 +2728,7 @@ def _feed(block, p, ctx):
             # the title omits it (one-team block).
             "place_html": _game_location(g, places),
             "team": "" if show_team else label,
+            "sponsor_html": _sponsored_by(g, sponsors),
         }
 
     # The calendar: each item is its start time, team, and tag, and opens a
@@ -2748,6 +2840,7 @@ RENDERERS = {
     "photos": _photos,
     "content": _content,
     "sponsors": _sponsors,
+    "packages": _packages,
     "payments": _payments,
 }
 

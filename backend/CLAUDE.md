@@ -13,6 +13,7 @@ Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
 `staff_member`, `club_for_role`, `access_blocked`, `query_all`,
 `valid_date`, `club_today`/`club_timezone`, `refresh_site`, `club_lock`,
+`player_may_sign_in`,
 `activity`, `player_files`/`owner_files`, `apply_roster`, and for parents
 `caller_families`, `family_open`, `family_players`/`family_player_ids`,
 `team_parent_ids`, `family_sign_in_emails`, `family_guardians`,

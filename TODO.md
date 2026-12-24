@@ -128,9 +128,48 @@ republishing; dev impersonation.
       expiry, max uses, per-family limits (Stripe coupons/promo codes).
 - [ ] Dashboard (outstanding, overdue, received, CSV), reminders, refunds
       and manual adjustments, Stripe webhook Lambda.
+- [ ] **Club payouts and risk** (Stripe Connect):
+  - [ ] **Rolling reserve**: 10% of every transaction held 90 days, then
+        released to the club; platform-wide (no per-club rates). Show held
+        amounts and release dates on the dashboard.
+  - [ ] **Netting from pending payouts**: refunds and chargebacks come out
+        of the club's unsettled balance first (a $500 day with a $50
+        refund pays out $450), then the reserve.
+  - [ ] **Merchant Services Agreement** each club accepts before taking
+        payments: explicit right of setoff (deducting from payouts) and an
+        ACH debit authorization for anything payouts and the reserve
+        don't cover. Have counsel write it; record who accepted, when,
+        and which version.
+  - [ ] **FBO (For Benefit Of) ledger**: each club's exact balance
+        (pending, reserve, available, paid out, owed) kept separate from
+        the platform's operating funds, every entry traceable to a Stripe
+        event.
 
 ## Messaging
 
+- [ ] **Team messaging, in-app** (decided 2026-12-24; email/SMS later,
+      below). Built: Messages, Announcements and the Players + Coaches
+      group with files (docs/architecture.md, Messages). Left: email/SMS
+      alerts (below).
+      Per team, three sections:
+  - **Messages**: group conversations. Coaches and the Team Parent to
+    parents and/or coaches; parents to the group, other parents, coaches.
+  - **Announcements**: coaches or the Team Parent to everyone on the
+    team; one-way, no replies.
+  - **Players + Coaches**: all the team's players and coaches, private to
+    that group (no parents). Coaches attach PDFs and images up to 10 MB
+    (plays, strategies). **Never a coach to a single player.** Off by
+    default; admins switch it on per team in Edit Teams (high-school
+    teams). Under-13 players join only once a parent approves their
+    sign-in (`sign_in_allowed`).
+  - Admins read every group and conversation and can remove messages.
+  - Unread counts on Home tiles.
+  - Read-only after the team's season ends; messages and attachments
+    deleted 90 days later.
+  - Attachments in the private files bucket at
+    `files/<site_id>/teams/<team_id>/messages/<message_id>/<file_id>`,
+    a catalog row each, downloads logged, short-lived links for members
+    and admins; deletion removes every version under the team's prefix.
 - [ ] Distribution lists from member data (everyone, a team, parents,
       unpaid) plus hand-made ones.
 - [ ] Bulk email via SES (out of sandbox; unsubscribe; bounces/complaints).
@@ -156,6 +195,14 @@ republishing; dev impersonation.
 - [ ] Analytics: per-club GA and Meta Pixel IDs, published pages only;
       mention in privacy policy and cookie notice.
 - [ ] Audit log of admin actions.
+- [ ] **Public uploads by club**: `uploads/<site_id>/<uuid>.<ext>`
+      instead of `uploads/<Cognito sub>/…` (uploads Lambda takes the
+      club and checks the caller can edit it), a catalog row per upload,
+      and cleanup of files no page, album, sponsor or record uses (on
+      replace and delete, plus a sweep). Deleting a club then removes its
+      uploads. Existing files: migrate and rewrite stored URLs, or keep
+      the old paths. Today's layout: "File storage" in
+      docs/architecture.md.
 - [ ] Platform cleanup in CLAUDE.md (SES, sign-up abuse, custom domains,
       remote state).
 

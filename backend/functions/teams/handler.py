@@ -42,6 +42,10 @@ def _apply_fields(team, body, site, fields):
         team["description"] = str(body.get("description") or "")[:2000]
     if "photo" in fields and "photo" in body:
         team["photo"] = str(body.get("photo") or "")[:500]
+    # Players + Coaches messaging (the messages Lambda): admins switch it on
+    # per team, usually high-school teams.
+    if "players_group" in fields and "players_group" in body:
+        team["players_group"] = body.get("players_group") is True
     if "coach_emails" in fields and "coach_emails" in body:
         emails = body.get("coach_emails") or []
         if not isinstance(emails, list):
@@ -100,7 +104,7 @@ def handler(event, context):
     if member is None or not site:
         return json_response(404, {"error": "not found"})
     is_admin = "admin" in staff_roles(member)
-    all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails", "team_parent_emails"}
+    all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails", "team_parent_emails", "players_group"}
 
     if method == "POST" and not team_id:
         if not is_admin:

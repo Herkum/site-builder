@@ -91,10 +91,47 @@ export const api = {
   createSponsor: (siteId, sponsor) => apiFetch(`/sites/${siteId}/sponsors`, { method: "POST", body: sponsor }),
   updateSponsor: (siteId, sponsorId, fields) => apiFetch(`/sites/${siteId}/sponsors/${sponsorId}`, { method: "PUT", body: fields }),
   deleteSponsor: (siteId, sponsorId) => apiFetch(`/sites/${siteId}/sponsors/${sponsorId}`, { method: "DELETE" }),
-  setSponsorTiers: (siteId, tiers) => apiFetch(`/sites/${siteId}/sponsor-tiers`, { method: "PUT", body: { tiers } }),
+  // Levels with their details ({name, price_cents, ...}); answers both
+  // sponsor_tiers (names) and sponsor_levels.
+  setSponsorLevels: (siteId, levels) => apiFetch(`/sites/${siteId}/sponsor-tiers`, { method: "PUT", body: { levels } }),
   createPost: (siteId, post) => apiFetch(`/sites/${siteId}/news`, { method: "POST", body: post }),
   updatePost: (siteId, postId, fields) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "PUT", body: fields }),
   deletePost: (siteId, postId) => apiFetch(`/sites/${siteId}/news/${postId}`, { method: "DELETE" }),
+
+  // Team messages (the messages Lambda): every team and channel the
+  // caller reads, with unread counts; one channel's messages (newest page,
+  // or older than `before`); post ("direct" + `to` starts a conversation);
+  // remove (the writer or an admin).
+  getMessages: (siteId) => apiFetch(`/sites/${siteId}/messages`),
+  unreadMessages: (siteId) => apiFetch(`/sites/${siteId}/messages?summary=1`),
+  getChannel: (siteId, teamId, channel, before) =>
+    apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
+  postMessage: (siteId, teamId, channel, body, to, attachments) =>
+    apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}`, {
+      method: "POST",
+      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}) },
+    }),
+  removeMessage: (siteId, teamId, channel, messageId) =>
+    apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}/${messageId}`, { method: "DELETE" }),
+  // A coach's file for Players + Coaches: presigned POST to the private
+  // bucket; resolves to its attachment id, which the next message names.
+  async attachMessageFile(siteId, teamId, channel, file) {
+    if (!FILE_TYPES[file.type]) throw new Error(`${file.name}: files can be PDF, JPEG, or PNG.`);
+    if (file.size > FILE_LIMIT) throw new Error(`${file.name} is over 10 MB.`);
+    const { attachment_id, upload } = await apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}/attachments`, {
+      method: "POST",
+      body: { filename: file.name, content_type: file.type },
+    });
+    await postToS3(upload, file, "That file is too large (10 MB max).");
+    return attachment_id;
+  },
+  // Opens a short-lived download link (logged by the server).
+  async downloadMessageFile(siteId, teamId, channel, messageId, attachmentId) {
+    const { url } = await apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}/${messageId}/attachments/${attachmentId}`, {
+      method: "POST",
+    });
+    window.location.assign(url);
+  },
 
   // The family portal (Parents and Players).
   getFamily: (siteId) => apiFetch(`/sites/${siteId}/family`),

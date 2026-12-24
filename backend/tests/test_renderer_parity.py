@@ -293,7 +293,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums", "sponsors", "sponsor_tiers"):
+    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums", "sponsors", "sponsor_tiers", "sponsor_levels"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "signInUrl" in ctx:
@@ -777,6 +777,99 @@ class RendererParityTest(unittest.TestCase):
         self.assertLess(html.index(">Gold</h3>"), html.index(">Silver</h3>"))
         self.assertLess(html.index(">Silver</h3>"), html.index(">Other sponsors</h3>"))
         self.assertIn("Thank you for supporting Bulldogs.", html)
+        self.assertNotIn("javascript:", html)
+        self.assertEqual(html.count("<script"), 1)
+
+    def test_sponsor_packages_block(self):
+        levels = [
+            {"name": "Gold", "price_cents": 150000, "description": "Top partners.\n\nSeen everywhere.", "benefits": ["Large logo", "", 5, "3 events"],
+             "start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"name": "Silver", "price_cents": 75050, "benefits": "not a list"},
+            {"name": "Later", "price_cents": 100, "start_date": "2027-01-01"},
+            {"name": "Ended", "end_date": "2026-03-01"},
+            {"name": NASTY, "description": NASTY, "benefits": [NASTY], "price_cents": -5},
+            {"name": "Odd", "price_cents": "900", "start_date": "nope", "end_date": "2026-02-30"},
+            {"name": "Free", "price_cents": 0}, {"name": "Big", "price_cents": 123456789}, {"name": "Flag", "price_cents": True},
+            {"name": ""}, "junk",
+        ]
+        names = [lv["name"] for lv in levels if isinstance(lv, dict) and lv["name"]] + ["Name only"]
+        blocks = [{"id": f"k{i}", "type": "packages", "props": props} for i, props in enumerate([
+            {"heading": "Become a sponsor"}, {"layout": "list", "levels": ["Gold", "Ended", 5]}, {"layout": "bogus", "show": ["price"]},
+            {"show": [], "buttonText": "Join", "buttonUrl": "mailto:{{club.email}}"}, {"show": "price", "buttonText": "Go", "buttonUrl": "javascript:x"},
+            {"note": "**Questions?** Email {{club.email}}"}, {"note": " \n "}, {"levels": ["Nobody"]},
+        ])]
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        site = dict(SITE, info={"email": "hi@club.example"})
+        for today in ("2026-06-01", "2027-06-01", ""):
+            for preview in (False, True):
+                for lv in (levels, [], None):
+                    for tiers in (names, ["Gold", 5, ""], [], None):
+                        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": today, "info": site["info"]}
+                        if lv is not None:
+                            ctx["sponsor_levels"] = lv
+                        if tiers is not None:
+                            ctx["sponsor_tiers"] = tiers
+                        self.assert_same(site, [page], ctx)
+        html = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
+                                                         "sponsor_levels": levels, "sponsor_tiers": names, "info": site["info"]})
+        self.assertIn('<div class="sb-package"><h3>Gold</h3><p class="sb-package-price">$1,500</p>'
+                      '<div class="sb-package-desc"><p>Top partners.</p><p>Seen everywhere.</p></div>'
+                      '<ul class="sb-package-benefits"><li>Large logo</li><li>3 events</li></ul></div>', html)
+        self.assertIn("$750.50", html)
+        self.assertIn("$1,234,567.89", html)
+        self.assertIn('<p class="sb-package-price">$0</p>', html)
+        self.assertNotIn(">Later<", html)  # not offered yet
+        self.assertNotIn(">Ended<", html)
+        self.assertIn(">Odd<", html)  # dates that don't parse are ignored
+        self.assertNotIn("$9", html)  # a price that isn't a number
+        self.assertIn('</div></div><div class="sb-packages-cta"><a class="sb-button" href="mailto:hi@club.example">Join</a></div>', html)
+        self.assertEqual(html.count(">Join</a>"), 1)  # one button for the block, not one per package
+        self.assertNotIn('data-block-id="k7"', html)  # no level left: published pages skip it
+        self.assertNotIn("javascript:", html)
+        self.assertIn('<div class="sb-package"><h3>Name only</h3></div>', html)  # a level without details still shows
+        self.assertEqual(html.count("<script"), 1)
+        # No tiers saved: the default level names, as the Sponsors block.
+        bare = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01"})
+        self.assertIn("<h3>Friend of the Program</h3>", bare)
+
+    def test_sponsor_messages_and_sponsored_events(self):
+        sponsors = [
+            {"sponsor_id": "a", "name": "Bright Smiles", "tier": "Gold", "order": 1, "website": "https://smiles.example",
+             "message": "Free checkups for players.\nCall us!\n\nGo Bulldogs"},
+            {"sponsor_id": "b", "name": "Corner Cafe", "tier": "Silver", "order": 2, "website": "javascript:x", "message": NASTY},
+            {"sponsor_id": "c", "name": "Ended", "tier": "Gold", "order": 3, "end_date": "2026-01-01", "message": "Gone"},
+            {"sponsor_id": "d", "name": "Blank", "tier": "Gold", "order": 4, "message": " \n "},
+            {"sponsor_id": "e", "name": "Odd", "tier": "Gold", "order": 5, "message": 7},
+        ]
+        events = [
+            {"game_id": "e1", "kind": "event", "title": "Smile Day", "date": "2026-06-10", "sponsor_id": "a", "details": "Fun"},
+            {"game_id": "e2", "kind": "event", "title": "Cafe Night", "date": "2026-06-11", "sponsor_id": "b"},
+            {"game_id": "e3", "kind": "event", "title": "Old Sponsor", "date": "2026-06-12", "sponsor_id": "c"},
+            {"game_id": "e4", "kind": "event", "title": "Missing", "date": "2026-06-13", "sponsor_id": "zzz"},
+            {"game_id": "e5", "kind": "event", "title": "Odd id", "date": "2026-06-14", "sponsor_id": 5},
+            {"game_id": "g1", "kind": "game", "opponent": "Rivals", "team_id": "t", "date": "2026-06-15", "sponsor_id": "a"},
+        ]
+        blocks = [{"id": f"s{i}", "type": "sponsors", "props": props} for i, props in enumerate([
+            {"layout": "cards"}, {"layout": "spotlight"}, {"layout": "tiers", "show": ["name", "message"]},
+            {"layout": "cards", "show": ["name", "kind"]}, {"layout": "carousel", "show": ["message"]},
+        ])]
+        blocks += [{"id": f"f{i}", "type": "feed", "props": {"types": ["games", "events"], "layout": layout}}
+                   for i, layout in enumerate(("list", "cards", "compact", "calendar", "table"))]
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        teams = [{"team_id": "t", "name": "Black"}]
+        for today in ("2026-06-01", ""):
+            for spons in (sponsors, []):
+                self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today,
+                                                "sponsors": spons, "schedule": events, "teams": teams})
+        html = renderer.render_page(SITE, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
+                                                         "sponsors": sponsors, "schedule": events, "teams": teams})
+        self.assertIn('<div class="sb-sponsor-message"><p>Free checkups for players.<br>Call us!</p><p>Go Bulldogs</p></div>', html)
+        self.assertNotIn('<div class="sb-sponsor-message"></div>', html)  # whitespace and non-strings: none
+        self.assertIn('<p class="sb-post-sponsor">Sponsored by <a href="https://smiles.example" rel="noopener">Bright Smiles</a></p>', html)
+        self.assertIn('<p class="sb-post-sponsor">Sponsored by Corner Cafe</p>', html)  # unsafe website: no link
+        # Only events of sponsors showing today: not games, ended or unknown sponsors.
+        self.assertEqual(html.count('<p class="sb-post-sponsor">'), html.count("Sponsored by Corner Cafe") + html.count(">Bright Smiles</a></p>"))
+        self.assertNotIn("Sponsored by Ended", html)
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count("<script"), 1)
 

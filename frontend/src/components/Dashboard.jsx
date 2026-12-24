@@ -95,6 +95,15 @@ function NewSiteModal({ onClose, onCreated }) {
 // programs vs. registering their own children): such a person gets both.
 const PARENT_COPIES = { players: "My players", registration: "My registrations" };
 
+// Unread team messages, on the Messages tile (0 shows nothing).
+function UnreadBadge({ siteId }) {
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    api.unreadMessages(siteId).then((r) => setUnread(r.unread || 0), () => {});
+  }, [siteId]);
+  return unread > 0 ? <span className="message-unread" aria-label={`${unread} unread`}>{unread}</span> : null;
+}
+
 // Every action from the person's roles in the club, once, through the first
 // role in clubRoles order (staff first, Admin first).
 function ClubActions({ site }) {
@@ -122,7 +131,10 @@ function ClubActions({ site }) {
             </div>
           ) : (
             <a key={role + action} className="role-tile" href={workspaceHref(site.site_id, role, action)}>
-              <strong>{label}</strong>
+              <strong>
+                {label}
+                {action === "messages" && <UnreadBadge siteId={site.site_id} />}
+              </strong>
               <span>{description}</span>
             </a>
           )

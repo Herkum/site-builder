@@ -15,6 +15,8 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 // - footer: under the table (paging)
 // - buttonClass: the Edit and Delete buttons' class
 // - compact: tighter rows, for long lists
+// - adjustValues(next, previous, record): the form's values after an edit,
+//   to fill one field from another (Sponsors: a level's dates)
 export default function RecordSection({
   title,
   intro,
@@ -36,6 +38,7 @@ export default function RecordSection({
   footer,
   buttonClass = "btn btn-sm btn-ghost",
   compact = false,
+  adjustValues,
   deleteMessage,
   onSave,
   onDelete,
@@ -198,7 +201,7 @@ export default function RecordSection({
             <FieldList
               fields={fields(editing.record, editing.values)}
               values={editing.values}
-              onChange={(values) => setEditing((e) => ({ ...e, values }))}
+              onChange={(values) => setEditing((e) => ({ ...e, values: adjustValues ? adjustValues(values, e.values, e.record) : values }))}
             />
             {error && <p className="error-text">{error}</p>}
           </div>

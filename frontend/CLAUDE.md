@@ -13,8 +13,9 @@ Hash routes (`App.jsx`): `#/` (Home: clubs and action tiles),
 
 Home shows each club's tiles from all the person's roles, once each, no
 role picker: Club Info, Web Builder, Edit Content, Sponsors, Players,
-Parents, Edit Teams, Registration, Edit Access; family: My Family,
-Players, My Team, Registration, My Profile. A shared action opens through
+Parents, Edit Teams, Registration, Messages (unread count on the tile),
+Edit Access; family: My Family, Players, My Team, Messages, Registration,
+My Profile. A shared action opens through
 the first role in `clubRoles` order, except Players and Registration,
 which a parent also gets as "My players"/"My registrations"
 (`PARENT_COPIES`, Dashboard.jsx). `soon: true` tiles (Billing, Volunteer
