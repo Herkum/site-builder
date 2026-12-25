@@ -1,12 +1,12 @@
 import { useId, useRef, useState } from "react";
 import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
 import { api } from "../api.js";
-import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
+import { CLUB_INFO_KEYS } from "../render/render.js";
 import { toCents, toDollars } from "../registration.js";
 import { FieldList } from "./Fields.jsx";
 
 // Club Info: identity (name, description, icon) and contacts, used on the
-// site via {{club.*}} tags. Live data: saving refreshes the site. The sites
+// site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
 // Lambda checks social links.
 
 const CONTACT_FIELDS = [
@@ -104,14 +104,13 @@ function SocialAccount({ field, value, onChange }) {
   );
 }
 
-// The club's own policy texts. Each is published as a page of the website
-// (legal/privacy/, legal/terms/) linked from every page's footer.
+// The club's own terms, published as a page of the website (legal/terms/)
+// linked from every page's footer. The privacy and cookie policies are Site
+// Builder's, the same on every site (the renderers' PRIVACY_POLICY,
+// COOKIE_POLICY).
 const LEGAL_HINT =
   "Published as its own page, linked from the footer of every page. Leave empty for none. Markdown: # headings, **bold**, - lists, [link](https://…).";
-export const LEGAL_FIELDS = [
-  { name: "privacy", label: "Privacy policy", type: "textarea", half: true, rows: 15, hint: LEGAL_HINT },
-  { name: "terms", label: "Terms", type: "textarea", half: true, rows: 15, hint: LEGAL_HINT },
-];
+export const LEGAL_FIELDS = [{ name: "terms", label: "Terms", type: "textarea", rows: 15, hint: LEGAL_HINT }];
 // Ways to pay the club. No money goes through us. Venmo, Cash App, PayPal
 // store only the name; a check shows the mailing address. The sites Lambda
 // checks each.
@@ -359,7 +358,8 @@ function nextTabIndex(event, index, count) {
   return next;
 }
 
-const LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
+// Each Club Info setting's label, by key (also Help's Website tags).
+export const CLUB_INFO_LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
 
 const TABS = {
   overview: "Overview",
@@ -367,7 +367,6 @@ const TABS = {
   payments: "Payments",
   store: "Store",
   policies: "Policies",
-  tags: "Website tags",
 };
 const TAB_KEYS = Object.keys(TABS);
 const PROFILE_FIELDS = [
@@ -611,53 +610,17 @@ export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
           )}
           {key === "policies" && (
             <>
-              <p className="muted">The footer links to each policy you fill in. Site Builder maintains the cookie policy automatically.</p>
+              <p className="muted">
+                Every page's footer links to Site Builder's privacy policy and cookie policy, which Site Builder writes and keeps up to date
+                (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have
+                any.
+              </p>
               <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
-            </>
-          )}
-          {key === "tags" && (
-            <>
-              <p className="muted">Select a tag to copy it, then paste it into a website block to show the club's current details.</p>
-              <ClubTagList site={{ ...site, name: identity.name, info: values }} />
             </>
           )}
         </section>
       ))}
       <p className="muted small">Saving updates the live website with changes from all tabs.</p>
     </div>
-  );
-}
-
-// The {{club.*}} tags and what each shows now; a click copies one.
-export function ClubTagList({ site }) {
-  const [copied, setCopied] = useState("");
-  const tags = clubTags(site, site.info);
-  return (
-    <table className="record-table club-tags">
-      <tbody>
-        {Object.entries(tags).map(([key, value]) => (
-          <tr key={key}>
-            <td>
-              <button
-                type="button"
-                className="btn btn-sm"
-                title="Copy"
-                onClick={() => {
-                  navigator.clipboard?.writeText(`{{club.${key}}}`).then(
-                    () => setCopied(key),
-                    () => setCopied("")
-                  );
-                }}
-              >
-                <code>{`{{club.${key}}}`}</code>
-              </button>
-              {copied === key && <span className="muted small"> Copied</span>}
-            </td>
-            <td className="muted small">{LABELS[key]}</td>
-            <td className="small">{value || <span className="muted">(empty)</span>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }

@@ -3037,13 +3037,19 @@ RENDERERS = {
 # {{club.*}} tags: filled from Club Info and the name before escaping and URL
 # checks, so they can't bypass either. Unknown tags stay as typed.
 CLUB_TAG = re.compile(r"\{\{\s*club\.([a-z_]+)\s*\}\}")
-CLUB_INFO_KEYS = ("email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "privacy", "terms")
-# Privacy policy and terms: Markdown in Club Info, each published as a page
-# (legal_pages) and linked from the footer. Not tags. The cookie policy is
-# the platform's own (COOKIE_POLICY), on every site.
+CLUB_INFO_KEYS = ("email", "phone", "street_address", "mailing_address", "website", "instagram", "x", "facebook", "tiktok", "youtube", "threads", "terms")
+# Legal pages, each published at legal/<key>/ (legal_pages) and linked from
+# the footer. Not tags. Terms: Markdown in Club Info (when set). The privacy
+# and cookie policies are the platform's own (PRIVACY_POLICY, COOKIE_POLICY),
+# on every site.
 LEGAL_LINKS = (("privacy", "Privacy policy"), ("terms", "Terms"), ("cookies", "Cookie policy"))
 LEGAL_KEYS = tuple(key for key, _label in LEGAL_LINKS)
 NOT_BLANK = re.compile(r"[^ \t\n\r\f]")
+
+# Site Builder's privacy policy, the same on every site (Markdown), with the
+# club's contact details added (privacy_policy). Mirrors PRIVACY_POLICY in
+# render.js. Have counsel review changes (docs/legal.md).
+PRIVACY_POLICY = "Last updated: December 25, 2026\n\nThis site is built and hosted with Site Builder, a platform for youth sports clubs. This policy explains what information is collected through this site and the club's member portal, how it is used, and the choices you have. Site Builder writes and keeps it up to date, and it is the same on every club's site.\n\n# The short version\n\nThe club decides what it collects about its members and uses it to run the club. Site Builder hosts the site and the portal for the club. Neither sells your information or shares it with advertisers.\n\n# What is collected\n\n- **Accounts.** Signing in to the member portal needs an account: an email address and a password, or a Google sign-in.\n- **Family and player details** entered by a parent or the club: names, birth dates, contact details, teams, and roster details such as number and position.\n- **Photos and documents.** Player, staff and club photos, and documents (such as forms) added for a player or family.\n- **Messages and sign-ups** in the portal: team messages, announcements and volunteer sign-ups.\n- **Registrations and payments**: the programs a child is registered for, signed waivers, answers to the club's questions, charges and payments. Card details are handled by a payment provider; only the last four digits of a card are kept.\n- **Email and text choices**, including any agreement to receive texts.\n- **Activity records**: who changed what, and when documents were viewed or changed, to keep information safe.\n\n# Children's information\n\nInformation about children is entered by their parents or guardians, or by the club. A child under 13 can sign in only after a parent allows it. A child's birth date, email, phone and documents never appear on the public site and are never shown to other families. The roster details and photos the club chooses to publish (such as name, number, position and photo) do appear on the public site.\n\n# How it is used\n\n- To run the club: teams, schedules, registration, billing, volunteering and messages between coaches and families.\n- To show the club's public site: the teams, rosters, schedules, news, staff and sponsors the club publishes.\n- To send account emails (such as invitations, registration updates and receipts), and club updates or texts you agreed to receive.\n\nIt is never used for advertising.\n\n# Who can see it\n\n- **Club staff** see what their role needs: for example, a coach sees the rosters and family contacts of their own teams.\n- **Other families** on a team see only the contacts shared with the team, never hidden contacts or private player details.\n- **Service providers** that run the platform (hosting, email, text messages, payments) use it only to provide those services.\n- It may be disclosed when the law requires it.\n\n# Cookies and analytics\n\nThe Cookie policy, linked at the foot of every page, explains what is stored on your device and lists any visitor analytics the club has turned on.\n\n# Your choices\n\n- Update your own contact details and email and text choices in the club's member portal.\n- Stop club update emails with the unsubscribe link in any of them, and texts by replying STOP.\n- Ask the club to correct or delete your family's information.\n\n# How long it is kept\n\nInformation is kept while the club uses Site Builder. Team messages are deleted 90 days after the team's season ends. Deleted documents are kept for the time the club chooses, then erased. When a club leaves Site Builder its information is deleted, except a record of who deleted it.\n\n# Security\n\nInformation travels over encrypted connections. Documents are stored privately and opened only through short-lived links, for people allowed to see them.\n\n# Changes and questions\n\nSite Builder may update this policy as the platform changes; the latest version is always on this page. For questions about your information, or to correct or delete it, contact the club."
 
 # Site Builder's cookie policy, the same on every site (Markdown). Mirrors
 # COOKIE_POLICY in render.js.
@@ -3091,8 +3097,32 @@ def cookie_policy(info):
             .replace("# Your choices", "# Analytics\n\n" + tools + "\n\n# Your choices", 1))
 
 
+def _one_line(value):
+    """A Club Info text on one line: its lines trimmed of spaces and tabs,
+    blank ones dropped, joined with commas. Mirrors oneLine."""
+    lines = (re.sub(r"^[ \t]+|[ \t]+$", "", line) for line in re.split(r"\r\n|\r|\n", _str(value)))
+    return ", ".join(line for line in lines if line)
+
+
+def privacy_policy(info):
+    """The privacy policy, ending with the club's email and mailing address
+    (else street address) when Club Info has them. Mirrors privacyPolicy."""
+    info = _obj(info)
+    contacts = []
+    if _one_line(info.get("email")):
+        contacts.append("- **Email:** " + _one_line(info.get("email")))
+    address = _one_line(info.get("mailing_address")) or _one_line(info.get("street_address"))
+    if address:
+        contacts.append("- **Mail:** " + address)
+    return PRIVACY_POLICY + ("\n\n" + "\n".join(contacts) if contacts else "")
+
+
 def _legal_text(info, key):
-    return cookie_policy(info) if key == "cookies" else _str(_obj(info).get(key))
+    if key == "cookies":
+        return cookie_policy(info)
+    if key == "privacy":
+        return privacy_policy(info)
+    return _str(_obj(info).get(key))
 
 
 def _has_legal(info, key):

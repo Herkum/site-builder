@@ -275,8 +275,35 @@ def save_lists(sites_table, club, email, body):
     return 200, {"lists": lists}
 
 
+def _claim(table, row, now):
+    """Moves a scheduled row to sending (conditional, so only one caller
+    wins: this request or the sweep). Keeps `queue` and records `claimed_at`
+    so the sweep can mark an interrupted send failed. False if lost."""
+    claimed = dict(row, status="sending", claimed_at=now, updated_at=now)
+    try:
+        table.put_item(Item=claimed, ConditionExpression="#s = :s", ExpressionAttributeNames={"#s": "status"},
+                       ExpressionAttributeValues={":s": "scheduled"})
+    except Exception as error:  # noqa: BLE001
+        if "ConditionalCheckFailed" not in str(error) and "ConditionalCheckFailed" not in type(error).__name__:
+            raise
+        return None
+    return claimed
+
+
+def _finish(table, club, row):
+    """Sends a claimed row and records the result (or the failure)."""
+    try:
+        row.update(status="sent", sent_at=_now(), results=deliver(club, row))
+    except Exception as error:  # noqa: BLE001 - recorded, not retried
+        row.update(status="failed", error=str(error)[:200])
+    row.pop("queue", None)
+    row.pop("claimed_at", None)
+    table.put_item(Item=row)
+    return row
+
+
 def update(table, club, email, outbox_id, body, cancel=False):
-    row = table.get_item(Key={"site_id": club["site"]["site_id"], "outbox_id": outbox_id}).get("Item")
+    row = table.get_item(Key={"site_id": club["site"]["site_id"], "outbox_id": outbox_id}, ConsistentRead=True).get("Item")
     if not row or not _mine(club, email, row):
         return 404, {"error": "not found"}
     if row.get("status") != "scheduled":
@@ -290,9 +317,11 @@ def update(table, club, email, outbox_id, body, cancel=False):
         if isinstance(clean, str):
             return 400, {"error": clean}
         row.update(clean, updated_at=now, updated_by=email)
-        if row["send_at"] <= now + NOW_SLACK_MS:  # "send now" on a scheduled one
-            row.update(status="sent", sent_at=now, results=deliver(club, row))
-            row.pop("queue", None)
+        if row["send_at"] <= now + NOW_SLACK_MS:  # "send now" on a scheduled one: claim, then send
+            claimed = _claim(table, row, now)
+            if not claimed:
+                return 409, {"error": "This message just went out."}
+            return 200, view(club, _finish(table, club, claimed))
     try:
         table.put_item(Item=row, ConditionExpression="#s = :s", ExpressionAttributeNames={"#s": "status"},
                        ExpressionAttributeValues={":s": "scheduled"})
@@ -303,20 +332,33 @@ def update(table, club, email, outbox_id, body, cancel=False):
     return 200, view(club, row)
 
 
+STUCK_MS = 15 * 60 * 1000  # longer than the Lambda can run
+
+
 def send_due(table, load_club, key_cls):
-    """The one-minute sweep: claim and send every scheduled row now due."""
+    """The one-minute sweep: claim and send every scheduled row now due.
+    The index can lag, so each row is re-read before it's claimed (the
+    latest edit is what goes out). A row left `sending` by a crash is marked
+    failed, never re-sent (some people may already have it)."""
     now = _now()
     rows = table.query(IndexName="due", KeyConditionExpression=key_cls("queue").eq("due")).get("Items", [])
     clubs, sent = {}, 0
-    for row in sorted(rows, key=lambda r: r.get("send_at", 0)):
-        if row.get("send_at", 0) > now or row.get("status") != "scheduled":
+    for listed in sorted(rows, key=lambda r: r.get("send_at", 0)):
+        if listed.get("send_at", 0) > now:
             continue
-        claimed = dict(row, status="sending", updated_at=now)
-        claimed.pop("queue", None)
-        try:  # only one sweep wins a row
-            table.put_item(Item=claimed, ConditionExpression="#s = :s", ExpressionAttributeNames={"#s": "status"},
-                           ExpressionAttributeValues={":s": "scheduled"})
-        except Exception:  # noqa: BLE001 - claimed elsewhere, or canceled
+        row = table.get_item(Key={"site_id": listed["site_id"], "outbox_id": listed["outbox_id"]}, ConsistentRead=True).get("Item")
+        if not row or row.get("send_at", 0) > now:
+            continue
+        if row.get("status") == "sending":
+            if now - int(row.get("claimed_at") or 0) > STUCK_MS:
+                row.update(status="failed", error="Interrupted while sending: some people may have received it.", updated_at=now)
+                row.pop("queue", None)
+                table.put_item(Item=row)
+            continue
+        if row.get("status") != "scheduled":
+            continue
+        claimed = _claim(table, row, now)
+        if not claimed:
             continue
         site_id = row["site_id"]
         if site_id not in clubs:
@@ -324,13 +366,10 @@ def send_due(table, load_club, key_cls):
         club = clubs[site_id]
         if not club:
             claimed.update(status="failed", error="The club no longer exists.")
-        else:
-            try:
-                claimed.update(status="sent", sent_at=_now(), results=deliver(club, claimed))
-                sent += 1
-            except Exception as error:  # noqa: BLE001 - recorded, not retried
-                claimed.update(status="failed", error=str(error)[:200])
-        table.put_item(Item=claimed)
+            claimed.pop("queue", None)
+            table.put_item(Item=claimed)
+            continue
+        sent += _finish(table, club, claimed)["status"] == "sent"
     if sent:
         print(f"outbox: {sent} sent")
     return {"sent": sent}

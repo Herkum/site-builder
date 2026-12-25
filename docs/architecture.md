@@ -154,18 +154,24 @@ workspace; the coach workspace stays read-only.
 `info`: `email`, `phone`, `street_address`, `mailing_address`, `website`,
 `timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), social
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
-checked against its domain), `privacy`/`terms` (Markdown, 30,000 chars;
-published at `legal/privacy/`, `legal/terms/` by `legal_pages()`, linked
-from every footer), `analytics_ga` (`G-…`)/`analytics_pixel` (digits:
-published pages only, listed in the cookie policy), `store` (up to 30
-`{item_id, name, price_cents, description, image, on}`; admin-only like
-payment methods). Every site also gets Site Builder's Cookie policy
-(`COOKIE_POLICY`, `legal/cookies/`, always in the footer).
+checked against its domain), `terms` (Markdown, 30,000 chars; published
+at `legal/terms/` by `legal_pages()`, linked from every footer),
+`analytics_ga` (`G-…`)/`analytics_pixel` (digits: published pages only,
+listed in the cookie policy), `store` (up to 30 `{item_id, name,
+price_cents, description, image, on}`; admin-only like payment methods).
+Every site gets Site Builder's **Privacy policy** (`PRIVACY_POLICY` +
+`privacy_policy`/`privacyPolicy`: the club's email and mailing, else
+street, address appended; `legal/privacy/`) and **Cookie policy**
+(`COOKIE_POLICY`, `legal/cookies/`), both always in the footer. Clubs have
+no privacy text (an old `info.privacy` is ignored and dropped on the next
+Club Info save).
 
 Block text and links take `{{club.email}}` ... `{{club.name}}`: both
 renderers fill every string prop first (`club_tags`/`clubTags`,
 `_fill_tags`/`fillTags`), so tags get normal escaping and URL checks;
-unknown tags stay as typed. Club Info is **live data** (in `_club_data` and
+unknown tags stay as typed. The tag list (with each one's current value,
+click to copy) is in Web Builder's **Help** (`builder/HelpModal.jsx`), not
+Club Info. Club Info is **live data** (in `_club_data` and
 `_fingerprint`); saving it refreshes the site.
 
 ### Payment methods and the Payments block
@@ -233,7 +239,9 @@ Emails: Email, below.
 - **Pay at registration** (when online payments are on): after
   submitting, parents can pay the fee right away (`PayModal` ->
   billing checkout with `registration_id`; once per registration). It
-  records a **payment** with `registration_id`; accepting later posts the
+  records a **payment** with `registration_id` (entry id
+  `regpay-<registration>`, donation `regdon-…`: a second checkout for the
+  same registration can't record, and is canceled); accepting later posts the
   fee charge, which it covers. Declined or withdrawn: the family keeps the
   credit (Registration shows "Paid ahead · refund?").
 - **Donations** (non-profit clubs only: Club Info `nonprofit` "on", +
@@ -314,8 +322,12 @@ and/or text (`also` on the POST; `source` "announcement").
 - **Now** sends in the request; **Schedule** (up to 90 days) queues it
   (`queue` "due", the sparse `due` index); a **one-minute EventBridge
   sweep** (`{"send_due": true}`) claims each due row conditionally
-  (`scheduled` -> `sending`, so never twice) and sends. Edit or cancel
-  until then; sent and canceled rows stay listed with counts.
+  (`scheduled` -> `sending`, so never twice; re-read first, since the
+  index can lag, so the latest edit goes) and sends. "Send now" on a
+  scheduled row claims it the same way before sending. A row left
+  `sending` over 15 minutes (`claimed_at`; a crash) becomes `failed`,
+  never re-sent. Edit or cancel until then; sent and canceled rows stay
+  listed with counts.
 - Emails are **optional** (opt-outs skipped, unsubscribe link); texts only
   with consent, never after STOP (`send_sms_bulk`), up to 480 characters
   (an optional shorter text version). Late or early texts warn
@@ -469,7 +481,8 @@ the **contacts** Lambda; legal follow-ups in docs/legal.md):
   test inbox): only to a phone with recorded consent (`sms_opt_in` +
   `sms_consent` {at, by, source, text: `SMS_CONSENT_TEXT`}), never to a
   phone that replied STOP (platform row `sms_stopped`: one shared number,
-  so every club), always "<Club>: …
+  so every club; **only START from that phone undoes it**, never a
+  portal choice, and the first word counts with punctuation stripped), always "<Club>: …
   Reply STOP to opt out, HELP for help." Phones are US E.164
   (`normalize_phone`). STOP/STOPALL/UNSUBSCRIBE/CANCEL/END/QUIT, START/
   UNSTOP/YES and HELP/INFO are handled by the contacts Lambda

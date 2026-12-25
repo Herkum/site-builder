@@ -972,17 +972,24 @@ class HandlerTest(unittest.TestCase):
     def test_club_info_legal_pages(self):
         sid, _ = self.create_club()
         put = lambda info: call(self.sites, "PUT", body={"info": info}, site_id=sid)
-        status, site = put({"privacy": "  # Privacy\n\nWe keep **nothing**.  ", "terms": "x" * 40000})
-        self.assertEqual((status, site["info"]["privacy"], len(site["info"]["terms"])), (200, "# Privacy\n\nWe keep **nothing**.", 30000))
+        # A club's own privacy text isn't kept: every site gets Site Builder's.
+        status, site = put({"privacy": "# Ours", "terms": "x" * 40000, "email": "hello@club.org", "mailing_address": " PO Box 1 \n\n Town, ST "})
+        self.assertEqual((status, "privacy" in site["info"], len(site["info"]["terms"])), (200, False, 30000))
         call(self.publish, "POST", site_id=sid)
-        self.assertIn("<h1>Privacy policy</h1><h2>Privacy</h2>", self.s3.objects["my-club/legal/privacy/index.html"].decode())
+        privacy = self.s3.objects["my-club/legal/privacy/index.html"].decode()
+        self.assertIn("<h1>Privacy policy</h1><p>Last updated:", privacy)
+        self.assertNotIn("Ours", privacy)
+        self.assertIn("<li><strong>Email:</strong> hello@club.org</li>", privacy)
+        self.assertIn("<li><strong>Mail:</strong> PO Box 1, Town, ST</li>", privacy)
         self.assertIn("my-club/legal/terms/index.html", self.s3.objects)
         self.assertIn(b'<a href="/my-club/legal/privacy/">Privacy policy</a>', self.s3.objects["my-club/index.html"])
-        # Cleared: the page goes, and so does its footer link (live data, so on a refresh).
-        put({"privacy": "# Privacy", "terms": ""})
+        # Terms cleared: the page goes, and so does its footer link (live data,
+        # so on a refresh). The privacy policy stays.
+        put({"terms": ""})
         self.assertEqual(self.refresh(sid), "republished")
         self.assertNotIn("my-club/legal/terms/index.html", self.s3.objects)
         self.assertNotIn(b"legal/terms", self.s3.objects["my-club/index.html"])
+        self.assertIn("my-club/legal/privacy/index.html", self.s3.objects)
 
     def test_page_can_link_to_another_website(self):
         sid, _ = self.create_club()
@@ -1045,7 +1052,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         status, body = call(self.publish, "POST", site_id=sid)
         self.assertEqual((status, body["url"]), (200, "https://sites.example/my-club/"))
-        self.assertEqual(len(self.s3.objects), 9)  # 8 before, plus the cookie policy
+        self.assertEqual(len(self.s3.objects), 10)  # 8 before, plus the privacy and cookie policies
         self.assertIn(b'href="/my-club/about/"', self.s3.objects["my-club/index.html"])
 
         # A page nothing links to (the template's pages link to each other).
@@ -2519,6 +2526,50 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 1)
         self.assertIn("Reminder: Rakes tomorrow", SNS.sent[-1]["subject"])
         self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 0)
+
+    def test_signups_skip_people_without_access_and_keep_their_team(self):
+        sid, team, other, _sam = self.family_club()
+        tid = team["team_id"]
+        status, sheet = self.signup("POST", ALICE, sid, body={"team_id": tid, "title": "Snacks", "date": "2099-03-01",
+                                                              "slots": [{"task": "Snacks", "needed": 3}]})
+        self.assertEqual(status, 201, sheet)
+        self.assertEqual(self.signup("POST", DAN, sid, sheet["sheet_id"], sheet["slots"][0]["slot_id"])[0], 200)
+        # The team can't change once people signed up.
+        status, body = self.signup("PUT", ALICE, sid, sheet["sheet_id"], body={"team_id": other["team_id"]})
+        self.assertEqual((status, "can't change" in body["error"]), (400, True))
+        # Disabled access: no reminder, no message.
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
+        self.signups.club_today = lambda site: "2099-02-28"
+        self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 0)
+        self.assertEqual(self.signup_message(ALICE, sid, sheet["sheet_id"], {"body": "Hi"})[0], 400)
+        # A child's row naming a team that's gone doesn't break the screen.
+        self.set_access(sid, DAN, False)
+        dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == DAN.lower())
+        self.tables["Players"].items[(sid, dan["player_ids"][0])]["team_id"] = "gone"
+        self.assertEqual(self.signup("GET", DAN, sid)[0], 200)
+
+    def test_outbox_send_now_and_interrupted_sends(self):
+        sid, team, _other, _sam = self.family_club()
+        later = int(time.time() * 1000) + 3600 * 1000
+        base = {"channels": ["email"], "groups": ["parents"], "subject": "Hi", "body": "Hello", "send_at": later}
+        queued = self.outbox("POST", ALICE, sid, body=base)[1]
+        key = (sid, queued["outbox_id"])
+        # The sweep claimed it first: "send now" doesn't send a second copy.
+        self.tables["Outbox"].items[key]["status"] = "sending"
+        count = len(SNS.sent)
+        status, _ = self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"send_at": 0})
+        self.assertEqual((status, len(SNS.sent)), (409, count))
+        # A send interrupted long ago is marked failed, never re-sent.
+        row = self.tables["Outbox"].items[key]
+        row.update(claimed_at=int(time.time() * 1000) - 3600 * 1000, send_at=int(time.time() * 1000) - 3600 * 1000, queue="due")
+        self.assertEqual(self.messages.handler({"send_due": True}, None), {"sent": 0})
+        self.assertEqual((self.tables["Outbox"].items[key]["status"], len(SNS.sent)), ("failed", count))
+        # "Send now" on a scheduled one claims it, sends once, and clears the queue.
+        queued = self.outbox("POST", ALICE, sid, body=base)[1]
+        status, sent = self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"send_at": 0})
+        self.assertEqual((status, sent["status"]), (200, "sent"), sent)
+        row = self.tables["Outbox"].items[(sid, queued["outbox_id"])]
+        self.assertEqual(("queue" in row, "claimed_at" in row), (False, False))
 
     def signup_message(self, user, sid, sheet_id, body):
         e = event("POST", user=user, body=body, site_id=sid, sheet_id=sheet_id)

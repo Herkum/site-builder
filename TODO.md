@@ -1,4 +1,4 @@
-# TODO
+    # TODO
 
 Roadmap. One site = one club. "Admin" = club staff in the editor;
 "parents"/"players" = members signing in from the club's site.
@@ -22,7 +22,8 @@ Roadmap. One site = one club. "Admin" = club staff in the editor;
 ## Done (details in docs/)
 
 Teams, seasons, staff and roles, club template; family portal and Sign-in
-links; Club Info with `{{club.*}}` tags, privacy/terms pages, payment
+links; Club Info with `{{club.*}}` tags (listed in Web Builder's Help),
+Site Builder's privacy and cookie policies on every site, club terms, payment
 methods and the Payments block; Edit Access with disable/enable; player
 profiles, guardians, and player files with logs; News, Schedule (grid,
 locations, calendar), Schedule & News block; sponsors (levels, dates,
@@ -137,10 +138,10 @@ republishing; dev impersonation.
 
 ## Messaging
 
-- [ ] **Team messaging, in-app** (decided 2026-12-24; email/SMS later,
-      below). Built: Messages, Announcements and the Players + Coaches
-      group with files (docs/architecture.md, Messages). Left: email/SMS
-      alerts (below).
+- [x] **Team messaging, in-app** (decided 2026-12-24): Messages,
+      Announcements and the Players + Coaches group with files
+      (docs/architecture.md, Messages). Email/SMS copies go through Send
+      email/text (below); real delivery waits on SES and an SMS provider.
       Per team, three sections:
   - **Messages**: group conversations. Coaches and the Team Parent to
     parents and/or coaches; parents to the group, other parents, coaches.
@@ -173,17 +174,6 @@ republishing; dev impersonation.
       SMS provider are in. Large sends: queue per batch (SQS) instead of
       sending in the request or the sweep.
 
-## Social posting
-
-- [ ] Compose once (text, photos, link) to the site's news plus connected
-      accounts.
-- [ ] Instagram: Graph API with a Business/Creator account linked to a
-      Facebook Page, Meta app review, media required. Facebook comes almost
-      free.
-- [ ] X: paid API tier; check pricing first.
-- [ ] Per-club OAuth, encrypted tokens (Secrets Manager/KMS), refresh;
-      scheduled posts and per-platform history.
-
 ## Compliance and platform
 
 Legal items (counsel, policies, agreements): docs/legal.md.
@@ -210,4 +200,5 @@ Legal items (counsel, policies, agreements): docs/legal.md.
 2. Registration (portal action + block) with Stripe and discount codes.
 3. Billing.
 4. Messaging.
-5. Social posting (start Meta app review early).
+
+Social posting moved to docs/future-modules.md (2026-12-25).

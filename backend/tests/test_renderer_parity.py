@@ -1190,7 +1190,7 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="/s/">Club</a>', html)
         # Every footer links the platform's Cookie policy.
         self.assertIn('<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>&copy; 2026 Club</span>'
-                      '<span class="sb-footer-legal"><a href="/s/legal/cookies/">Cookie policy</a></span></div></footer>', html)
+                      '<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/cookies/">Cookie policy</a></span></div></footer>', html)
         footer = lambda theme: renderer.render_page({"name": "Club", "theme": theme}, PAGES[:1], PAGES[0], ctx)
         self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-primary);--sb-ftr-text:var(--sb-on-primary, #fff)">', footer({"footer_bg": "accent"}))
         self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))">',
@@ -1206,7 +1206,8 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/terms/">Terms</a>'
                       '<a href="/s/legal/cookies/">Cookie policy</a></span>', legal)
         blank = renderer.render_page({"name": "Club"}, PAGES[:1], PAGES[0], dict(ctx, info={"privacy": " \n ", "terms": ["x"], "cookies": "Club's own"}))
-        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/cookies/">Cookie policy</a></span>', blank)
+        self.assertIn('<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a>'
+                      '<a href="/s/legal/cookies/">Cookie policy</a></span>', blank)
         side = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "side"}}, PAGES[:1], PAGES[0], ctx)
         self.assertNotIn("sb-header-banner", side)
         custom = renderer.render_page({"name": "Club", "theme": {"header_custom": "on", "header_icon": "off", "header_bg": "accent", "nav": "split",
@@ -1240,22 +1241,34 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('href="/s/bad/"', html)  # an unsafe link is ignored
 
     def test_legal_pages(self):
-        infos = [{"privacy": "# Privacy\n\nWe keep **nothing**.\n\n<script>alert(1)</script>", "terms": NASTY},
-                 {"privacy": "Only privacy", "terms": "   "}, {"privacy": 5, "terms": "Terms only"}, {}]
+        infos = [{"privacy": "# Privacy\n\nWe keep **nothing**.\n\n<script>alert(1)</script>", "terms": NASTY,
+                  "email": "hi@club.example", "mailing_address": " PO Box 1\r\n\n\t Town, ST <b>x</b> **y** [z](javascript:1) "},
+                 {"privacy": "Only privacy", "terms": "   ", "street_address": "1 Main St\rTown"},
+                 {"privacy": 5, "terms": "Terms only", "email": ["x"], "mailing_address": " \n\t "}, {}]
         for info in infos:
             self.assert_same(SITE, PAGES[:1] + renderer.legal_pages(info),
                              {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "info": info})
         self.assertEqual([p["path"] for p in renderer.legal_pages(infos[0])], ["legal/privacy", "legal/terms", "legal/cookies"])
-        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[2])], ["legal/terms", "legal/cookies"])
+        self.assertEqual([p["path"] for p in renderer.legal_pages(infos[2])], ["legal/privacy", "legal/terms", "legal/cookies"])
+        self.assertEqual([p["path"] for p in renderer.legal_pages({})], ["legal/privacy", "legal/cookies"])
         # The cookie policy is the platform's: a club can't replace it.
-        cookies = renderer.legal_pages({"cookies": "<b>mine</b>"})[0]
+        cookies = next(p for p in renderer.legal_pages({"cookies": "<b>mine</b>"}) if p["path"] == "legal/cookies")
         html = renderer.render_page(SITE, PAGES[:1], cookies, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": {"cookies": "<b>mine</b>"}})
         self.assertIn("<h1>Cookie policy</h1><p>Last updated: December 19, 2026</p>", html)
         self.assertIn("<h2>The short version</h2>", html)
         self.assertNotIn("mine", html)
         html = renderer.render_page(SITE, PAGES[:1], renderer.legal_pages(infos[0])[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": infos[0]})
-        self.assertIn("<h1>Privacy policy</h1><h2>Privacy</h2><p>We keep <strong>nothing</strong>.</p><p>&lt;script&gt;", html)
+        # The privacy policy is the platform's too, ending with the club's
+        # contacts; a club's own text is ignored.
+        self.assertIn("<h1>Privacy policy</h1><p>Last updated: December 25, 2026</p>", html)
+        self.assertNotIn("We keep", html)
+        self.assertIn("<li><strong>Email:</strong> hi@club.example</li>", html)
+        self.assertIn("<li><strong>Mail:</strong> PO Box 1, Town, ST &lt;b&gt;x&lt;/b&gt; <strong>y</strong>", html)
+        self.assertNotIn("javascript:", html)
         self.assertEqual(html.count("<script"), 1)
+        street = renderer.render_page(SITE, PAGES[:1], renderer.legal_pages(infos[1])[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": infos[1]})
+        self.assertIn("<li><strong>Mail:</strong> 1 Main St, Town</li>", street)
+        self.assertNotIn("<strong>Email:", street)
 
     def test_block_layout(self):
         blocks = []

@@ -80,10 +80,10 @@ def _club(site_id, email):
             name = name or str(me.get("name") or "").strip()
             any_family = True
             parent_of |= {players[pid].get("team_id") for pid in family_players(family) if pid in players} - {"", None}
-    manages = {tid for tid in parent_of if email in map(_lower, teams[tid].get("team_parent_emails") or [])} if parent_of else set()
+    parent_of &= set(teams)  # a child's row may name a team that's gone
+    manages = {tid for tid in parent_of if email in map(_lower, teams[tid].get("team_parent_emails") or [])}
     if admin:
         manages = set(teams) | {CLUB}
-    parent_of &= set(teams)
     if any_family:
         parent_of.add(CLUB)
     if "coach" in staff_roles(member):
@@ -248,6 +248,8 @@ def _save(club, email, sheet_id, body):
         if "revision" in body and body["revision"] != sheet.get("revision"):
             return json_response(409, {"error": "Someone changed this sign-up. Reload it and try again."})
         team_id = str(body.get("team_id", sheet["team_id"]) or "")
+        if team_id != sheet["team_id"] and any(s.get("volunteers") for s in sheet.get("slots") or []):
+            return json_response(400, {"error": "People have signed up, so the team can't change. Make a new sign-up instead."})
     else:
         sheet = {"site_id": site_id, "sheet_id": str(uuid.uuid4()), "created_at": now, "created_by": email,
                  "title": "", "date": "", "start_time": "", "end_time": "", "location_id": "", "location": "", "notes": "",
@@ -333,6 +335,8 @@ def _when(sheet):
         return f"{h % 12 or 12}:{m} {'PM' if h >= 12 else 'AM'}"
     if sheet.get("start_time"):
         text += f", {clock(sheet['start_time'])}" + (f" to {clock(sheet['end_time'])}" if sheet.get("end_time") else "")
+    elif sheet.get("end_time"):
+        text += f", until {clock(sheet['end_time'])}"
     return text
 
 
@@ -361,16 +365,21 @@ def _confirm(club, sheet, slot, email):
                f"{_details(site['site_id'], sheet, slot.get('task') or 'Volunteer')}", site=site)
 
 
-def _phones(site_id):
-    """Sign-in email -> phone, from the club's families (texts still need
-    that phone's consent: send_sms_bulk)."""
-    phones = {}
+def _reachable(site):
+    """Sign-in email -> phone ("" if none) of everyone who may still
+    volunteer: sign-in people of open families, not disabled (Edit Access).
+    Volunteers who lost access get no reminders or messages; texts still
+    need the phone's consent (send_sms_bulk)."""
+    site_id, today = site["site_id"], club_today(site)
+    people = {}
     for family in query_all(families_table, site_id):
-        for person in [family.get("parent") or {}] + list(family.get("contacts") or []):
+        if not family_open(family, today):
+            continue
+        for person in [family.get("parent") or {}] + [c for c in family.get("contacts") or [] if c.get("can_sign_in") is True]:
             email = _lower(person.get("email"))
-            if email and normalize_phone(person.get("phone")):
-                phones.setdefault(email, person["phone"])
-    return phones
+            if email and not people.get(email):
+                people[email] = person.get("phone") if normalize_phone(person.get("phone")) else ""
+    return {e: p for e, p in people.items() if not access_blocked(site_id, e)}
 
 
 def _remind():
@@ -385,18 +394,20 @@ def _remind():
         for site in page.get("Items", []):
             site_id = site["site_id"]
             tomorrow = (date.fromisoformat(club_today(site)) + timedelta(days=1)).isoformat()
-            phones = None
+            reachable = None
             for sheet in query_all(signups_table, site_id):
                 if sheet.get("date") != tomorrow or sheet.get("reminded_on") == tomorrow:
                     continue
-                if phones is None:
-                    phones = _phones(site_id)
+                if reachable is None:
+                    reachable = _reachable(site)
                 for slot in sheet.get("slots") or []:
                     for v in slot.get("volunteers") or []:
+                        if v.get("email") not in reachable:
+                            continue
                         sent += send_email([v.get("email")], f"Reminder: {slot.get('task') or 'volunteering'} tomorrow",
                                            f"A reminder that you're volunteering with {site.get('name') or 'the club'} tomorrow.\n\n"
                                            f"{_details(site_id, sheet, slot.get('task') or 'Volunteer')}", site=site, optional=True)
-                    numbers = [phones[v["email"]] for v in slot.get("volunteers") or [] if v.get("email") in phones]
+                    numbers = [reachable[v["email"]] for v in slot.get("volunteers") or [] if reachable.get(v.get("email"))]
                     if numbers:
                         place = _place_text(site_id, sheet)
                         text = (f"Reminder: you're volunteering tomorrow ({slot.get('task') or 'volunteer'}), "
@@ -425,7 +436,7 @@ def _message(club, email, sheet_id, body):
     subject = " ".join(str(body.get("subject") or "").split())[:120] or f"About {sheet.get('title') or 'your sign-up'}"
     if not text or len(text) > 2000:
         return json_response(400, {"error": "Write a message (up to 2,000 characters)."})
-    emails = {v.get("email") for s in sheet.get("slots") or [] for v in s.get("volunteers") or []} - {None, ""}
+    emails = {v.get("email") for s in sheet.get("slots") or [] for v in s.get("volunteers") or []} & set(_reachable(site))
     if not emails:
         return json_response(400, {"error": "Nobody has signed up yet."})
     sent = send_email(sorted(emails), subject, f"{text}\n\n—\n{sheet.get('title') or 'Volunteer sign-up'}: {_when(sheet)}",

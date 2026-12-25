@@ -637,11 +637,15 @@ def record_payment(site, payment, last4, actor):
     if payment.get("gift"):
         fee, donation = 0, 0
         entries = _gift_entries(payment, common)
+    # Paying at registration: fixed ids, so two checkouts for the same
+    # registration (two tabs, a double click) can't both record: the second
+    # transaction's conditional put fails.
+    rid = payment.get("registration_id")
     if fee:
-        entries.append({**common, "entry_id": str(uuid.uuid4()), "kind": "payment", "amount_cents": fee,
+        entries.append({**common, "entry_id": f"regpay-{rid}" if rid else str(uuid.uuid4()), "kind": "payment", "amount_cents": fee,
                         "description": payment.get("description") or "Online payment"})
     if donation:
-        entries.append({**common, "entry_id": str(uuid.uuid4()), "kind": "donation", "amount_cents": donation,
+        entries.append({**common, "entry_id": f"regdon-{rid}" if rid else str(uuid.uuid4()), "kind": "donation", "amount_cents": donation,
                         "description": "Donation"})
     entry = entries[0]
     try:
@@ -659,7 +663,11 @@ def record_payment(site, payment, last4, actor):
     except ClientError as exc:
         if exc.response["Error"]["Code"] not in ("TransactionCanceledException", "ConditionalCheckFailedException"):
             raise
-        return payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
+        current = payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
+        if current.get("status") == "open" and rid:  # another checkout paid this registration first
+            _close(current, "canceled", "This registration was already paid.")
+            current = payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
+        return current
     payment.update(status="paid", entry_id=entry["entry_id"], last4=last4, paid_at=now, error="")
     if payment.get("gift"):
         _gift_receipt(site, payment, entry, common["reference"])
@@ -772,7 +780,7 @@ def _receipt(site, payment, fee, donation, reference):
         lines.append(f"Donation: {_dollars(donation)}")
     site_id = site["site_id"]
     lines.append(f"Your statement: {app_link(f'#/sites/{site_id}/parent/billing')}")
-    send_email(family_sign_in_emails(family), f"{club}: payment received, {_dollars(fee + donation)}", "\n\n".join(lines + [club]))
+    send_email(family_sign_in_emails(family), f"{club}: payment received, {_dollars(fee + donation)}", "\n\n".join(lines + [club]), site=site)
 
 
 def _dollars(cents):
