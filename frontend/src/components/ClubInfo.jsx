@@ -320,14 +320,27 @@ const PROFILE_FIELDS = [
     hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
   },
 ];
-const BLANK_INFO = Object.fromEntries(CLUB_INFO_KEYS.map((k) => [k, ""]));
+// Non-profit status: Registration can then ask families for a donation.
+const ORGANIZATION_FIELDS = [
+  {
+    name: "nonprofit",
+    label: "Non-profit",
+    type: "select",
+    half: true,
+    options: [["", "No"], ["on", "Yes: a registered non-profit, e.g. 501(c)(3)"]],
+    hint: "Lets programs ask families for an optional donation when they pay at registration.",
+  },
+  { name: "ein", label: "EIN (tax ID)", type: "text", half: true, placeholder: "12-3456789", showIf: (v) => v.nonprofit === "on", hint: "Optional. For donation receipts." },
+];
+const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "nonprofit", "ein"].map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
 function clubIdentity(site) {
   return Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""]));
 }
 
-export function ClubInfoSection({ site, onSaved }) {
+// canEditPayments: admins only (where families send money).
+export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
   const id = useId();
   const header = useRef(null);
   const [tab, setTab] = useState("overview");
@@ -356,7 +369,8 @@ export function ClubInfoSection({ site, onSaved }) {
   const [conflictBy, setConflictBy] = useState(null);
   const dirty = (fields) => fields.some(({ name }) => (values[name] || "") !== (site.info?.[name] || ""));
   const changes = {
-    overview: values.timezone !== timezone || dirty(CONTACT_FIELDS) || IDENTITY_KEYS.some((k) => identity[k] !== (site[k] || "")),
+    overview:
+      values.timezone !== timezone || dirty(CONTACT_FIELDS) || dirty(ORGANIZATION_FIELDS) || IDENTITY_KEYS.some((k) => identity[k] !== (site[k] || "")),
     links: dirty(WEBSITE_FIELDS) || dirty(SOCIAL_FIELDS),
     policies: dirty(LEGAL_FIELDS),
     payments: JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []),
@@ -468,6 +482,8 @@ export function ClubInfoSection({ site, onSaved }) {
               <div className="club-contact">
                 <FieldList fields={CONTACT_FIELDS} values={values} onChange={editInfo} />
               </div>
+              <h2>Organization</h2>
+              <FieldList fields={ORGANIZATION_FIELDS} values={values} onChange={editInfo} />
             </>
           )}
           {key === "links" && (
@@ -487,7 +503,15 @@ export function ClubInfoSection({ site, onSaved }) {
               </div>
             </>
           )}
-          {key === "payments" && (
+          {key === "payments" && !canEditPayments && (
+            <p className="muted">
+              Only club admins change payment methods, since this is where families send money.{" "}
+              {(values.payments || []).length
+                ? `This club lists ${values.payments.length} payment method${values.payments.length === 1 ? "" : "s"}.`
+                : "None are set up yet."}
+            </p>
+          )}
+          {key === "payments" && canEditPayments && (
             <PaymentMethods
               methods={values.payments || []}
               mailingAddress={values.mailing_address}

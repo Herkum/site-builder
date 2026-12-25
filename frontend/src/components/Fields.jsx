@@ -344,7 +344,7 @@ function ListField({ field, value, onChange }) {
                   {field.itemLabel} {index + 1}
                 </span>
               )}
-              <span className="list-item-actions">
+              {!field.fixed && <span className="list-item-actions">
                 <button type="button" className="icon-btn" title="Move up" disabled={index === 0} onClick={() => move(index, -1)}>
                   ↑
                 </button>
@@ -360,7 +360,7 @@ function ListField({ field, value, onChange }) {
                 <button type="button" className="icon-btn" title="Remove" onClick={() => remove(index)}>
                   ×
                 </button>
-              </span>
+              </span>}
             </div>
             {!shut && (
               <div className="list-item-body">
@@ -370,9 +370,11 @@ function ListField({ field, value, onChange }) {
           </div>
         );
       })}
-      <button type="button" className="btn btn-sm" disabled={!!field.max && items.length >= field.max} onClick={add}>
-        {field.max && items.length >= field.max ? `Up to ${field.max}` : `+ Add ${field.itemLabel.toLowerCase()}`}
-      </button>
+      {!field.fixed && (
+        <button type="button" className="btn btn-sm" disabled={!!field.max && items.length >= field.max} onClick={add}>
+          {field.max && items.length >= field.max ? `Up to ${field.max}` : `+ Add ${field.itemLabel.toLowerCase()}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -935,7 +937,7 @@ function Field({ field, value, onChange, visual }) {
     case "checkbox":
       return (
         <label className="checkbox">
-          <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
+          <input type="checkbox" checked={value === true} disabled={field.disabled} onChange={(e) => onChange(e.target.checked)} />
           {field.text}
           {/* No label above it: the hint goes beside the words. */}
           {!field.label && field.hint && <InfoTip>{field.hint}</InfoTip>}

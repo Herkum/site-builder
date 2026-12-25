@@ -326,6 +326,54 @@ export const BLOCK_TYPES = {
     ],
     defaults: { heading: "Ways to give", purpose: "donation", layout: "cards" },
   },
+  registration: {
+    label: "Registration",
+    description: "Your programs open for registration, with dates, prices and divisions, and a Register button (from the Registration action)",
+    fields: [
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["cards", "Cards"],
+          ["list", "List"],
+        ],
+      },
+      {
+        name: "include",
+        label: "Programs",
+        type: "select",
+        options: [
+          ["", "Open and opening soon"],
+          ["all", "Also closed ones"],
+        ],
+        hint: "Draft programs never show.",
+      },
+      {
+        name: "show",
+        label: "Show on each program",
+        type: "checklist",
+        options: [
+          ["season", "Season"],
+          ["dates", "Registration dates"],
+          ["price", "Price"],
+          ["divisions", "Divisions"],
+          ["summary", "Description"],
+          ["location", "Location"],
+        ],
+        fallback: () => ["season", "dates", "price", "divisions", "summary", "location"],
+      },
+      { name: "buttonText", label: "Button text", type: "text", hint: "On open programs; it opens your club's sign-in, then Registration. Blank = Register." },
+      { name: "note", label: "Text under the programs", type: "textarea", rows: 3, hint: "Optional. {{club.email}} becomes your club's email. " + MARKDOWN_HINT },
+    ],
+    defaults: {
+      heading: "Register",
+      layout: "cards",
+      buttonText: "Register",
+      note: "Sign in with the email the club has for your family. New to the club? Email us at {{club.email}}.",
+    },
+  },
   packages: {
     label: "Sponsor packages",
     description: "Your sponsor levels with price, what's offered, and benefits, to invite new sponsors (from the Sponsors action)",

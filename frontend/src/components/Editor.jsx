@@ -8,6 +8,12 @@ import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
 import RegistrationAdmin from "./RegistrationAdmin.jsx";
 import Messages from "./Messages.jsx";
+import SendMessage from "./SendMessage.jsx";
+import StaffProfile from "./StaffProfile.jsx";
+import Signups from "./Signups.jsx";
+import Billing from "./Billing.jsx";
+import Tasks from "./Tasks.jsx";
+import Activity from "./Activity.jsx";
 import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { SponsorsSection } from "./Sponsors.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
@@ -81,6 +87,8 @@ export default function Editor({ siteId, workspace, action }) {
     families: [],
     programs: [],
     registrations: [],
+    discounts: [],
+    public_programs: [],
   });
   const [section, setSection] = useState(null); // an action: "pages" | "schedule" | "players" | ...
   const myEmail = (currentEmail() || "").toLowerCase();
@@ -167,6 +175,9 @@ export default function Editor({ siteId, workspace, action }) {
           families: data.families || [],
           programs: data.programs || [],
           registrations: data.registrations || [],
+          discounts: data.discounts || [],
+          // Registration blocks in the preview (as of loading the club).
+          public_programs: data.public_programs || [],
         });
       },
       (e) => setLoadError(e.message),
@@ -574,9 +585,9 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations } =
+      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations, discounts, public_programs } =
         update({ site, ...current });
-      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations };
+      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations, discounts, public_programs };
     });
 
   const where = (() => {
@@ -685,16 +696,28 @@ export default function Editor({ siteId, workspace, action }) {
       {section !== "pages" && (
         <main className="club-section">
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
-          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} myEmail={myEmail} />}
+          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} gamesAll={roles.includes("scorekeeper")} myEmail={myEmail} />}
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
-          {section === "registration" && <RegistrationAdmin club={club} setClub={setClub} />}
+          {section === "registration" && <RegistrationAdmin
+              club={club}
+              setClub={setClub}
+              canManage={roles.includes("admin") || roles.includes("club_manager")}
+              canSetFees={roles.includes("admin") || roles.includes("accounting")}
+            />}
           {section === "messages" && <Messages siteId={siteId} />}
+          {section === "send" && <SendMessage siteId={siteId} />}
+          {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
+          {section === "signups" && <Signups siteId={siteId} />}
+          {section === "billing" && <Billing siteId={siteId} />}
+          {section === "tasks" && <Tasks siteId={siteId} roles={roles} />}
+          {section === "activity" && <Activity siteId={siteId} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
-          {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} />}
+          {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}
           {section === "info" && (
             <ClubInfoSection
               site={site}
+              canEditPayments={roles.includes("admin")}
               onSaved={(saved) => {
                 const { name, description, logo, info, info_updated_at } = saved;
                 setSite((s) => ({ ...s, name, description, logo, info, info_updated_at }));
@@ -793,6 +816,7 @@ export default function Editor({ siteId, workspace, action }) {
               sponsors={clubData.sponsors}
               sponsorTiers={clubData.sponsor_tiers}
               sponsorLevels={clubData.sponsor_levels}
+              programs={clubData.public_programs}
               selectedBlockId={mode === "style" ? null : blockId}
               selectedLabel={
                 mode === "build" && block && BLOCK_TYPES[block.type]

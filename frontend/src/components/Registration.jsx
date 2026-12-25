@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { money, personName, priceText, statusClass, statusLabel } from "../registration.js";
+import { money, personName, priceText, statusClass, statusLabel, toCents } from "../registration.js";
 import { formatDate } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
 
-// Parents' Registration (registrations Lambda). No payments yet: the club
-// records fees and marks them paid.
+// Parents' Registration (registrations Lambda). A program may have waivers
+// to sign, questions to answer and a discount code; once submitted, the fee
+// (plus a donation, when a non-profit club asks) can be paid right away
+// through the online checkout (PayModal; billing Lambda), else it's billed
+// when the club accepts.
 
 // One entry per child (the family has a player row per team).
 function uniqueChildren(children) {
@@ -37,15 +40,35 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
   const [playerId, setPlayerId] = useState(preset?.player_id || (first ? mine[0]?.player_id : "") || "new");
   const [child, setChild] = useState({ first_name: "", last_name: "", birth_date: "" });
   const [note, setNote] = useState("");
+  const [answers, setAnswers] = useState({});
+  const [signed, setSigned] = useState({}); // waiver_id -> { agreed, signed_name }
+  const [code, setCode] = useState("");
+  const [applied, setApplied] = useState(null); // { code, discount_cents, fee_cents } for this division
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const discount = applied && applied.division_id === division.division_id ? applied : null;
+
+  async function applyCode() {
+    setError("");
+    try {
+      const result = await api.checkCode(siteId, { code, program_id: program.program_id, division_id: division.division_id, family_id: familyId });
+      setApplied({ ...result, division_id: division.division_id });
+    } catch (e) {
+      setApplied(null);
+      setError(e.message);
+    }
+  }
 
   async function submit() {
     setBusy(true);
     setError("");
     try {
-      const body = { program_id: program.program_id, division_id: division.division_id, family_id: familyId, note };
-      onDone(await api.register(siteId, playerId === "new" ? { ...body, child } : { ...body, player_id: playerId }));
+      const body = {
+        program_id: program.program_id, division_id: division.division_id, family_id: familyId, note, answers,
+        waivers: (program.waivers || []).map((w) => ({ waiver_id: w.waiver_id, ...(signed[w.waiver_id] || {}) })),
+        ...(code.trim() ? { code: code.trim() } : {}),
+      };
+      onDone(await api.register(siteId, playerId === "new" ? { ...body, child } : { ...body, player_id: playerId }), program);
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -136,16 +159,65 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
             </label>
           </div>
         )}
+        {(program.questions || []).map((q) => (
+          <label className="field" key={q.question_id}>
+            {q.label}
+            {q.required ? " *" : " (optional)"}
+            {q.kind === "text" ? (
+              <input value={answers[q.question_id] || ""} maxLength={500} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })} />
+            ) : (
+              <select value={answers[q.question_id] || ""} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })}>
+                <option value="">Choose…</option>
+                {(q.kind === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : q.options.map((o) => [o, o])).map(([v, l]) => (
+                  <option key={v} value={v}>{l}</option>
+                ))}
+              </select>
+            )}
+          </label>
+        ))}
         <label className="field">
           Note for the club (optional)
           <textarea rows={2} maxLength={500} value={note} placeholder="e.g. Plays up a year, needs a size M jersey" onChange={(e) => setNote(e.target.value)} />
         </label>
+        {(program.waivers || []).map((w) => {
+          const s = signed[w.waiver_id] || {};
+          const set = (patch) => setSigned({ ...signed, [w.waiver_id]: { ...s, ...patch } });
+          return (
+            <fieldset className="reg-waiver" key={w.waiver_id}>
+              <legend>{w.title}</legend>
+              <div className="reg-waiver-text" tabIndex={0}>{w.text}</div>
+              <label className="check-row">
+                <input type="checkbox" checked={!!s.agreed} onChange={(e) => set({ agreed: e.target.checked })} />
+                I have read and agree to “{w.title}”.
+              </label>
+              <label className="field">
+                Type your full name to sign
+                <input value={s.signed_name || ""} maxLength={100} onChange={(e) => set({ signed_name: e.target.value })} />
+              </label>
+            </fieldset>
+          );
+        })}
+        {division.fee_cents > 0 && (
+          <div className="field">
+            Discount code (optional)
+            <div className="reg-code">
+              <input value={code} maxLength={20} onChange={(e) => { setCode(e.target.value.toUpperCase()); setApplied(null); }} />
+              <button type="button" className="btn btn-sm" disabled={!code.trim()} onClick={applyCode}>Apply</button>
+            </div>
+          </div>
+        )}
       </div>
       <div className="reg-cost">
         <div className="reg-line">
           <span>Registration fee</span>
-          <strong>{money(division.fee_cents)}</strong>
+          <strong>{discount ? <><s className="muted">{money(discount.list_fee_cents)}</s> {money(discount.fee_cents)}</> : money(division.fee_cents)}</strong>
         </div>
+        {discount && (
+          <div className="reg-line">
+            <span>Code {discount.code}</span>
+            <strong>−{money(discount.discount_cents)}</strong>
+          </div>
+        )}
         {division.monthly_cents > 0 && (
           <div className="reg-line">
             <span>Monthly fee</span>
@@ -157,15 +229,102 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
         {division.monthly_cents > 0 && division.months > 0 && (
           <div className="reg-line">
             <span>Total</span>
-            <strong>{money(division.fee_cents + division.monthly_cents * division.months)}</strong>
+            <strong>{money((discount ? discount.fee_cents : division.fee_cents) + division.monthly_cents * division.months)}</strong>
           </div>
         )}
       </div>
       <p className="muted small">
         {division.full
           ? "This division is full: you'll join the waitlist, and the club will let you know if a spot opens."
-          : "The club reviews each registration. No payment is taken here; the club will tell you how to pay."}
+          : data.online
+            ? "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
+            : "The club reviews each registration. The registration fee is billed when the club accepts it."}
       </p>
+    </Modal>
+  );
+}
+
+// Pay a registration now: its fee, plus a donation when a non-profit club's
+// program asks for one (paid only here, never billed). Goes to the online
+// checkout; "Later" leaves the fee to be billed when the club accepts.
+function PayModal({ siteId, registration, program, onClose }) {
+  const donation = program?.donation;
+  const fee = registration.fee_cents || 0;
+  const [pick, setPick] = useState(""); // "", a suggested amount in cents, or "other"
+  const [other, setOther] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  let gift = 0;
+  let giftError = "";
+  try {
+    gift = pick === "other" ? (other.trim() ? toCents(other, "Donation") : 0) : Number(pick) || 0;
+  } catch (e) {
+    giftError = e.message;
+  }
+  const total = fee + gift;
+
+  async function pay() {
+    setBusy(true);
+    setError("");
+    try {
+      const checkout = await api.startRegistrationCheckout(siteId, registration.registration_id, gift);
+      window.location.hash = checkout.checkout_url;
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={fee ? "Pay the registration fee" : "Make a donation"}
+      onClose={onClose}
+      footer={
+        <>
+          {error && <span className="modal-footer-error">{error}</span>}
+          <button className="btn" onClick={onClose} disabled={busy}>{fee ? "Pay later" : "No thanks"}</button>
+          <button className="btn btn-primary" onClick={pay} disabled={busy || !!giftError || total < 100}>
+            {busy ? "Opening checkout…" : `Pay ${money(total)}`}
+          </button>
+        </>
+      }
+    >
+      <div className="reg-cost">
+        {fee > 0 && (
+          <div className="reg-line">
+            <span>{personName(registration)} · registration fee</span>
+            <strong>{money(fee)}</strong>
+          </div>
+        )}
+        {gift > 0 && (
+          <div className="reg-line">
+            <span>Donation</span>
+            <strong>{money(gift)}</strong>
+          </div>
+        )}
+      </div>
+      {donation && (
+        <fieldset className="reg-donation">
+          <legend>Add a donation?</legend>
+          {donation.message && <p>{donation.message}</p>}
+          <div className="chips">
+            {[["", "No donation"], ...donation.amounts.map((a) => [String(a), money(a)]), ["other", "Other amount"]].map(([v, l]) => (
+              <button key={v} type="button" className={pick === v ? "chip on" : "chip"} aria-pressed={pick === v} onClick={() => setPick(v)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          {pick === "other" && (
+            <label className="field">
+              Donation ($)
+              <input inputMode="decimal" value={other} onChange={(e) => setOther(e.target.value)} />
+            </label>
+          )}
+          {giftError && <p className="error-text">{giftError}</p>}
+          <p className="muted small">The club is a non-profit. A donation is optional and doesn't affect the registration.</p>
+        </fieldset>
+      )}
+      <p className="muted small">If the club declines the registration, the fee stays as credit on your family's account until the club refunds it.</p>
     </Modal>
   );
 }
@@ -175,7 +334,7 @@ const programStatus = (program) =>
 
 // The selected program: per child, their active registrations and the
 // divisions still open to them (several per program, each once).
-function ProgramProfile({ siteId, program, data, setData, onRegister }) {
+function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const open = program.state === "open";
@@ -252,10 +411,24 @@ function ProgramProfile({ siteId, program, data, setData, onRegister }) {
                     <span>{division?.schedule || ""}</span>
                     <div className="reg-price">
                       <strong>{priceText(r, true)}</strong>
-                      <span className="muted small">{r.fee_cents ? (r.paid ? "Registration fee paid" : "Registration fee not paid yet") : ""}</span>
+                      <span className="muted small">
+                        {r.paid_ahead
+                          ? "Paid"
+                          : r.fee_cents
+                            ? r.status === "accepted"
+                              ? "Registration fee: see Billing"
+                              : "Billed when the club accepts"
+                            : ""}
+                        {r.discount_code ? ` · code ${r.discount_code}` : ""}
+                      </span>
                     </div>
                     <span className="reg-actions">
                       <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
+                      {r.pay_now && (
+                        <button className="btn btn-sm btn-primary" onClick={() => onPay({ registration: r, program })}>
+                          {r.fee_cents ? "Pay now" : "Donate"}
+                        </button>
+                      )}
                       {r.status !== "accepted" && (
                         <button className="btn btn-sm btn-ghost" disabled={busy === r.registration_id} onClick={() => withdraw(r)}>
                           Withdraw
@@ -296,16 +469,20 @@ export default function Registration({ siteId, onFamilyChanged }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
   const [registering, setRegistering] = useState(null);
+  const [paying, setPaying] = useState(null); // { registration, program }
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     api.getMyRegistrations(siteId).then(setData, (e) => setError(e.message));
   }, [siteId]);
 
-  function done({ players, ...saved }) {
+  function done({ players, ...saved }, program) {
+    // Offer to pay right away (the fee, and a donation if asked).
+    const payable = data.online && (saved.fee_cents > 0 || !!program?.donation);
+    const row = { ...saved, pay_now: payable, paid_ahead: false };
     setData((d) => ({
       ...d,
-      registrations: [...d.registrations, saved],
+      registrations: [...d.registrations, row],
       // A child added while registering is now one of the family's.
       children: [...d.children, ...(players || []).map((p) => ({ family_id: saved.family_id, player_id: p.player_id, first_name: p.first_name, last_name: p.last_name, team: "" }))],
     }));
@@ -316,6 +493,7 @@ export default function Registration({ siteId, onFamilyChanged }) {
     );
     setRegistering(null);
     setSelected(saved.program_id);
+    if (payable) setPaying({ registration: row, program });
     if (players?.length) onFamilyChanged?.();
   }
 
@@ -336,7 +514,10 @@ export default function Registration({ siteId, onFamilyChanged }) {
       <div className="players-heading">
         <h1>Registration</h1>
       </div>
-      <p className="muted">Register your children for the club's programs. The club reviews each registration; no payment is taken here.</p>
+      <p className="muted">
+        Register your children for the club's programs. The club reviews each registration
+        {data.online ? "; you can pay the fee when you register or later from Billing." : "; the fee is billed when it's accepted."}
+      </p>
       {notice && (
         <p className="reg-notice" role="status">
           {notice}
@@ -362,7 +543,7 @@ export default function Registration({ siteId, onFamilyChanged }) {
           </div>
         </aside>
         {program ? (
-          <ProgramProfile key={program.program_id} siteId={siteId} program={program} data={data} setData={setData} onRegister={setRegistering} />
+          <ProgramProfile key={program.program_id} siteId={siteId} program={program} data={data} setData={setData} onRegister={setRegistering} onPay={setPaying} />
         ) : (
           <p className="muted">
             {search ? "No programs match this search." : shownView === "mine" ? "No registrations yet. Pick an open program to register a child." : "No programs are open for registration right now."}
@@ -370,6 +551,7 @@ export default function Registration({ siteId, onFamilyChanged }) {
         )}
       </div>
       {registering && <RegisterModal siteId={siteId} data={data} {...registering} onClose={() => setRegistering(null)} onDone={done} />}
+      {paying && <PayModal siteId={siteId} {...paying} onClose={() => setPaying(null)} />}
     </div>
   );
 }

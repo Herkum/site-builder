@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { STATUSES, overrideDollars, personName, priceText, statusClass, statusLabel, toCents, toDollars } from "../registration.js";
 import { teamLabel } from "../teams.js";
@@ -7,12 +7,21 @@ import { SeasonsSection, familyGuardians, formatDate, replaceIn } from "./ClubSe
 
 // Admins' Registration section (registrations Lambda): the programs families
 // register for, their registrations to review (accept puts the child on the
-// division's team), and seasons. No payments yet: fees are recorded and
-// marked paid by hand.
+// division's team), and seasons. Accepting posts the registration fee to
+// the family's Billing ledger; payments are recorded in Billing, and the
+// Billing column shows each fee's status from there.
+const FEE_LABELS = { paid: "Paid", partial: "Partly paid", due: "Billed", overdue: "Overdue" };
+const FEE_CLASS = { paid: "pill pill-live", partial: "pill", due: "pill", overdue: "pill pill-danger" };
 const VIEWS = [
   ["programs", "Programs"],
   ["registrations", "Registrations"],
+  ["discounts", "Discount codes"],
   ["seasons", "Seasons"],
+];
+const QUESTION_KINDS = [
+  ["text", "Text"],
+  ["choice", "Pick one"],
+  ["yes_no", "Yes / No"],
 ];
 const PROGRAM_STATUSES = [
   ["draft", "Draft (hidden from families)"],
@@ -23,10 +32,19 @@ const ACTIVE = ["pending", "accepted", "waitlisted"];
 
 const isoDay = (ms) => (ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "");
 
-function ProgramsView({ club, setClub }) {
+// No overlap in who writes what: canManage (admins, Club Managers) edits
+// everything but fees; canSetFees (admins, Accounting) edits fees. Each sees
+// the other's fields read-only.
+const optionLabel = (options) => (v) => options.find(([value]) => value === v)?.[1] || "—";
+const locked = (field, display = (v) => v || "—") => ({ ...field, readOnly: true, display });
+
+function ProgramsView({ club, setClub, canSetFees, canManage }) {
   const { site, seasons = [], teams = [], programs = [], registrations = [] } = club;
   const seasonName = (id) => seasons.find((s) => s.season_id === id)?.name || "—";
   const counts = (id) => registrations.filter((r) => r.program_id === id && ACTIVE.includes(r.status)).length;
+  const feeLock = canSetFees ? {} : { readOnly: true, display: (v) => (v ? `$${v}` : "—") };
+  // Everything but fees, for those who don't manage Registration (Accounting).
+  const lock = (field, display) => (canManage ? field : locked(field, display));
   // The form edits fees in dollars (a division's blank = the program's) and
   // numbers as text.
   const items = programs.map((p) => ({
@@ -40,7 +58,14 @@ function ProgramsView({ club, setClub }) {
       monthly: overrideDollars(d.monthly_cents),
       capacity: d.capacity ? String(d.capacity) : "",
     })),
+    waivers: p.waivers || [],
+    questions: (p.questions || []).map((q) => ({ ...q, options: (q.options || []).join("\n") })),
+    donation_on: !!p.donation?.on,
+    donation_amounts: (p.donation?.amounts || []).map((a) => toDollars(a)).join(", "),
+    donation_message: p.donation?.message || "",
   }));
+  // Donations: only for clubs marked non-profit in Club Info.
+  const nonprofit = site.info?.nonprofit === "on";
   const dollars = (text, what) => (String(text ?? "").trim() === "" ? "" : toCents(text, what));
   const teamOptions = [["", "No team (a camp or clinic)"], ...teams.map((t) => [t.team_id, teamLabel(t)])];
 
@@ -68,16 +93,16 @@ function ProgramsView({ club, setClub }) {
         { label: "Registered", render: (p) => counts(p.program_id) },
       ]}
       fields={() => [
-        { name: "name", label: "Program name", placeholder: "e.g. Spring club teams" },
-        { name: "season_id", label: "Season", type: "select", half: true, options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])] },
-        { name: "status", label: "Status", type: "select", half: true, options: PROGRAM_STATUSES },
-        { name: "registration_opens", label: "Registration opens", type: "date", half: true, hint: "Blank = the season's date (or now)." },
-        { name: "registration_closes", label: "Registration closes", type: "date", half: true, hint: "Blank = the season's date (or no end)." },
-        { name: "fee", label: "Registration fee ($)", placeholder: "e.g. 150", half: true, hint: "Paid once when registering." },
-        { name: "monthly", label: "Monthly fee ($)", placeholder: "e.g. 90", half: true },
-        { name: "months", label: "Months", type: "number", min: 0, placeholder: "Until they withdraw", half: true, hint: "How many monthly payments. Blank = every month until they withdraw." },
-        { name: "location", label: "Location", placeholder: "e.g. Northside Fieldhouse" },
-        { name: "summary", label: "Description", type: "textarea", placeholder: "What's included, practice times, what to bring" },
+        lock({ name: "name", label: "Program name", placeholder: "e.g. Spring club teams" }),
+        lock({ name: "season_id", label: "Season", type: "select", half: true, options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])] }, seasonName),
+        lock({ name: "status", label: "Status", type: "select", half: true, options: PROGRAM_STATUSES }, optionLabel(PROGRAM_STATUSES)),
+        lock({ name: "registration_opens", label: "Registration opens", type: "date", half: true, hint: "Blank = the season's date (or now)." }, (v) => formatDate(v) || "—"),
+        lock({ name: "registration_closes", label: "Registration closes", type: "date", half: true, hint: "Blank = the season's date (or no end)." }, (v) => formatDate(v) || "—"),
+        { name: "fee", label: "Registration fee ($)", placeholder: "e.g. 150", half: true, hint: "Paid once when registering.", ...feeLock },
+        { name: "monthly", label: "Monthly fee ($)", placeholder: "e.g. 90", half: true, ...feeLock },
+        { name: "months", label: "Months", type: "number", min: 0, placeholder: "Until they withdraw", half: true, hint: "How many monthly payments. Blank = every month until they withdraw.", ...feeLock },
+        lock({ name: "location", label: "Location", placeholder: "e.g. Northside Fieldhouse" }),
+        lock({ name: "summary", label: "Description", type: "textarea", placeholder: "What's included, practice times, what to bring" }),
         {
           name: "divisions",
           label: "Divisions",
@@ -85,22 +110,70 @@ function ProgramsView({ club, setClub }) {
           itemLabel: "Division",
           addLabel: "Add division",
           collapsible: true,
+          fixed: !canManage,
           itemTitle: (d) => [d.name, d.fee && `$${d.fee}`, d.monthly && `$${d.monthly}/mo`].filter(Boolean).join(" · "),
           newItem: { division_id: "", name: "", team_id: "", fee: "", monthly: "", capacity: "", schedule: "" },
           fields: [
-            { name: "name", label: "Division", placeholder: "e.g. 12U Boys", half: true },
-            { name: "team_id", label: "Team", type: "select", options: teamOptions, half: true },
-            { name: "fee", label: "Registration fee ($)", placeholder: "Program's", half: true, hint: "Blank = the program's fee." },
-            { name: "monthly", label: "Monthly fee ($)", placeholder: "Program's", half: true, hint: "Blank = the program's monthly fee." },
-            { name: "capacity", label: "Capacity", type: "number", min: 0, placeholder: "No limit", half: true, hint: "Once this many are accepted, new registrations join the waitlist." },
-            { name: "schedule", label: "Schedule", placeholder: "e.g. Mon & Wed · 5:30–7 PM" },
+            lock({ name: "name", label: "Division", placeholder: "e.g. 12U Boys", half: true }),
+            lock({ name: "team_id", label: "Team", type: "select", options: teamOptions, half: true }, optionLabel(teamOptions)),
+            { name: "fee", label: "Registration fee ($)", placeholder: "Program's", half: true, hint: "Blank = the program's fee.", ...feeLock },
+            { name: "monthly", label: "Monthly fee ($)", placeholder: "Program's", half: true, hint: "Blank = the program's monthly fee.", ...feeLock },
+            lock({ name: "capacity", label: "Capacity", type: "number", min: 0, placeholder: "No limit", half: true, hint: "Once this many are accepted, new registrations join the waitlist." }, (v) => v || "No limit"),
+            lock({ name: "schedule", label: "Schedule", placeholder: "e.g. Mon & Wed · 5:30–7 PM" }),
           ],
         },
+        {
+          name: "waivers",
+          label: "Waivers",
+          hint: "Families read each one, tick “I agree” and type their name when they register. The registration keeps who signed, when, and which version.",
+          type: "list",
+          itemLabel: "Waiver",
+          addLabel: "Add waiver",
+          collapsible: true,
+          fixed: !canManage,
+          max: 5,
+          itemTitle: (w) => w.title,
+          newItem: { waiver_id: "", title: "", text: "" },
+          fields: [
+            lock({ name: "title", label: "Title", placeholder: "e.g. Liability waiver" }),
+            lock({ name: "text", label: "Text", type: "textarea", rows: 6, placeholder: "The full waiver families agree to" }, (v) => v || "—"),
+          ],
+        },
+        {
+          name: "questions",
+          label: "Questions",
+          hint: "Asked on the registration form, e.g. shirt size or allergies. Answers show on each registration.",
+          type: "list",
+          itemLabel: "Question",
+          addLabel: "Add question",
+          collapsible: true,
+          fixed: !canManage,
+          max: 10,
+          itemTitle: (q) => q.label,
+          newItem: { question_id: "", label: "", kind: "text", options: "", required: false },
+          fields: [
+            lock({ name: "label", label: "Question", placeholder: "e.g. Shirt size", half: true }),
+            lock({ name: "kind", label: "Answer", type: "select", options: QUESTION_KINDS, half: true }, optionLabel(QUESTION_KINDS)),
+            lock({ name: "options", label: "Choices (one per line)", type: "textarea", rows: 3, showIf: (q) => q.kind === "choice" }),
+            lock({ name: "required", type: "checkbox", text: "Required" }, (v) => (v ? "Required" : "Optional")),
+          ],
+        },
+        lock({
+          name: "donation_on",
+          label: "Donation",
+          type: "checkbox",
+          text: "Ask for a donation when families pay at registration",
+          disabled: !nonprofit,
+          hint: nonprofit ? "Optional for families, paid only at checkout, never billed." : "Turn on “Non-profit” in Club Info first.",
+        }, (v) => (v ? "Asks for a donation" : "No donation ask")),
+        lock({ name: "donation_amounts", label: "Suggested amounts ($)", placeholder: "e.g. 25, 50, 100", half: true, showIf: (v) => v.donation_on }),
+        lock({ name: "donation_message", label: "Message", placeholder: "e.g. Help a family that can't afford fees", half: true, showIf: (v) => v.donation_on }),
       ]}
-      newRecord={{ name: "", season_id: seasons[0]?.season_id || "", status: "draft", registration_opens: "", registration_closes: "", location: "", summary: "", divisions: [] }}
+      newRecord={{ name: "", season_id: seasons[0]?.season_id || "", status: "draft", registration_opens: "", registration_closes: "", location: "", summary: "", divisions: [], waivers: [], questions: [], donation_on: false, donation_amounts: "", donation_message: "" }}
       addLabel="Program"
       emptyText="No programs yet. Add one, give it divisions, then set it to Open."
-      canDelete={(p) => !registrations.some((r) => r.program_id === p.program_id)}
+      canAdd={canManage}
+      canDelete={(p) => canManage && !registrations.some((r) => r.program_id === p.program_id)}
       deleteMessage={(p) => `“${p.name}” will be deleted.`}
       onSave={async (values, program) => {
         const { name, season_id, status, registration_opens, registration_closes, location, summary } = values;
@@ -113,8 +186,15 @@ function ProgramsView({ club, setClub }) {
           monthly_cents: dollars(monthly, division || "Division"),
           capacity: Number(capacity) || 0,
         }));
+        const amounts = values.donation_amounts.split(",").map((a) => a.trim()).filter(Boolean).map((a) => toCents(a, "Suggested donation"));
         const body = {
           name, season_id, status, registration_opens, registration_closes, location, summary, divisions,
+          waivers: values.waivers.map(({ waiver_id, title, text }) => ({ waiver_id, title, text })),
+          questions: values.questions.map(({ question_id, label, kind, options, required }) => ({
+            question_id, label, kind, required: !!required,
+            options: kind === "choice" ? String(options || "").split("\n").map((o) => o.trim()).filter(Boolean) : [],
+          })),
+          donation: { on: !!values.donation_on && nonprofit, amounts, message: values.donation_message },
           fee_cents: toCents(values.fee, "Registration fee"),
           monthly_cents: toCents(values.monthly, "Monthly fee"),
           months: Number(values.months) || 0,
@@ -130,12 +210,38 @@ function ProgramsView({ club, setClub }) {
   );
 }
 
-function RegistrationsView({ club, setClub }) {
+// canManage: admins and Club Managers (accept, waitlist, decline, move,
+// notes); Accounting only sets fees.
+function RegistrationsView({ club, setClub, canManage, canSetFees }) {
   const { site, programs = [], registrations = [], families = [], players = [], teams = [] } = club;
   const [program, setProgram] = useState("");
   const [status, setStatus] = useState("active");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // registration_id -> its live fee charge in Billing (status, paid_cents).
+  // From Billing: each registration's fee charge, and which were paid at
+  // registration. Club Managers can't read Billing (billingOff).
+  const [charges, setCharges] = useState({});
+  const [prepaid, setPrepaid] = useState(new Set());
+  const [billingOff, setBillingOff] = useState(false);
+  const loadCharges = useCallback(
+    () =>
+      api.getBilling(site.site_id).then(
+        (data) => {
+          const live = data.entries.filter((e) => e.registration_id && !e.voided_at);
+          setCharges(Object.fromEntries(live.filter((e) => e.kind === "charge").map((e) => [e.registration_id, e])));
+          setPrepaid(new Set(live.filter((e) => e.kind === "payment").map((e) => e.registration_id)));
+        },
+        () => {
+          setCharges({});
+          setBillingOff(true);
+        }
+      ),
+    [site.site_id]
+  );
+  useEffect(() => {
+    loadCharges();
+  }, [loadCharges]);
   const programById = Object.fromEntries(programs.map((p) => [p.program_id, p]));
   const division = (r) => (programById[r.program_id]?.divisions || []).find((d) => d.division_id === r.division_id);
   const familyName = (id) => {
@@ -147,13 +253,15 @@ function RegistrationsView({ club, setClub }) {
     .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 
   // A saved registration, with any roster rows and family it changed.
-  const keep = ({ players: changed = [], family, ...saved }) =>
-    setClub((c) => {
+  const keep = ({ players: changed = [], family, ...saved }) => {
+    loadCharges(); // accepting or moving a child may bill (or re-bill) the fee
+    return setClub((c) => {
       const nextFamilies = family ? replaceIn(c.families || [], "family_id", family) : c.families || [];
       let nextPlayers = changed.reduce((list, p) => replaceIn(list, "player_id", p), c.players);
       if (family || changed.length) nextPlayers = nextPlayers.map((p) => ({ ...p, guardians: familyGuardians(nextFamilies, p.player_id) }));
       return { ...c, families: nextFamilies, players: nextPlayers, registrations: replaceIn(c.registrations || [], "registration_id", saved) };
     });
+  };
 
   async function quick(r, fields) {
     setBusy(r.registration_id);
@@ -240,20 +348,21 @@ function RegistrationsView({ club, setClub }) {
           { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
           { label: "Fees", render: (r) => priceText(r, true) },
           {
-            label: "Paid",
-            render: (r) =>
-              r.fee_cents ? (
-                <label className="checkbox small" title={r.paid ? `Marked paid by ${r.paid_by} on ${formatDate(isoDay(r.paid_at))}` : ""}>
-                  <input type="checkbox" checked={r.paid === true} disabled={busy === r.registration_id} onChange={(e) => quick(r, { paid: e.target.checked })} />
-                  {r.paid ? "Paid" : "Unpaid"}
-                </label>
-              ) : (
-                <span className="muted small">—</span>
-              ),
+            label: "Billing",
+            render: (r) => {
+              const charge = charges[r.registration_id];
+              if (billingOff) return <span className="muted small">{r.discount_code ? `Code ${r.discount_code}` : "—"}</span>;
+              if (!charge && prepaid.has(r.registration_id)) {
+                return <span className="pill pill-live">{ACTIVE.includes(r.status) ? "Paid ahead" : "Paid ahead · refund?"}</span>;
+              }
+              if (charge) return <span className={FEE_CLASS[charge.status] || "pill"}>{FEE_LABELS[charge.status] || "Billed"}</span>;
+              if (!r.fee_cents) return <span className="muted small">—</span>;
+              return <span className="muted small">{r.status === "accepted" ? "Not in Billing" : "Billed when accepted"}</span>;
+            },
           },
         ]}
         rowActions={(r) =>
-          ["pending", "waitlisted"].includes(r.status) && (
+          canManage && ["pending", "waitlisted"].includes(r.status) && (
             <>
               <button className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => quick(r, { status: "accepted" })}>
                 Accept
@@ -275,13 +384,53 @@ function RegistrationsView({ club, setClub }) {
                 { name: "child", label: "Child", readOnly: true, display: () => personName(r), half: true },
                 { name: "family", label: "Family", readOnly: true, display: () => familyName(r.family_id), half: true },
                 { name: "program", label: "Program", readOnly: true, display: () => programById[r.program_id]?.name || "Deleted program" },
-                { name: "division_id", label: "Division", type: "select", options: divisionOptions(r.program_id), half: true },
-                { name: "status", label: "Status", type: "select", options: STATUSES, half: true, hint: "Accepted puts the child on the division's team. Declining later leaves the roster alone." },
-                { name: "fee", label: "Registration fee ($)", half: true },
-                { name: "monthly", label: "Monthly fee ($)", half: true },
-                { name: "paid", label: "Registration fee", type: "checkbox", text: "Paid", half: true, hint: "Monthly payments will be tracked in Billing." },
+                { name: "division_id", label: "Division", type: "select", options: divisionOptions(r.program_id), half: true, readOnly: !canManage,
+                  display: () => (division(r) || {}).name || "—" },
+                canManage
+                  ? { name: "status", label: "Status", type: "select", options: STATUSES, half: true,
+                      hint: "Accepted puts the child on the division's team. Declining later leaves the roster alone." }
+                  : locked({ name: "status", label: "Status", half: true, hint: "Club admins and managers accept, waitlist and decline." }, optionLabel(STATUSES)),
+                // Once billed, the fee changes in Billing (void and re-bill).
+                charges[r.registration_id] || !canSetFees
+                  ? { name: "fee", label: "Registration fee ($)", half: true, readOnly: true,
+                      display: () =>
+                        charges[r.registration_id]
+                          ? `${toDollars(r.fee_cents) || "0"} (in Billing: ${FEE_LABELS[charges[r.registration_id].status] || "billed"})`
+                          : toDollars(r.fee_cents) || "0" }
+                  : { name: "fee", label: "Registration fee ($)", half: true, hint: "Posted to the family's Billing when accepted." },
+                canSetFees
+                  ? { name: "monthly", label: "Monthly fee ($)", half: true, hint: "Not billed automatically yet: bill it in Billing." }
+                  : { name: "monthly", label: "Monthly fee ($)", half: true, readOnly: true, display: () => toDollars(r.monthly_cents) || "0" },
+                ...(r.discount_code
+                  ? [{ name: "discount", label: "Discount code", readOnly: true, half: true,
+                       display: () => `${r.discount_code}: −$${toDollars(r.discount_cents) || "0"} off $${toDollars(r.list_fee_cents) || "0"}` }]
+                  : []),
+                ...(prepaid.has(r.registration_id)
+                  ? [{ name: "prepaid", label: "Paid at registration", readOnly: true, half: true,
+                       display: () => (ACTIVE.includes(r.status) ? "Yes: covers the fee once accepted" : "Yes: credit on the family's account (refund it in Billing)") }]
+                  : []),
                 { name: "note", label: "Family's note", readOnly: true },
-                { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" },
+                ...((r.answers || []).length
+                  ? [{ name: "answers", label: "Answers", readOnly: true,
+                       display: () => (
+                         <ul className="reg-answers">
+                           {r.answers.map((a) => <li key={a.question_id}><strong>{a.label}:</strong> {a.value === "yes" ? "Yes" : a.value === "no" ? "No" : a.value || "—"}</li>)}
+                         </ul>
+                       ) }]
+                  : []),
+                ...((r.waivers || []).length
+                  ? [{ name: "waivers", label: "Waivers signed", readOnly: true,
+                       display: () => (
+                         <ul className="reg-answers">
+                           {r.waivers.map((w) => <li key={w.waiver_id}>{w.title}: signed “{w.signed_name}” on {formatDate(isoDay(w.signed_at))}</li>)}
+                         </ul>
+                       ) }]
+                  : programById[r.program_id]?.waivers?.length
+                    ? [{ name: "waivers", label: "Waivers signed", readOnly: true, display: () => "None (entered by staff): ask the family to sign" }]
+                    : []),
+                canManage
+                  ? { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" }
+                  : locked({ name: "admin_note", label: "Admin note (not shown to the family)" }),
               ]
             : [
                 { name: "family_id", label: "Family", type: "select", half: true, options: [["", "Choose a family"], ...families.map((f) => [f.family_id, familyName(f.family_id)])] },
@@ -293,16 +442,21 @@ function RegistrationsView({ club, setClub }) {
         }
         newRecord={{ family_id: "", player_id: "", program_id: "", division_id: "", note: "" }}
         addLabel="Registration"
+        canAdd={canManage}
+        canDelete={() => canManage}
         emptyText={registrations.length ? "No registrations match." : "No registrations yet. Families register from their portal once a program is Open."}
         deleteMessage={(r) => `${personName(r)}'s registration will be deleted. Decline keeps a record instead.`}
         onSave={async (values, r) => {
           if (r) {
-            const { division_id, status: next, paid, admin_note, fee, monthly } = values;
+            const { division_id, status: next, admin_note, fee, monthly } = values;
             const fees = division_id === r.division_id
-              ? { fee_cents: toCents(fee, "Registration fee"), monthly_cents: toCents(monthly, "Monthly fee") }
+              ? {
+                  ...(charges[r.registration_id] || !canSetFees ? {} : { fee_cents: toCents(fee, "Registration fee") }),
+                  ...(canSetFees ? { monthly_cents: toCents(monthly, "Monthly fee") } : {}),
+                }
               : {}; // a new division brings its own fees
             keep(await api.updateRegistration(site.site_id, r.registration_id, {
-              division_id, status: next, paid, admin_note, ...fees, revision: r.revision,
+              division_id, status: next, admin_note, ...fees, revision: r.revision,
             }));
           } else {
             const { family_id, player_id, program_id, division_id, note } = values;
@@ -323,7 +477,71 @@ function RegistrationsView({ club, setClub }) {
   );
 }
 
-export default function RegistrationAdmin({ club, setClub }) {
+// Discount codes (admins and Accounting; Club Managers read them): a percent
+// or an amount off the registration fee, for some programs or all, with an
+// end date and limits. A used code can't be deleted, only turned off.
+function DiscountsView({ club, setClub, canSetFees }) {
+  const { site, programs = [], discounts = [] } = club;
+  const programName = (id) => programs.find((p) => p.program_id === id)?.name || "Deleted program";
+  const items = discounts.map((d) => ({
+    ...d,
+    amount: d.kind === "percent" ? String(d.percent || "") : toDollars(d.amount_cents),
+    max_uses: d.max_uses ? String(d.max_uses) : "",
+    per_family: d.per_family ? String(d.per_family) : "",
+  }));
+  const off = (d) => (d.kind === "percent" ? `${d.percent}% off` : `$${toDollars(d.amount_cents)} off`);
+  return (
+    <RecordSection
+      title="Discount codes"
+      intro="Families enter a code when they register; it comes off the registration fee (not monthly fees)."
+      items={[...items].sort((a, b) => a.code.localeCompare(b.code))}
+      rowKey={(d) => d.code}
+      columns={[
+        { label: "Code", render: (d) => <strong>{d.code}</strong> },
+        { label: "Discount", render: off },
+        { label: "Programs", render: (d) => (d.program_ids?.length ? d.program_ids.map(programName).join(", ") : "All") },
+        { label: "Used", render: (d) => `${d.uses || 0}${d.max_uses ? ` of ${d.max_uses}` : ""}` },
+        { label: "Ends", render: (d) => (d.expires ? formatDate(d.expires) : "—") },
+        { label: "Status", render: (d) => <span className={d.active ? "pill pill-live" : "pill"}>{d.active ? "On" : "Off"}</span> },
+      ]}
+      fields={(d) => [
+        d
+          ? { name: "code", label: "Code", readOnly: true, half: true }
+          : { name: "code", label: "Code", placeholder: "e.g. SIBLING10", half: true, hint: "3-20 letters, digits or dashes. Families type it (any case)." },
+        { name: "active", type: "checkbox", text: "On (families can use it)", half: true },
+        { name: "kind", label: "Discount", type: "select", options: [["percent", "Percent off"], ["amount", "Amount off"]], half: true },
+        { name: "amount", label: "Percent or dollars off", placeholder: "e.g. 10", half: true },
+        { name: "program_ids", label: "Programs", type: "checklist", options: programs.map((p) => [p.program_id, p.name]), hint: "None ticked: every program." },
+        { name: "expires", label: "Last day", type: "date", half: true, hint: "Blank = no end." },
+        { name: "max_uses", label: "Total uses", type: "number", min: 0, placeholder: "No limit", half: true },
+        { name: "per_family", label: "Uses per family", type: "number", min: 0, placeholder: "No limit", half: true },
+        { name: "note", label: "Note (staff only)", placeholder: "e.g. Siblings after the first" },
+      ]}
+      newRecord={{ code: "", active: true, kind: "percent", amount: "", program_ids: [], expires: "", max_uses: "", per_family: "", note: "" }}
+      addLabel="Code"
+      emptyText={canSetFees ? "No discount codes yet." : "No discount codes yet. Admins and Accounting add them."}
+      canAdd={canSetFees}
+      canEdit={() => canSetFees}
+      canDelete={(d) => canSetFees && !d.uses}
+      deleteMessage={(d) => `${d.code} will be deleted.`}
+      onSave={async (values, d) => {
+        const amount = values.kind === "percent" ? { percent: Number(values.amount) || 0 } : { amount_cents: toCents(values.amount, "Amount off") };
+        const body = {
+          kind: values.kind, ...amount, program_ids: values.program_ids || [], expires: values.expires,
+          max_uses: Number(values.max_uses) || 0, per_family: Number(values.per_family) || 0, active: values.active === true, note: values.note,
+        };
+        const saved = d ? await api.updateDiscount(site.site_id, d.code, body) : await api.createDiscount(site.site_id, { ...body, code: values.code });
+        setClub((c) => ({ ...c, discounts: replaceIn(c.discounts || [], "code", saved) }));
+      }}
+      onDelete={async (d) => {
+        await api.deleteDiscount(site.site_id, d.code);
+        setClub((c) => ({ ...c, discounts: (c.discounts || []).filter((x) => x.code !== d.code) }));
+      }}
+    />
+  );
+}
+
+export default function RegistrationAdmin({ club, setClub, canManage = true, canSetFees = true }) {
   const [view, setView] = useState("programs");
   // The edit form takes fees in dollars.
   const forForm = {
@@ -340,9 +558,10 @@ export default function RegistrationAdmin({ club, setClub }) {
           </button>
         ))}
       </div>
-      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} />}
-      {view === "programs" && <ProgramsView club={club} setClub={setClub} />}
-      {view === "seasons" && <SeasonsSection club={club} setClub={setClub} />}
+      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} canManage={canManage} canSetFees={canSetFees} />}
+      {view === "programs" && <ProgramsView club={club} setClub={setClub} canSetFees={canSetFees} canManage={canManage} />}
+      {view === "discounts" && <DiscountsView club={club} setClub={setClub} canSetFees={canSetFees} />}
+      {view === "seasons" && <SeasonsSection club={club} setClub={setClub} readOnly={!canManage} />}
     </section>
   );
 }

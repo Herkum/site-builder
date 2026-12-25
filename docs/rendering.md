@@ -136,11 +136,28 @@ default); classes only for non-default choices.
   `sb-packages-cta`, default
   `mailto:{{club.email}}`); `note` Markdown under. None: preview
   placeholder, published pages skip it.
+- **Registration** (`registration`): the club's programs (`ctx.programs`
+  = `common.public_programs`: open or closed, never draft; dates from the
+  season; no capacity, waivers, questions or donations; the sites GET's
+  `public_programs` in the preview, as of loading the club) as
+  `cards`/`list`. Each shows its state on `today` (`programState`/
+  `program_state`: "Registration open until …", "Registration opens …",
+  "Registration closed"; in the fingerprint), season · location, price
+  ("$150 registration + $90/month for 4 months", `programPrice`/
+  `_program_price`), summary, divisions (schedule; a division's own price
+  when it differs), and a Register button (`buttonText`, default
+  Register) to the club's sign-in link + `/register` while open (the
+  editor opens Registration, or the Join form for a new family). `include` "all" adds
+  closed ones (unset: open and upcoming); `show` season/dates/price/
+  divisions/summary/location (unset = all); `note` Markdown under. None:
+  preview placeholder, published pages skip it.
 - **Contact**: Club Info's email, phone, street address (Maps link),
   mailing address, socials (a block's own old values ignored); `show`
   picks which; `layout` list/cards/one line.
 - **Staff** (`staff`: who, layout cards/list/list2/table, fields): only
-  `show_on_site`, email only with `show_email`.
+  `show_on_site`, email only with `show_email`; never Scorekeeper-only
+  staff (`scorekeeperOnly`/`scorekeeper_only`; Edit Access hides their
+  website fields).
 - **Roster** (`ctx.players`, `ctx.teams`; public fields): `teams` in order,
   headed when 2+ (old `team` works); table or cards (square photos);
   height/weight only with `size: show`; table names open a popup.

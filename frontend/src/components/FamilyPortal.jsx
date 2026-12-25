@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
+import { currentEmail } from "../auth.js";
+import ContactPreferences from "./ContactPreferences.jsx";
 import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
 import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./PlayersPage.jsx";
 import Registration from "./Registration.jsx";
 import Messages from "./Messages.jsx";
+import SendMessage from "./SendMessage.jsx";
+import Signups from "./Signups.jsx";
+import { FamilyBilling } from "./Billing.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
-import { teamLabel } from "../teams.js";
+import { guardianExtraFields, prefersLabel, teamLabel } from "../teams.js";
 import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
@@ -66,16 +71,18 @@ function PlayerFacts({ player, team }) {
 // My Family, laid out like Players: people and children in a directory,
 // details beside, edits in modals. Sign-in emails on file and sign-in
 // settings stay with admins.
-const MAX_CONTACTS = 6;
+const MAX_CONTACTS = 3;
 const PERSON_FIELDS = ["name", "relationship", "phone", "contact_email"];
 const blankContact = { name: "", relationship: "", email: "", phone: "", contact_email: "", hide_contact: false };
 const blankChild = { first_name: "", last_name: "", birth_date: "" };
-const personForm = (p) => ({ ...Object.fromEntries(PERSON_FIELDS.map((f) => [f, p[f] || ""])), hide_contact: p.hide_contact === true });
+const personForm = (p) => ({ ...Object.fromEntries(PERSON_FIELDS.map((f) => [f, p[f] || ""])), hide_contact: p.hide_contact === true,
+  prefers: p.prefers || "", emergency: p.emergency === true });
 const personFields = (email) => [
   { name: "name", label: "Name", type: "text", half: true },
   { name: "relationship", label: "Relationship", type: "text", half: true, placeholder: "e.g. Mother, Grandfather" },
   { name: "phone", label: "Phone", type: "text", half: true },
   { name: "contact_email", label: "Contact email", type: "text", half: true, placeholder: email || "If different from the sign-in email" },
+  ...guardianExtraFields(),
   { name: "hide_contact", type: "checkbox", text: "Hide phone and email from other families" },
 ];
 const signsIn = (person, i) => i === 0 || person.can_sign_in;
@@ -134,8 +141,8 @@ function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFi
           </span>
         </div>
         <span className="players-actions">
-          {index > 0 && <button className="btn btn-ghost" onClick={onRemove}>Remove</button>}
-          <button className="btn btn-primary" onClick={onEdit}>Edit contact</button>
+          {index > 0 && onRemove && <button className="btn btn-ghost" onClick={onRemove}>Remove</button>}
+          {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit contact</button> : <span className="pill">They manage their own details</span>}
         </span>
       </div>
       <dl className="player-stats">
@@ -143,6 +150,8 @@ function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFi
         <div><dt>Contact email</dt><dd>{person.contact_email || person.email || "—"}</dd></div>
         <div><dt>Sign-in</dt><dd>{signsIn(person, index) ? person.email || "—" : "Doesn't sign in"}</dd></div>
         <div><dt>Other families</dt><dd>{person.hide_contact ? "Hidden" : "Shared"}</dd></div>
+        <div><dt>Best way to reach</dt><dd>{prefersLabel(person.prefers) || "—"}</dd></div>
+        <div><dt>Emergency contact</dt><dd>{person.emergency ? "Yes" : "No"}</dd></div>
       </dl>
       {family.access_until && <p className="muted small">Your family's access runs through {formatDate(family.access_until)}.</p>}
       <section>
@@ -182,7 +191,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
           <h2>{fullName(child)}</h2>
           <span className="muted">{team ? teamLabel(team) : "No team yet"}</span>
         </div>
-        <button className="btn btn-primary" onClick={onEdit}>Edit player</button>
+        {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit player</button> : <span className="pill">The main parent manages this</span>}
       </div>
       <dl className="player-stats">
         {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{child[key] || "—"}</dd></div>)}
@@ -198,7 +207,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
           <h3>Sign-in</h3>
           {child.email ? (
             <label className="checkbox">
-              <input type="checkbox" checked={child.sign_in_allowed === true} disabled={busy} onChange={(e) => approve(e.target.checked)} />
+              <input type="checkbox" checked={child.sign_in_allowed === true} disabled={busy || !onEdit} onChange={(e) => approve(e.target.checked)} />
               Allow {first} to sign in with {child.email} and see their profile and team schedule.
             </label>
           ) : (
@@ -229,6 +238,16 @@ function FamilySection({ siteId, data, setData }) {
   const [busy, setBusy] = useState(false);
   const families = data.families || [];
   const multiple = families.length > 1;
+  // Each person manages their own details; the family's original parent
+  // also those who don't sign in, the children, and who's in the family
+  // (family Lambda: is_head, may_edit_person).
+  const me = (currentEmail() || "").toLowerCase();
+  const lower = (v) => String(v || "").trim().toLowerCase();
+  const isHead = (f) => lower(f?.parent?.email) === me;
+  const mayEdit = (f, index) => {
+    const person = [f.parent, ...(f.contacts || [])][index] || {};
+    return lower(person.email) === me || (isHead(f) && index > 0 && !(person.can_sign_in && person.email));
+  };
   const teamById = Object.fromEntries(data.teams.map((t) => [t.team_id, t]));
 
   // One entry per person and per child (a child listed by two families once).
@@ -303,7 +322,7 @@ function FamilySection({ siteId, data, setData }) {
             ))}
             {!list.length && <p className="muted small">No one matches.</p>}
           </div>
-          {family && (
+          {family && isHead(family) && (
             <div className="player-directory-actions">
               <button className="btn btn-sm" disabled={contactCount >= MAX_CONTACTS} onClick={() => setModal({ add: "contact" })}>
                 + Add contact
@@ -316,13 +335,13 @@ function FamilySection({ siteId, data, setData }) {
           <p className="muted">{entries.length ? "No one matches this search." : "Your family isn't set up yet. Ask a club admin."}</p>
         ) : entry.kind === "person" ? (
           <PersonProfile person={entry.person} index={entry.index} family={entry.family} multiple={multiple}
-            onEdit={() => setModal({ person: entry.person, index: entry.index, family: entry.family })}
-            onRemove={() => { setRemoveError(""); setRemoving(entry); }}
+            onEdit={mayEdit(entry.family, entry.index) ? () => setModal({ person: entry.person, index: entry.index, family: entry.family }) : null}
+            onRemove={isHead(entry.family) || lower(entry.person.email) === me ? () => { setRemoveError(""); setRemoving(entry); } : null}
             onFiles={() => setFiles({ owner: familyFiles(entry.family.family_id), title: "Family", who: "Club admins and this family can download these files." })} />
         ) : (
           <ChildProfile siteId={siteId} child={entry.child} team={teamById[entry.child.team_id]} data={data}
             onSaved={(saved) => setData((d) => ({ ...d, children: replaceIn(d.children, "player_id", saved) }))}
-            onEdit={() => setModal({ child: entry.child })}
+            onEdit={isHead(entry.family) ? () => setModal({ child: entry.child }) : null}
             onFiles={() => setFiles({ owner: playerFiles(entry.child.player_id), title: fullName(entry.child), who: "Club admins, assigned coaches and linked families can download these files." })} />
         )}
       </div>
@@ -509,7 +528,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
   const roles = FAMILY_ROLES.filter((r) => data?.roles.includes(r));
   const asked = workspaceBySlug(workspace);
   const role = roles.includes(asked) ? asked : roles[0];
-  const actions = openActions(role, data?.teams.some((team) => team.team_parent));
+  const actions = openActions(role, data?.teams.some((team) => team.team_parent), data?.pending === true);
   const section = actions.includes(action) ? action : actions[0];
 
   // Keep the URL on what's shown, so reloads and links land here.
@@ -558,12 +577,22 @@ export default function FamilyPortal({ siteId, workspace, action }) {
             ))}
           </nav>
         )}
+        {data.pending && (
+          <p className="family-pending-banner">
+            Thanks for joining! The club will approve your family soon. Until then you can register your children and pay for
+            registrations; messages, sign-ups and the rest open once you're approved.
+          </p>
+        )}
         {section === "registration" && <Registration siteId={siteId} onFamilyChanged={load} />}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
+        {section === "family" && <ContactPreferences siteId={siteId} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}
         {section === "team" && <TeamParentSection siteId={siteId} data={data} setData={setData} />}
         {section === "messages" && <Messages siteId={siteId} />}
+        {section === "send" && <SendMessage siteId={siteId} />}
+        {section === "signups" && <Signups siteId={siteId} />}
+        {section === "billing" && <FamilyBilling siteId={siteId} />}
       </main>
     </div>
   );

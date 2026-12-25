@@ -7,7 +7,7 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import ClientError
 
-from common import ClubBusy, club_lock, caller_email, club_for_role, json_body, json_response, query_all
+from common import (audited, caller_email, club_for_role, club_lock, ClubBusy, json_body, json_response, query_all)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -174,6 +174,7 @@ def _save(site, page, prev=_NEW):
     return None
 
 
+@audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}

@@ -4,8 +4,7 @@ import uuid
 
 import boto3
 
-from common import (caller_email, caller_families, family_player_ids, json_body, json_response, query_all, refresh_site,
-                    staff_member, staff_roles, team_parent_ids, valid_date)
+from common import (audited, caller_email, caller_families, family_player_ids, json_body, json_response, query_all, refresh_site, staff_member, staff_roles, team_parent_ids, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -171,6 +170,7 @@ def _sponsor_limit_error(site, game, before=None):
     return None
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -184,14 +184,16 @@ def handler(event, context):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
     if site is None:
         return json_response(404, {"error": "not found"})
-    is_admin = bool(staff_roles(member) & {"admin", "content_editor"})
+    is_admin = bool(staff_roles(member) & {"admin", "club_manager", "content_editor"})
+    scorekeeper = "scorekeeper" in staff_roles(member)
     event_teams = set() if is_admin else team_parent_ids(site_id, email, family_player_ids(caller_families(site, email)))
     if member is None and not event_teams:
         return json_response(404, {"error": "not found"})
 
     def may_use(team_id, kind):
         """Admins schedule any team and club-wide events (team_id ""); coaches
-        only the teams they coach; Team Parents only events, for their teams."""
+        only the teams they coach; Scorekeepers games (not practices or events)
+        of any team; Team Parents only events, for their teams."""
         if not team_id:
             return kind == "event" and is_admin
         team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item")
@@ -199,9 +201,13 @@ def handler(event, context):
             return False
         if is_admin or email in (team.get("coach_emails") or []):
             return True
+        if kind == "game" and scorekeeper:
+            return True
         return kind == "event" and team_id in event_teams
 
     def team_error(kind):
+        if kind == "practice" and scorekeeper:
+            return "Scorekeepers add and update games only. Practices are for the team's coaches."
         if kind != "event":
             return "Choose one of your teams."
         return "Choose a team." if is_admin else "Choose one of your teams. Only admins add events for every team."

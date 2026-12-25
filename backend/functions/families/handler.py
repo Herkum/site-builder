@@ -5,9 +5,7 @@ import uuid
 
 import boto3
 
-from common import (MAX_TEAM_PARENTS, access_blocked, activity, caller_email, club_today, family_open, family_players,
-                    family_sign_in_emails, json_body, json_response, owner_files, query_all, refresh_site,
-                    save_family, staff_member, staff_roles, valid_date)
+from common import (MAX_TEAM_PARENTS, access_blocked, activity, app_link, audited, caller_email, club_today, family_open, family_pending, family_players, family_sign_in_emails, guardian_extras, json_body, json_response, owner_files, query_all, refresh_site, runs_club, save_family, send_email, staff_member, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -28,7 +26,7 @@ files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 # The Family index holds each sign-in email (kind "family"), re-put on every
 # save. Billing will hang off family_id.
 PERSON_TEXT = {"name": 100, "relationship": 30, "email": 254, "phone": 40}
-MAX_CONTACTS = 6
+MAX_CONTACTS = 3
 MAX_PLAYERS = 20
 # What the Parents form edits on a child's player row; the rest (number,
 # position, photo...) is managed in Players.
@@ -59,11 +57,15 @@ def _apply_fields(family, body, site_id):
         if "parent" in body:
             if not isinstance(body["parent"], dict):
                 return "Invalid parent."
+            previous = family.get("parent") or {}
             family["parent"] = _person(body["parent"])
             family["parent"]["hide_contact"] = body["parent"].get("hide_contact") is True
+            family["parent"].update(guardian_extras(body["parent"], previous))
         if "contacts" in body:
             contacts = body.get("contacts") or []
-            if not isinstance(contacts, list) or len(contacts) > MAX_CONTACTS or not all(isinstance(c, dict) for c in contacts):
+            # Up to 3; a family that had more from before keeps them but can't add.
+            limit = max(MAX_CONTACTS, len(family.get("contacts") or []))
+            if not isinstance(contacts, list) or len(contacts) > limit or not all(isinstance(c, dict) for c in contacts):
                 return f"Up to {MAX_CONTACTS} other contacts."
             cleaned = []
             for c in contacts:
@@ -73,6 +75,7 @@ def _apply_fields(family, body, site_id):
                 entry["notify"] = c.get("notify") is True
                 entry["can_sign_in"] = c.get("can_sign_in") is True
                 entry["hide_contact"] = c.get("hide_contact") is True
+                entry.update(guardian_extras(c))
                 if entry["can_sign_in"] and not entry["email"]:
                     return f"{entry['name'] or 'A contact'} needs an email to sign in."
                 cleaned.append(entry)
@@ -243,6 +246,23 @@ def _prepare_teams(site, family, request, actor, writes, actions, updated):
     return None
 
 
+def _emails(site, family, original, approved):
+    """Approval, and invites to sign-in emails new on this family
+    (common.send_email: test mode). Not while sign-in is off."""
+    club, link = site.get("name") or "The club", app_link(f"#/club/{site['site_id']}")
+    if family.get("sign_in") == "off" or family_pending(family):
+        return
+    if approved:
+        send_email(family_sign_in_emails(family), f"{club}: your family is approved",
+                   f"Welcome! {club} approved your family. Messages, volunteer sign-ups, your family's details and "
+                   f"team features are open now.\n\nSign in: {link}\n\n{club}")
+    new = family_sign_in_emails(family) - (family_sign_in_emails(original) if original else set())
+    if new:
+        send_email(new, f"You've been added to {club}",
+                   f"{club} added you to a family so you can see your children's teams, schedules and registrations.\n\n"
+                   f"Sign in (or create an account) with this email address: {link}\n\n{club}")
+
+
 def _save(site, family, body, actor, *, creating=False):
     site_id = site["site_id"]
     original = {} if creating else dict(family)
@@ -255,6 +275,11 @@ def _save(site, family, body, actor, *, creating=False):
     if error:
         return json_response(400, {"error": error})
 
+    # Approving a family that joined online gives it its parent roles.
+    approved = body.get("approval") == "approved" and family_pending(family)
+    if approved:
+        family.pop("approval")
+        family.update(approved_at=_now(), approved_by=actor)
     actions, teams = [], []
     if "team_parent" in body:
         error = _prepare_teams(site, family, body["team_parent"], actor, writes, actions, teams)
@@ -267,12 +292,14 @@ def _save(site, family, body, actor, *, creating=False):
         return error
     if writes:
         refresh_site(site_id)
+    _emails(site, family, original, approved)
     response = {**family, "players": [w[0] for w in writes]}
     if teams:
         response["teams"] = teams
     return json_response(201 if creating else 200, response)
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -286,9 +313,9 @@ def handler(event, context):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if not site:
         return json_response(404, {"error": "not found"})
-    # Only admins manage family membership and sign-in settings.
-    if "admin" not in staff_roles(member):
-        return json_response(403, {"error": "Only club admins can manage families."})
+    # Admins and Club Managers manage family membership and sign-in settings.
+    if not runs_club(member):
+        return json_response(403, {"error": "Only club admins and managers can manage families."})
 
     if method == "POST" and not family_id:
         family = {

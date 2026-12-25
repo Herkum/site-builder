@@ -60,6 +60,7 @@ export const HEADER_SETTINGS = {
   header_links: ["beside", "below"],
   header_signin: ["", "header", "both", "hidden"],
   header_signin_label: ["in", "up", "both"],
+  header_signin_icon: ["", "on", "only"],
   // Keep the header in place while the page scrolls: "" is the layout's own
   // way (Header + side menu yes, the top header no).
   header_fixed: ["", "on", "off"],
@@ -175,7 +176,7 @@ export const EXTRA_COLORS = [
 // default). Classes only for non-default choices. The Hero keeps its own
 // alignment.
 export const LAYOUT_DEFAULTS = {
-  block_align: ["left", "center"],
+  block_align: ["left", "center", "right"],
   block_spacing: ["normal", "compact", "roomy"],
   // The gap between blocks sharing a row (`sb-gap-*` on <body>).
   block_gap: ["", "s", "m", "l"],
@@ -768,6 +769,13 @@ function roleTitle(m) {
 const STAFF_LAYOUTS = ["cards", "list", "list2", "table"];
 const STAFF_FIELDS = ["photo", "title", "bio", "phone", "email"];
 
+// Scorekeepers keep score; they aren't public staff unless they hold
+// another role.
+function scorekeeperOnly(m) {
+  const roles = staffRoles(m);
+  return roles.length > 0 && roles.every((r) => r === "scorekeeper");
+}
+
 function staffPeople(staff, which) {
   return (
     list(staff)
@@ -775,6 +783,7 @@ function staffPeople(staff, which) {
         (m) =>
           m.show_on_site === true &&
           str(m.name) &&
+          !scorekeeperOnly(m) &&
           (which === "all" || staffRoles(m).includes(which === "coaches" ? "coach" : "admin"))
       )
       // Admins first, then by name (stable, like Python's sort).
@@ -1985,6 +1994,66 @@ export function offeredLevels(levels, today) {
   return list(levels).filter((lv) => str(lv.name) && offered(lv));
 }
 
+// Registration (`registration`): the club's programs (ctx.programs,
+// common.public_programs: open or closed, dates resolved) as cards or a
+// list, each with its state on `today` (open / opens <date> / closed), and a
+// Register button to the club's sign-in link (ctx.signInUrl) plus
+// "/register" while open: the editor opens Registration there, or the Join
+// form for a family the club doesn't have yet.
+// `include` "all" adds closed ones (unset: open and upcoming); `show` picks
+// season, dates, price, divisions, summary, location (unset = all).
+const REGISTRATION_LAYOUTS = ["cards", "list"];
+const REGISTRATION_SHOW = ["season", "dates", "price", "divisions", "summary", "location"];
+
+// "open", "upcoming" or "closed" on `today`.
+export function programState(program, today) {
+  const opens = str(program.opens);
+  const closes = str(program.closes);
+  if (program.status !== "open" || (closes && today && today > closes)) return "closed";
+  if (opens && today && today < opens) return "upcoming";
+  return "open";
+}
+
+function programPrice(fee, monthly, months) {
+  const parts = [];
+  if (packagePrice(fee) && fee) parts.push(`${packagePrice(fee)} registration`);
+  if (packagePrice(monthly) && monthly) {
+    const times = Number.isInteger(months) && months > 0 ? ` for ${months} months` : "";
+    parts.push(`${packagePrice(monthly)}/month${times}`);
+  }
+  return parts.join(" + ");
+}
+
+function programCard(program, state, show, register) {
+  const closes = formatDate(program.closes);
+  const when = {
+    open: "Registration open" + (closes ? ` until ${closes}` : ""),
+    upcoming: "Registration opens " + (formatDate(program.opens) || "soon"),
+    closed: "Registration closed",
+  }[state];
+  const meta = ["season", "location"].filter((k) => show.includes(k) && str(program[k])).map((k) => str(program[k]));
+  const price = show.includes("price") ? programPrice(program.fee_cents, program.monthly_cents, program.months) : "";
+  const divisions = [];
+  for (const d of list(program.divisions)) {
+    const own = programPrice(d.fee_cents, d.monthly_cents, program.months);
+    const bits = [str(d.name), str(d.schedule)].concat(show.includes("price") && own && own !== price ? [own] : []);
+    const text = bits.filter((b) => b).join(" · ");
+    if (text) divisions.push(`<li>${esc(text)}</li>`);
+  }
+  const summary = show.includes("summary") ? paragraphs(program.summary) : "";
+  const cta = state === "open" && register[1] ? button(register[0], register[1]) : "";
+  return (
+    `<div class="sb-program sb-program-${state}"><h3>${esc(program.name)}</h3>` +
+    (meta.length ? `<p class="sb-program-meta">${esc(meta.join(" · "))}</p>` : "") +
+    (show.includes("dates") ? `<p class="sb-program-when">${esc(when)}</p>` : "") +
+    (price ? `<p class="sb-program-price">${esc(price)}</p>` : "") +
+    (summary ? `<div class="sb-program-summary">${summary}</div>` : "") +
+    (show.includes("divisions") && divisions.length ? `<ul class="sb-program-divisions">${divisions.join("")}</ul>` : "") +
+    (cta ? `<p class="sb-program-cta">${cta}</p>` : "") +
+    "</div>"
+  );
+}
+
 function sponsorPackage(level, show) {
   const price = show.includes("price") ? packagePrice(level.price_cents) : "";
   const benefits = Array.isArray(level.benefits) ? level.benefits.filter((b) => typeof b === "string" && b) : [];
@@ -2148,6 +2217,27 @@ const RENDERERS = {
     const cards = methods.map((m) => paymentCard(m, info)).join("");
     const cls = `sb-pay sb-pay-${layout}` + (example ? " sb-pay-example" : "");
     return section(block, [], blockHeading(p) + `<div class="${cls}">${cards}</div>`);
+  },
+  registration(block, p, ctx) {
+    const today = str(ctx.today);
+    const everything = p.include === "all";
+    const rows = [];
+    for (const program of list(ctx.programs)) {
+      const state = programState(program, today);
+      if (str(program.name) && (everything || state !== "closed")) rows.push([program, state]);
+    }
+    const layout = REGISTRATION_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const show = Array.isArray(p.show) ? p.show.filter((x) => REGISTRATION_SHOW.includes(x)) : REGISTRATION_SHOW;
+    if (!rows.length) {
+      if (!ctx.preview) return "";
+      return section(block, [], blockHeading(p) + placeholder(ctx, "No programs open for registration. Set a program to Open in Registration."));
+    }
+    const signIn = safeUrl(ctx.signInUrl);
+    const register = [str(p.buttonText) || "Register", signIn ? `${signIn}/register` : ""];
+    const cards = rows.map(([program, state]) => programCard(program, state, show, register)).join("");
+    const noteHtml = markdown(str(p.note));
+    const note = noteHtml ? `<div class="sb-program-note">${noteHtml}</div>` : "";
+    return section(block, [], blockHeading(p) + `<div class="sb-programs sb-programs-${layout}">${cards}</div>${note}`);
   },
   packages(block, p, ctx) {
     let levels = offeredLevels(clubLevels(ctx.sponsor_tiers, ctx.sponsor_levels), str(ctx.today));
@@ -3084,7 +3174,17 @@ export function renderPage(site, pages, page, ctx) {
   const signIn = safeUrl(ctx.signInUrl);
   const hasSignIn = signIn && signIn !== "#";
   const place = theme.header_signin;
-  const signInLink = (cls) => `<a class="${cls}" href="${esc(signIn)}">${esc(SIGNIN_LABELS[theme.header_signin_label])}</a>`;
+  // An account icon before the words (header_signin_icon "on"), or alone
+  // ("only": the words become the link's label for screen readers).
+  const signInLink = (cls) => {
+    const words = esc(SIGNIN_LABELS[theme.header_signin_label]);
+    const icon = theme.header_signin_icon;
+    if (!icon) return `<a class="${cls}" href="${esc(signIn)}">${words}</a>`;
+    const account = '<span class="sb-account" aria-hidden="true"></span>';
+    return icon === "only"
+      ? `<a class="${cls} sb-signin-icon sb-signin-only" href="${esc(signIn)}" aria-label="${words}" title="${words}">${account}</a>`
+      : `<a class="${cls} sb-signin-icon" href="${esc(signIn)}">${account}${words}</a>`;
+  };
   const split = theme.nav === "split";
   if (hasSignIn && place !== "hidden" && !(split && place === "header")) navLinks.push(signInLink("sb-signin"));
   const topSignIn = hasSignIn && split && (place === "header" || place === "both") ? signInLink("sb-signin sb-signin-top") : "";

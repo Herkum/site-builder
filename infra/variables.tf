@@ -16,6 +16,18 @@ variable "project_name" {
   default     = "site-builder"
 }
 
+variable "payment_provider" {
+  description = "Online payments in Billing: \"mock\" (test mode, no money moves; billing/payments.py) or \"\" (off). Stripe later."
+  type        = string
+  default     = "mock"
+}
+
+variable "email_test_to" {
+  description = "Test mode for email (no SES yet): every email the Lambdas send goes to this one address through an SNS topic, whoever it was meant for. Set it in terraform.tfvars (gitignored); \"\" = emails are only logged. AWS emails it once to confirm the subscription."
+  type        = string
+  default     = ""
+}
+
 variable "google_client_id" {
   description = "OAuth 2.0 Client ID from Google Cloud Console. Optional: without it, users sign up with email + password on the Cognito Hosted UI."
   type        = string

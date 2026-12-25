@@ -1035,7 +1035,7 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
         <InfoTip>The default for every block. Each block can override these in its own Layout settings (Pages &amp; Blocks).</InfoTip>
       </div>
       <div className="field-grid visual">
-        {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center"], (v) => `align-${v}`,
+        {row("block_align", "Text alignment", ALIGN_LABELS, ["left", "center", "right"], (v) => `align-${v}`,
           "How each block's heading, text, and buttons line up. A block can set its own in its Content section.")}
         {row("block_spacing", "Spacing", SPACING_LABELS, ["compact", "normal", "roomy"], (v) => `spacing-${v}`,
           "The space above and below each block. A block can set its own in its Layout.")}
@@ -1225,6 +1225,11 @@ const ICON_PLACES = [
 const LINK_PLACES = [
   ["beside", "Beside the title"],
   ["below", "Below the title"],
+];
+const SIGNIN_ICON_CHOICES = [
+  ["", "Words"],
+  ["on", "Icon + words"],
+  ["only", "Icon only"],
 ];
 const SIGNIN_LABEL_CHOICES = [
   ["in", "Sign in"],
@@ -1486,6 +1491,12 @@ export function HeaderFooter({ site, theme, setTheme }) {
           "Words",
           <Segmented label="Sign-in link words" options={SIGNIN_LABEL_CHOICES} value={theme.header_signin_label} onChange={(v) => setTheme({ header_signin_label: v })} />,
           "What the link says. Each one opens the same sign-in page, which also offers creating an account.",
+        )}
+      {signInPlace !== "hidden" &&
+        row(
+          "Icon",
+          <Segmented label="Sign-in link icon" options={SIGNIN_ICON_CHOICES} value={theme.header_signin_icon || ""} onChange={(v) => setTheme({ header_signin_icon: v })} />,
+          "An account icon before the words, or the icon alone (the words stay for screen readers).",
         )}
       </>,
     )}

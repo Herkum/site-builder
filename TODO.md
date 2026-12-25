@@ -18,9 +18,6 @@ Roadmap. One site = one club. "Admin" = club staff in the editor;
       invoices, coupons, cards; no PCI scope).
 - [ ] **SMS provider**: SNS/End User Messaging or Twilio. US texting needs
       10DLC registration (days to weeks): start early.
-- [ ] **Have counsel check the under-13 approach**: a parent's "Allow my
-      child to sign in" is lighter than COPPA's verifiable consent. Consider
-      13+ only until checked.
 
 ## Done (details in docs/)
 
@@ -41,13 +38,14 @@ republishing; dev impersonation.
 
 - [x] Parent portal: My Family and Registration use the Players directory
       layout; a child may register for several divisions of a program.
-- [ ] Portal tiles still "Coming soon" (`workspaces.js`): Volunteer Sign-up
-      (Admin, Team Parent, Parent), Billing
-      (Admin). Remove `soon` when each ships.
-- [ ] Invite emails when someone is added (staff, guardians, team parents);
-      needs SES.
+- [x] Portal tiles: none "Coming soon" now (Billing shipped as records
+      only, 2026-12-24).
+- [ ] Invite emails when someone is added: staff and family sign-in
+      emails send in test mode (every email to one inbox through SNS,
+      docs/architecture.md, Email). Left: SES for real recipients, team
+      parents.
 - [ ] Show admins which guardian emails have signed in (catch typos).
-- [ ] Team Parent extras: team messaging (§Messaging), sign-up sheets.
+- [x] Team Parent extras: team messaging (§Messaging), sign-up sheets.
 - [ ] Let staff edit their own profile.
 - [ ] Guardian extras: preferred contact method, emergency-contact flag.
 - [ ] Player files retention: how long deleted files and the log are kept
@@ -55,12 +53,12 @@ republishing; dev impersonation.
       files are deleted?
 - [ ] One player across teams/seasons (today a row per team): link rows to a
       person record.
-- [ ] SMS/email opt-in per contact (needed for messaging).
+- [x] SMS/email opt-in per contact (My Family; ContactPrefs).
 
 ## Public website
 
-- [ ] Club time zone: "today" is UTC (rolls over 4-5pm Pacific). Store a
-      zone per club; run the nightly check per zone.
+- [x] Club time zone (Club Info `timezone`; the hourly refresh rolls
+      date windows per zone).
 - [ ] CSV import for a season's games.
 - [ ] Own store on Stripe Checkout, if clubs need it (today: link out).
 - [ ] **Donate / pay on the site (next)**: Stripe Connect (Express
@@ -68,26 +66,26 @@ republishing; dev impersonation.
       payments via Checkout on the club's account; webhooks, receipts,
       refunds in Stripe.
 - [ ] **Player Registration** (Parent portal action, as Jersey Watch sites
-      require an account). Done: programs with divisions (team, fee,
-      capacity), parents pick or add a child, admins accept (onto the team),
-      waitlist, or decline, fees marked paid by hand. Still open: waivers and
-      extra questions, invite-only programs, discount codes, Stripe Checkout,
-      confirmation emails (SES).
-  - [ ] **Registration block**: program cards (name, deadline, price,
-        status by the registration window) sending visitors to the portal;
-        until then, link out.
+      require an account). Done: programs with divisions, accept / waitlist
+      / decline, fees to Billing, waivers and questions, discount codes,
+      pay at registration (mock provider) with an optional donation for
+      non-profit clubs, the Registration block (docs/architecture.md,
+      Registration), new families joining online (Join form, approved in Parents). Still open:
+      invite-only programs, confirmation emails (SES), Stripe instead of
+      the mock.
+  - [x] **Registration block**: program cards (dates, price, divisions)
+        with a Register button to the club's sign-in.
 - [ ] Account icon for the Sign-in link.
 - [ ] Site-wide alignment default offers only Left and Centered.
 
 ## Site design (from comparing with builduphoops.com)
 
-- [ ] Page background image (position/opacity), not just a color.
+- [x] Page background image (Website Style: cover/left, fade).
 - [ ] Boxed sections with dark title bars as a site-wide option (block
       backgrounds with borders and rounded corners exist).
-- [ ] Two columns / Columns block: main column plus sidebar, one column on
-      phones; needs a layout block in the page model and both renderers.
-- [ ] Image carousel (SITE_SCRIPT; first photo or a scrollable row without
-      JS).
+- [x] Columns: block widths (2/3, 1/2, 1/3) form a main column and
+      sidebar, stacked on phones.
+- [x] Image carousel (Image block `carousel`/`auto`, arrows or dots).
 - [ ] Albums: a lightbox; album pages in the editor preview; a "make
       previews" button for items without one (needs CORS GET on the sites
       distribution); previews for other image fields (news, staff,
@@ -103,47 +101,47 @@ republishing; dev impersonation.
 
 ## Volunteer sign-up sheets (like SignUpGenius)
 
-- [ ] Sheets (club or team; Team Parents for their team) with slots: task,
-      date/time, how many. Slots can hang off a game or event ("Snacks: 1
-      spot left").
+- [x] In-app (2026-12-24): Team Parents (their teams) and admins post a
+      team's sign-up (date, time, place, slots: task + how many); the
+      team's parents take a spot or drop out (docs/architecture.md,
+      Volunteer Sign-up). The items below are what's left.
+
+- [ ] Link a sign-up to a game or event ("Snacks: 1 spot left"); club-wide
+      sheets (today one team's).
 - [ ] Families claim slots on the site (name, email, optional phone/note),
       see others (first name, last initial), cancel their own; full slots
       close.
 - [ ] Start with name + email (magic link to change), then tie to accounts.
 - [ ] Reminders and confirmations (EventBridge Scheduler + SES, SMS if
       opted in).
-- [ ] Admin view: fill status, contact signers, CSV export, manual edits.
+- [ ] Admin extras: contact signers (Send email/text), CSV export.
 - [ ] First public writes: bot protection (Turnstile/reCAPTCHA), rate
       limits, abuse handling; live slot counts without a republish.
 
 ## Billing
 
-- [ ] Parent statement: charges, payments, credits, discounts, balance, due
-      dates, status; pay (Checkout or customer portal); PDF receipt;
-      autopay.
-- [ ] Admin bills: description, amount, due date, to a player/family, team,
-      or everyone; recurring schedules (Stripe Subscriptions; EventBridge
-      Scheduler for the rest).
-- [ ] Discount codes: percent or fixed; registration, billing, or both;
-      expiry, max uses, per-family limits (Stripe coupons/promo codes).
-- [ ] Dashboard (outstanding, overdue, received, CSV), reminders, refunds
-      and manual adjustments, Stripe webhook Lambda.
-- [ ] **Club payouts and risk** (Stripe Connect):
-  - [ ] **Rolling reserve**: 10% of every transaction held 90 days, then
-        released to the club; platform-wide (no per-club rates). Show held
-        amounts and release dates on the dashboard.
-  - [ ] **Netting from pending payouts**: refunds and chargebacks come out
-        of the club's unsettled balance first (a $500 day with a $50
-        refund pays out $450), then the reserve.
-  - [ ] **Merchant Services Agreement** each club accepts before taking
-        payments: explicit right of setoff (deducting from payouts) and an
-        ACH debit authorization for anything payouts and the reserve
-        don't cover. Have counsel write it; record who accepted, when,
-        and which version.
-  - [ ] **FBO (For Benefit Of) ledger**: each club's exact balance
-        (pending, reserve, available, paid out, owed) kept separate from
-        the platform's operating funds, every entry traceable to a Stripe
-        event.
+- [x] Records only (2026-12-24): family ledger (charges to a family,
+      player, team or everyone; payments with method and reference;
+      credits; void, never delete), balances and overdue (oldest due date
+      paid first), dashboard totals, CSV, parent statement with the club's
+      payment methods (docs/architecture.md, Billing). Admins and
+      Accounting.
+- [x] Accepted registrations' fees post to the ledger; Registration shows
+      Billing's status (its Paid checkbox is gone).
+- [ ] Monthly registration fees: bill them on a schedule (EventBridge
+      Scheduler), not by hand.
+- [ ] Refunds as their own entry kind (today: void the payment, or a
+      negative adjustment by charge).
+- [x] Online payments with a **mock provider** (test mode, test cards,
+      no money moves): parents pay all or part of their balance; a paid
+      checkout becomes a ledger Card payment once (docs/architecture.md,
+      Online payments). Next: a Stripe provider in `billing/payments.py`
+      (Checkout Session + signed webhook calling `record_payment`).
+
+- [ ] Still open from the original Billing list: PDF receipts, autopay,
+      recurring bills, overdue reminders (Send email/text can do them by
+      hand), discount codes on bills (today registration fees only).
+- [ ] **Club payouts and risk** (Stripe Connect): moved to docs/legal.md.
 
 ## Messaging
 
@@ -170,11 +168,17 @@ republishing; dev impersonation.
     `files/<site_id>/teams/<team_id>/messages/<message_id>/<file_id>`,
     a catalog row each, downloads logged, short-lived links for members
     and admins; deletion removes every version under the team's prefix.
-- [ ] Distribution lists from member data (everyone, a team, parents,
-      unpaid) plus hand-made ones.
+- [x] **Send email/text**, now or at a set time (2026-12-24): to the
+      whole club or a team's parents, coaches, players (club: staff), from
+      its own screen or an Announcement's "also email/text" (messages
+      Lambda, outbox.py; one-minute sweep). Still test mode (no SES or
+      SMS provider).
+- [ ] Distribution lists: unpaid families, hand-made lists.
 - [ ] Bulk email via SES (out of sandbox; unsubscribe; bounces/complaints).
 - [ ] Bulk SMS (STOP/HELP, opted-in only, cost estimate first).
-- [ ] History with delivery status; sending as a queued job (SQS + Lambda).
+- [ ] Per-recipient delivery status (bounces, failures) once SES and an
+      SMS provider are in. Large sends: queue per batch (SQS) instead of
+      sending in the request or the sweep.
 
 ## Social posting
 
@@ -189,20 +193,19 @@ republishing; dev impersonation.
 
 ## Compliance and platform
 
-- [ ] Minors' data: collect from parents, limit visibility, privacy policy;
-      COPPA for under-13 sign-ups.
-- [ ] Platform's own terms of service (clubs' own exist).
+Legal items (counsel, policies, agreements): docs/legal.md.
+
 - [ ] Analytics: per-club GA and Meta Pixel IDs, published pages only;
       mention in privacy policy and cookie notice.
-- [ ] Audit log of admin actions.
-- [ ] **Public uploads by club**: `uploads/<site_id>/<uuid>.<ext>`
-      instead of `uploads/<Cognito sub>/…` (uploads Lambda takes the
-      club and checks the caller can edit it), a catalog row per upload,
-      and cleanup of files no page, album, sponsor or record uses (on
-      replace and delete, plus a sweep). Deleting a club then removes its
-      uploads. Existing files: migrate and rewrite stored URLs, or keep
-      the old paths. Today's layout: "File storage" in
-      docs/architecture.md.
+- [x] Audit log of every change (Activity; archived to S3 when a club is deleted).
+- [x] **Public uploads by club and category**
+      (`uploads/<site_id>/<category>/…`, Uploads catalog); existing files
+      moved with `move_uploads_to_clubs.py --apply` (2026-12-24).
+      Layout: "File storage" in docs/architecture.md.
+- [ ] **Cleanup of old uploads** (its own task): files under
+      `uploads/<site_id>/<category>/` nothing in the club uses (the Uploads
+      catalog says who uploaded each and for what); also the old
+      `uploads/<sub>/` copies left by `move_uploads_to_clubs.py`.
 - [ ] Platform cleanup in CLAUDE.md (SES, sign-up abuse, custom domains,
       remote state).
 

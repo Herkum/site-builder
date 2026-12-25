@@ -5,13 +5,16 @@ import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
 import Editor from "./components/Editor.jsx";
 import FamilyPortal from "./components/FamilyPortal.jsx";
+import JoinClub from "./components/JoinClub.jsx";
+import Unsubscribe from "./components/Unsubscribe.jsx";
 import { WORKSPACES, clubRoles, workspaceBySlug, workspaceHref } from "./workspaces.js";
 
 // #/ and #/members start member sign-in. #/register starts new-club
 // registration. Both use Cognito and require the same verified email.
 // Other hash routes: #/sites/<site_id>/<role>/<action> (workspaces.js;
 // family roles open the family portal), #/club/<site_id> (a site's Sign-in
-// link). Hash routing needs no CloudFront SPA fallback.
+// link; /register from a Registration block opens Registration, or the Join
+// form for a new family). Hash routing needs no CloudFront SPA fallback.
 function useHashRoute() {
   const [hash, setHash] = useState(() => {
     // On a hosted sign-in callback the hashchange event arrives after
@@ -28,8 +31,10 @@ function useHashRoute() {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   if (hash === "#/register") return { name: "register" };
-  const club = hash.match(/^#\/club\/([\w-]+)/);
-  if (club) return { name: "club", siteId: club[1] };
+  const unsubscribe = hash.match(/^#\/unsubscribe\/([\w-]+)/);
+  if (unsubscribe) return { name: "unsubscribe", token: unsubscribe[1] };
+  const club = hash.match(/^#\/club\/([\w-]+)(\/register)?/);
+  if (club) return { name: "club", siteId: club[1], register: !!club[2] };
   const match = hash.match(/^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
   return match
     ? { name: "editor", siteId: match[1], workspace: match[2] || "", action: match[3] || "" }
@@ -37,22 +42,26 @@ function useHashRoute() {
 }
 
 // A club website's "Sign in" link: open the person's first role there (see
-// clubRoles), or say the club doesn't know their email.
-function ClubLink({ siteId, email }) {
-  const [missing, setMissing] = useState(false);
+// clubRoles; `register`: a parent goes to Registration), or, for an email
+// the club doesn't have, the Join form (a disabled email, or a family with
+// sign-in off, is told to ask the club).
+function ClubLink({ siteId, email, register }) {
+  const [missing, setMissing] = useState(null); // the join info, once known
   const [error, setError] = useState("");
   useEffect(() => {
     api.listSites().then(
       (clubs) => {
         const club = clubs.find((c) => c.site_id === siteId);
         const roles = clubRoles(club);
-        if (!roles.length) return setMissing(true);
-        window.location.replace(workspaceHref(siteId, roles[0]));
+        if (!roles.length) return api.getJoinInfo(siteId).then(setMissing, () => setMissing({ open: false }));
+        const parent = register && roles.includes("parent");
+        window.location.replace(parent ? workspaceHref(siteId, "parent", "registration") : workspaceHref(siteId, roles[0]));
       },
       (e) => setError(e.message)
     );
-  }, [siteId]);
+  }, [siteId, register]);
   if (!missing && !error) return <div className="centered-page">Opening your club…</div>;
+  if (missing?.open) return <JoinClub siteId={siteId} email={email} club={missing} />;
   return (
     <div className="centered-page">
       <div className="login-card club-missing">
@@ -61,8 +70,10 @@ function ClubLink({ siteId, email }) {
           <p className="error-text">{error}</p>
         ) : (
           <p>
-            You're signed in as <strong>{email}</strong>, which this club doesn't have on file. Parents: ask the club to
-            add this email as a parent or guardian on your child's player record. Then sign in again.
+            {missing?.in_family
+              ? <>You're signed in as <strong>{email}</strong>. Your family's sign-in at this club is turned off: ask the club to turn it back on.</>
+              : <>You're signed in as <strong>{email}</strong>, which {missing?.club || "this club"} doesn't have on file. Parents: ask the
+                club to add this email to your family. Then sign in again.</>}
           </p>
         )}
         <a className="btn" href="#/">
@@ -76,7 +87,7 @@ function ClubLink({ siteId, email }) {
   );
 }
 
-function SignIn({ registering, error }) {
+function SignIn({ registering, joining, error }) {
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
@@ -85,7 +96,9 @@ function SignIn({ registering, error }) {
         <p>
           {registering
             ? "Sign in or create an account to set up your club website. You’ll be the club’s first administrator."
-            : "Use the email your club has on file for you as a player, parent, coach or staff member."}
+            : joining
+              ? "Sign in, or create an account if you're new to the club, to register your children."
+              : "Use the email your club has on file for you as a player, parent, coach or staff member."}
         </p>
         {error && <p className="error-text" role="alert">{error}</p>}
         <button className="btn btn-primary btn-lg" onClick={startLogin}>
@@ -154,15 +167,18 @@ export default function App() {
     );
   }
 
+  // An email's unsubscribe link works without signing in.
+  if (route.name === "unsubscribe") return <Unsubscribe token={route.token} />;
+
   if (auth === "pending") return <div className="centered-page">Signing in…</div>;
 
   if (auth === "out") {
-    return <SignIn registering={route.name === "register"} error={authError} />;
+    return <SignIn registering={route.name === "register"} joining={route.name === "club" && route.register} error={authError} />;
   }
 
   let screen;
   if (route.name === "club") {
-    screen = <ClubLink siteId={route.siteId} email={currentEmail()} />;
+    screen = <ClubLink siteId={route.siteId} email={currentEmail()} register={route.register} />;
   } else if (route.name === "editor" && WORKSPACES[workspaceBySlug(route.workspace)]?.family) {
     screen = <FamilyPortal key={`${route.siteId}/${route.workspace}`} siteId={route.siteId} workspace={route.workspace} action={route.action} />;
   } else if (route.name === "editor") {

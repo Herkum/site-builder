@@ -1,0 +1,398 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api.js";
+import { teamLabel } from "../teams.js";
+import { clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
+import { ConfirmModal, Modal } from "./Modal.jsx";
+
+// Volunteer sign-ups (the signups Lambda decides who may do what). Team
+// Parents (their teams) and admins (every team) post a sign-up: date, time,
+// place, and what's needed with how many; parents of the team take a spot
+// or give it up; its coaches see them. Shared by Editor (admins) and FamilyPortal (parents), so
+// it does its own GET.
+
+const MAX_SLOTS = 20;
+const MAX_NEEDED = 50;
+
+function timeRange(sheet) {
+  const start = clockLabel(sheet.start_time);
+  const end = clockLabel(sheet.end_time);
+  return start && end ? `${start} – ${end}` : start || "";
+}
+
+function place(sheet, locations) {
+  const saved = locations.find((l) => l.location_id === sheet.location_id);
+  return saved ? { name: saved.name, address: saved.address } : { name: sheet.location, address: "" };
+}
+
+function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
+  const managed = data.teams.filter((t) => t.can_manage);
+  const [values, setValues] = useState(() =>
+    sheet
+      ? { ...sheet, slots: sheet.slots.map((s) => ({ slot_id: s.slot_id, task: s.task, needed: s.needed, filled: s.filled })) }
+      : {
+          team_id: managed[0]?.team_id || "",
+          title: "",
+          date: todayIso(),
+          start_time: "",
+          end_time: "",
+          location_id: "",
+          location: "",
+          notes: "",
+          slots: [{ task: "", needed: 1, filled: 0 }],
+        }
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (patch) => setValues((v) => ({ ...v, ...patch }));
+  const setSlot = (i, patch) => set({ slots: values.slots.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
+  const sortedLocations = [...data.locations].sort((a, b) => a.name.localeCompare(b.name));
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const body = {
+        team_id: values.team_id,
+        title: values.title,
+        date: values.date,
+        start_time: values.start_time,
+        end_time: values.end_time,
+        location_id: values.location_id,
+        location: values.location_id ? "" : values.location,
+        notes: values.notes,
+        slots: values.slots.map(({ slot_id, task, needed }) => ({ ...(slot_id ? { slot_id } : {}), task, needed: Number(needed) })),
+        ...(sheet ? { revision: sheet.revision } : {}),
+      };
+      onSaved(await api.saveSignup(siteId, sheet?.sheet_id, body));
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={sheet ? "Edit sign-up" : "New sign-up"}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          {error && <span className="error-text">{error}</span>}
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" onClick={save} disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <div className="field-grid">
+        <label className="field half">
+          <span>Team</span>
+          <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
+            {managed.map((t) => (
+              <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field half">
+          <span>Title</span>
+          <input value={values.title} maxLength={100} placeholder="e.g. Home game vs Eagles" onChange={(e) => set({ title: e.target.value })} />
+        </label>
+        <label className="field half">
+          <span>Date</span>
+          <input type="date" value={values.date} onChange={(e) => set({ date: e.target.value })} />
+        </label>
+        <div className="field half">
+          <span>Time</span>
+          <div className="signup-times">
+            <input type="time" aria-label="Start time" value={values.start_time} onChange={(e) => set({ start_time: e.target.value })} />
+            <span className="muted">to</span>
+            <input type="time" aria-label="End time" value={values.end_time} onChange={(e) => set({ end_time: e.target.value })} />
+          </div>
+        </div>
+        <label className="field half">
+          <span>Location</span>
+          <select value={values.location_id} onChange={(e) => set({ location_id: e.target.value })}>
+            <option value="">Somewhere else (type it)</option>
+            {sortedLocations.map((l) => (
+              <option key={l.location_id} value={l.location_id}>{l.name}</option>
+            ))}
+          </select>
+        </label>
+        {!values.location_id && (
+          <label className="field half">
+            <span>Where</span>
+            <input value={values.location} maxLength={200} placeholder="e.g. Snack bar, Lincoln Park" onChange={(e) => set({ location: e.target.value })} />
+          </label>
+        )}
+      </div>
+      <div className="field">
+        <span>What volunteers are needed for</span>
+        <div className="signup-slot-rows">
+          {values.slots.map((slot, i) => (
+            <div key={slot.slot_id || i} className="signup-slot-row">
+              <input
+                value={slot.task}
+                maxLength={100}
+                aria-label="Volunteering for"
+                placeholder="e.g. Snacks, Scorebook, Clock"
+                onChange={(e) => setSlot(i, { task: e.target.value })}
+              />
+              <input
+                type="number"
+                min={Math.max(1, slot.filled || 0)}
+                max={MAX_NEEDED}
+                aria-label="How many volunteers"
+                value={slot.needed}
+                onChange={(e) => setSlot(i, { needed: e.target.value })}
+              />
+              <span className="muted small">{slot.filled ? `${slot.filled} signed up` : "people"}</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={values.slots.length === 1 || slot.filled > 0}
+                title={slot.filled > 0 ? "Remove its volunteers first" : "Remove"}
+                onClick={() => set({ slots: values.slots.filter((_, j) => j !== i) })}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+        <div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={values.slots.length >= MAX_SLOTS}
+            onClick={() => set({ slots: [...values.slots, { task: "", needed: 1, filled: 0 }] })}
+          >
+            + Add another
+          </button>
+        </div>
+      </div>
+      <label className="field">
+        <span>Notes (optional)</span>
+        <textarea rows={3} maxLength={2000} value={values.notes} onChange={(e) => set({ notes: e.target.value })} />
+      </label>
+    </Modal>
+  );
+}
+
+function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const where = place(sheet, locations);
+
+  async function act(slotId, joining, person) {
+    setBusy(slotId + (person || ""));
+    setError("");
+    try {
+      onChange(await api.volunteer(siteId, sheet.sheet_id, slotId, joining, person));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <article className={sheet.past ? "signup-card past" : "signup-card"}>
+      <header className="signup-card-head">
+        <div>
+          <h3>{sheet.title}</h3>
+          <div className="muted small">
+            {[team ? teamLabel(team) : "", formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
+            {where.name && (
+              <>
+                {" · "}
+                {where.address ? (
+                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where.address)}`} target="_blank" rel="noreferrer">
+                    {where.name}
+                  </a>
+                ) : (
+                  where.name
+                )}
+              </>
+            )}
+          </div>
+        </div>
+        {sheet.can_manage && (
+          <div className="heading-actions">
+            <button className="btn btn-sm" onClick={onEdit}>Edit</button>
+            <button className="btn btn-sm" onClick={onDelete}>Delete</button>
+          </div>
+        )}
+      </header>
+      {sheet.notes && <p className="signup-notes">{sheet.notes}</p>}
+      <ul className="signup-slots">
+        {sheet.slots.map((slot) => {
+          const open = slot.needed - slot.filled;
+          return (
+            <li key={slot.slot_id} className="signup-slot">
+              <div className="signup-slot-main">
+                <strong>{slot.task}</strong>
+                <span className={open > 0 ? "pill" : "pill pill-live"}>
+                  {open > 0 ? `${open} of ${slot.needed} open` : "Full"}
+                </span>
+                <span className="signup-slot-action">
+                  {slot.mine && !sheet.past && (
+                    <button className="btn btn-sm" disabled={!!busy} onClick={() => act(slot.slot_id, false)}>
+                      {busy === slot.slot_id ? "…" : "I can't make it"}
+                    </button>
+                  )}
+                  {slot.can_sign_up && (
+                    <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(slot.slot_id, true)}>
+                      {busy === slot.slot_id ? "…" : "I'll do it"}
+                    </button>
+                  )}
+                </span>
+              </div>
+              {slot.volunteers.length > 0 && (
+                <div className="signup-volunteers">
+                  {slot.volunteers.map((v) => (
+                    <span key={v.id} className="signup-volunteer">
+                      {v.mine ? `${v.name} (you)` : v.name}
+                      {sheet.can_manage && !v.mine && (
+                        <button
+                          type="button"
+                          className="signup-volunteer-remove"
+                          aria-label={`Remove ${v.name}`}
+                          disabled={!!busy}
+                          onClick={() => act(slot.slot_id, false, v.id)}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && <div className="error-text small">{error}</div>}
+    </article>
+  );
+}
+
+export default function Signups({ siteId }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState(null); // { sheet | null }
+  const [deleting, setDeleting] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [teamFilter, setTeamFilter] = useState("");
+  const [showPast, setShowPast] = useState(false);
+
+  const load = useCallback(() => api.getSignups(siteId).then(setData, (e) => setError(e.message)), [siteId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) return <div className="empty-state"><p>{error}</p></div>;
+  if (!data) return <p className="muted">Loading…</p>;
+
+  const replace = (sheet) => setData((d) => ({ ...d, sheets: [...d.sheets.filter((s) => s.sheet_id !== sheet.sheet_id), sheet] }));
+  const canManage = data.teams.some((t) => t.can_manage);
+  const teamOf = (id) => data.teams.find((t) => t.team_id === id);
+  const order = (a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time);
+  const shown = data.sheets.filter((s) => !teamFilter || s.team_id === teamFilter);
+  const upcoming = shown.filter((s) => !s.past).sort(order);
+  const past = shown.filter((s) => s.past).sort((a, b) => order(b, a));
+  const card = (sheet) => (
+    <SheetCard
+      key={sheet.sheet_id}
+      siteId={siteId}
+      sheet={sheet}
+      team={teamOf(sheet.team_id)}
+      locations={data.locations}
+      onChange={replace}
+      onEdit={() => setEditing({ sheet })}
+      onDelete={() => {
+        setDeleteError("");
+        setDeleting(sheet);
+      }}
+    />
+  );
+
+  return (
+    <div className="record-section">
+      <div className="dashboard-heading">
+        <div>
+          <h1>Volunteer Sign-up</h1>
+          <p className="muted">
+            {canManage
+              ? "Post what your team needs help with, and see who's signed up. Parents on the team pick a spot."
+              : data.teams.some((t) => t.parent)
+                ? "Pick a spot to help your team. You can drop out until the day."
+                : "Your teams' volunteer sign-ups and who's helping. Team Parents post them; parents pick a spot."}
+          </p>
+        </div>
+        {canManage && (
+          <div className="heading-actions">
+            <button className="btn btn-primary" onClick={() => setEditing({ sheet: null })}>+ New sign-up</button>
+          </div>
+        )}
+      </div>
+
+      {data.teams.length > 1 && (
+        <div className="record-toolbar">
+          <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
+            <option value="">All teams</option>
+            {data.teams.map((t) => (
+              <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {upcoming.length === 0 ? (
+        <div className="empty-state">
+          <p>{canManage ? "No sign-ups coming up. Post one for snacks, the scorebook, or anything else the team needs." : "No sign-ups coming up."}</p>
+        </div>
+      ) : (
+        <div className="signup-list">{upcoming.map(card)}</div>
+      )}
+
+      {past.length > 0 && (
+        <div className="signup-past">
+          <button className="btn btn-sm" onClick={() => setShowPast((v) => !v)}>
+            {showPast ? "Hide past sign-ups" : `Show past sign-ups (${past.length})`}
+          </button>
+          {showPast && <div className="signup-list">{past.map(card)}</div>}
+        </div>
+      )}
+
+      {editing && (
+        <SheetEditor
+          siteId={siteId}
+          data={data}
+          sheet={editing.sheet}
+          onClose={() => setEditing(null)}
+          onSaved={(sheet) => {
+            replace(sheet);
+            setEditing(null);
+          }}
+        />
+      )}
+      {deleting && (
+        <ConfirmModal
+          title="Delete sign-up"
+          message={`“${deleting.title}” and everyone signed up for it will be removed. This can't be undone.`}
+          error={deleteError}
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            try {
+              await api.deleteSignup(siteId, deleting.sheet_id);
+              setData((d) => ({ ...d, sheets: d.sheets.filter((s) => s.sheet_id !== deleting.sheet_id) }));
+              setDeleting(null);
+            } catch (e) {
+              setDeleteError(e.message);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -4,7 +4,7 @@ import uuid
 
 import boto3
 
-from common import apply_roster, save_player, player_files, caller_email, json_body, json_response, refresh_site, staff_member, staff_roles, valid_date
+from common import (apply_roster, audited, caller_email, json_body, json_response, player_files, refresh_site, runs_club, save_player, staff_member, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -53,6 +53,7 @@ def _family_emails(player):
     return {"player": {own} if own else set()}
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -65,8 +66,8 @@ def handler(event, context):
     member = staff_member(site_id, email)
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return json_response(404, {"error": "not found"})
-    if "admin" not in staff_roles(member):
-        return json_response(403, {"error": "Only admins can manage players here."})
+    if not runs_club(member):
+        return json_response(403, {"error": "Only admins and club managers can manage players here."})
 
     def may_use(team_id):
         return not team_id or bool(teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"))

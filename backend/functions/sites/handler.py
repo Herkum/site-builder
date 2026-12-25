@@ -1,3 +1,5 @@
+import gzip
+import json
 import os
 import re
 import time
@@ -8,9 +10,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (CLUB_TIME_ZONES, PACIFIC, player_may_sign_in, club_timezone, ClubBusy, club_lock, ROLES, access_blocked, caller_email, club_today,
-                    family_guardians, family_open, family_players, family_sign_in_emails, json_body, json_response, query_all, refresh_site,
-                    staff_member, staff_roles, team_parent_ids)
+from common import (CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -34,11 +34,21 @@ blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
 registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
+signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
+outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
+ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
+payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
+discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
+audit_table = dynamodb.Table(os.environ["AUDIT_TABLE_NAME"])
+prefs_table = dynamodb.Table(os.environ["CONTACT_PREFS_TABLE_NAME"])
+uploads_table = dynamodb.Table(os.environ["UPLOADS_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 
 # Players' contact details and birth dates (see the players Lambda), and
 # `guardians`, their families' people (made from Families on every GET).
 # Coaches only get them for the teams they coach.
+# Who reads families, programs and registrations (Parents, Registration).
+REGISTRATION_ROLES = frozenset({"admin", "club_manager", "accounting"})
 PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "contact_email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 SITES_BUCKET = os.environ["SITES_BUCKET"]
@@ -60,7 +70,7 @@ THEME_KEYS = (
     "block_align", "block_spacing",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials", "footer_bg", "footer_text",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",
-    "header_links", "header_signin", "header_signin_label", "header_fixed", "toc",
+    "header_links", "header_signin", "header_signin_label", "header_signin_icon", "header_fixed", "toc",
     "block_gap", "page_title", "bg_gradient", "bg_image", "bg_image_place", "bg_image_fade",
 )
 # Theme values are short choices (32 characters is plenty), except these
@@ -204,6 +214,13 @@ def _clean_info(body):
     if error:
         return None, error
     info["payments"] = payments
+    # Non-profit status: Registration can then ask for donations; the EIN
+    # (tax ID) shows with donation receipts.
+    info["nonprofit"] = "on" if body.get("nonprofit") == "on" else ""
+    ein = str(body.get("ein") or "").strip()
+    if ein and not re.fullmatch(r"\d{2}-?\d{7}", ein):
+        return None, "The EIN looks like 12-3456789."
+    info["ein"] = ein
     return info, None
 
 
@@ -306,15 +323,20 @@ def _family_roles(email):
     children = {}
     today = datetime.now(timezone.utc).date()
     found = {}
+    waiting = set()
     for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
         site_id, kind, ref_id = link.get("site_id"), link.get("kind"), link.get("ref_id")
         if kind == "family":
             # A parent or sign-in contact, while the family may sign in.
             site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
             family = families_table.get_item(Key={"site_id": site_id, "family_id": ref_id}).get("Item") or {}
-            holds = bool(site and family) and email in family_sign_in_emails(family) and family_open(family, club_today(site))
+            signs_in = bool(site and family) and email in family_sign_in_emails(family)
+            holds = signs_in and family_open(family, club_today(site))
             if holds:
                 children.setdefault(site_id, set()).update(family_players(family))
+            elif signs_in and family_pending(family) and family_signs_in(family, club_today(site)):
+                # Joined online, not approved yet: Registration only.
+                waiting.add(site_id)
             kind = "parent"
         elif kind == "player":
             player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
@@ -324,10 +346,14 @@ def _family_roles(email):
         if holds:
             found.setdefault(site_id, set()).add(kind)
     # Clubs where an admin disabled this person's access (Edit Access).
+    for sid in waiting - set(found):
+        found[sid] = {"parent"}
     blocked = {s for s in found if access_blocked(s, email)}
     return {
         sid: {"family_roles": [r for r in FAMILY_ROLES if r in kinds],
-              "team_parent": bool(team_parent_ids(sid, email, children.get(sid)))}
+              "team_parent": bool(team_parent_ids(sid, email, children.get(sid))),
+              # Only a family waiting for approval: Registration (and Billing) only.
+              "family_pending": sid in waiting and sid not in children}
         for sid, kinds in found.items() if sid not in blocked
     }
 
@@ -495,9 +521,37 @@ def _delete_versions(prefix):
             s3.delete_objects(Bucket=FILES_BUCKET, Delete={"Objects": objects, "Quiet": True})
 
 
-def _delete_club(site):
+def _archive_audit(site, actor):
+    """Before a club is deleted: its whole audit log, plus who deleted it,
+    as gzipped JSON Lines in the private files bucket at
+    archives/<site_id>/audit-<time>.jsonl.gz (outside files/<site_id>/, so
+    the deletion doesn't remove it; kept until someone deletes it by hand)."""
     site_id = site["site_id"]
+    now = datetime.now(timezone.utc)
+    rows = query_all(audit_table, site_id)
+    rows.append({"site_id": site_id, "log_id": f"{now.isoformat(timespec='milliseconds')}#deleted", "at": int(now.timestamp() * 1000),
+                 "actor": actor, "function": "sites", "route": "DELETE /sites/{site_id}", "method": "DELETE",
+                 "targets": {}, "fields": [], "status": 204,
+                 "club": {"name": site.get("name", ""), "slug": site.get("slug", ""), "created_by": site.get("created_by", ""),
+                          "created_at": site.get("created_at", 0)}})
+    body = gzip.compress("".join(json.dumps(r, default=str, sort_keys=True) + "\n" for r in rows).encode())
+    key = f"archives/{site_id}/audit-{now.strftime('%Y%m%dT%H%M%SZ')}.jsonl.gz"
+    s3.put_object(Bucket=os.environ["FILES_BUCKET"], Key=key, Body=body, ContentType="application/x-ndjson",
+                  ContentEncoding="gzip", ServerSideEncryption="AES256")
+    return key
+
+
+def _delete_club(site, actor=""):
+    site_id = site["site_id"]
+    # The audit log is kept (S3) before anything is deleted; if that fails,
+    # nothing is.
+    try:
+        _archive_audit(site, actor)
+    except Exception as e:  # noqa: BLE001 - any failure stops the deletion
+        print(json.dumps({"audit_archive_failed": repr(e)}))
+        return json_response(500, {"error": "Couldn't archive the club's activity log, so nothing was deleted. Try again."})
     _delete_prefix(f"{site['slug']}/")
+    _delete_prefix(f"uploads/{site_id}/")  # its public uploads (older ones under a person's folder stay)
     tables = (
         (pages_table, "page_id"),
         (seasons_table, "season_id"),
@@ -516,6 +570,14 @@ def _delete_club(site):
         (programs_table, "program_id"),
         (registrations_table, "registration_id"),
         (messages_table, "msg_key"),
+        (signups_table, "sheet_id"),
+        (outbox_table, "outbox_id"),
+        (ledger_table, "entry_id"),
+        (payments_table, "payment_id"),
+        (discounts_table, "code"),
+        (audit_table, "log_id"),
+        (prefs_table, "address"),
+        (uploads_table, "upload_key"),
         (staff_table, "email"),
     )
     for table, sort_key in tables:
@@ -535,6 +597,7 @@ def _delete_club(site):
     return json_response(204, {})
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -562,7 +625,8 @@ def handler(event, context):
         families = query_all(families_table, site_id)
         players = [{**p, "guardians": family_guardians(families, p["player_id"])} for p in query_all(players_table, site_id)]
         roles = _roles(member)
-        if "admin" not in roles:
+        seasons = query_all(seasons_table, site_id)
+        if not RUNS_CLUB & set(roles):
             mine = {t["team_id"] for t in teams if "coach" in roles and member["email"] in (t.get("coach_emails") or [])}
             players = [
                 p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
@@ -572,7 +636,7 @@ def handler(event, context):
             "site": site,
             "roles": _roles(member),
             "pages": query_all(pages_table, site_id),
-            "seasons": query_all(seasons_table, site_id),
+            "seasons": seasons,
             "teams": teams,
             "news": query_all(news_table, site_id),
             "schedule": query_all(schedule_table, site_id),
@@ -582,23 +646,33 @@ def handler(event, context):
             "sponsors": query_all(sponsors_table, site_id),
             "staff": query_all(staff_table, site_id),
             # Emails whose access an admin disabled (Edit Access).
-            "blocks": query_all(blocks_table, site_id) if "admin" in _roles(member) else [],
-            # Parents' records (the Parents section) are admin-only.
-            "families": families if "admin" in _roles(member) else [],
-            # Registration (the registrations Lambda) is admin-only too.
-            "programs": query_all(programs_table, site_id) if "admin" in _roles(member) else [],
-            "registrations": query_all(registrations_table, site_id) if "admin" in _roles(member) else [],
+            "blocks": query_all(blocks_table, site_id) if RUNS_CLUB & set(roles) else [],
+            # Parents' records (the Parents section): admins and Club
+            # Managers; Accounting reads them for Registration.
+            "families": families if REGISTRATION_ROLES & set(roles) else [],
+            # Registration (the registrations Lambda): the same.
+            "programs": query_all(programs_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
+            "registrations": query_all(registrations_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
+            "discounts": query_all(discounts_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
+            # Registration blocks: open programs as the public site shows them.
+            "public_programs": public_programs(query_all(programs_table, site_id), seasons),
         })
 
     # Club settings (name, description, icon, theme) are design: admins and
     # site builders. Deleting the club is admins only.
     roles = _roles(member)
-    if method == "PUT" and not {"admin", "site_builder"} & set(roles):
-        return json_response(403, {"error": "Only admins and web builders can change club settings."})
+    if method == "PUT" and not {"admin", "club_manager", "site_builder"} & set(roles):
+        return json_response(403, {"error": "Only admins, club managers and web builders can change club settings."})
     body = json_body(event) if method == "PUT" else {}
-    # Club Info (identity and contacts) is admins'; the look is Site Builders' too.
-    if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and "admin" not in roles:
-        return json_response(403, {"error": "Only club admins can change the club's info."})
+    # Club Info (identity and contacts) is admins' and Club Managers'; the
+    # look is Site Builders' too. Payment methods (where families send
+    # money) stay admin-only.
+    if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and not RUNS_CLUB & set(roles):
+        return json_response(403, {"error": "Only club admins and managers can change the club's info."})
+    if method == "PUT" and isinstance(body.get("info"), dict) and "admin" not in roles:
+        wanted, _error = _clean_payments(body["info"].get("payments"))
+        if wanted != ((site.get("info") or {}).get("payments") or []):
+            return json_response(403, {"error": "Only club admins change payment methods."})
     if method == "DELETE" and "admin" not in roles:
         return json_response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":
@@ -606,7 +680,7 @@ def handler(event, context):
     if method == "DELETE":
         try:
             with club_lock(sites_table, site_id, "publish_lease"), club_lock(sites_table, site_id, "page_lease"):
-                return _delete_club(site)
+                return _delete_club(site, email)
         except ClubBusy:
             return json_response(409, {"error": "The site is being updated. Try again in a moment."})
     return json_response(400, {"error": "unsupported request"})

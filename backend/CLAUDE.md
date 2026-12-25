@@ -15,9 +15,9 @@ Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `valid_date`, `club_today`/`club_timezone`, `refresh_site`, `club_lock`,
 `player_may_sign_in`,
 `activity`, `player_files`/`owner_files`, `apply_roster`, and for parents
-`caller_families`, `family_open`, `family_players`/`family_player_ids`,
+`caller_families`, `family_open` (false while `family_pending`: joined online, not approved), `family_players`/`family_player_ids`,
 `team_parent_ids`, `family_sign_in_emails`, `family_guardians`,
-`save_player`, `save_family`.
+`save_player`, `save_family`; `send_email`/`send_sms`/`send_sms_bulk`/`sms_quiet_warning`/`app_link`/`club_staff_emails` (test-mode email and texts, with the rules), `audited` (on every handler: the audit log); `statement` (ledger balance, overdue; billing and tasks).
 Import them (`from common import ...`); don't copy them into a handler, and don't name a function's file like one in
 `backend/common`.
 

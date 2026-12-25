@@ -692,6 +692,26 @@ pre.sb-md code {
   text-decoration: none;
 }
 
+/* The account icon (header_signin_icon): a head and shoulders drawn in the
+   link's own color. */
+.sb-signin-icon {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sb-account {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentcolor;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 38%, currentcolor 0 3px, transparent 4px),
+    radial-gradient(ellipse 7px 5px at 50% 100%, currentcolor 0 96%, transparent 100%);
+}
+
 /* On the older banner's accent band it's white, like the banner's links. */
 .sb-header-banner .sb-signin-top {
   color: var(--sb-on-primary, #fff);
@@ -3237,6 +3257,72 @@ table.sb-roster {
 }
 
 .sb-package-note {
+  margin-top: 16px;
+}
+
+/* Registration: the club's programs as cards (a grid) or a list. */
+.sb-programs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.sb-programs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sb-program {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--sb-radius-md);
+  background: var(--sb-surface, #fff);
+}
+
+.sb-program h3,
+.sb-program p {
+  margin: 0;
+}
+
+.sb-program-meta,
+.sb-program-when {
+  font-size: var(--sb-fs-md);
+  opacity: 0.8;
+}
+
+.sb-program-open .sb-program-when {
+  color: var(--sb-primary);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.sb-program-closed {
+  opacity: 0.7;
+}
+
+.sb-program-price {
+  font-weight: 700;
+}
+
+.sb-program-summary p {
+  margin: 0 0 6px;
+}
+
+.sb-program-divisions {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.sb-program-cta {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.sb-program-note {
   margin-top: 16px;
 }
 

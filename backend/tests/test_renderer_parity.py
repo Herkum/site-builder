@@ -121,6 +121,9 @@ STAFF = [
     {"email": "amy@x.com", "role": "coach", "name": "Amy", "show_on_site": True},
     {"email": "multi@x.com", "roles": ["admin", "coach"], "name": "Multi Role", "show_on_site": True},
     {"email": "builder@x.com", "roles": ["site_builder"], "name": "Builder", "show_on_site": True},
+    # Scorekeeper only: never on the site; with another role: shown.
+    {"email": "score@x.com", "roles": ["scorekeeper"], "name": "Score Keeper", "show_on_site": True},
+    {"email": "score2@x.com", "roles": ["coach", "scorekeeper"], "name": "Coach Scorer", "show_on_site": True},
     {"email": "odd@x.com", "roles": "coach", "name": "String roles", "show_on_site": True},
     "junk",
 ]
@@ -293,7 +296,7 @@ def _render_js(site, pages, ctx):
 
 def _render_py(site, pages, ctx):
     py_ctx = {"base_path": ctx["basePath"], "preview": ctx["preview"], "year": ctx["year"]}
-    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums", "sponsors", "sponsor_tiers", "sponsor_levels"):
+    for key in ("today", "info", "news", "staff", "schedule", "teams", "players", "locations", "albums", "sponsors", "sponsor_tiers", "sponsor_levels", "programs"):
         if key in ctx:
             py_ctx[key] = ctx[key]
     if "signInUrl" in ctx:
@@ -779,6 +782,50 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn("Thank you for supporting Bulldogs.", html)
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count("<script"), 1)
+
+    def test_registration_block(self):
+        programs = [
+            {"program_id": "a", "name": "Spring club", "summary": "Two practices a week.\n\nTournaments.", "location": "Northside",
+             "season": "Spring 2027", "status": "open", "opens": "2026-05-01", "closes": "2026-07-01", "fee_cents": 15000,
+             "monthly_cents": 9000, "months": 4, "divisions": [{"name": "12U", "schedule": "Mon & Wed", "fee_cents": 15000, "monthly_cents": 9000},
+                                                              {"name": "14U", "schedule": "", "fee_cents": 20050, "monthly_cents": 0}, "junk"]},
+            {"program_id": "b", "name": "Summer camp", "status": "open", "opens": "2026-08-01", "closes": "", "fee_cents": 0,
+             "monthly_cents": 0, "months": 0, "divisions": []},
+            {"program_id": "c", "name": "Winter clinic", "status": "closed", "opens": "", "closes": "", "fee_cents": 5000, "divisions": "x"},
+            {"program_id": "d", "name": "Ended", "status": "open", "opens": "", "closes": "2026-01-01", "fee_cents": 100},
+            {"program_id": "e", "name": NASTY, "summary": NASTY, "location": NASTY, "season": NASTY, "status": "open",
+             "fee_cents": "900", "monthly_cents": True, "months": "3", "divisions": [{"name": NASTY, "schedule": NASTY}]},
+            {"program_id": "f", "name": "", "status": "open"}, "junk",
+        ]
+        blocks = [{"id": f"r{i}", "type": "registration", "props": props} for i, props in enumerate([
+            {"heading": "Register"}, {"layout": "list", "include": "all"}, {"layout": "bogus", "show": ["price", "dates"]},
+            {"show": [], "buttonText": "Sign up"}, {"show": "price", "include": "bogus"},
+            {"note": "**New?** Email {{club.email}}"}, {"note": " \n "},
+        ])]
+        page = {"page_id": "p", "title": "P", "path": "", "blocks": blocks}
+        site = dict(SITE, info={"email": "hi@club.example"})
+        for today in ("2026-06-01", "2026-09-01", ""):
+            for preview in (False, True):
+                for progs in (programs, [], None):
+                    for url in ("https://app.example/#/club/x", "javascript:x", None):
+                        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": today, "info": site["info"]}
+                        if progs is not None:
+                            ctx["programs"] = progs
+                        if url is not None:
+                            ctx["signInUrl"] = url
+                        self.assert_same(site, [page], ctx)
+        html = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
+                                                         "programs": programs, "info": site["info"],
+                                                         "sign_in_url": "https://app.example/#/club/x"})
+        self.assertIn('<div class="sb-program sb-program-open"><h3>Spring club</h3><p class="sb-program-meta">Spring 2027 · Northside</p>'
+                      '<p class="sb-program-when">Registration open until Jul 1, 2026</p>'
+                      '<p class="sb-program-price">$150 registration + $90/month for 4 months</p>', html)
+        self.assertIn("<li>12U · Mon &amp; Wed</li><li>14U · $200.50 registration</li>", html)
+        self.assertIn('Registration opens Aug 1, 2026', html)
+        self.assertIn('<a class="sb-button" href="https://app.example/#/club/x/register">Register</a>', html)
+        self.assertNotIn(">Winter clinic<", html.split('data-block-id="r1"')[0])  # closed: only with include all
+        self.assertIn(">Winter clinic<", html)
+        self.assertNotIn("$9 ", html)  # a fee that isn't a number
 
     def test_sponsor_packages_block(self):
         levels = [
@@ -1443,6 +1490,8 @@ class RendererParityTest(unittest.TestCase):
             {"header_custom": "on", "header_bg": "toString", "header_title_size": ["l"], "header_icon": 5, "header_links": "__proto__",
              "header_signin": "sidebar", "header_signin_label": "constructor"},
             {"header_signin": "header", "header_signin_label": "both"}, {"header_signin": "both"},
+            {"header_signin_icon": "on"}, {"header_signin_icon": "only", "header_signin_label": "both", "nav": "split", "header_signin": "both"},
+            {"header_signin_icon": "toString"}, {"block_align": "right"},
             {"header_custom": "on", "header_bg": "light"}, {"header_custom": "on", "header_bg": "#123abc", "header_text": "#ffd400"},
             {"header_custom": "on", "header_bg": "secondary", "header_text": "text", "secondary": "#e11d48"},
             {"header_custom": "on", "header_bg": "page", "header_text": "accent"},

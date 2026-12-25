@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import boto3
 
-from common import DEFAULT_SPONSOR_TIERS, club_for_role, json_body, json_response, refresh_site
+from common import (DEFAULT_SPONSOR_TIERS, audited, club_for_role, json_body, json_response, refresh_site)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -156,6 +156,7 @@ def _clean_tiers(tiers):
     return cleaned, None
 
 
+@audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}

@@ -131,6 +131,7 @@ HEADER_SETTINGS = {
     "header_links": ("beside", "below"),
     "header_signin": ("", "header", "both", "hidden"),
     "header_signin_label": ("in", "up", "both"),
+    "header_signin_icon": ("", "on", "only"),
     # Keep the header in place while the page scrolls: "" is the layout's
     # own way (Header + side menu yes, the top header no).
     "header_fixed": ("", "on", "off"),
@@ -234,7 +235,7 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("
 # default). Classes only for non-default choices. The Hero keeps its own
 # alignment.
 LAYOUT_DEFAULTS = {
-    "block_align": ("left", "center"),
+    "block_align": ("left", "center", "right"),
     "block_spacing": ("normal", "compact", "roomy"),
     # The gap between blocks sharing a row (`sb-gap-*` on <body>).
     "block_gap": ("", "s", "m", "l"),
@@ -880,12 +881,20 @@ STAFF_LAYOUTS = ("cards", "list", "list2", "table")
 STAFF_FIELDS = ("photo", "title", "bio", "phone", "email")
 
 
+def scorekeeper_only(m):
+    """Scorekeepers keep score; they aren't public staff unless they hold
+    another role."""
+    roles = _staff_roles(m)
+    return bool(roles) and all(r == "scorekeeper" for r in roles)
+
+
 def _staff_people(staff, which):
     people = [
         m
         for m in _list(staff)
         if m.get("show_on_site") is True
         and _str(m.get("name"))
+        and not scorekeeper_only(m)
         and (which == "all" or ("coach" if which == "coaches" else "admin") in _staff_roles(m))
     ]
     # Admins first, then by name (stable, like the JS sort).
@@ -2534,6 +2543,87 @@ def _packages(block, p, ctx):
     return _section(block, [], _block_heading(p) + f'<div class="sb-packages sb-packages-{layout}">{cards}</div>{cta}{note}')
 
 
+# Registration (`registration`): the club's programs (ctx["programs"],
+# common.public_programs: open or closed, dates resolved) as cards or a
+# list, each with its state on `today` (open / opens <date> / closed), and
+# a Register button to the club's sign-in link (ctx["sign_in_url"]) plus
+# "/register" while open: the editor opens Registration there, or the Join
+# form for a family the club doesn't have yet. `include` "all" adds closed ones (unset: open and upcoming); `show`
+# picks season, dates, price, divisions, summary, location (unset = all).
+REGISTRATION_LAYOUTS = ("cards", "list")
+REGISTRATION_SHOW = ("season", "dates", "price", "divisions", "summary", "location")
+
+
+def program_state(program, today):
+    """'open', 'upcoming' or 'closed' on `today`."""
+    opens, closes = _str(program.get("opens")), _str(program.get("closes"))
+    if program.get("status") != "open" or (closes and today and today > closes):
+        return "closed"
+    if opens and today and today < opens:
+        return "upcoming"
+    return "open"
+
+
+def _program_price(fee, monthly, months):
+    parts = []
+    if package_price(fee) and fee:
+        parts.append(f"{package_price(fee)} registration")
+    if package_price(monthly) and monthly:
+        times = f" for {months} months" if isinstance(months, (int, Decimal)) and not isinstance(months, bool) and months > 0 else ""
+        parts.append(f"{package_price(monthly)}/month{times}")
+    return " + ".join(parts)
+
+
+def _program(program, state, show, register):
+    when = {"open": "Registration open" + (f" until {_format_date(program.get('closes'))}" if _format_date(program.get("closes")) else ""),
+            "upcoming": "Registration opens " + (_format_date(program.get("opens")) or "soon"),
+            "closed": "Registration closed"}[state]
+    meta = [_str(program.get(k)) for k in ("season", "location") if k in show and _str(program.get(k))]
+    price = _program_price(program.get("fee_cents"), program.get("monthly_cents"), program.get("months")) if "price" in show else ""
+    divisions = []
+    for d in _list(program.get("divisions")):
+        own = _program_price(d.get("fee_cents"), d.get("monthly_cents"), program.get("months"))
+        bits = [_str(d.get("name")), _str(d.get("schedule"))] + ([own] if "price" in show and own and own != price else [])
+        text = " · ".join(b for b in bits if b)
+        if text:
+            divisions.append(f"<li>{esc(text)}</li>")
+    summary = _paragraphs(program.get("summary")) if "summary" in show else ""
+    cta = _button(register[0], register[1]) if state == "open" and register[1] else ""
+    return (
+        f'<div class="sb-program sb-program-{state}"><h3>{esc(program.get("name"))}</h3>'
+        + (f'<p class="sb-program-meta">{esc(" · ".join(meta))}</p>' if meta else "")
+        + (f'<p class="sb-program-when">{esc(when)}</p>' if "dates" in show else "")
+        + (f'<p class="sb-program-price">{esc(price)}</p>' if price else "")
+        + (f'<div class="sb-program-summary">{summary}</div>' if summary else "")
+        + ('<ul class="sb-program-divisions">' + "".join(divisions) + "</ul>" if "divisions" in show and divisions else "")
+        + (f'<p class="sb-program-cta">{cta}</p>' if cta else "")
+        + "</div>"
+    )
+
+
+def _registration(block, p, ctx):
+    today = _str(ctx.get("today"))
+    everything = p.get("include") == "all"
+    rows = []
+    for program in _list(ctx.get("programs")):
+        state = program_state(program, today)
+        if _str(program.get("name")) and (everything or state != "closed"):
+            rows.append((program, state))
+    layout = p.get("layout") if p.get("layout") in REGISTRATION_LAYOUTS else "cards"
+    show = [x for x in p["show"] if x in REGISTRATION_SHOW] if isinstance(p.get("show"), list) else list(REGISTRATION_SHOW)
+    if not rows:
+        if not ctx.get("preview"):
+            return ""
+        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No programs open for registration. Set a program to Open in Registration."))
+    label = _str(p.get("buttonText")) or "Register"
+    sign_in = safe_url(ctx.get("sign_in_url"))
+    register = (label, f"{sign_in}/register" if sign_in else "")
+    cards = "".join(_program(program, state, show, register) for program, state in rows)
+    note_html = _markdown(_str(p.get("note")))
+    note = f'<div class="sb-program-note">{note_html}</div>' if note_html else ""
+    return _section(block, [], _block_heading(p) + f'<div class="sb-programs sb-programs-{layout}">{cards}</div>{note}')
+
+
 def _sponsors(block, p, ctx):
     tiers = [t for t in ctx["sponsor_tiers"] if isinstance(t, str) and t] if isinstance(ctx.get("sponsor_tiers"), list) else SPONSOR_TIERS
     # `levels`: only sponsors at these levels (every level when empty).
@@ -2841,6 +2931,7 @@ RENDERERS = {
     "content": _content,
     "sponsors": _sponsors,
     "packages": _packages,
+    "registration": _registration,
     "payments": _payments,
 }
 
@@ -3292,8 +3383,18 @@ def render_page(site, pages, page, ctx):
     has_sign_in = bool(sign_in) and sign_in != "#"
     place = theme["header_signin"]
 
+    # An account icon before the words (header_signin_icon "on"), or alone
+    # ("only": the words become the link's label for screen readers).
     def sign_in_link(cls):
-        return f'<a class="{cls}" href="{esc(sign_in)}">{esc(SIGNIN_LABELS[theme["header_signin_label"]])}</a>'
+        words = esc(SIGNIN_LABELS[theme["header_signin_label"]])
+        icon = theme["header_signin_icon"]
+        if not icon:
+            return f'<a class="{cls}" href="{esc(sign_in)}">{words}</a>'
+        account = '<span class="sb-account" aria-hidden="true"></span>'
+        if icon == "only":
+            return (f'<a class="{cls} sb-signin-icon sb-signin-only" href="{esc(sign_in)}" aria-label="{words}" '
+                    f'title="{words}">{account}</a>')
+        return f'<a class="{cls} sb-signin-icon" href="{esc(sign_in)}">{account}{words}</a>'
 
     split = theme["nav"] == "split"
     if has_sign_in and place != "hidden" and not (split and place == "header"):

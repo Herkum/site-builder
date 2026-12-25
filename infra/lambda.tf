@@ -51,7 +51,19 @@ locals {
     PROGRAMS_TABLE_NAME        = aws_dynamodb_table.programs.name
     REGISTRATIONS_TABLE_NAME   = aws_dynamodb_table.registrations.name
     MESSAGES_TABLE_NAME        = aws_dynamodb_table.messages.name
+    SIGNUPS_TABLE_NAME         = aws_dynamodb_table.signups.name
+    OUTBOX_TABLE_NAME          = aws_dynamodb_table.outbox.name
+    LEDGER_TABLE_NAME          = aws_dynamodb_table.ledger.name
+    PAYMENTS_TABLE_NAME        = aws_dynamodb_table.payments.name
+    DISCOUNTS_TABLE_NAME       = aws_dynamodb_table.discounts.name
+    AUDIT_TABLE_NAME           = aws_dynamodb_table.audit.name
+    CONTACT_PREFS_TABLE_NAME   = aws_dynamodb_table.contact_prefs.name
+    UPLOADS_TABLE_NAME         = aws_dynamodb_table.uploads.name
+    EMAIL_TOKEN_SECRET_PARAM   = aws_ssm_parameter.email_token_secret.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
+    # Emails (common.send_email): test mode through SNS until SES.
+    EMAIL_TOPIC_ARN = local.email_topic_arn
+    APP_ORIGIN      = local.app_origin
   }
 
   # Family roles are refused for emails an admin disabled (Edit Access).
@@ -62,6 +74,14 @@ locals {
   }
 
   # Families' sign-in emails reach a Parent's checks (common.caller_families).
+  # Every function appends to the audit log (common.audited); nothing
+  # updates or deletes it but club deletion (sites).
+  audit_write_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:PutItem"]
+    Resource = aws_dynamodb_table.audit.arn
+  }
+
   families_read_statement = {
     Effect   = "Allow"
     Action   = ["dynamodb:GetItem", "dynamodb:Query"]
@@ -114,6 +134,14 @@ locals {
             aws_dynamodb_table.programs.arn,
             aws_dynamodb_table.registrations.arn,
             aws_dynamodb_table.messages.arn,
+            aws_dynamodb_table.signups.arn,
+            aws_dynamodb_table.outbox.arn,
+            aws_dynamodb_table.ledger.arn,
+            aws_dynamodb_table.payments.arn,
+            aws_dynamodb_table.discounts.arn,
+            aws_dynamodb_table.audit.arn,
+            aws_dynamodb_table.contact_prefs.arn,
+            aws_dynamodb_table.uploads.arn,
           ]
         },
         # Club edits (Club Info, Website Style) are conditional updates of
@@ -133,6 +161,13 @@ locals {
           Effect   = "Allow"
           Action   = ["s3:DeleteObjectVersion"]
           Resource = "${aws_s3_bucket.player_files.arn}/files/*"
+        },
+        # Deleting a club archives its audit log first (archives/<site_id>/,
+        # outside files/, so the deletion can't remove it).
+        {
+          Effect   = "Allow"
+          Action   = ["s3:PutObject"]
+          Resource = "${aws_s3_bucket.player_files.arn}/archives/*"
         },
         # Deleting a club also removes its published files.
         {
@@ -198,6 +233,9 @@ locals {
             aws_dynamodb_table.locations.arn,
             aws_dynamodb_table.albums.arn,
             aws_dynamodb_table.sponsors.arn,
+            # Registration blocks: open programs, dates from their season.
+            aws_dynamodb_table.programs.arn,
+            aws_dynamodb_table.seasons.arn,
           ]
         },
         {
@@ -389,7 +427,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.uploads.arn]
         },
         {
           Effect = "Allow"
@@ -458,7 +496,8 @@ locals {
     # register their children (common.caller_families). Accepting puts the
     # child on the division's team (a player row the family links).
     registrations = {
-      env = local.club_tables_env
+      # PAYMENT_PROVIDER: whether parents are offered Pay now.
+      env = merge(local.club_tables_env, { PAYMENT_PROVIDER = var.payment_provider })
       statements = [
         local.record_activity_statement,
         local.access_blocks_read_statement,
@@ -481,10 +520,24 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"]
           Resource = [aws_dynamodb_table.programs.arn, aws_dynamodb_table.registrations.arn]
         },
+        # Discount codes: admins and Accounting manage them; a submit counts
+        # a use (conditional update in its transaction).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.discounts.arn
+        },
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
           Resource = [aws_dynamodb_table.players.arn, aws_dynamodb_table.families.arn]
+        },
+        # Accepting posts the registration fee to Billing (a charge in the
+        # same transaction; a move voids the old one). No DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.ledger.arn
         },
       ]
     }
@@ -518,6 +571,12 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
           Resource = aws_dynamodb_table.messages.arn
         },
+        # Send email/text (outbox.py): rows, and the due index the sweep reads.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+          Resource = [aws_dynamodb_table.outbox.arn, "${aws_dynamodb_table.outbox.arn}/index/due"]
+        },
         # Players + Coaches files: presigned upload and download, a check
         # that the upload arrived, and deleting every version (removed
         # messages, expired teams, abandoned uploads). Only under teams/.
@@ -530,6 +589,123 @@ locals {
           Effect   = "Allow"
           Action   = ["s3:ListBucketVersions"]
           Resource = aws_s3_bucket.player_files.arn
+        },
+      ]
+    }
+
+    # Billing: admins and Accounting keep each family's ledger; parents read
+    # their own statement (common.caller_families) and pay online through
+    # PAYMENT_PROVIDER (a mock in test mode until Stripe).
+    # Tasks: what needs action (family approvals, registrations to review,
+    # waitlist spots, overdue balances, refunds), worked out on every read.
+    # Read-only.
+    # Email and text choices (ContactPrefs): parents' My Family settings,
+    # unsubscribe links (public route), STOP/HELP from the SMS provider.
+    contacts = {
+      env = local.club_tables_env
+      statements = [
+        local.access_blocks_read_statement,
+        local.families_read_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+          Resource = aws_dynamodb_table.contact_prefs.arn
+        },
+      ]
+    }
+    # The audit log, read-only, for admins (Activity).
+    audit = {
+      env = local.club_tables_env
+      statements = [{
+        Effect   = "Allow"
+        Action   = ["dynamodb:Query"]
+        Resource = aws_dynamodb_table.audit.arn
+      }]
+    }
+    tasks = {
+      env = local.club_tables_env
+      statements = [
+        local.families_read_statement,
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:GetItem", "dynamodb:Query"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn, aws_dynamodb_table.programs.arn,
+          aws_dynamodb_table.registrations.arn, aws_dynamodb_table.ledger.arn]
+        },
+      ]
+    }
+    billing = {
+      env = merge(local.club_tables_env, { PAYMENT_PROVIDER = var.payment_provider })
+      statements = [
+        local.access_blocks_read_statement,
+        local.families_read_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:Query"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
+        },
+        # Paying a registration when submitting it (fee + donation).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.programs.arn, aws_dynamodb_table.registrations.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
+        # No DeleteItem: entries are voided, never deleted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
+          Resource = aws_dynamodb_table.ledger.arn
+        },
+        # Checkouts: opened, then paid (with the ledger entry, one
+        # transaction), expired or canceled. No DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.payments.arn
+        },
+      ]
+    }
+
+    # Volunteer sign-up sheets: Team Parents and admins manage a team's
+    # sheets, its parents take spots; who's who comes from club data.
+    signups = {
+      env = local.club_tables_env
+      statements = [
+        local.access_blocks_read_statement,
+        local.families_read_statement,
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.locations.arn]
+        },
+        {
+          Effect = "Allow"
+          Action = ["dynamodb:Query"]
+          Resource = [
+            aws_dynamodb_table.teams.arn,
+            aws_dynamodb_table.players.arn,
+            aws_dynamodb_table.locations.arn,
+          ]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.signups.arn
         },
       ]
     }
@@ -677,16 +853,40 @@ locals {
       ]
     }
 
+    # Public uploads per club (uploads/<site_id>/<category>/), catalogued in
+    # Uploads. No cleanup yet (a separate task).
     uploads = {
-      env = {
+      env = merge(local.club_tables_env, {
         SITES_BUCKET = aws_s3_bucket.sites.id
         SITES_ORIGIN = local.sites_origin
-      }
+      })
       statements = [
+        local.access_blocks_read_statement,
+        local.families_read_statement,
         {
           Effect   = "Allow"
           Action   = ["s3:PutObject"]
           Resource = "${aws_s3_bucket.sites.arn}/uploads/*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.uploads.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn]
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.staff.arn
         },
       ]
     }
@@ -733,8 +933,10 @@ resource "aws_iam_role_policy" "function_policy" {
   role     = aws_iam_role.function_role[each.key].id
 
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = concat([local.logs_statement, local.staff_read_statement], each.value.statements)
+    Version = "2012-10-17"
+    Statement = concat([local.logs_statement, local.staff_read_statement, local.audit_write_statement], local.email_statements,
+      local.contact_rules_statements,
+    each.value.statements)
   })
 }
 
@@ -794,6 +996,26 @@ resource "aws_lambda_permission" "messages_cleanup" {
   function_name = aws_lambda_function.function["messages"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.messages_cleanup.arn
+}
+
+# Every minute: send scheduled emails and texts that are due (outbox.py).
+resource "aws_cloudwatch_event_rule" "outbox_send" {
+  name                = "${var.project_name}-outbox-send"
+  schedule_expression = "rate(1 minute)"
+}
+
+resource "aws_cloudwatch_event_target" "outbox_send" {
+  rule  = aws_cloudwatch_event_rule.outbox_send.name
+  arn   = aws_lambda_function.function["messages"].arn
+  input = jsonencode({ send_due = true })
+}
+
+resource "aws_lambda_permission" "outbox_send" {
+  statement_id  = "AllowOutboxSend"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["messages"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.outbox_send.arn
 }
 
 # MediaConvert's role: reads the original video, writes the MP4 and still

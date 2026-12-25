@@ -7,8 +7,7 @@ import boto3
 from botocore.client import Config
 from botocore.exceptions import ClientError
 
-from common import (activity, caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member,
-                    staff_roles)
+from common import (RUNS_CLUB, activity, audited, caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -50,7 +49,7 @@ def _access(site, email, field, owner):
     Families count only while they may sign in (caller_families)."""
     site_id = site["site_id"]
     roles = staff_roles(staff_member(site_id, email))
-    if "admin" in roles:
+    if roles & RUNS_CLUB:
         return "admin"
     if field == "player_id":
         if owner["player_id"] in family_player_ids(caller_families(site, email)):
@@ -216,6 +215,7 @@ def _download(f, access, body, email):
     return json_response(200, {"url": url, "filename": filename})
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:

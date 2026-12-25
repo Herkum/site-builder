@@ -307,6 +307,7 @@ export default function Preview({
   sponsors,
   sponsorTiers,
   sponsorLevels,
+  programs,
   selectedBlockId,
   device,
   onSelectBlock,
@@ -364,9 +365,10 @@ export default function Preview({
             sponsors,
             sponsor_tiers: sponsorTiers,
             sponsor_levels: sponsorLevels,
+            programs,
           })
         : "",
-    [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers, sponsorLevels, today]
+    [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers, sponsorLevels, programs, today]
   );
 
   // The page's block ids in order (see previewScript); a change redraws the

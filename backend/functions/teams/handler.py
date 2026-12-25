@@ -7,8 +7,7 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import (MAX_TEAM_PARENTS, access_blocked, caller_email, club_today, family_open, family_players, family_sign_in_emails,
-                    json_body, json_response, query_all, refresh_site, staff_member, staff_roles)
+from common import (MAX_TEAM_PARENTS, access_blocked, audited, caller_email, club_today, family_open, family_players, family_sign_in_emails, json_body, json_response, players_group_allowed, query_all, refresh_site, runs_club, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -43,7 +42,7 @@ def _apply_fields(team, body, site, fields):
     if "photo" in fields and "photo" in body:
         team["photo"] = str(body.get("photo") or "")[:500]
     # Players + Coaches messaging (the messages Lambda): admins switch it on
-    # per team, usually high-school teams.
+    # per team, usually high-school teams; never Under-14 (checked below).
     if "players_group" in fields and "players_group" in body:
         team["players_group"] = body.get("players_group") is True
     if "coach_emails" in fields and "coach_emails" in body:
@@ -77,6 +76,8 @@ def _apply_fields(team, body, site, fields):
         team["team_parent_emails"] = emails
     if not team.get("name"):
         return "Give the team a name."
+    if team.get("players_group") is True and not players_group_allowed(team):
+        return "Under-14 teams can't have a Players + Coaches group. Turn it off or change the division."
     return None
 
 
@@ -90,6 +91,7 @@ def _sync_family(team, before, after):
         family_table.put_item(Item={"email": email, "link": link, "site_id": team["site_id"], "kind": "team_parent", "ref_id": team["team_id"]})
 
 
+@audited
 def handler(event, context):
     email = caller_email(event)
     if not email:
@@ -103,7 +105,7 @@ def handler(event, context):
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
     if member is None or not site:
         return json_response(404, {"error": "not found"})
-    is_admin = "admin" in staff_roles(member)
+    is_admin = runs_club(member)
     all_fields = {"name", "season_id", "division", "description", "photo", "coach_emails", "team_parent_emails", "players_group"}
 
     if method == "POST" and not team_id:

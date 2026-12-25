@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import club_for_role, json_body, json_response, valid_date
+from common import (audited, club_for_role, json_body, json_response, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
@@ -58,11 +58,13 @@ def _apply_fields(season, body):
     return None
 
 
+@audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id, season_id = params.get("site_id"), params.get("season_id")
 
+    # Admins and Club Managers (club_for_role's default); not Accounting.
     site, error = club_for_role(event, site_id)
     if error:
         return error

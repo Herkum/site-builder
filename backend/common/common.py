@@ -3,7 +3,10 @@ function's zip beside handler.py (the tests put backend/common on the path
 the same way). Tables and clients are made on first use, since not every
 function has every table."""
 
+import base64
 import functools
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -36,7 +39,22 @@ def club_timezone(site):
 # - site_builder: pages, design, publishing
 # - content_editor: schedule, events, news for every team
 # - coach: their own teams (coach_emails)
-ROLES = ("admin", "site_builder", "content_editor", "coach")
+# - scorekeeper: games and scores for every team (no practices, events, news)
+# - club_manager: runs the club like an admin (runs_club), except what
+#   stays admin-only: deleting the club, the Admin and Accounting roles and
+#   anyone holding them (PROTECTED_ROLES), Club Info's payment methods, and
+#   money (Billing, fees)
+# - accounting: Registration (programs, fees, seasons; not accepting, which
+#   puts a child on a roster) and Billing
+ROLES = ("admin", "club_manager", "site_builder", "content_editor", "coach", "scorekeeper", "accounting")
+RUNS_CLUB = frozenset({"admin", "club_manager"})
+# Only admins grant or remove these, or change anyone who holds them.
+PROTECTED_ROLES = frozenset({"admin", "accounting"})
+
+
+def runs_club(member):
+    """Admin or Club Manager: everything but the admin-only parts."""
+    return bool(staff_roles(member) & RUNS_CLUB)
 
 
 @functools.cache
@@ -122,10 +140,25 @@ def family_sign_in_emails(family):
     return emails - {""}
 
 
-def family_open(family, today):
-    """Whether the family may sign in today (ISO date)."""
+def family_signs_in(family, today):
+    """Sign-in on and not past its end date (ISO `today`), approved or not."""
     until = family.get("access_until") or ""
     return family.get("sign_in") != "off" and (not until or until >= today)
+
+
+def family_pending(family):
+    """A family that joined online and the club hasn't approved yet: it may
+    only register (and pay for it), nothing else (no messages, sign-ups,
+    schedules, files, My Family, Team Parent)."""
+    return family.get("approval") == "pending"
+
+
+def family_open(family, today):
+    """Whether the family has its parent roles today: signing in and
+    approved. Every family-role check goes through this (or
+    caller_families), so a pending family is shut out everywhere but
+    Registration."""
+    return family_signs_in(family, today) and not family_pending(family)
 
 
 def family_players(family):
@@ -141,9 +174,10 @@ def family_player_ids(families):
     return {pid for f in families for pid in family_players(f)}
 
 
-def caller_families(site, email):
+def caller_families(site, email, pending=False):
     """The club's families this email may sign in for right now; none if an
-    admin disabled their access (Edit Access)."""
+    admin disabled their access (Edit Access). `pending`: also families
+    waiting for approval (Registration and its checkout only)."""
     site_id = site["site_id"]
     if access_blocked(site_id, email):
         return []
@@ -153,7 +187,8 @@ def caller_families(site, email):
         if link.get("site_id") != site_id or link.get("kind") != "family":
             continue
         family = _table("FAMILIES_TABLE_NAME").get_item(Key={"site_id": site_id, "family_id": link.get("ref_id")}).get("Item")
-        if family and email in family_sign_in_emails(family) and family_open(family, today):
+        if family and email in family_sign_in_emails(family) and (
+                family_open(family, today) or (pending and family_pending(family) and family_signs_in(family, today))):
             found.append(family)
     return found
 
@@ -183,6 +218,34 @@ DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
 
 MAX_TEAM_PARENTS = 6
 
+# No Players + Coaches group (messages Lambda) for Under-14 teams: a
+# division naming an age of 14 or younger ("14U", "U12", "U-10",
+# "Under 14", "12 & Under") never has one. Divisions without an age
+# ("Varsity", "") may. Same patterns in frontend/src/teams.js.
+PLAYERS_GROUP_MIN_AGE = 15
+_DIVISION_AGE_RES = [re.compile(p, re.IGNORECASE | re.ASCII) for p in (
+    r"\b(\d{1,2})[ -]?u\b",
+    r"\bu[ -]?(\d{1,2})\b",
+    r"\bunder[ -]?(\d{1,2})\b",
+    r"\b(\d{1,2}) ?(?:&|and) ?under\b",
+)]
+
+
+def division_age(division):
+    """The age a division names ("14U" -> 14), or None."""
+    text = str(division or "")
+    for pattern in _DIVISION_AGE_RES:
+        match = pattern.search(text)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def players_group_allowed(team):
+    """Whether a team may have the Players + Coaches group at all."""
+    age = division_age((team or {}).get("division"))
+    return age is None or age >= PLAYERS_GROUP_MIN_AGE
+
 
 def team_parent_ids(site_id, email, player_ids):
     """Resolve the optional team flag only for an active parent's linked children."""
@@ -199,6 +262,21 @@ def team_parent_ids(site_id, email, player_ids):
     }
 
 
+# Guardian extras on a family's parent and contacts: how they'd like to be
+# reached, and whether they're an emergency contact.
+PREFERS = ("email", "call", "text")
+
+
+def guardian_extras(value, existing=None):
+    """{prefers, emergency} from a body (keys it leaves out keep `existing`)."""
+    out = {k: (existing or {}).get(k) for k in ("prefers", "emergency") if k in (existing or {})}
+    if "prefers" in value:
+        out["prefers"] = value["prefers"] if value["prefers"] in PREFERS else ""
+    if "emergency" in value:
+        out["emergency"] = value["emergency"] is True
+    return out
+
+
 def family_guardians(families, player_id, notify_only=False, visible_only=False):
     """A player's parents and contacts from the families linking them, in
     the shape players' `guardians` had: {name, relationship, phone, email}.
@@ -213,6 +291,10 @@ def family_guardians(families, player_id, notify_only=False, visible_only=False)
                 continue
             entry = {k: str(person.get(k) or "") for k in ("name", "relationship", "phone", "email")}
             entry["email"] = person.get("contact_email") or entry["email"]
+            if person.get("prefers") in PREFERS:
+                entry["prefers"] = person["prefers"]
+            if person.get("emergency") is True:
+                entry["emergency"] = True
             if any(entry.values()):
                 out.append(entry)
     return out
@@ -220,7 +302,7 @@ def family_guardians(families, player_id, notify_only=False, visible_only=False)
 
 def club_for_role(event, site_id, allowed=()):
     """(site, error_response): the club if the caller holds one of `allowed`
-    (admins always do). Not on the staff = 404."""
+    (admins and Club Managers always do). Not on the staff = 404."""
     email = caller_email(event)
     if not email:
         return None, json_response(401, {"error": "unauthorized"})
@@ -228,7 +310,7 @@ def club_for_role(event, site_id, allowed=()):
     site = _table("SITES_TABLE_NAME").get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, json_response(404, {"error": "not found"})
-    if not staff_roles(member) & ({"admin"} | set(allowed)):
+    if not staff_roles(member) & (RUNS_CLUB | set(allowed)):
         return None, json_response(403, {"error": "Your role in this club can't do that."})
     return site, None
 
@@ -402,3 +484,294 @@ def _commit_links(dynamodb, actions, conflict):
         if exc.response["Error"]["Code"] == "TransactionCanceledException":
             return json_response(409, {"error": conflict})
         raise
+
+
+# Programs as the public site shows them (Registration blocks; the sites
+# Lambda for the editor's preview, the publish Lambda for pages): open or
+# closed (never draft), registration dates resolved from the season, fees
+# per division, nothing private (capacity, waivers, questions, donations).
+def public_programs(programs, seasons):
+    seasons = {s.get("season_id"): s for s in seasons or []}
+    out = []
+    for p in programs or []:
+        if p.get("status") not in ("open", "closed"):
+            continue
+        season = seasons.get(p.get("season_id")) or {}
+        fees = {k: int(p.get(k) or 0) for k in ("fee_cents", "monthly_cents", "months")}
+        out.append({
+            "program_id": str(p.get("program_id") or ""),
+            "name": str(p.get("name") or ""),
+            "summary": str(p.get("summary") or ""),
+            "location": str(p.get("location") or ""),
+            "season": str(season.get("name") or ""),
+            "status": p["status"],
+            "opens": str(p.get("registration_opens") or season.get("registration_opens") or ""),
+            "closes": str(p.get("registration_closes") or season.get("registration_closes") or ""),
+            **fees,
+            "divisions": [{"name": str(d.get("name") or ""), "schedule": str(d.get("schedule") or ""),
+                           "fee_cents": int(d["fee_cents"]) if "fee_cents" in d else fees["fee_cents"],
+                           "monthly_cents": int(d["monthly_cents"]) if "monthly_cents" in d else fees["monthly_cents"]}
+                          for d in p.get("divisions") or []],
+        })
+    return sorted(out, key=lambda p: (p["opens"], p["name"].lower(), p["program_id"]))
+
+
+# Billing (billing and tasks Lambdas).
+def statement(entries, today):
+    """Per-family figures from its live entries: balance, overdue amount,
+    and each charge's paid amount and status (paid, partial, due,
+    overdue), paying oldest due date first."""
+    live = [e for e in entries if not e.get("voided_at")]
+    charges = sorted((e for e in live if e.get("kind") == "charge"),
+                     key=lambda e: (e.get("due_date") or e.get("date") or "", e.get("created_at", 0)))
+    paid_in = sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") in ("payment", "credit"))
+    billed = sum(int(e.get("amount_cents", 0)) for e in charges)
+    left, status, overdue = paid_in, {}, 0
+    for charge in charges:
+        amount = int(charge.get("amount_cents", 0))
+        applied = min(amount, left)
+        left -= applied
+        late = bool(charge.get("due_date")) and charge["due_date"] < today
+        state = "paid" if applied == amount else "overdue" if late else "partial" if applied else "due"
+        if state == "overdue":
+            overdue += amount - applied
+        status[charge["entry_id"]] = {"paid_cents": applied, "status": state}
+    return {"billed_cents": billed, "received_cents": paid_in, "balance_cents": billed - paid_in, "overdue_cents": overdue,
+            "charges": status}
+
+
+# Email (test mode). No SES yet: every email goes to one SNS topic
+# (EMAIL_TOPIC_ARN, Terraform `email_test_to`) whose only subscriber is the
+# test inbox, whoever it was meant for; the body says who that was. Unset =
+# logged only. Sending never fails the save that caused it. Moving to SES
+# later changes only send_email.
+def _sns_client():
+    return boto3.client("sns", region_name=os.environ.get("AWS_REGION", "us-west-2"))
+
+
+def app_link(hash_route=""):
+    """A link into the editor, e.g. app_link(f"#/club/{site_id}")."""
+    return os.environ.get("APP_ORIGIN", "").rstrip("/") + "/" + hash_route
+
+
+# Email and text rules (docs/architecture.md, Email and texts):
+# - ContactPrefs (`site_id` + address) holds each address's choices: email
+#   `email_opt_out` (optional emails only), text `sms_opt_in` with its
+#   `sms_consent` record. Rows under site_id "*" are platform-wide: an
+#   email address that bounced or complained (`email_suppressed`), a phone
+#   that texted STOP (`sms_stopped`; one shared number, so every club).
+# - Account emails (invites, registrations, receipts) always send, except
+#   to suppressed addresses. Optional emails (`optional=True`) skip opted-out
+#   addresses and carry an unsubscribe link that works without signing in.
+# - Texts need recorded consent, never go to a STOP-ed phone, and always
+#   name the club and say how to stop. Late or early (before 8am, from 9pm
+#   club time) they still go, with a warning (sms_quiet_warning) for the
+#   sender, who can schedule them instead.
+PLATFORM = "*"
+SMS_CONSENT_TEXT = ("I agree to receive text messages from {club} about my family's teams, schedules and registrations "
+                    "through Site Builder. Message frequency varies. Message and data rates may apply. "
+                    "Reply STOP to opt out, HELP for help.")
+SMS_HOURS = (8, 21)  # outside 8:00-20:59 club time, senders get a warning
+
+
+def normalize_phone(value):
+    """A US phone in E.164 (+15551234567), else ""."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) == 10:
+        digits = "1" + digits
+    return "+" + digits if len(digits) == 11 and digits.startswith("1") else ""
+
+
+def contact_pref(site_id, address):
+    table = os.environ.get("CONTACT_PREFS_TABLE_NAME")
+    if not table or not address:
+        return {}
+    return _table("CONTACT_PREFS_TABLE_NAME").get_item(Key={"site_id": site_id, "address": address}).get("Item") or {}
+
+
+@functools.cache
+def _token_secret():
+    name = os.environ.get("EMAIL_TOKEN_SECRET_PARAM")
+    if not name:
+        return b""
+    ssm = boto3.client("ssm", region_name=os.environ.get("AWS_REGION", "us-west-2"))
+    return ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"].encode()
+
+
+def email_token(site_id, email):
+    """An unsubscribe token for one address at one club (no expiry: CAN-SPAM
+    links must keep working)."""
+    payload = f"{site_id}|{email.lower()}"
+    sig = hmac.new(_token_secret(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+    return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode().rstrip("=")
+
+
+def read_email_token(token):
+    """(site_id, email) from a valid token, else None."""
+    try:
+        raw = base64.urlsafe_b64decode(str(token) + "=" * (-len(str(token)) % 4)).decode()
+        site_id, email, sig = raw.rsplit("|", 2)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    good = hmac.new(_token_secret(), f"{site_id}|{email}".encode(), hashlib.sha256).hexdigest()[:32]
+    return (site_id, email) if _token_secret() and hmac.compare_digest(sig, good) else None
+
+
+def _footer(site):
+    if not site:
+        return ""
+    info = site.get("info") or {}
+    address = str(info.get("mailing_address") or info.get("street_address") or "").strip()
+    lines = [f"Sent by {site.get('name') or 'your club'} through Site Builder."]
+    if address:
+        lines.append(" ".join(address.split()))
+    return "\n\n--\n" + "\n".join(lines)
+
+
+def _publish(subject, message):
+    topic = os.environ.get("EMAIL_TOPIC_ARN", "")
+    if not topic:
+        print(json.dumps({"email": subject}))
+        return False
+    try:
+        _sns_client().publish(TopicArn=topic, Subject=subject, Message=message)
+        return True
+    except Exception as e:  # noqa: BLE001 - an email never fails the save
+        print(json.dumps({"email_failed": subject, "error": repr(e)}))
+        return False
+
+
+def send_email(to, subject, body, *, site=None, optional=False):
+    """Sends an email to the addresses in `to` (in test mode: the test
+    inbox). `optional`: not about the person's own account, so opted-out
+    addresses are skipped and each copy carries an unsubscribe link.
+    Returns how many addresses it went to."""
+    recipients = sorted({str(e).strip().lower() for e in (to or []) if str(e or "").strip()})
+    site_id = (site or {}).get("site_id")
+    recipients = [r for r in recipients if not contact_pref(PLATFORM, r).get("email_suppressed")]
+    if optional:
+        recipients = [r for r in recipients if site_id and not contact_pref(site_id, r).get("email_opt_out")]
+    if not recipients:
+        return 0
+    # SNS subjects: printable ASCII, no newlines, up to 100 characters.
+    clean = re.sub(r"[^\x20-\x7e]", "", " ".join(str(subject).split()))[:100] or "Site Builder"
+    text = body.strip() + _footer(site)
+    if not optional:
+        _publish(clean, f"[Test mode] Meant for: {', '.join(recipients)}\n\n{text}\n")
+        return len(recipients)
+    # Each recipient's copy carries their own unsubscribe link. Test mode
+    # sends one email listing them all (a club-wide send stays one email).
+    links = "\n".join(f"  {r}: {app_link(f'#/unsubscribe/{email_token(site_id, r)}')}" for r in recipients[:50])
+    more = f"\n  …and {len(recipients) - 50} more" if len(recipients) > 50 else ""
+    _publish(clean, f"[Test mode] Meant for {len(recipients)}: {', '.join(recipients[:50])}{more.strip() and ' …'}\n\n{text}\n\n"
+                    f"Don't want these emails? Unsubscribe (each recipient's copy has their own link):\n{links}{more}\n")
+    return len(recipients)
+
+
+def sms_allowed(site, phone, now=None):
+    """Why a text to `phone` can't go now, or "" if it can."""
+    phone = normalize_phone(phone)
+    if not phone:
+        return "no valid US mobile number"
+    if contact_pref(PLATFORM, phone).get("sms_stopped"):
+        return "replied STOP"
+    if not contact_pref(site["site_id"], phone).get("sms_opt_in"):
+        return "hasn't agreed to texts"
+    return ""
+
+
+def sms_quiet_warning(site, when=None):
+    """A warning if a text sent at `when` (default now) lands before 8am or
+    from 9pm in the club's time zone, else "". Never blocks sending."""
+    local = (when or datetime.now(timezone.utc)).astimezone(ZoneInfo(club_timezone(site)))
+    if SMS_HOURS[0] <= local.hour < SMS_HOURS[1]:
+        return ""
+    return (f"It's {local.strftime('%-I:%M %p')} in the club's time zone. Texts now may wake people up; "
+            "consider scheduling it for the morning.")
+
+
+def send_sms_bulk(site, phones, body):
+    """Texts every allowed phone (test mode: one email to the test inbox
+    listing them). Returns (sent phones, {reason: count} skipped)."""
+    sent, skipped = [], {}
+    for phone in sorted({normalize_phone(p) or str(p) for p in phones if p}):
+        why = sms_allowed(site, phone)
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+        else:
+            sent.append(phone)
+    if sent:
+        club = site.get("name") or "Your club"
+        text = f"{club}: {' '.join(str(body).split())} Reply STOP to opt out, HELP for help."
+        _publish(f"[SMS test] {len(sent)} phone(s)", f"[Test mode text] Meant for {len(sent)}: {', '.join(sent)}\n\n{text}\n")
+    return sent, skipped
+
+
+def send_sms(site, phone, body, now=None):
+    """Sends a text if the rules allow (no provider yet: test mode sends it
+    to the test email inbox). Returns "" if sent, else why not."""
+    why = sms_allowed(site, phone, now)
+    if why:
+        print(json.dumps({"sms_skipped": why}))
+        return why
+    club = site.get("name") or "Your club"
+    text = f"{club}: {' '.join(str(body).split())} Reply STOP to opt out, HELP for help."
+    _publish(f"[SMS test] {normalize_phone(phone)}", f"[Test mode text] Meant for: {normalize_phone(phone)}\n\n{text}\n")
+    return ""
+
+
+def club_staff_emails(site_id, roles):
+    """Enabled staff of the club holding any of `roles`."""
+    return [m["email"] for m in query_all(_table("STAFF_TABLE_NAME"), site_id)
+            if not m.get("disabled") and staff_roles(m) & set(roles)]
+
+
+# Audit log (docs/architecture.md, Audit log): every successful change
+# through the API (POST/PUT/DELETE with a club in the path) gets a row: who,
+# when, which Lambda and route, the ids in the path, and the names of the
+# fields sent, never their values. One decorator on each handler, so a new
+# route is covered without remembering to log it. Written after the change
+# (best effort: a failed log write is printed, not raised).
+AUDIT_METHODS = ("POST", "PUT", "DELETE")
+
+
+def audited(handler):
+    @functools.wraps(handler)
+    def wrapper(event, context):
+        response = handler(event, context)
+        try:
+            _audit(event, response, handler.__module__)
+        except Exception as e:  # noqa: BLE001 - logging never fails the request
+            print(json.dumps({"audit_failed": repr(e)}))
+        return response
+    return wrapper
+
+
+def _audit(event, response, module):
+    http = ((event or {}).get("requestContext") or {}).get("http") or {}
+    params = dict((event or {}).get("pathParameters") or {})
+    site_id = params.pop("site_id", None)
+    status = (response or {}).get("statusCode", 0)
+    if http.get("method") not in AUDIT_METHODS or not site_id or not 200 <= status < 300 or not os.environ.get("AUDIT_TABLE_NAME"):
+        return
+    if http.get("method") == "DELETE" and not params and (event.get("routeKey") == "DELETE /sites/{site_id}"
+                                                          or module.startswith("sites")):
+        return  # club deletion: its log was archived to S3 and deleted with it
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except (TypeError, ValueError):
+        body = {}
+    now = datetime.now(timezone.utc)
+    _table("AUDIT_TABLE_NAME").put_item(Item={
+        "site_id": site_id,
+        "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
+        "at": int(now.timestamp() * 1000),
+        "actor": caller_email(event) or "",
+        # site-builder-<name> in Lambda; <name>_handler in the tests.
+        "function": os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "").rsplit("-", 1)[-1] or module.replace("_handler", ""),
+        "route": str(event.get("routeKey") or f"{http.get('method')} {http.get('path', '')}"),
+        "method": http.get("method"),
+        "targets": {k: str(v) for k, v in params.items() if v},
+        "fields": sorted(str(k) for k in body)[:50] if isinstance(body, dict) else [],
+        "status": status,
+    })

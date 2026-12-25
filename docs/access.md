@@ -1,0 +1,150 @@
+# Access: how it's assigned and what each role can do
+
+Covers every role in a club: who grants it, where, how it ends, and what
+it allows. Details and edge cases live in architecture.md ("Clubs, staff,
+and roles", "Family roles", "Player and family permissions", "Disabling
+access"); messaging has its own matrix in `docs/messaging.md`. **The
+Lambdas decide what each role may do**; the editor's tiles
+(`frontend/src/workspaces.js`) only follow them.
+
+## Two kinds of access
+
+| Kind | Roles | Stored as | Checked by |
+| --- | --- | --- | --- |
+| **Staff** | Admin, Club Manager, Web Builder, Content Editor, Coach, Scorekeeper, Accounting | A Staff row (club + email, `roles`) | `staff_member()`, `club_for_role()`: not staff = 404 |
+| **Family** | Parent, Team Parent, Player | Nothing of its own: worked out from Families, Players and Teams rows on every request | `caller_families()`, the family Lambda's `_access`, sites' `_family_roles` (the Family table is only an index) |
+
+Every role needs a **verified email** (JWT `email` + `email_verified`) that
+matches the club data. One person can hold several roles, staff and
+family, in the same club; they get the union, and Home shows the tiles of
+all of them.
+
+**No invites are sent.** Granting access only writes club data; the
+person sees the club the next time they sign in (or sign up) with that
+email. Someone can be given access before they have an account.
+
+## How access is assigned
+
+| Access | Granted by | Where | Rules | Ends when |
+| --- | --- | --- | --- | --- |
+| **Admin of a new club** | Whoever creates it | Home, new club (`POST /sites`) | Any signed-in user can create a club (open sign-up; see "Platform cleanup" in CLAUDE.md) | Another admin removes the role (never the last admin) |
+| **Staff roles** (Admin, Club Manager, Web Builder, Content Editor, Coach, Scorekeeper, Accounting) | Admins; Club Managers for every role but Admin and Accounting | Edit Access | Club Managers can't change, disable or delete anyone with Admin or Accounting. One or more roles per person; adding writes the Staff row only. Re-adding a disabled person keeps them disabled | Role removed in Edit Access. The last admin can't lose the role or be deleted. Edit Access has no Delete (the API route exists) |
+| **Coach of a team** | Admins | Edit Teams (`coach_emails`) | Only staff with the Coach role | Removed from the team, or loses the Coach role (unassigned from every team) |
+| **Parent** | Admins | Parents (family's parent email) | A parent email heads one family per club (`_email_taken`); contacts may be in several | Family `sign_in` off, `access_until` passed (club time zone), email changed, or access disabled |
+| **Sign-in contact** (signs in as a Parent) | Admins, or the family's parent | Parents (Contacts, `can_sign_in`); My Family (adding a contact with an email lets them sign in) | Up to 6 contacts; each person in a family needs their own email. Parents can't change a sign-in email already on file | Removed from the family (by an admin or a parent), `can_sign_in` off, or the family's sign-in ends |
+| **Family sign-in on/off, end date** | Admins | Parents (Access/Logs: `sign_in`, `access_until`) | Applies to everyone in the family | Admin turns it back on or moves the date |
+| **Children linked to a family** | Admins; parents add children; accepting a registration | Parents (Children); My Family, Registration ("Add a child", no team); Registration (Accept puts the child on the team) | Up to 20 per family; parents' new children have no team until the club places them | Admin takes the child out of the family (the player stays on the roster) |
+| **Player sign-in** | Automatic at 13+; a parent approves younger players | Player email: admins (Players) or parents (My Family). Approval: parents only (`sign_in_allowed`) | No birth date counts as under 13 (COPPA). Changing the sign-in email clears the approval; `contact_email` doesn't. Admins can't approve | Approval revoked, email cleared or changed, or access disabled |
+| **Team Parent** | Admins | Parents (family modal, Access/Logs) or Edit Teams (`team_parent_emails`) | Up to 6 per team; must be an active parent with a child on the team when assigned | Active only while still eligible. A stale flag grants nothing, stays until an admin removes it, and works again if eligibility returns |
+| **Team membership** (schedule, rosters, messaging) | Nobody directly: follows rosters | Players, Parents, Registration | Coaches from `coach_emails`; parents from their children's teams; players from their own row | Child moves team, family closes, coach unassigned |
+| **Players + Coaches group** | Admins | Edit Teams (`players_group`) | Never for Under-14 divisions (`docs/messaging.md`) | Admin turns it off, or the division becomes Under-14 |
+| **Volunteer Sign-up manager** | Nobody directly: Team Parents of the team, and admins | Volunteer Sign-up | Comes with the Team Parent flag (their teams) or the Admin role (every team) | The flag or role ends |
+| **Disable / enable access** | Admins; Club Managers (not for Admin or Accounting staff) | Edit Access | Turns off everything the email can do in that club, staff and family, keeping roles and links. You can't disable yourself or the last enabled admin | Admin enables access again |
+
+## What each role can do
+
+### Home tiles
+
+What each workspace shows (`WORKSPACES`). A person with several roles sees
+each tile once.
+
+| Role | Tiles |
+| --- | --- |
+| Admin | Tasks, Activity (audit log), Club Info, Web Builder, Edit Content, Sponsors, Players, Parents, Edit Teams, Registration, Messages, Volunteer Sign-up, Billing, Edit Access |
+| Club Manager | Admin's tiles except Billing (Tasks without money; Club Info without payment methods; Registration without fees; Edit Access without Admin and Accounting) |
+| Web Builder | Web Builder |
+| Content Editor | Edit Content, Sponsors |
+| Coach | Edit Content (their teams' schedule), Players (their teams), Edit Teams (their teams), Messages, Volunteer Sign-up (their teams, read-only) |
+| Accounting | Tasks (overdue balances, refunds), Registration (fees only; the rest read-only), Billing. No write overlap with Club Manager |
+| Scorekeeper | Edit Content (every team's games and scores only; never shown on the website's Staff block; a coach who is also a Scorekeeper opens it as a coach and gets every team's games there) |
+| Parent | My Family, Players, Messages, Registration, Volunteer Sign-up, Billing (their statement). A family that joined online and isn't approved yet: Registration and Billing only |
+| Team Parent | Parent's tiles + My Team (and they post sign-ups from Volunteer Sign-up) |
+| Player | My Profile, Messages |
+
+### Staff permissions
+
+Yes = may change. Read = sees it, can't change it. — = no access.
+
+| Area | Admin | Club Manager | Web Builder | Content Editor | Coach | Scorekeeper | Accounting |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Club Info (name, description, logo, contacts, socials, payments, legal) | Yes | Yes, except payment methods | Read | Read | Read | Read | Read |
+| Pages, Website Style, Publish / Unpublish | Yes | Yes | Yes | — | — | — | — |
+| Games: add, schedule (date, time, opponent, place), scores, delete | All teams | All teams | Read | All teams | Assigned teams | All teams | Read |
+| Practices, team events | All teams | All teams | Read | All teams | Assigned teams | Read | Read |
+| Club-wide events; linking an event to a sponsor | Yes | Yes | — | Yes | — | — | — |
+| News, Locations, Albums | Yes | Yes | Read | Yes | Read | Read | Read |
+| Sponsors and sponsor levels | Yes | Yes | Read | Yes | Read | Read | Read |
+| Teams: add, rename, division, coaches, Team Parents, Players + Coaches | Yes | Yes | Read | Read | Read | Read | Read |
+| Teams: description and photo | Yes | Yes | — | — | Assigned teams | — | — |
+| Seasons | Yes | Yes | Read | Read | Read | Read | Read |
+| Players: public roster fields | Edit all | Edit all | Read all | Read all | Read assigned teams | Read all | Read all |
+| Players: private details, guardian contacts (hidden ones too) | All | All | — | — | Assigned teams (read) | — | — |
+| Player files | Manage all | Manage all | — | — | Download, assigned teams | — | — |
+| Families (Parents screen) and family files | Manage | Manage | — | — | — | — | Read (for Registration) |
+| Registration: programs (waivers, questions, donation ask), accept / waitlist / decline (accepting bills the fee) | Yes | Yes, except fees | — | — | — | — | Fees only (program, division, and registration fees until billed); reads the rest |
+| Registration: discount codes | Yes | Read | — | — | — | — | Yes |
+| Billing: bill families, record payments and credits, void, CSV | Yes | — | — | — | — | — | Yes |
+| Volunteer Sign-up: see sign-ups and who's volunteering | Every team | Every team | — | — | Assigned teams | — | — |
+| Volunteer Sign-up: post, edit, delete sign-ups; remove volunteers | Every team | Every team | — | — | — | — | — |
+| Messages | Read every team, remove any message; post only through their own team role | Read every team, remove any message; post only through their own team role | — | — | See `docs/messaging.md` | — | — |
+| Send email/text (now or scheduled) | Whole club or any team | Whole club or any team | — | — | Their teams | — | — |
+| Edit Access: staff, roles, disable / enable | Yes | Yes, except the Admin and Accounting roles and anyone holding them | — | — | — | — | — |
+| Delete the club | Yes | — | — | — | — | — | — |
+
+"Read" for staff means the club GET returns the data to every staff role;
+private player fields and guardians are stripped for everyone but admins
+and a coach's own teams; families, programs and registrations reach
+admins and Accounting only; access blocks admins only (a Coach-only person gets only their teams'
+players); families, registrations and access blocks are
+admins' only.
+
+### Family permissions
+
+| Area | Parent | Team Parent | Player |
+| --- | --- | --- | --- |
+| Family record and family files | Own family (download, upload new) | Same as Parent | — |
+| Own contact details (name, relationship, phone, contact email, visibility) and email/text choices | Self (each adult) | Same as Parent | Self |
+| Contacts who don't sign in (details, choices); add or remove contacts; add children (no team) | Original parent only (a contact can remove themselves) | Same as Parent | — |
+| Change sign-in emails on file, sign-in settings, teams | — | — | — |
+| Children's profiles: roster details, phone, contact email, photo, email/text choices | Original parent only (other contacts read) | Same as Parent | Self |
+| Name, birth date, team, bio | — | — | — |
+| Player's sign-in email | Linked children | Same as Parent | — |
+| Approve / revoke an under-13 child's sign-in | Original parent only | Same as Parent | — |
+| Player files | Linked children (download, upload new) | Same as Parent | — |
+| Teammates | Public roster details; guardian contacts they shared | Same as Parent | — |
+| Schedule | Children's teams + club-wide events | Same as Parent | Own team + club-wide events |
+| Manage team events (not games, practices or club-wide events) | — | Their flagged teams | — |
+| My Team: the team's shared contacts | — | Their flagged teams | — |
+| Volunteer Sign-up: see the team's sign-ups and who's volunteering (names) | Children's teams | Same as Parent | — |
+| Volunteer Sign-up: take a spot, drop out (until the date) | Children's teams | Same as Parent | — |
+| Volunteer Sign-up: post, edit, delete sign-ups; remove volunteers | — | Their flagged teams | — |
+| Join the club online (Join form: their own family, children on no team); until approved only Registration and paying for it | Anyone signed in whose email the club doesn't have | — | — |
+| Approve a family that joined online (Parents or Tasks: Approve) | Admin, Club Manager | — | — |
+| Tasks: families to approve, registrations to review, waitlisted with room | Admin, Club Manager | — | — |
+| Tasks: overdue balances, refunds to decide | Admin, Accounting | — | — |
+| Activity (audit log: who changed what) | Admin | — | — |
+| Email choices for people on their family; texts on for their own phone only | — | Parent | — |
+| Read everyone's email and text choices; record written text consent | Admin, Club Manager | — | — |
+| Upload public images | The club's staff | Parents, players (their own photos) | — |
+| Registration: register children (sign waivers, answer questions, use a discount code), withdraw until accepted | Yes | Same as Parent | — |
+| Registration: pay the fee at registration, plus an optional donation (non-profit clubs) | Own family | Same as Parent | — |
+| Billing: their family's statement (balance, charges, payments, credits; no internal notes) | Own family | Same as Parent | — |
+| Billing: pay online (all or part of the balance; test mode until Stripe) | Own family | Same as Parent | — |
+| Messages | See `docs/messaging.md` | See `docs/messaging.md` | See `docs/messaging.md` |
+| Send email/text (now or scheduled; an Announcement can also go this way) | — | Their team | — |
+| Replace, rename, delete files; activity logs; old versions | — | — | — |
+
+Privacy rules that apply to every family role: `hide_contact` hides a
+person from other parents (Team Parents too); teammates' private phone,
+email, birth date and documents never reach parents; photos are public,
+files private. Full table: architecture.md, "Player and family
+permissions".
+
+## Checklist for a new role or permission
+
+- Enforce it in the Lambda; tiles and buttons are presentation only.
+- Check disabled access (`staff_member()` / `club_for_role()` for staff,
+  `access_blocked()` before any family role).
+- Never grant from the Family table alone: re-check the family, player or
+  team row.
+- Update this page, architecture.md's API table, and `workspaces.js`.

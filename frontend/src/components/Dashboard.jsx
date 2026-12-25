@@ -104,13 +104,22 @@ function UnreadBadge({ siteId }) {
   return unread > 0 ? <span className="message-unread" aria-label={`${unread} unread`}>{unread}</span> : null;
 }
 
+// Open tasks, on the Tasks tile (0 shows nothing).
+function TaskBadge({ siteId }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    api.taskCount(siteId).then((r) => setCount(r.count || 0), () => {});
+  }, [siteId]);
+  return count > 0 ? <span className="message-unread" aria-label={`${count} open`}>{count}</span> : null;
+}
+
 // Every action from the person's roles in the club, once, through the first
 // role in clubRoles order (staff first, Admin first).
 function ClubActions({ site }) {
   const seen = new Set();
   const tiles = [];
   for (const role of clubRoles(site)) {
-    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true)) {
+    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true)) {
       const copy = role === "parent" && PARENT_COPIES[action];
       if (seen.has(action) && !copy) continue;
       seen.add(action);
@@ -134,6 +143,7 @@ function ClubActions({ site }) {
               <strong>
                 {label}
                 {action === "messages" && <UnreadBadge siteId={site.site_id} />}
+                {action === "tasks" && <TaskBadge siteId={site.site_id} />}
               </strong>
               <span>{description}</span>
             </a>

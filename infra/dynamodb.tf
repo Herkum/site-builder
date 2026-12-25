@@ -389,6 +389,142 @@ resource "aws_dynamodb_table" "messages" {
   }
 }
 
+# Emails and texts to groups, sent now or at a set time (messages Lambda,
+# outbox.py). Scheduled rows carry queue = "due": the sparse `due` index,
+# by send_at, is what the one-minute sweep reads.
+resource "aws_dynamodb_table" "outbox" {
+  name         = "${var.project_name}-Outbox"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "outbox_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "outbox_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "queue"
+    type = "S"
+  }
+
+  attribute {
+    name = "send_at"
+    type = "N"
+  }
+
+  global_secondary_index {
+    name            = "due"
+    hash_key        = "queue"
+    range_key       = "send_at"
+    projection_type = "ALL"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Volunteer sign-up sheets (the signups Lambda; docs/access.md): one row per
+# sheet, its slots and volunteers inside, written conditionally on
+# `revision` so two parents can't take the last spot.
+resource "aws_dynamodb_table" "signups" {
+  name         = "${var.project_name}-Signups"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "sheet_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "sheet_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Billing ledger (the billing Lambda; docs/architecture.md, Billing): one
+# row per charge, payment or credit of a family. Rows are voided, never
+# deleted (except with the club).
+resource "aws_dynamodb_table" "ledger" {
+  name         = "${var.project_name}-Ledger"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "entry_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "entry_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Online payment checkouts (the billing Lambda; docs/architecture.md, Online
+# payments): one row per checkout, open -> paid (then a Ledger entry) or
+# expired / canceled. Deleted only with the club.
+resource "aws_dynamodb_table" "payments" {
+  name         = "${var.project_name}-Payments"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "payment_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "payment_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Registration discount codes (the registrations Lambda; admins and
+# Accounting): site_id + code, with a use count bumped by each submit.
+resource "aws_dynamodb_table" "discounts" {
+  name         = "${var.project_name}-Discounts"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "code"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "code"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Player and family file records (names, current version, history); files
 # are in s3_files.tf. by_player / by_family list an owner's files (a row has
 # one of player_id, family_id).
@@ -523,6 +659,78 @@ resource "aws_dynamodb_table" "sponsors" {
 
   attribute {
     name = "sponsor_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Audit log (common.audited): who changed what, field names only. Every
+# function may PutItem (no update or delete: append-only); the audit
+# Lambda reads it. Deleted with the club.
+resource "aws_dynamodb_table" "audit" {
+  name         = "${var.project_name}-AuditLog"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "log_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "log_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Email and text choices per club + address (contacts Lambda); site_id "*"
+# rows are platform-wide (STOP-ed phones, bounced or complained emails).
+# Senders read it (common.send_email/send_sms).
+resource "aws_dynamodb_table" "contact_prefs" {
+  name         = "${var.project_name}-ContactPrefs"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "address"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "address"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Public uploads per club (uploads Lambda): who uploaded each file, so a
+# parent's or player's photo can be checked as their own and a takedown
+# can find a person's files. Deleted with the club.
+resource "aws_dynamodb_table" "uploads" {
+  name         = "${var.project_name}-Uploads"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "upload_key"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "upload_key"
     type = "S"
   }
 

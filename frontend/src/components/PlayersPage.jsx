@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
-import { teamLabel } from "../teams.js";
+import { currentEmail } from "../auth.js";
+import { workspaceHref } from "../workspaces.js";
+import { guardianExtraFields, prefersLabel, teamLabel } from "../teams.js";
 import { familyGuardians, familyPlayers, PlayersSection, replaceIn } from "./ClubSections.jsx";
 import { FieldList, ImageField } from "./Fields.jsx";
 import { Modal } from "./Modal.jsx";
@@ -18,10 +20,13 @@ export function Contact({ person, title }) {
   return (
     <div className="player-contact">
       <strong>{title || person.name || "Contact"}</strong>
-      {person.relationship && <span className="small muted">{person.relationship}</span>}
+      {(person.relationship || person.emergency) && (
+        <span className="small muted">{[person.relationship, person.emergency && "Emergency contact"].filter(Boolean).join(" · ")}</span>
+      )}
       {email && <a href={`mailto:${email}`}>{email}</a>}
       {person.phone && <a href={`tel:${person.phone}`}>{person.phone}</a>}
       {!email && !person.phone && <span className="muted">No contact details</span>}
+      {prefersLabel(person.prefers) && <span className="small muted">Prefers {prefersLabel(person.prefers).toLowerCase()}</span>}
     </div>
   );
 }
@@ -92,6 +97,7 @@ function ContactsEditor({ family, admin, onSave, onClose }) {
   const fields = [
     text("name", "Name"), text("relationship", "Relationship"),
     text("phone", "Phone"), text("contact_email", "Contact email"),
+    ...guardianExtraFields(),
     { name: "hide_contact", type: "checkbox", text: "Hide from other parents" },
   ];
   async function save() {
@@ -117,7 +123,7 @@ function ContactsEditor({ family, admin, onSave, onClose }) {
 }
 
 export default function PlayersPage({ club, setClub, role, myEmail }) {
-  const admin = role === "admin";
+  const admin = role === "admin" || role === "club_manager";
   const parent = role === "parent";
   const { site, families = [] } = club;
   const [selected, setSelected] = useState("");
@@ -137,6 +143,10 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
   const player = list.find((p) => p.player_id === selected) || list[0];
   const own = parent && children.has(player?.player_id);
   const links = player && (admin || own) ? families.filter((f) => familyPlayers(f).includes(player.player_id)) : [];
+  // Families: only the original parent edits the children (family Lambda,
+  // is_head); each person edits their own contact details in My Family.
+  const me = (currentEmail() || "").toLowerCase();
+  const head = own && links.some((f) => (f.parent?.email || "").toLowerCase() === me);
 
   async function savePlayer(fields) {
     const saved = parent ? await api.updateChild(site.site_id, player.player_id, fields) : await api.updatePlayer(site.site_id, player.player_id, fields);
@@ -198,7 +208,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                 <h2>{nameOf(player)}</h2>
                 <span className="muted">{teamNames.get(player.team_id) || "No team"}</span>
               </div>
-              {admin || own ? <button className="btn btn-primary" onClick={() => setEditing({})}>Edit player</button> : <span className="pill">Read only</span>}
+              {admin || head ? <button className="btn btn-primary" onClick={() => setEditing({})}>Edit player</button> : <span className="pill">Read only</span>}
             </div>
             <dl className="player-stats">
               {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{player[key] || "—"}</dd></div>)}
@@ -217,7 +227,11 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               <section key={family.family_id}>
                 <div className="players-heading">
                   <h3>Family contacts</h3>
-                  <button className="btn btn-sm" onClick={() => setEditing({ family })}>Edit contacts</button>
+                  {admin ? (
+                    <button className="btn btn-sm" onClick={() => setEditing({ family })}>Edit contacts</button>
+                  ) : (
+                    <a className="btn btn-sm" href={workspaceHref(site.site_id, "parent", "family")}>Edit in My Family</a>
+                  )}
                 </div>
                 <div className="player-contacts">
                   {[family.parent, ...family.contacts].map((person, i) => <Contact key={i} person={person} />)}

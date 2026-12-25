@@ -5,7 +5,7 @@ from urllib.parse import unquote
 
 import boto3
 
-from common import ROLES, caller_email, club_for_role, json_body, json_response, query_all, refresh_site, staff_roles
+from common import (PROTECTED_ROLES, ROLES, RUNS_CLUB, app_link, audited, caller_email, club_for_role, json_body, json_response, query_all, refresh_site, send_email, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
@@ -85,21 +85,68 @@ def _unassign_from_teams(site_id, email):
             teams_table.put_item(Item=team)
 
 
+PROTECTED_ERROR = "Only club admins grant or remove the Admin and Accounting roles, or change someone who has one."
+
+
+def _protected(member):
+    """Whether only an admin may change this staff row (Admin or Accounting)."""
+    return bool(staff_roles(member) & PROTECTED_ROLES)
+
+
+ROLE_NAMES = {"admin": "Admin", "club_manager": "Club Manager", "site_builder": "Web Builder", "content_editor": "Content Editor",
+              "coach": "Coach", "scorekeeper": "Scorekeeper", "accounting": "Accounting"}
+
+
+def _invite(site, member):
+    club = site.get("name") or "a club"
+    roles = ", ".join(ROLE_NAMES.get(r, r) for r in member["roles"])
+    send_email([member["email"]], f"You've been added to {club}",
+               f"You've been added to {club} as {roles}.\n\nSign in (or create an account) with this email address: "
+               f"{app_link('#/club/' + site['site_id'])}\n\n{club}")
+
+
+@audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id = params.get("site_id")
     target = unquote(params.get("email") or "").strip().lower()
 
+    # Any staff member edits their own public profile (name, title, photo,
+    # bio, phone, whether it shows on the website); never their roles.
+    # Staff who don't run the club (admins and Club Managers use the normal
+    # path below) edit only their own profile here.
+    me = caller_email(event)
+    if method == "PUT" and target and target == me and "/access/" not in event.get("routeKey", ""):
+        member = staff_member(site_id, me)
+        if member and not staff_roles(member) & RUNS_CLUB:
+            body = json_body(event)
+            if {"roles", "role"} & body.keys():
+                return json_response(403, {"error": "Your roles are set by the club's admins."})
+            error = _apply_profile(member, body)
+            if error:
+                return json_response(400, {"error": error})
+            staff_table.put_item(Item=member)
+            refresh_site(site_id)
+            return json_response(200, member)
+
+    # Admins and Club Managers; a Club Manager can't touch the Admin and
+    # Accounting roles or anyone holding them (no self-promotion to admin,
+    # no way into Billing).
     site, error = club_for_role(event, site_id)
     if error:
         return error
+    is_admin = "admin" in staff_roles(staff_member(site_id, caller_email(event)))
+    if not is_admin and target:
+        existing = staff_table.get_item(Key={"site_id": site_id, "email": target}).get("Item")
+        if existing and _protected(existing):
+            return json_response(403, {"error": PROTECTED_ERROR})
 
     if method == "PUT" and "/access/" in event.get("routeKey", ""):
         return _set_access(site_id, target, json_body(event).get("disabled") is True, caller_email(event))
 
-    # Adding someone just writes their row (no invite); they see the club next
-    # time they sign in with this email.
+    # Adding someone writes their row and emails them an invite (test mode:
+    # common.send_email); they see the club when they sign in with this email.
     if method == "POST" and not target:
         body = json_body(event)
         email = str(body.get("email") or "").strip().lower()
@@ -108,6 +155,8 @@ def handler(event, context):
             return json_response(400, {"error": "Enter a valid email address."})
         if error:
             return json_response(400, {"error": error})
+        if not is_admin and set(roles) & PROTECTED_ROLES:
+            return json_response(403, {"error": PROTECTED_ERROR})
         if staff_table.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
             return json_response(409, {"error": f"{email} is already on the staff."})
         block = blocks_table.get_item(Key={"site_id": site_id, "email": email}).get("Item")
@@ -128,6 +177,8 @@ def handler(event, context):
             member.update(disabled=True, disabled_at=block.get("disabled_at"), disabled_by=block.get("disabled_by"))
         staff_table.put_item(Item=member)
         refresh_site(site_id)
+        if not block:
+            _invite(site, member)
         return json_response(201, member)
 
     member = staff_table.get_item(Key={"site_id": site_id, "email": target}).get("Item") if target else None
@@ -141,6 +192,8 @@ def handler(event, context):
             roles, error = _parse_roles(body)
             if error:
                 return json_response(400, {"error": error})
+            if not is_admin and set(roles) & PROTECTED_ROLES:
+                return json_response(403, {"error": PROTECTED_ERROR})
             if "admin" in staff_roles(member) and "admin" not in roles and _admin_count(site_id) <= 1:
                 return json_response(400, {"error": "A club needs at least one admin."})
             member["roles"] = roles

@@ -608,6 +608,11 @@ textarea {
   color: var(--ok);
 }
 
+.pill-warn {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
 .empty-state {
   text-align: center;
   padding: 64px 24px;
@@ -1890,6 +1895,46 @@ textarea {
 
 .club-missing {
   max-width: 520px;
+}
+
+/* Joining a club online (JoinClub.jsx). */
+.join-card {
+  width: min(560px, 100%);
+  text-align: left;
+}
+
+.join-card h1,
+.join-card > p {
+  text-align: center;
+}
+
+.join-logo {
+  width: 64px;
+  height: 64px;
+  align-self: center;
+  object-fit: contain;
+}
+
+.join-section {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.join-section legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.join-child + .join-child {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.join-remove {
+  align-self: flex-end;
 }
 
 /* Local-dev impersonation (DevImpersonation.jsx; dev server only) */
@@ -4961,6 +5006,56 @@ button.publish-status:disabled {
   margin-top: 8px;
 }
 
+/* Registration form: waivers to sign, a discount code, a donation. */
+.reg-waiver,
+.reg-donation {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.reg-waiver legend,
+.reg-donation legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.reg-waiver-text {
+  max-height: 160px;
+  margin-bottom: 10px;
+  padding: 10px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: var(--fs-md);
+  white-space: pre-wrap;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.reg-code {
+  display: flex;
+  gap: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.reg-answers {
+  margin: 0;
+  padding-left: 18px;
+}
+
 @media (max-width: 760px) {
   .registration .tabs button {
     flex: 1;
@@ -5234,4 +5329,339 @@ button.publish-status:disabled {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+}
+
+/* Volunteer Sign-up (Signups.jsx) */
+
+.signup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.signup-card {
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.signup-card.past {
+  opacity: 0.75;
+}
+
+.signup-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.signup-card-head h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+}
+
+.signup-notes {
+  margin: 10px 0 0;
+  white-space: pre-line;
+  color: var(--text-soft);
+}
+
+.signup-slots {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+
+.signup-slot {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.signup-slot:last-child {
+  border-bottom: 0;
+}
+
+.signup-slot-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.signup-slot-action {
+  margin-left: auto;
+}
+
+.signup-volunteers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.signup-volunteer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--subtle);
+  font-size: var(--fs-md);
+}
+
+.signup-volunteer-remove {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.signup-volunteer-remove:hover {
+  color: var(--danger);
+}
+
+.signup-past {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 24px;
+}
+
+.signup-past .signup-list {
+  align-self: stretch;
+}
+
+.signup-times {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.signup-slot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.signup-slot-row {
+  display: grid;
+  grid-template-columns: 1fr 80px auto auto;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Billing (Billing.jsx) */
+
+.billing-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.billing-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.billing-total strong {
+  font-size: var(--fs-xl);
+}
+
+.billing-total.overdue {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.billing-family-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-bottom: 12px;
+}
+
+.billing-family-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.billing-family-actions {
+  margin: 12px 0;
+}
+
+.billing-statement {
+  margin-bottom: 28px;
+}
+
+.billing-how {
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.billing-how h2 {
+  margin: 0 0 8px;
+  font-size: var(--fs-lg);
+}
+
+.billing-how ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+/* Online payments (Billing): test-mode notices, the mock checkout. */
+.billing-test-banner,
+.family-pending-banner,
+.billing-paid-banner {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.billing-paid-banner {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.billing-total .btn {
+  margin-top: 6px;
+}
+
+.billing-checkout {
+  max-width: 440px;
+}
+
+.billing-checkout h1 {
+  margin-bottom: 2px;
+}
+
+.billing-checkout-amount {
+  margin: 12px 0 20px;
+  font-size: var(--fs-xl);
+  font-weight: 700;
+}
+
+.billing-checkout-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.billing-test-cards ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record-table th.num,
+.record-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.record-table tr.clickable {
+  cursor: pointer;
+}
+
+.record-table tr.clickable:hover td {
+  background: var(--accent-faint);
+}
+
+/* Tasks (Tasks.jsx): what needs action, grouped by kind. */
+.task-group {
+  margin-bottom: 24px;
+}
+
+.task-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.task-group-head h3 {
+  margin: 0;
+}
+
+.task-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.task-row + .task-row {
+  border-top: 1px solid var(--border);
+}
+
+.task-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Email and text choices (ContactPreferences.jsx, My Family). */
+.contact-prefs {
+  margin-top: 32px;
+}
+
+/* Send email/text (SendMessage.jsx) and Messages' "also email/text". */
+.send-channels,
+.message-also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.message-also {
+  margin: 4px 0;
+}
+
+.send-time {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.send-body {
+  white-space: pre-wrap;
+}
+
+.warn-text {
+  color: var(--warn-text);
 }

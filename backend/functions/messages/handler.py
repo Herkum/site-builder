@@ -9,8 +9,8 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.client import Config
 
-from common import (activity, caller_email, club_today, family_open, family_players, json_body, json_response, player_may_sign_in,
-                    query_all, staff_roles, valid_date)
+import outbox
+from common import (RUNS_CLUB, activity, audited, caller_email, club_timezone, club_today, family_open, family_players, json_body, json_response, player_may_sign_in, players_group_allowed, query_all, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -22,6 +22,7 @@ families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 access_blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
 log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
+outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 # Presigned URLs need SigV4 and the bucket's region (backend/CLAUDE.md).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
@@ -39,8 +40,8 @@ s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(sign
 # Channels per team: (label, who reads, who posts). Players read
 # Announcements and, where an admin switched it on for the team
 # (`players_group`, Edit Teams), talk in Players + Coaches: private to the
-# team's players and coaches (no parents). There is no way to message a
-# single player.
+# team's players and coaches (no parents). Never for Under-14 divisions
+# (`players_group_allowed`). There is no way to message a single player.
 CHANNELS = {
     "announcements": ("Announcements", {"coach", "team_parent", "parent", "player"}, {"coach", "team_parent"}),
     "team": ("Parents & Coaches", {"coach", "parent"}, {"coach", "parent"}),
@@ -122,9 +123,8 @@ def _club(site_id):
         for email in map(_lower, team.get("coach_emails") or []):
             if "coach" in staff_roles(staff.get(email)):
                 add(team_id, email, "coach", staff[email].get("name"))
-    for family in query_all(families_table, site_id):
-        if not family_open(family, today):
-            continue
+    families = [f for f in query_all(families_table, site_id) if family_open(f, today)]
+    for family in families:
         team_ids = {players[pid].get("team_id") for pid in family_players(family) if pid in players} - {"", None}
         people = [family.get("parent") or {}] + [c for c in family.get("contacts") or [] if c.get("can_sign_in") is True]
         for person in people:
@@ -140,9 +140,12 @@ def _club(site_id):
             member = members[team_id].get(email)
             if member and "parent" in member["roles"]:
                 member["roles"].add("team_parent")
-    admins = {e for e, m in staff.items() if "admin" in staff_roles(m) and e not in blocked}
+    # Admins and Club Managers read every team and remove messages.
+    admins = {e for e, m in staff.items() if staff_roles(m) & RUNS_CLUB and e not in blocked}
     seasons = {s["season_id"]: s for s in query_all(seasons_table, site_id)}
-    return {"site": site, "today": today, "teams": teams, "members": members, "admins": admins, "staff": staff, "seasons": seasons}
+    staff = {e: m for e, m in staff.items() if e not in blocked}
+    return {"site": site, "today": today, "teams": teams, "members": members, "admins": admins, "staff": staff, "seasons": seasons,
+            "families": families, "players": players}
 
 
 def _season_state(team, seasons, today):
@@ -155,8 +158,10 @@ def _season_state(team, seasons, today):
 
 
 def _team_channels(team):
-    """The team's group channels: Players + Coaches only where switched on."""
-    return {k: v for k, v in CHANNELS.items() if k != "players" or team.get("players_group") is True}
+    """The team's group channels: Players + Coaches only where switched on,
+    and never for an Under-14 division (a flag left on counts as off)."""
+    players = team.get("players_group") is True and players_group_allowed(team)
+    return {k: v for k, v in CHANNELS.items() if k != "players" or players}
 
 
 def _thread(site_id, team_id, channel):
@@ -297,6 +302,7 @@ def _overview(club, email, summary=False):
     if summary:
         return json_response(200, {"unread": unread_total})
     return json_response(200, {"me": {"id": _person_id(site_id, email), "name": me_name}, "admin": admin,
+                               "timezone": club_timezone(club["site"]),
                                "retention_days": RETENTION_DAYS, "teams": teams,
                                "attachments": {"types": sorted(ATTACH_TYPES), "max_bytes": ATTACH_MAX_BYTES, "max": MAX_ATTACHMENTS}})
 
@@ -379,7 +385,18 @@ def _post(club, email, team_id, channel, body):
         thread["last_at"] = now
         messages_table.put_item(Item=thread)
     _mark_read(site_id, email, team_id, channel, message_id)
-    return json_response(201, {"channel": channel, "message": _view(site_id, item, email)})
+    result = {"channel": channel, "message": _view(site_id, item, email)}
+    also = body.get("also") if channel == "announcements" else None
+    if isinstance(also, dict) and (also.get("email") or also.get("sms")):
+        # Also email and/or text it to the team, now or at a set time.
+        team = club["teams"][team_id]
+        status, sent = outbox.create(outbox_table, club, email, _name(me) if me else "", {
+            "channels": [c for c in ("email", "sms") if also.get(c)], "team_id": team_id,
+            "groups": list(outbox.TEAM_GROUPS), "subject": f"{team.get('name') or 'Team'}: announcement",
+            "body": text, "text": also.get("text") or "", "send_at": also.get("send_at")},
+            source="announcement", message_id=message_id, skip_check=True)
+        result["outbox"] = sent if status == 201 else {"error": sent["error"]}
+    return json_response(201, result)
 
 
 def _remove(club, email, team_id, channel, message_id):
@@ -472,6 +489,24 @@ def _download(club, email, team_id, channel, message_id, attachment_id):
     return json_response(200, {"url": url, "filename": name})
 
 
+def _outbox(club, email, method, outbox_id, event):
+    """Send email/text: admins and Club Managers to anyone; a team's
+    coaches and Team Parent to that team (outbox.py)."""
+    if email not in club["admins"] and not outbox.sendable_teams(club, email):
+        return json_response(404, {"error": "not found"})
+    if method == "GET" and not outbox_id:
+        return json_response(200, outbox.list_rows(outbox_table, club, email, query_all))
+    if method == "POST" and not outbox_id:
+        member = club["staff"].get(email) or next((m for t in club["members"].values() for e, m in t.items() if e == email), {})
+        status, body = outbox.create(outbox_table, club, email, member.get("name") or "", json_body(event))
+        return json_response(status, body)
+    if method in ("PUT", "DELETE") and outbox_id:
+        status, body = outbox.update(outbox_table, club, email, outbox_id, json_body(event) if method == "PUT" else {},
+                                     cancel=method == "DELETE")
+        return json_response(status, body)
+    return json_response(405, {"error": "method not allowed"})
+
+
 def _cleanup():
     """Daily: delete messages, conversations and read markers of teams whose
     season ended more than RETENTION_DAYS ago, or that no longer exist."""
@@ -508,9 +543,12 @@ def _cleanup():
     return {"deleted": deleted}
 
 
+@audited
 def handler(event, context):
     if event.get("cleanup") is True and "requestContext" not in event:
         return _cleanup()
+    if event.get("send_due") is True and "requestContext" not in event:
+        return outbox.send_due(outbox_table, _club, Key)
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})
@@ -521,6 +559,8 @@ def handler(event, context):
     if not club:
         return json_response(404, {"error": "not found"})
     team_id, channel = path.get("team_id"), path.get("channel")
+    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/sites/{site_id}/outbox"):
+        return _outbox(club, email, method, path.get("outbox_id"), event)
     if method == "GET" and not team_id:
         # Someone with no team and no admin role isn't in the club's messaging.
         if email not in club["admins"] and not any(email in m for m in club["members"].values()):

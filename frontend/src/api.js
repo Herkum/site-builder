@@ -103,14 +103,56 @@ export const api = {
   // or older than `before`); post ("direct" + `to` starts a conversation);
   // remove (the writer or an admin).
   getMessages: (siteId) => apiFetch(`/sites/${siteId}/messages`),
+  // Billing (the billing Lambda), records only: the club's ledger and
+  // balances (admins, Accounting); add a charge, payment or credit (a
+  // charge may go to a player, a team, or every family); edit words or void
+  // ({ void: true, reason }); a parent's own statement.
+  getBilling: (siteId) => apiFetch(`/sites/${siteId}/billing`),
+  // What needs action (tasks Lambda); summary = only the count.
+  getTasks: (siteId) => apiFetch(`/sites/${siteId}/tasks`),
+  taskCount: (siteId) => apiFetch(`/sites/${siteId}/tasks?summary=1`),
+  // The audit log (admins); `before` = the previous page's `next`.
+  // Email and text choices (contacts Lambda).
+  getMyPreferences: (siteId) => apiFetch(`/sites/${siteId}/family/preferences`),
+  updateMyPreferences: (siteId, change) => apiFetch(`/sites/${siteId}/family/preferences`, { method: "PUT", body: change }),
+  getClubPreferences: (siteId) => apiFetch(`/sites/${siteId}/preferences`),
+  getAudit: (siteId, before) => apiFetch(`/sites/${siteId}/audit${before ? `?before=${encodeURIComponent(before)}` : ""}`),
+  addBillingEntry: (siteId, entry) => apiFetch(`/sites/${siteId}/billing`, { method: "POST", body: entry }),
+  updateBillingEntry: (siteId, entryId, fields) => apiFetch(`/sites/${siteId}/billing/${entryId}`, { method: "PUT", body: fields }),
+  getFamilyBilling: (siteId) => apiFetch(`/sites/${siteId}/family/billing`),
+  // Online payments (billing Lambda, payments.py): open a checkout, read it,
+  // and pay it in the mock provider's test checkout.
+  startCheckout: (siteId, familyId, amountCents) =>
+    apiFetch(`/sites/${siteId}/family/billing/checkout`, { method: "POST", body: { family_id: familyId, amount_cents: amountCents } }),
+  getCheckout: (siteId, paymentId) => apiFetch(`/sites/${siteId}/family/billing/checkout/${paymentId}`),
+  payCheckout: (siteId, paymentId, cardNumber) =>
+    apiFetch(`/sites/${siteId}/family/billing/checkout/${paymentId}/pay`, { method: "POST", body: { card_number: cardNumber } }),
+  // Volunteer sign-ups (the signups Lambda): the caller's teams' sheets;
+  // Team Parents and admins save and delete them; parents take a spot or
+  // give it up; managers remove someone by their opaque id (`person`).
+  getSignups: (siteId) => apiFetch(`/sites/${siteId}/signups`),
+  saveSignup: (siteId, sheetId, sheet) =>
+    apiFetch(sheetId ? `/sites/${siteId}/signups/${sheetId}` : `/sites/${siteId}/signups`, { method: sheetId ? "PUT" : "POST", body: sheet }),
+  deleteSignup: (siteId, sheetId) => apiFetch(`/sites/${siteId}/signups/${sheetId}`, { method: "DELETE" }),
+  volunteer: (siteId, sheetId, slotId, joining, person) =>
+    apiFetch(`/sites/${siteId}/signups/${sheetId}/slots/${slotId}${person ? `?person=${encodeURIComponent(person)}` : ""}`, {
+      method: joining ? "POST" : "DELETE",
+    }),
   unreadMessages: (siteId) => apiFetch(`/sites/${siteId}/messages?summary=1`),
   getChannel: (siteId, teamId, channel, before) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  postMessage: (siteId, teamId, channel, body, to, attachments) =>
+  postMessage: (siteId, teamId, channel, body, to, attachments, also) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}`, {
       method: "POST",
-      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}) },
+      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}), ...(also ? { also } : {}) },
     }),
+  // Send email/text (messages Lambda, outbox.py): to the whole club or a
+  // team's parents, coaches, players (club: staff too), now or at send_at
+  // (epoch ms). Scheduled ones can be edited or canceled until they go.
+  getOutbox: (siteId) => apiFetch(`/sites/${siteId}/outbox`),
+  sendOutbox: (siteId, body) => apiFetch(`/sites/${siteId}/outbox`, { method: "POST", body }),
+  updateOutbox: (siteId, outboxId, body) => apiFetch(`/sites/${siteId}/outbox/${outboxId}`, { method: "PUT", body }),
+  cancelOutbox: (siteId, outboxId) => apiFetch(`/sites/${siteId}/outbox/${outboxId}`, { method: "DELETE" }),
   removeMessage: (siteId, teamId, channel, messageId) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}/${messageId}`, { method: "DELETE" }),
   // A coach's file for Players + Coaches: presigned POST to the private
@@ -158,6 +200,21 @@ export const api = {
   deleteRegistration: (siteId, registrationId) => apiFetch(`/sites/${siteId}/registrations/${registrationId}`, { method: "DELETE" }),
   // Parents: open programs, their registrations, and their children.
   getMyRegistrations: (siteId) => apiFetch(`/sites/${siteId}/family/registrations`),
+  // Joining a club online as a new family (family Lambda).
+  getJoinInfo: (siteId) => apiFetch(`/sites/${siteId}/family/join`),
+  joinClub: (siteId, fields) => apiFetch(`/sites/${siteId}/family/join`, { method: "POST", body: fields }),
+  // What a discount code takes off a division's fee, before submitting.
+  checkCode: (siteId, fields) => apiFetch(`/sites/${siteId}/family/registrations/code`, { method: "POST", body: fields }),
+  // Pay a registration's fee (and an optional donation) when submitting it.
+  startRegistrationCheckout: (siteId, registrationId, donationCents) =>
+    apiFetch(`/sites/${siteId}/family/billing/checkout`, {
+      method: "POST",
+      body: { registration_id: registrationId, donation_cents: donationCents || 0 },
+    }),
+  // Discount codes (registrations Lambda; admins and Accounting).
+  createDiscount: (siteId, fields) => apiFetch(`/sites/${siteId}/discounts`, { method: "POST", body: fields }),
+  updateDiscount: (siteId, code, fields) => apiFetch(`/sites/${siteId}/discounts/${encodeURIComponent(code)}`, { method: "PUT", body: fields }),
+  deleteDiscount: (siteId, code) => apiFetch(`/sites/${siteId}/discounts/${encodeURIComponent(code)}`, { method: "DELETE" }),
   register: (siteId, fields) => apiFetch(`/sites/${siteId}/family/registrations`, { method: "POST", body: fields }),
   withdrawRegistration: (siteId, registrationId) =>
     apiFetch(`/sites/${siteId}/family/registrations/${registrationId}`, { method: "PUT", body: { status: "withdrawn" } }),
@@ -202,7 +259,7 @@ export const api = {
   // resolves to the image's public URL on the sites distribution.
   async uploadImage(file) {
     if (tooLarge(file)) throw new Error(tooLarge(file));
-    const { upload, url } = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type } });
+    const { upload, url } = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type, ...uploadPlace() } });
     await postToS3(upload, file, "That image is too large (10 MB max).");
     return url;
   },
@@ -214,7 +271,7 @@ export const api = {
     const video = file.type.startsWith("video/");
     const result = await apiFetch("/uploads", {
       method: "POST",
-      body: { content_type: file.type, video, preview: !!preview },
+      body: { content_type: file.type, video, preview: !!preview, ...uploadPlace("albums") },
     });
     await postToS3(result.upload, file, video ? "That video is too large (30 MB max)." : "That image is too large (10 MB max).");
     let previewUrl = "";
@@ -229,6 +286,17 @@ export const api = {
     return { src: result.url, preview: previewUrl, type: video ? "video" : "image", caption: "" };
   },
 };
+
+// Uploads are stored per club and by what they're for
+// (uploads/<site_id>/<category>/…; CATEGORIES in the uploads Lambda). Every
+// screen that uploads is under #/sites/<site_id>/<role>/<action>, so both
+// come from the URL; album photos and videos say so themselves.
+const UPLOAD_CATEGORIES = { info: "info", pages: "pages", teams: "teams", staff: "staff", schedule: "news", sponsors: "sponsors",
+  players: "players", family: "players", me: "players" };
+function uploadPlace(category) {
+  const [, siteId = "", action = ""] = window.location.hash.match(/^#\/sites\/([\w-]+)(?:\/[\w-]+)?(?:\/([\w-]+))?/) || [];
+  return { site_id: siteId, category: category || UPLOAD_CATEGORIES[action] || "other", screen: action };
+}
 
 async function postToS3(upload, file, tooLarge) {
   const form = new FormData();

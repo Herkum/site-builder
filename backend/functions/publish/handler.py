@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 
-from common import club_timezone, ClubBusy, club_lock, DecimalEncoder, club_for_role, json_response, query_all
+from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, query_all)
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
@@ -22,6 +22,8 @@ locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
+programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
+seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
 published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
@@ -90,6 +92,8 @@ def _club_data(site):
         "sponsor_tiers": site.get("sponsor_tiers"),
         # Levels with details, for Sponsor packages blocks.
         "sponsor_levels": site.get("sponsor_levels"),
+        # Registration blocks: open and closed programs, public fields only.
+        "programs": public_programs(query_all(programs_table, site_id), query_all(seasons_table, site_id)),
     }
 
 
@@ -133,7 +137,7 @@ def _fingerprint(data, today):
         (
             dict({f: m.get(f) for f in STAFF_PUBLIC_FIELDS}, email=m.get("email") if m.get("show_email") is True else "")
             for m in data["staff"]
-            if m.get("show_on_site") is True and m.get("name")
+            if m.get("show_on_site") is True and m.get("name") and not renderer.scorekeeper_only(m)
         ),
         key=lambda m: (str(m["email"]), str(m["name"])),
     )
@@ -184,6 +188,9 @@ def _fingerprint(data, today):
         # Levels offered today (their dates), so one starting or ending
         # republishes on the scheduled check.
         "sponsor_levels": renderer.offered_levels(data["sponsor_levels"], today),
+        # Programs and each one's state today (open / upcoming / closed), so
+        # registration opening or closing republishes on the scheduled check.
+        "programs": [[p, renderer.program_state(p, today)] for p in data.get("programs") or []],
         "games": games,
         "staff": staff,
         "teams": teams,
@@ -477,6 +484,7 @@ def _changes(site):
     return {"published": True, "published_at": site["published_at"], "pages": pages, "style": style, "count": count}
 
 
+@audited
 def handler(event, context):
     # Direct invokes (no requestContext): {"site_id"} after a club data save,
     # {"nightly": true} from EventBridge. Only IAM principals can send them.

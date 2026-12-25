@@ -3,7 +3,7 @@ import uuid
 
 import boto3
 
-from common import club_for_role, json_body, json_response, refresh_site, valid_date
+from common import (audited, club_for_role, json_body, json_response, refresh_site, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
@@ -42,6 +42,7 @@ def _apply_fields(post, body):
     return None
 
 
+@audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}

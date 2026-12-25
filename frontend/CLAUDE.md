@@ -7,19 +7,23 @@ must match `renderer.py` byte for byte (docs/rendering.md). Lint:
 ## Routes and workspaces
 
 Hash routes (`App.jsx`): `#/` (Home: clubs and action tiles),
-`#/sites/<site_id>/<admin|site-builder|content|coach|parent|player>/<action>`
+`#/sites/<site_id>/<admin|manager|site-builder|content|coach|scorekeeper|accounting|parent|player>/<action>`
 (one screen per action; `parent`/`player` open `FamilyPortal`, the rest
-`Editor`), `#/club/<site_id>` (a site's Sign-in link).
+`Editor`), `#/club/<site_id>` (a site's Sign-in link; `/register` from a
+Registration block: Registration for parents, else `JoinClub`). A family
+waiting for approval (`family_pending` / portal `pending`) gets only
+Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
+Approve it in Parents.
 
 Home shows each club's tiles from all the person's roles, once each, no
-role picker: Club Info, Web Builder, Edit Content, Sponsors, Players,
-Parents, Edit Teams, Registration, Messages (unread count on the tile),
-Edit Access; family: My Family, Players, My Team, Messages, Registration,
-My Profile. A shared action opens through
+role picker: Tasks (open count on the tile), Club Info, Web Builder, Edit Content, Sponsors, Players,
+Parents, Edit Teams, Registration, Messages (unread count on the tile), Send email/text (also coaches, and Team Parents in the family portal),
+Volunteer Sign-up, Billing, Edit Access; family: My Family, Players, My
+Team, Messages, Registration, Volunteer Sign-up, Billing, My Profile. A shared action opens through
 the first role in `clubRoles` order, except Players and Registration,
 which a parent also gets as "My players"/"My registrations"
-(`PARENT_COPIES`, Dashboard.jsx). `soon: true` tiles (Billing, Volunteer
-Sign-up) show "Coming soon". `WORKSPACES`/`ACTIONS` in `src/workspaces.js`.
+(`PARENT_COPIES`, Dashboard.jsx). `soon: true` tiles (none now) show
+"Coming soon". `WORKSPACES`/`ACTIONS` in `src/workspaces.js`.
 The header shows Home, "Club · Action" over the role, and the task's tools.
 
 ## Web Builder
@@ -90,9 +94,10 @@ Save all, details behind "More").
   `FileLog`). After a save `familyGuardians` rebuilds players' read-only
   `guardians`.
 - **Registration** (admins, `RegistrationAdmin`; tabs Programs,
-  Registrations, Seasons): programs (fees, months, divisions with team,
-  own fees, capacity, schedule); registrations filtered by program and
-  status with Accept / Waitlist / Decline and Paid. Fees are cents in the
+  Registrations, Discount codes, Seasons): programs (fees, months,
+  divisions with team, own fees, capacity, schedule, waivers, questions,
+  donation ask); registrations filtered by program and
+  status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Club Managers edit all but fees (`canManage`), Accounting only fees (`canSetFees`); each sees the other's fields read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
 - **Edit Access**: everyone who can sign in, one table (search, Role and
   Team filters, sortable, paged): staff (edited here), parents and sign-in

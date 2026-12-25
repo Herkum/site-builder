@@ -18,6 +18,27 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_burst_limit = 100
     throttling_rate_limit  = 50
   }
+
+  # Tighter limits where strangers can reach (abuse protection): the
+  # unsubscribe link (no sign-in), joining a club, and uploads.
+  dynamic "route_settings" {
+    for_each = local.throttled_routes
+    content {
+      route_key              = route_settings.key
+      throttling_burst_limit = route_settings.value.burst
+      throttling_rate_limit  = route_settings.value.rate
+    }
+  }
+
+  depends_on = [aws_apigatewayv2_route.route, aws_apigatewayv2_route.public]
+}
+
+locals {
+  throttled_routes = {
+    "POST /unsubscribe"                 = { burst = 10, rate = 2 }
+    "POST /sites/{site_id}/family/join" = { burst = 10, rate = 2 }
+    "POST /uploads"                     = { burst = 20, rate = 5 }
+  }
 }
 
 resource "aws_apigatewayv2_authorizer" "cognito" {
@@ -94,13 +115,45 @@ locals {
     "GET /sites/{site_id}/family/registrations"                   = "registrations"
     "POST /sites/{site_id}/family/registrations"                  = "registrations"
     "PUT /sites/{site_id}/family/registrations/{registration_id}" = "registrations"
+    "POST /sites/{site_id}/family/registrations/code"             = "registrations"
+    "GET /sites/{site_id}/family/join"                            = "family"
+    "POST /sites/{site_id}/family/join"                           = "family"
+    "POST /sites/{site_id}/discounts"                             = "registrations"
+    "PUT /sites/{site_id}/discounts/{code}"                       = "registrations"
+    "DELETE /sites/{site_id}/discounts/{code}"                    = "registrations"
 
     "GET /sites/{site_id}/messages"                                                               = "messages"
+    "GET /sites/{site_id}/outbox"                                                                 = "messages"
+    "POST /sites/{site_id}/outbox"                                                                = "messages"
+    "PUT /sites/{site_id}/outbox/{outbox_id}"                                                     = "messages"
+    "DELETE /sites/{site_id}/outbox/{outbox_id}"                                                  = "messages"
     "GET /sites/{site_id}/messages/{team_id}/{channel}"                                           = "messages"
     "POST /sites/{site_id}/messages/{team_id}/{channel}"                                          = "messages"
     "DELETE /sites/{site_id}/messages/{team_id}/{channel}/{message_id}"                           = "messages"
     "POST /sites/{site_id}/messages/{team_id}/{channel}/attachments"                              = "messages"
     "POST /sites/{site_id}/messages/{team_id}/{channel}/{message_id}/attachments/{attachment_id}" = "messages"
+
+    "GET /sites/{site_id}/billing"            = "billing"
+    "GET /sites/{site_id}/tasks"              = "tasks"
+    "GET /sites/{site_id}/audit"              = "audit"
+    "GET /sites/{site_id}/family/preferences" = "contacts"
+    "PUT /sites/{site_id}/family/preferences" = "contacts"
+    "GET /sites/{site_id}/preferences"        = "contacts"
+    "POST /sites/{site_id}/preferences"       = "contacts"
+    "POST /sites/{site_id}/billing"           = "billing"
+    "PUT /sites/{site_id}/billing/{entry_id}" = "billing"
+    "GET /sites/{site_id}/family/billing"     = "billing"
+    # Online payments: open a checkout, read it, and (mock provider) pay it.
+    "POST /sites/{site_id}/family/billing/checkout"                  = "billing"
+    "GET /sites/{site_id}/family/billing/checkout/{payment_id}"      = "billing"
+    "POST /sites/{site_id}/family/billing/checkout/{payment_id}/pay" = "billing"
+
+    "GET /sites/{site_id}/signups"                               = "signups"
+    "POST /sites/{site_id}/signups"                              = "signups"
+    "PUT /sites/{site_id}/signups/{sheet_id}"                    = "signups"
+    "DELETE /sites/{site_id}/signups/{sheet_id}"                 = "signups"
+    "POST /sites/{site_id}/signups/{sheet_id}/slots/{slot_id}"   = "signups"
+    "DELETE /sites/{site_id}/signups/{sheet_id}/slots/{slot_id}" = "signups"
 
     "GET /sites/{site_id}/players/{player_id}/files"                     = "files"
     "POST /sites/{site_id}/players/{player_id}/files"                    = "files"
@@ -141,6 +194,21 @@ resource "aws_apigatewayv2_route" "route" {
   target             = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
   authorization_type = "JWT"
   authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+# The only routes without a sign-in: an email's unsubscribe link must work
+# without one (CAN-SPAM). The contacts Lambda checks the link's signed token.
+locals {
+  public_routes = {
+    "POST /unsubscribe" = "contacts"
+  }
+}
+
+resource "aws_apigatewayv2_route" "public" {
+  for_each  = local.public_routes
+  api_id    = aws_apigatewayv2_api.api.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
 }
 
 output "api_base_url" {

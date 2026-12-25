@@ -9,7 +9,9 @@
 - Optional `infra/terraform.tfvars` (gitignored): `google_client_id` /
   `google_client_secret` add "Sign in with Google"; then register the
   `google_idp_redirect_uri_to_register_in_google_console` output on the
-  Google OAuth client.
+  Google OAuth client. `email_test_to` sends every email to that one
+  address (test mode, `infra/email.tf`); AWS emails it a confirmation link
+  on the first apply, and nothing arrives until it's clicked.
 
 ## Deploying
 
