@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import { formatDate } from "./ClubSections.jsx";
+import { SendTime, sendAt, whenLabel } from "./SendMessage.jsx";
 
 // Team messages (the messages Lambda decides who reads and posts what):
 // each team's group channels and one-to-one conversations between adults,
@@ -77,7 +78,7 @@ function NewConversation({ team, onSend, onClose }) {
   );
 }
 
-function Thread({ siteId, team, channel, onPosted, admin }) {
+function Thread({ siteId, team, channel, onPosted, admin, timezone }) {
   const [messages, setMessages] = useState(null);
   const [more, setMore] = useState(false);
   const [draft, setDraft] = useState("");
@@ -87,6 +88,9 @@ function Thread({ siteId, team, channel, onPosted, admin }) {
   const [removeError, setRemoveError] = useState("");
   // Files for the next message: uploaded as soon as they're picked.
   const [files, setFiles] = useState([]);
+  // Announcements: also email and/or text the team, now or at a set time.
+  const [also, setAlso] = useState({ email: false, sms: false, later: false, value: "" });
+  const [sentNote, setSentNote] = useState("");
   const pickRef = useRef(null);
   const endRef = useRef(null);
   const older = useRef(false);
@@ -146,11 +150,17 @@ function Thread({ siteId, team, channel, onPosted, admin }) {
     setBusy(true);
     setError("");
     try {
-      const { message } = await api.postMessage(siteId, team.team_id, channel.id, draft.trim(), null, ready.map((f) => f.id));
+      const copy = channel.id === "announcements" && (also.email || also.sms)
+        ? { email: also.email, sms: also.sms, send_at: sendAt(also) } : null;
+      const { message, outbox } = await api.postMessage(siteId, team.team_id, channel.id, draft.trim(), null, ready.map((f) => f.id), copy);
       older.current = false;
       setMessages((prev) => [...(prev || []), message]);
       setDraft("");
       setFiles([]);
+      setAlso({ email: false, sms: false, later: false, value: "" });
+      setSentNote(!outbox ? "" : outbox.error ? `Posted, but the email/text wasn't sent: ${outbox.error}` :
+        outbox.status === "scheduled" ? `Email/text scheduled for ${whenLabel(outbox.send_at)} (Send email/text lists it).` :
+          "Also sent by email/text.");
       onPosted();
     } catch (err) {
       setError(err.message);
@@ -260,6 +270,17 @@ function Thread({ siteId, team, channel, onPosted, admin }) {
               ))}
             </ul>
           )}
+          {channel.id === "announcements" && (
+            <div className="message-also">
+              <label className="checkbox"><input type="checkbox" checked={also.email} onChange={(e) => setAlso({ ...also, email: e.target.checked })} /> Also email it</label>
+              <label className="checkbox"><input type="checkbox" checked={also.sms} onChange={(e) => setAlso({ ...also, sms: e.target.checked })} /> Also text it</label>
+              {(also.email || also.sms) && (
+                <SendTime later={also.later} value={also.value} sms={also.sms} timezone={timezone}
+                  onChange={({ later, value }) => setAlso({ ...also, later, value: value ?? also.value })} />
+              )}
+            </div>
+          )}
+          {sentNote && <p className="muted small">{sentNote}</p>}
           <div className="message-compose-bar">
             <span className="message-compose-tools">
               {channel.can_attach && (
@@ -386,7 +407,7 @@ export default function Messages({ siteId }) {
             </div>
           </aside>
           {team && channel ? (
-            <Thread key={`${team.team_id}/${channel.id}`} siteId={siteId} team={team} channel={channel} admin={data.admin} onPosted={load} />
+            <Thread key={`${team.team_id}/${channel.id}`} siteId={siteId} team={team} channel={channel} admin={data.admin} timezone={data.timezone} onPosted={load} />
           ) : (
             <p className="muted">Nothing to read on this team yet.</p>
           )}

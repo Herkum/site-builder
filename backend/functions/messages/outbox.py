@@ -1,0 +1,253 @@
+"""Emails and texts to groups, now or at a set time (docs/architecture.md,
+Send email/text). Lives in the messages Lambda to share its club data
+(`_club`: teams, members per team, staff, open families).
+
+- Who sends: admins and Club Managers to the whole club or any team; a
+  team's coaches and Team Parent to that team (the people who post its
+  Announcements). Posting an Announcement can also send it this way.
+- Who gets it is worked out **when it goes out**, so a family that joins
+  or leaves in between is counted right: parents (each open family's
+  parent and contacts who sign in or get club updates), coaches, players
+  (signing in: 13+ or approved), and for the whole club, staff.
+- Emails are optional (club updates): opted-out addresses are skipped and
+  each copy has an unsubscribe link. Texts go only to phones with consent
+  and never to a STOP-ed one (`send_sms_bulk`). Late or early texts go, with
+  a warning for the sender.
+- Scheduled rows carry `queue` = "due" (the sparse `due` index, sorted by
+  `send_at`); a one-minute EventBridge sweep sends what's due. Claiming a
+  row is conditional on its status, so two sweeps can't send it twice.
+  Canceled and sent rows stay listed (who, when, how many).
+"""
+import time
+import uuid
+from datetime import datetime, timezone
+
+from common import club_timezone, family_players, normalize_phone, send_email, send_sms_bulk, sms_quiet_warning, staff_roles
+
+GROUPS = {"parents": "Parents", "coaches": "Coaches", "players": "Players", "staff": "All staff"}
+TEAM_GROUPS = ("parents", "coaches", "players")  # a team's people; "staff" is club-wide only
+MAX_SUBJECT = 120
+MAX_BODY = 2000
+MAX_TEXT = 480  # about three text segments
+MAX_AHEAD_MS = 90 * 24 * 3600 * 1000
+NOW_SLACK_MS = 60 * 1000  # a time within a minute counts as "now"
+LIST_LIMIT = 100
+
+
+def _lower(value):
+    return str(value or "").strip().lower()
+
+
+def _now():
+    return int(time.time() * 1000)
+
+
+def may_send(club, email, team_id):
+    """Whether `email` may send to `team_id` ("" = the whole club)."""
+    if email in club["admins"]:
+        return True
+    if not team_id:
+        return False
+    roles = club["members"].get(team_id, {}).get(email, {}).get("roles", set())
+    return bool(roles & {"coach", "team_parent"})
+
+
+def sendable_teams(club, email):
+    if email in club["admins"]:
+        return list(club["teams"])
+    return [t for t in club["teams"] if may_send(club, email, t)]
+
+
+def recipients(club, team_id, groups):
+    """[(email, phone)] for an audience, from club data as it is now."""
+    out = []
+    members = club["members"]
+    players = club["players"]
+    if "parents" in groups:
+        for family in club["families"]:
+            kids = {players[p].get("team_id") for p in family_players(family) if p in players}
+            if team_id and team_id not in kids:
+                continue
+            people = [family.get("parent") or {}] + [
+                c for c in family.get("contacts") or [] if c.get("can_sign_in") is True or c.get("notify") is not False]
+            for person in people:
+                out.append((_lower(person.get("contact_email") or person.get("email")), person.get("phone")))
+    if "coaches" in groups:
+        coaches = ({e for e, m in members.get(team_id, {}).items() if "coach" in m["roles"]} if team_id else
+                   {e for e, m in club["staff"].items() if "coach" in staff_roles(m)})
+        out += [(e, (club["staff"].get(e) or {}).get("phone")) for e in coaches]
+    if "players" in groups:
+        team_ids = [team_id] if team_id else list(members)
+        signing_in = {e for t in team_ids for e, m in members.get(t, {}).items() if "player" in m["roles"]}
+        for player in players.values():
+            if _lower(player.get("email")) in signing_in and (not team_id or player.get("team_id") == team_id):
+                out.append((_lower(player.get("contact_email") or player.get("email")), player.get("phone")))
+    if "staff" in groups and not team_id:
+        out += [(e, m.get("phone")) for e, m in club["staff"].items()]
+    return [(e, p) for e, p in out if e or p]
+
+
+def _team_label(club, team_id):
+    team = club["teams"].get(team_id) or {}
+    name = team.get("name") or "Team"
+    return f"{name} ({team['division']})" if team.get("division") else name
+
+
+def deliver(club, row):
+    """Sends a row now; returns its results."""
+    site = club["site"]
+    people = recipients(club, row.get("team_id") or "", row.get("groups") or [])
+    results = {"emails": 0, "texts": 0, "skipped": {}}
+    if "email" in row["channels"]:
+        results["emails"] = send_email([e for e, _ in people if e], row["subject"], row["body"], site=site, optional=True)
+    if "sms" in row["channels"]:
+        sent, skipped = send_sms_bulk(site, [p for _, p in people if normalize_phone(p)], row.get("text") or row["body"])
+        results["texts"], results["skipped"] = len(sent), skipped
+    return results
+
+
+def _clean(club, email, body, existing=None, checked=False):
+    """A validated row from a POST or PUT body, or an error string."""
+    get = lambda key, default=None: body.get(key, (existing or {}).get(key, default))  # noqa: E731
+    channels = [c for c in ("email", "sms") if c in (get("channels") or [])]
+    if not channels:
+        return "Pick email, text, or both."
+    team_id = str(get("team_id") or "")
+    if team_id and team_id not in club["teams"]:
+        return "That team doesn't exist."
+    if not checked and not may_send(club, email, team_id):
+        return "You can send to your own teams." if not team_id else "You can't send to this team."
+    allowed = TEAM_GROUPS if team_id else tuple(GROUPS)
+    groups = [g for g in allowed if g in (get("groups") or [])]
+    if not groups:
+        return "Pick who gets it."
+    subject = " ".join(str(get("subject") or "").split())[:MAX_SUBJECT]
+    text_body = str(get("body") or "").strip()
+    sms_text = " ".join(str(get("text") or "").split())
+    if not text_body:
+        return "Write a message first."
+    if len(text_body) > MAX_BODY:
+        return f"Messages can be up to {MAX_BODY} characters."
+    if "email" in channels and not subject:
+        return "Add a subject for the email."
+    if "sms" in channels and len(sms_text or " ".join(text_body.split())) > MAX_TEXT:
+        return f"Texts can be up to {MAX_TEXT} characters: shorten the message or write a shorter text version."
+    send_at = get("send_at")
+    now = _now()
+    if send_at in (None, "", 0):
+        send_at = now
+    if not isinstance(send_at, int) or isinstance(send_at, bool):
+        return "Pick a valid send time."
+    if send_at < now - NOW_SLACK_MS:
+        return "That time has passed. Pick a later time, or send now."
+    if send_at > now + MAX_AHEAD_MS:
+        return "Messages can be scheduled up to 90 days ahead."
+    return {"channels": channels, "team_id": team_id, "groups": groups, "subject": subject, "body": text_body,
+            "text": sms_text, "send_at": max(send_at, now)}
+
+
+def view(club, row):
+    out = {k: row.get(k) for k in ("outbox_id", "status", "channels", "team_id", "groups", "subject", "body", "text", "send_at",
+                                   "created_by_name", "created_at", "sent_at", "results", "source", "canceled_at")}
+    out["audience"] = (_team_label(club, row["team_id"]) if row.get("team_id") else "Whole club") + ": " + ", ".join(
+        GROUPS[g] for g in row.get("groups") or [] if g in GROUPS)
+    out["warning"] = sms_quiet_warning(club["site"], datetime.fromtimestamp(row["send_at"] / 1000, timezone.utc)) \
+        if "sms" in row.get("channels", []) and row.get("status") == "scheduled" else ""
+    return out
+
+
+def create(table, club, email, name, body, source="compose", message_id=None, skip_check=False):
+    """(status, response) for a new send: now (sent in this request) or
+    scheduled. skip_check: an Announcement's poster, already allowed."""
+    row = _clean(club, email, body, checked=skip_check)
+    if isinstance(row, str):
+        return 400, {"error": row}
+    now = _now()
+    row.update(site_id=club["site"]["site_id"], outbox_id=f"{now:013d}-{uuid.uuid4().hex[:8]}", created_by=email,
+               created_by_name=name, created_at=now, updated_at=now, source=source)
+    if message_id:
+        row["message_id"] = message_id
+    if row["send_at"] <= now + NOW_SLACK_MS:
+        row.update(status="sent", sent_at=now, results=deliver(club, row))
+    else:
+        row.update(status="scheduled", queue="due")
+    table.put_item(Item=row)
+    out = view(club, row)
+    if "sms" in row["channels"] and row["status"] == "sent":
+        out["warning"] = sms_quiet_warning(club["site"])
+    return 201, out
+
+
+def _mine(club, email, row):
+    return row.get("created_by") == email or email in club["admins"]
+
+
+def list_rows(table, club, email, query_all):
+    rows = sorted(query_all(table, club["site"]["site_id"]), key=lambda r: r["outbox_id"], reverse=True)
+    rows = [r for r in rows if _mine(club, email, r)][:LIST_LIMIT]
+    teams = sendable_teams(club, email)
+    return {"rows": [view(club, r) for r in rows], "club": email in club["admins"],
+            "teams": [{"team_id": t, "name": _team_label(club, t)} for t in teams],
+            "groups": GROUPS, "team_groups": list(TEAM_GROUPS), "timezone": club_timezone(club["site"]),
+            "max_text": MAX_TEXT}
+
+
+def update(table, club, email, outbox_id, body, cancel=False):
+    row = table.get_item(Key={"site_id": club["site"]["site_id"], "outbox_id": outbox_id}).get("Item")
+    if not row or not _mine(club, email, row):
+        return 404, {"error": "not found"}
+    if row.get("status") != "scheduled":
+        return 409, {"error": "This message already went out or was canceled."}
+    now = _now()
+    if cancel:
+        row.update(status="canceled", canceled_at=now, canceled_by=email, updated_at=now)
+        row.pop("queue", None)
+    else:
+        clean = _clean(club, email, body, existing=row)
+        if isinstance(clean, str):
+            return 400, {"error": clean}
+        row.update(clean, updated_at=now, updated_by=email)
+        if row["send_at"] <= now + NOW_SLACK_MS:  # "send now" on a scheduled one
+            row.update(status="sent", sent_at=now, results=deliver(club, row))
+            row.pop("queue", None)
+    try:
+        table.put_item(Item=row, ConditionExpression="#s = :s", ExpressionAttributeNames={"#s": "status"},
+                       ExpressionAttributeValues={":s": "scheduled"})
+    except Exception as error:  # noqa: BLE001 - the sweep took it meanwhile
+        if "ConditionalCheckFailed" not in str(error) and "ConditionalCheckFailed" not in type(error).__name__:
+            raise
+        return 409, {"error": "This message just went out."}
+    return 200, view(club, row)
+
+
+def send_due(table, load_club, key_cls):
+    """The one-minute sweep: claim and send every scheduled row now due."""
+    now = _now()
+    rows = table.query(IndexName="due", KeyConditionExpression=key_cls("queue").eq("due")).get("Items", [])
+    clubs, sent = {}, 0
+    for row in sorted(rows, key=lambda r: r.get("send_at", 0)):
+        if row.get("send_at", 0) > now or row.get("status") != "scheduled":
+            continue
+        claimed = dict(row, status="sending", updated_at=now)
+        claimed.pop("queue", None)
+        try:  # only one sweep wins a row
+            table.put_item(Item=claimed, ConditionExpression="#s = :s", ExpressionAttributeNames={"#s": "status"},
+                           ExpressionAttributeValues={":s": "scheduled"})
+        except Exception:  # noqa: BLE001 - claimed elsewhere, or canceled
+            continue
+        site_id = row["site_id"]
+        if site_id not in clubs:
+            clubs[site_id] = load_club(site_id)
+        club = clubs[site_id]
+        if not club:
+            claimed.update(status="failed", error="The club no longer exists.")
+        else:
+            try:
+                claimed.update(status="sent", sent_at=_now(), results=deliver(club, claimed))
+                sent += 1
+            except Exception as error:  # noqa: BLE001 - recorded, not retried
+                claimed.update(status="failed", error=str(error)[:200])
+        table.put_item(Item=claimed)
+    if sent:
+        print(f"outbox: {sent} sent")
+    return {"sent": sent}
