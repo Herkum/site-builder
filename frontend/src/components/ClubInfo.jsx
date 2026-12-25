@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
 import { api } from "../api.js";
 import { CLUB_INFO_KEYS, clubTags } from "../render/render.js";
+import { toCents, toDollars } from "../registration.js";
 import { FieldList } from "./Fields.jsx";
 
 // Club Info: identity (name, description, icon) and contacts, used on the
@@ -287,6 +288,66 @@ function PaymentMethods({ methods, mailingAddress, onChange }) {
   );
 }
 
+// Store items (the Store block; buyers sign in and pay online). Prices are
+// whole cents; `price_text` keeps what's typed until it's a valid amount.
+const MAX_STORE_ITEMS = 30;
+const STORE_FIELDS = [
+  { name: "name", label: "Item", type: "text", half: true, placeholder: "e.g. Team T-shirt" },
+  { name: "price_text", label: "Price", type: "text", half: true, placeholder: "25" },
+  { name: "on", label: "For sale", type: "select", half: true, options: [["on", "Yes: on the website"], ["", "No: hidden"]] },
+  { name: "image", label: "Picture (optional)", type: "image", half: true },
+  { name: "description", label: "Description (optional)", type: "textarea", rows: 2 },
+];
+
+function StoreItems({ items, onChange }) {
+  const keys = useRef(items.map((_, i) => i));
+  const nextKey = useRef(items.length);
+  const latest = useRef(items);
+  latest.current = items;
+  function update(key, before, after) {
+    const index = keys.current.indexOf(key);
+    if (index < 0) return;
+    const patch = Object.fromEntries(Object.entries(after).filter(([k, v]) => before[k] !== v));
+    if ("price_text" in patch) {
+      try {
+        patch.price_cents = toCents(patch.price_text, "Price");
+      } catch {
+        patch.price_cents = 0;
+      }
+    }
+    onChange(latest.current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  }
+  function add() {
+    keys.current.push(nextKey.current++);
+    onChange([...items, { name: "", price_cents: 0, price_text: "", description: "", image: "", on: "on" }]);
+  }
+  function remove(index) {
+    keys.current.splice(index, 1);
+    onChange(items.filter((_, i) => i !== index));
+  }
+  return (
+    <div className="store-items">
+      <p className="muted">
+        Add a Store block to a page to sell these. Buyers sign in (any email), pay online and get a receipt; orders show in Billing as store sales.
+        Online payments are in test mode until Stripe is connected.
+      </p>
+      {items.map((item, i) => {
+        const key = keys.current[i];
+        const values = { ...item, price_text: item.price_text ?? toDollars(item.price_cents) };
+        return (
+          <div key={key} className="store-item-edit">
+            <FieldList fields={STORE_FIELDS} values={values} onChange={(next) => update(key, values, next)} />
+            <button className="btn btn-sm btn-ghost danger-text" onClick={() => remove(i)}>Remove item</button>
+          </div>
+        );
+      })}
+      <button className="btn" disabled={items.length >= MAX_STORE_ITEMS} onClick={add}>
+        {items.length >= MAX_STORE_ITEMS ? `${MAX_STORE_ITEMS} items added` : "+ Add item"}
+      </button>
+    </div>
+  );
+}
+
 function nextTabIndex(event, index, count) {
   const next = {
     ArrowLeft: (index + count - 1) % count,
@@ -304,6 +365,7 @@ const TABS = {
   overview: "Overview",
   links: "Website & social",
   payments: "Payments",
+  store: "Store",
   policies: "Policies",
   tags: "Website tags",
 };
@@ -331,8 +393,24 @@ const ORGANIZATION_FIELDS = [
     hint: "Lets programs ask families for an optional donation when they pay at registration.",
   },
   { name: "ein", label: "EIN (tax ID)", type: "text", half: true, placeholder: "12-3456789", showIf: (v) => v.nonprofit === "on", hint: "Optional. For donation receipts." },
+  {
+    name: "file_retention_days",
+    label: "Keep deleted files",
+    type: "select",
+    half: true,
+    options: [["", "Forever"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"], ["1095", "3 years"], ["2555", "7 years"]],
+    hint: "Player and family files you delete stay restorable this long, then are erased for good. The file log stays.",
+  },
 ];
-const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "nonprofit", "ein"].map((k) => [k, ""]));
+// Visitor analytics on the published site only (never the preview). The
+// cookie policy lists whichever are on.
+const ANALYTICS_FIELDS = [
+  { name: "analytics_ga", label: "Google Analytics measurement ID", type: "text", half: true, placeholder: "G-XXXXXXXXXX",
+    hint: "From Google Analytics: Admin › Data streams. Blank = off." },
+  { name: "analytics_pixel", label: "Meta Pixel ID", type: "text", half: true, placeholder: "123456789012345",
+    hint: "From Meta Events Manager. Blank = off." },
+];
+const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "nonprofit", "ein", "file_retention_days", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
 function clubIdentity(site) {
@@ -374,6 +452,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
     links: dirty(WEBSITE_FIELDS) || dirty(SOCIAL_FIELDS),
     policies: dirty(LEGAL_FIELDS),
     payments: JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []),
+    store: JSON.stringify(values.store || []) !== JSON.stringify(site.info?.store || []),
   };
   const changed = Object.values(changes).some(Boolean);
 
@@ -489,6 +568,12 @@ export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
           {key === "links" && (
             <>
               <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
+              <h2>Visitor analytics</h2>
+              <p className="muted small">
+                Optional. Added to the published site only; the site's Cookie policy then says which are on. Some places require a cookie-consent banner for
+                these: check with the club's advisor before turning them on.
+              </p>
+              <FieldList fields={ANALYTICS_FIELDS} values={values} onChange={editInfo} />
               <h2>Social accounts</h2>
               <p className="muted small">Enter an account name or paste a profile link. Leave unused accounts blank.</p>
               <div className="field-grid">
@@ -517,6 +602,12 @@ export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
               mailingAddress={values.mailing_address}
               onChange={(payments) => editInfo({ payments })}
             />
+          )}
+          {key === "store" && !canEditPayments && (
+            <p className="muted">Only club admins change the store, since it sets prices.</p>
+          )}
+          {key === "store" && canEditPayments && (
+            <StoreItems items={values.store || []} onChange={(store) => editInfo({ store })} />
           )}
           {key === "policies" && (
             <>

@@ -4,10 +4,11 @@ import time
 import uuid
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.client import Config
 from botocore.exceptions import ClientError
 
-from common import (RUNS_CLUB, activity, audited, caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, staff_member, staff_roles)
+from common import (FILE_RETENTION_DAYS, RUNS_CLUB, activity, audited, caller_email, caller_families, family_player_ids, json_body, json_response, owner_files, person_rows, person_of, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -52,12 +53,15 @@ def _access(site, email, field, owner):
     if roles & RUNS_CLUB:
         return "admin"
     if field == "player_id":
-        if owner["player_id"] in family_player_ids(caller_families(site, email)):
+        # Files belong to the person: access through any of their rows.
+        rows = owner.get("_rows") or [owner]
+        if {r["player_id"] for r in rows} & set(family_player_ids(caller_families(site, email))):
             return "parent"
-        if "coach" in roles and owner.get("team_id"):
-            team = teams_table.get_item(Key={"site_id": site_id, "team_id": owner.get("team_id")}).get("Item") or {}
-            if email in (team.get("coach_emails") or []):
-                return "viewer"
+        if "coach" in roles:
+            for team_id in {r.get("team_id") for r in rows} - {"", None}:
+                team = teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item") or {}
+                if email in (team.get("coach_emails") or []):
+                    return "viewer"
         return None
     return "parent" if any(f["family_id"] == owner["family_id"] for f in caller_families(site, email)) else None
 
@@ -101,13 +105,15 @@ def _view(f, access):
     return shown
 
 
-def _list(field, owner_id, access):
-    files = owner_files(files_table, field, owner_id)
+def _list(field, owner_ids, access):
+    """Files (and, for admins, deleted files and the log) of every owner id:
+    a family, or all of one person's player rows."""
+    files = [f for oid in owner_ids for f in owner_files(files_table, field, oid)]
     current = sorted((f for f in files if f.get("status") == "ready"), key=lambda f: f.get("name", "").lower())
     body = {"files": [_view(f, access) for f in current]}
     if access == "admin":
         deleted = [f for f in files if f.get("status") == "deleted"]
-        log = owner_files(log_table, field, owner_id)
+        log = [e for oid in owner_ids for e in owner_files(log_table, field, oid)]
         body["deleted"] = [_view(f, access) for f in sorted(deleted, key=lambda f: f.get("deleted_at") or 0, reverse=True)]
         body["log"] = sorted(log, key=lambda e: e["log_id"], reverse=True)
     return json_response(200, body)
@@ -215,8 +221,67 @@ def _download(f, access, body, email):
     return json_response(200, {"url": url, "filename": filename})
 
 
+def _purge(now=None):
+    """Daily: erase deleted files (every S3 version) once they have been
+    deleted longer than the club's Club Info `file_retention_days`. The row
+    stays as `purged` and FileLog keeps the history."""
+    now = now or _now()
+    purged = 0
+    kwargs = {}
+    while True:
+        page = sites_table.scan(**kwargs)
+        for site in page.get("Items", []):
+            days = str((site.get("info") or {}).get("file_retention_days") or "")
+            if days not in FILE_RETENTION_DAYS:
+                continue
+            cutoff = now - int(days) * 86400 * 1000
+            for f in _club_files(site["site_id"]):
+                if f.get("status") != "deleted" or f.get("purged_at") or (f.get("deleted_at") or now) > cutoff:
+                    continue
+                try:
+                    _erase(_key(f))
+                except ClientError as error:
+                    print(f"purge failed for {f['file_id']}: {error}")
+                    continue
+                f.update(purged_at=now, versions=[], pending=None)
+                f.pop("pending", None)
+                _log(f, "purged", "retention", commit=True)
+                purged += 1
+        if not page.get("LastEvaluatedKey"):
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    print(f"files: {purged} purged")
+    return {"purged": purged}
+
+
+def _club_files(site_id):
+    rows, kwargs = [], {}
+    while True:
+        page = files_table.query(KeyConditionExpression=Key("site_id").eq(site_id), **kwargs)
+        rows += page.get("Items", [])
+        if not page.get("LastEvaluatedKey"):
+            return rows
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def _erase(key):
+    """Deletes every version and delete marker of one object."""
+    kwargs = {}
+    while True:
+        page = s3.list_object_versions(Bucket=FILES_BUCKET, Prefix=key, **kwargs)
+        doomed = [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in page.get("Versions", []) + page.get("DeleteMarkers", [])
+                  if v["Key"] == key]
+        if doomed:
+            s3.delete_objects(Bucket=FILES_BUCKET, Delete={"Objects": doomed, "Quiet": True})
+        if not page.get("IsTruncated"):
+            return
+        kwargs = {"KeyMarker": page.get("NextKeyMarker"), "VersionIdMarker": page.get("NextVersionIdMarker")}
+
+
 @audited
 def handler(event, context):
+    if event.get("purge_files") is True and "requestContext" not in event:
+        return _purge()
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})
@@ -231,6 +296,9 @@ def handler(event, context):
 
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
     owner = table.get_item(Key={"site_id": site_id, field: owner_id}).get("Item") if site and owner_id else None
+    if owner and field == "player_id":
+        owner["_rows"] = person_rows(players_table, site_id, person_of(owner)) or [owner]
+    owner_ids = [r["player_id"] for r in owner["_rows"]] if owner and field == "player_id" else [owner_id]
     access = _access(site, email, field, owner) if owner else None
     # No access looks the same as no such player or family.
     if access is None:
@@ -238,7 +306,7 @@ def handler(event, context):
 
     if not file_id:
         if method == "GET":
-            return _list(field, owner_id, access)
+            return _list(field, owner_ids, access)
         if method == "POST":
             body = json_body(event)
             if access == "viewer" or (access == "parent" and body.get("file_id")):
@@ -247,7 +315,7 @@ def handler(event, context):
         return json_response(400, {"error": "unsupported request"})
 
     f = files_table.get_item(Key={"site_id": site_id, "file_id": file_id}).get("Item")
-    if not f or f.get(field) != owner_id:
+    if not f or f.get(field) not in owner_ids:
         return json_response(404, {"error": "not found"})
     if access == "parent" and f.get("status") == "uploading" and f.get("created_by") == email:
         if method == "PUT" and json_body(event).get("confirm") is True:

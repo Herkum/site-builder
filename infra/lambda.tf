@@ -53,6 +53,8 @@ locals {
     MESSAGES_TABLE_NAME        = aws_dynamodb_table.messages.name
     SIGNUPS_TABLE_NAME         = aws_dynamodb_table.signups.name
     OUTBOX_TABLE_NAME          = aws_dynamodb_table.outbox.name
+    PEOPLE_TABLE_NAME          = aws_dynamodb_table.people.name
+    BILL_SCHEDULES_TABLE_NAME  = aws_dynamodb_table.bill_schedules.name
     LEDGER_TABLE_NAME          = aws_dynamodb_table.ledger.name
     PAYMENTS_TABLE_NAME        = aws_dynamodb_table.payments.name
     DISCOUNTS_TABLE_NAME       = aws_dynamodb_table.discounts.name
@@ -61,9 +63,21 @@ locals {
     UPLOADS_TABLE_NAME         = aws_dynamodb_table.uploads.name
     EMAIL_TOKEN_SECRET_PARAM   = aws_ssm_parameter.email_token_secret.name
     PUBLISH_FUNCTION_NAME      = local.publish_function_name
+    # Platform safety (sites, publish): who approves clubs and takes sites
+    # down, and the per-account club limit.
+    PLATFORM_ADMINS       = join(",", [for e in var.platform_admins : lower(e)])
+    MAX_CLUBS_PER_ACCOUNT = tostring(var.max_clubs_per_account)
     # Emails (common.send_email): test mode through SNS until SES.
     EMAIL_TOPIC_ARN = local.email_topic_arn
     APP_ORIGIN      = local.app_origin
+  }
+
+  # One person across teams (common.sync_person): read the person's other
+  # rows, rewrite the People record.
+  people_write_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:Query", "dynamodb:PutItem"]
+    Resource = [aws_dynamodb_table.people.arn, aws_dynamodb_table.players.arn]
   }
 
   # Family roles are refused for emails an admin disabled (Edit Access).
@@ -92,6 +106,13 @@ locals {
   family_write_statement = {
     Effect   = "Allow"
     Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+    Resource = aws_dynamodb_table.family.arn
+  }
+
+  # The family portal records when each email last opened it (last_seen).
+  family_seen_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:UpdateItem"]
     Resource = aws_dynamodb_table.family.arn
   }
 
@@ -136,6 +157,8 @@ locals {
             aws_dynamodb_table.messages.arn,
             aws_dynamodb_table.signups.arn,
             aws_dynamodb_table.outbox.arn,
+            aws_dynamodb_table.people.arn,
+            aws_dynamodb_table.bill_schedules.arn,
             aws_dynamodb_table.ledger.arn,
             aws_dynamodb_table.payments.arn,
             aws_dynamodb_table.discounts.arn,
@@ -146,9 +169,10 @@ locals {
         },
         # Club edits (Club Info, Website Style) are conditional updates of
         # the site row, so a stale editor can't overwrite a newer save.
+        # Scan: the platform admins' list of every club.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:UpdateItem"]
+          Action   = ["dynamodb:UpdateItem", "dynamodb:Scan"]
           Resource = aws_dynamodb_table.sites.arn
         },
         # Deleting a club also removes every version of its player files.
@@ -379,6 +403,7 @@ locals {
       env = local.club_tables_env
       statements = [
         local.record_activity_statement,
+        local.people_write_statement,
         local.invoke_publish_statement,
         {
           Effect   = "Allow"
@@ -422,7 +447,9 @@ locals {
     family = {
       env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
+        local.family_seen_statement,
         local.record_activity_statement,
+        local.people_write_statement,
         local.invoke_publish_statement,
         {
           Effect   = "Allow"
@@ -457,6 +484,7 @@ locals {
       env = local.club_tables_env
       statements = [
         local.record_activity_statement,
+        local.people_write_statement,
         local.access_blocks_read_statement,
         {
           Effect   = "Allow"
@@ -509,6 +537,12 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:Query"]
           Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn]
         },
+        # The daily monthly-fee run goes through every club.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
         {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
@@ -551,9 +585,10 @@ locals {
         local.record_activity_statement,
         local.access_blocks_read_statement,
         local.families_read_statement,
+        # UpdateItem: the club's saved send lists (send_lists).
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:Scan"]
+          Action   = ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.sites.arn
         },
         {
@@ -564,6 +599,7 @@ locals {
             aws_dynamodb_table.seasons.arn,
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.access_blocks.arn,
+            aws_dynamodb_table.ledger.arn,
           ]
         },
         {
@@ -678,6 +714,24 @@ locals {
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.payments.arn
         },
+        # Recurring bills; the daily run goes through every club and keeps
+        # billing_settings (overdue reminders) on the club.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.bill_schedules.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        # Discount codes on bills (a credit; the use counts conditionally).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+          Resource = aws_dynamodb_table.discounts.arn
+        },
       ]
     }
 
@@ -691,7 +745,13 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.locations.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.locations.arn, aws_dynamodb_table.schedule.arn]
+        },
+        # The daily reminders go through every club.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan"]
+          Resource = aws_dynamodb_table.sites.arn
         },
         {
           Effect = "Allow"
@@ -700,6 +760,7 @@ locals {
             aws_dynamodb_table.teams.arn,
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.locations.arn,
+            aws_dynamodb_table.schedule.arn,
           ]
         },
         {
@@ -736,6 +797,12 @@ locals {
           Action   = ["dynamodb:GetItem"]
           Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
         },
+        # A person's files are on any of their player rows (People).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.players.arn
+        },
         # Parents' access comes from their families (common.caller_families).
         local.families_read_statement,
         {
@@ -766,6 +833,29 @@ locals {
           Effect   = "Allow"
           Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObject"]
           Resource = "${aws_s3_bucket.player_files.arn}/files/*"
+        },
+        # Retention (daily `purge_files`): erase every version of a file
+        # deleted longer than the club keeps them (Club Info).
+        {
+          Effect   = "Allow"
+          Action   = ["s3:DeleteObjectVersion"]
+          Resource = "${aws_s3_bucket.player_files.arn}/files/*"
+        },
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucketVersions"]
+          Resource  = aws_s3_bucket.player_files.arn
+          Condition = { StringLike = { "s3:prefix" = ["files/*"] } }
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan"]
+          Resource = aws_dynamodb_table.sites.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.player_files.arn
         },
       ]
     }
@@ -996,6 +1086,86 @@ resource "aws_lambda_permission" "messages_cleanup" {
   function_name = aws_lambda_function.function["messages"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.messages_cleanup.arn
+}
+
+# Daily: recurring bills and overdue reminders (billing Lambda).
+resource "aws_cloudwatch_event_rule" "billing_daily" {
+  name                = "${var.project_name}-billing-daily"
+  schedule_expression = "cron(30 14 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "billing_daily" {
+  rule  = aws_cloudwatch_event_rule.billing_daily.name
+  arn   = aws_lambda_function.function["billing"].arn
+  input = jsonencode({ billing_daily = true })
+}
+
+resource "aws_lambda_permission" "billing_daily" {
+  statement_id  = "AllowBillingDaily"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["billing"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.billing_daily.arn
+}
+
+# Daily: erase deleted player and family files past each club's retention.
+resource "aws_cloudwatch_event_rule" "files_purge" {
+  name                = "${var.project_name}-files-purge"
+  schedule_expression = "cron(0 11 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "files_purge" {
+  rule  = aws_cloudwatch_event_rule.files_purge.name
+  arn   = aws_lambda_function.function["files"].arn
+  input = jsonencode({ purge_files = true })
+}
+
+resource "aws_lambda_permission" "files_purge" {
+  statement_id  = "AllowFilesPurge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["files"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.files_purge.arn
+}
+
+# Daily: remind volunteers of tomorrow's sign-ups (signups Lambda).
+resource "aws_cloudwatch_event_rule" "signup_reminders" {
+  name                = "${var.project_name}-signup-reminders"
+  schedule_expression = "cron(0 15 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "signup_reminders" {
+  rule  = aws_cloudwatch_event_rule.signup_reminders.name
+  arn   = aws_lambda_function.function["signups"].arn
+  input = jsonencode({ reminders = true })
+}
+
+resource "aws_lambda_permission" "signup_reminders" {
+  statement_id  = "AllowSignupReminders"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["signups"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.signup_reminders.arn
+}
+
+# Daily: post monthly registration fees that are due (registrations Lambda).
+resource "aws_cloudwatch_event_rule" "monthly_fees" {
+  name                = "${var.project_name}-monthly-fees"
+  schedule_expression = "cron(0 14 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "monthly_fees" {
+  rule  = aws_cloudwatch_event_rule.monthly_fees.name
+  arn   = aws_lambda_function.function["registrations"].arn
+  input = jsonencode({ monthly_fees = true })
+}
+
+resource "aws_lambda_permission" "monthly_fees" {
+  statement_id  = "AllowMonthlyFees"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["registrations"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.monthly_fees.arn
 }
 
 # Every minute: send scheduled emails and texts that are due (outbox.py).

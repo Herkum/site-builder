@@ -315,6 +315,20 @@ def club_for_role(event, site_id, allowed=()):
     return site, None
 
 
+# Club Info `file_retention_days`: how long deleted player and family files
+# are kept before a daily run erases them for good ("" = keep forever).
+FILE_RETENTION_DAYS = ("30", "90", "365", "1095", "2555")
+
+
+def keep_preview(row, field):
+    """`<field>_preview` (the editor's 800px JPEG of an uploaded photo,
+    `<name>.preview.jpg` beside `<name>.<ext>`) stays only while it belongs
+    to the current photo: a new photo without one clears it."""
+    photo, preview = str(row.get(field) or ""), str(row.get(f"{field}_preview") or "")
+    stem = photo.rsplit(".", 1)[0] if "." in photo.rsplit("/", 1)[-1] else ""
+    row[f"{field}_preview"] = preview if stem and preview == f"{stem}.preview.jpg" else ""
+
+
 def query_all(table, site_id, **extra):
     """Every row of one club in a table, through every page of results."""
     return _query_pages(table, KeyConditionExpression=Key("site_id").eq(site_id), **extra)
@@ -428,6 +442,57 @@ def save_player(dynamodb, player, before, after, *, actor, original=None, delete
     return _commit_links(dynamodb, actions, "Could not save the player. Reload and try again.")
 
 
+# One person across teams and seasons (docs/architecture.md, People): each
+# Players row (one per team) points to a person (`person_id`; a row without
+# one is its own person, id = its player_id). The **People** row holds the
+# person's shared profile; every write to a row copies these fields to the
+# person's other rows (with their sign-in links) and to People, so rosters,
+# renderers and family links keep reading rows. Number and position stay
+# per team.
+PERSON_FIELDS = ("first_name", "last_name", "birth_date", "birth_date_public", "email", "contact_email", "phone", "photo",
+                 "photo_preview", "bio", "grade", "height", "weight", "sign_in_allowed", "hide_contact")
+
+
+def person_of(player):
+    return str(player.get("person_id") or player.get("player_id") or "")
+
+
+def person_rows(players_table, site_id, person_id):
+    """Every Players row of one person."""
+    return [p for p in query_all(players_table, site_id) if person_of(p) == person_id]
+
+
+def _row_links(player):
+    own = str(player.get("email") or "").strip().lower()
+    return {"player": {own} if own else set()}
+
+
+def sync_person(dynamodb, player, actor):
+    """After `player` was saved: its person's other rows take its shared
+    fields, and the People row is rewritten. Returns the rows changed."""
+    site_id = player["site_id"]
+    players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
+    person_id = person_of(player)
+    rows = person_rows(players_table, site_id, person_id)
+    changed = []
+    for row in rows:
+        if row["player_id"] == player["player_id"]:
+            continue
+        patch = {k: player[k] for k in PERSON_FIELDS if k in player and row.get(k) != player[k]}
+        if not patch:
+            continue
+        updated = {**row, **patch}
+        if save_player(dynamodb, updated, _row_links(row), _row_links(updated), actor=actor, original=row) is None:
+            changed.append(updated)
+    if os.environ.get("PEOPLE_TABLE_NAME"):
+        ids = sorted({r["player_id"] for r in rows} | {player["player_id"]})
+        dynamodb.Table(os.environ["PEOPLE_TABLE_NAME"]).put_item(Item={
+            "site_id": site_id, "person_id": person_id, "player_ids": ids,
+            **{k: player[k] for k in PERSON_FIELDS if k in player},
+            "updated_at": int(time.time() * 1000), "updated_by": actor})
+    return changed
+
+
 def save_family(dynamodb, family, before, after, *, actor, original=None, delete=False, children=(), team_actions=()):
     """Save all edits from one family form, including links and activity, together."""
     actions = _linked_actions("FAMILIES_TABLE_NAME", "family_id", family, before, after, delete, actor, original)
@@ -494,7 +559,7 @@ def public_programs(programs, seasons):
     seasons = {s.get("season_id"): s for s in seasons or []}
     out = []
     for p in programs or []:
-        if p.get("status") not in ("open", "closed"):
+        if p.get("status") not in ("open", "closed") or p.get("invite_only"):
             continue
         season = seasons.get(p.get("season_id")) or {}
         fees = {k: int(p.get(k) or 0) for k in ("fee_cents", "monthly_cents", "months")}
@@ -524,7 +589,9 @@ def statement(entries, today):
     live = [e for e in entries if not e.get("voided_at")]
     charges = sorted((e for e in live if e.get("kind") == "charge"),
                      key=lambda e: (e.get("due_date") or e.get("date") or "", e.get("created_at", 0)))
-    paid_in = sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") in ("payment", "credit"))
+    # A refund gives money back: it undoes part of a payment or credit.
+    paid_in = sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") in ("payment", "credit")) \
+        - sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") == "refund")
     billed = sum(int(e.get("amount_cents", 0)) for e in charges)
     left, status, overdue = paid_in, {}, 0
     for charge in charges:
@@ -717,6 +784,23 @@ def send_sms(site, phone, body, now=None):
     club = site.get("name") or "Your club"
     text = f"{club}: {' '.join(str(body).split())} Reply STOP to opt out, HELP for help."
     _publish(f"[SMS test] {normalize_phone(phone)}", f"[Test mode text] Meant for: {normalize_phone(phone)}\n\n{text}\n")
+    return ""
+
+
+def platform_admins():
+    """Platform operators (Terraform `platform_admins`, env
+    PLATFORM_ADMINS): approve new clubs and take sites down. None = new
+    clubs need no approval."""
+    return {e.strip().lower() for e in os.environ.get("PLATFORM_ADMINS", "").split(",") if e.strip()}
+
+
+def publish_blocked(site):
+    """Why a club can't publish now, or "": waiting for platform approval
+    or taken down."""
+    if site.get("takedown"):
+        return "This site was taken down by Site Builder. Contact support."
+    if site.get("approval") == "pending":
+        return "Your club is waiting for approval. You can build it now and publish once it's approved."
     return ""
 
 

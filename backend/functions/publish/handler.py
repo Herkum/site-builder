@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 
-from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, query_all)
+from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, publish_blocked, query_all)
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
@@ -39,10 +39,10 @@ SITE_SNAPSHOT_FIELDS = ("theme",)
 IDENTITY_FIELDS = ("name", "description", "logo")
 # A staff member's fields that a Contact block can show (email only with
 # show_email); see _staff_cards in renderer.py.
-STAFF_PUBLIC_FIELDS = ("name", "title", "role", "roles", "photo", "bio", "phone")
+STAFF_PUBLIC_FIELDS = ("name", "title", "role", "roles", "photo", "photo_preview", "bio", "phone")
 # The player fields a Roster block can show. Contact details, birth dates,
 # and guardians are dropped before rendering, so no block can leak them.
-PLAYER_PUBLIC_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight", "photo", "bio")
+PLAYER_PUBLIC_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight", "photo", "photo_preview", "bio")
 
 
 def _public_player(p):
@@ -165,6 +165,9 @@ def _fingerprint(data, today):
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
         # Payment methods (Payments blocks).
         "payments": data["info"].get("payments") if isinstance(data["info"], dict) else None,
+        # Store items (Store blocks) and visitor analytics (every page).
+        "store": data["info"].get("store") if isinstance(data["info"], dict) else None,
+        "analytics": [str(data["info"].get(k) or "") for k in ("analytics_ga", "analytics_pixel")] if isinstance(data["info"], dict) else None,
         "events": events,
         "news": news,
         # "Events & news" blocks order them by closeness to today, which
@@ -489,6 +492,8 @@ def handler(event, context):
     # Direct invokes (no requestContext): {"site_id"} after a club data save,
     # {"nightly": true} from EventBridge. Only IAM principals can send them.
     if "requestContext" not in event:
+        if event.get("unpublish"):  # a platform takedown (sites Lambda)
+            return {"unpublish": _run(event["unpublish"], "DELETE")["statusCode"]} if _read(event["unpublish"]) else {}
         if event.get("nightly"):
             return {"checked": _refresh_all()}
         if event.get("site_id"):
@@ -506,6 +511,8 @@ def handler(event, context):
 
     if method == "GET":
         return json_response(200, _changes(site))
+    if method == "POST" and publish_blocked(site):
+        return json_response(403, {"error": publish_blocked(site)})
     if method in ("POST", "DELETE"):
         try:
             return _run(site_id, method)

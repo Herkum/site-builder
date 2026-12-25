@@ -5,7 +5,7 @@ import uuid
 
 import boto3
 
-from common import (MAX_TEAM_PARENTS, access_blocked, activity, app_link, audited, caller_email, club_today, family_open, family_pending, family_players, family_sign_in_emails, guardian_extras, json_body, json_response, owner_files, query_all, refresh_site, runs_club, save_family, send_email, staff_member, valid_date)
+from common import (MAX_TEAM_PARENTS, access_blocked, activity, app_link, audited, caller_email, club_today, family_open, family_pending, family_players, family_sign_in_emails, guardian_extras, json_body, json_response, owner_files, query_all, refresh_site, runs_club, save_family, send_email, staff_member, sync_person, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -290,6 +290,9 @@ def _save(site, family, body, actor, *, creating=False):
                         original=original, children=writes, team_actions=actions)
     if error:
         return error
+    for child, _old, _new, prior in writes:
+        if prior:  # an edited child: their rows on other teams too
+            sync_person(dynamodb, child, actor)
     if writes:
         refresh_site(site_id)
     _emails(site, family, original, approved)

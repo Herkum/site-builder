@@ -23,6 +23,7 @@ access_blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
 messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
 log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
 outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
+ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
 FILES_BUCKET = os.environ["FILES_BUCKET"]
 # Presigned URLs need SigV4 and the bucket's region (backend/CLAUDE.md).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
@@ -145,7 +146,9 @@ def _club(site_id):
     seasons = {s["season_id"]: s for s in query_all(seasons_table, site_id)}
     staff = {e: m for e, m in staff.items() if e not in blocked}
     return {"site": site, "today": today, "teams": teams, "members": members, "admins": admins, "staff": staff, "seasons": seasons,
-            "families": families, "players": players}
+            "families": families, "players": players,
+            # Families who owe / are overdue (Send email/text), read only then.
+            "load_ledger": lambda: query_all(ledger_table, site_id)}
 
 
 def _season_state(team, seasons, today):
@@ -494,6 +497,9 @@ def _outbox(club, email, method, outbox_id, event):
     coaches and Team Parent to that team (outbox.py)."""
     if email not in club["admins"] and not outbox.sendable_teams(club, email):
         return json_response(404, {"error": "not found"})
+    if str(event.get("routeKey", "")).endswith("/outbox-lists") and method == "PUT":
+        status, body = outbox.save_lists(sites_table, club, email, json_body(event))
+        return json_response(status, body)
     if method == "GET" and not outbox_id:
         return json_response(200, outbox.list_rows(outbox_table, club, email, query_all))
     if method == "POST" and not outbox_id:

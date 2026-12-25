@@ -5,7 +5,7 @@ from urllib.parse import unquote
 
 import boto3
 
-from common import (PROTECTED_ROLES, ROLES, RUNS_CLUB, app_link, audited, caller_email, club_for_role, json_body, json_response, query_all, refresh_site, send_email, staff_member, staff_roles)
+from common import (keep_preview, PROTECTED_ROLES, ROLES, RUNS_CLUB, app_link, audited, caller_email, club_for_role, json_body, json_response, query_all, refresh_site, send_email, staff_member, staff_roles)
 
 dynamodb = boto3.resource("dynamodb")
 staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
@@ -17,7 +17,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Public profile shown by the Contact block when show_on_site is true. The
 # sign-in email is only shown with show_email; nothing else here is private.
-PROFILE_TEXT = {"name": 100, "title": 100, "photo": 500, "bio": 2000, "phone": 40}
+PROFILE_TEXT = {"name": 100, "title": 100, "photo": 500, "photo_preview": 500, "bio": 2000, "phone": 40}
 PROFILE_FLAGS = ("show_on_site", "show_email")
 
 
@@ -27,6 +27,7 @@ def _apply_profile(member, body):
         if field in body:
             value = str(body.get(field) or "")
             member[field] = value[:limit] if field == "bio" else value.strip()[:limit]
+    keep_preview(member, "photo")
     for flag in PROFILE_FLAGS:
         if flag in body:
             member[flag] = body.get(flag) is True

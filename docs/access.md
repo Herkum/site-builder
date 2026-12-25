@@ -27,7 +27,8 @@ email. Someone can be given access before they have an account.
 
 | Access | Granted by | Where | Rules | Ends when |
 | --- | --- | --- | --- | --- |
-| **Admin of a new club** | Whoever creates it | Home, new club (`POST /sites`) | Any signed-in user can create a club (open sign-up; see "Platform cleanup" in CLAUDE.md) | Another admin removes the role (never the last admin) |
+| **Admin of a new club** | Whoever creates it | Home, new club (`POST /sites`) | Any signed-in user, up to 3 clubs per account; with `platform_admins` set the club can't publish until a platform admin approves it | Another admin removes the role (never the last admin) |
+| **Platform admin** (outside any club) | Terraform `platform_admins` (terraform.tfvars) | `#/platform` | Approves new clubs, takes sites down (with a reason) and restores them; sees every club's name, address and creator, no club data | Removed from the variable and applied |
 | **Staff roles** (Admin, Club Manager, Web Builder, Content Editor, Coach, Scorekeeper, Accounting) | Admins; Club Managers for every role but Admin and Accounting | Edit Access | Club Managers can't change, disable or delete anyone with Admin or Accounting. One or more roles per person; adding writes the Staff row only. Re-adding a disabled person keeps them disabled | Role removed in Edit Access. The last admin can't lose the role or be deleted. Edit Access has no Delete (the API route exists) |
 | **Coach of a team** | Admins | Edit Teams (`coach_emails`) | Only staff with the Coach role | Removed from the team, or loses the Coach role (unassigned from every team) |
 | **Parent** | Admins | Parents (family's parent email) | A parent email heads one family per club (`_email_taken`); contacts may be in several | Family `sign_in` off, `access_until` passed (club time zone), email changed, or access disabled |
@@ -67,7 +68,8 @@ Yes = may change. Read = sees it, can't change it. — = no access.
 
 | Area | Admin | Club Manager | Web Builder | Content Editor | Coach | Scorekeeper | Accounting |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Club Info (name, description, logo, contacts, socials, payments, legal) | Yes | Yes, except payment methods | Read | Read | Read | Read | Read |
+| Club Info (name, description, logo, contacts, socials, payments, store, analytics, legal) | Yes | Yes, except payment methods and the store | Read | Read | Read | Read | Read |
+| Own website profile (My Staff Profile: name, title, photo, bio, phone, show on site) | Yes | Yes | Yes | Yes | Yes | Name only | Yes |
 | Pages, Website Style, Publish / Unpublish | Yes | Yes | Yes | — | — | — | — |
 | Games: add, schedule (date, time, opponent, place), scores, delete | All teams | All teams | Read | All teams | Assigned teams | All teams | Read |
 | Practices, team events | All teams | All teams | Read | All teams | Assigned teams | Read | Read |

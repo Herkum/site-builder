@@ -178,6 +178,8 @@ export const EXTRA_COLORS = [
 export const LAYOUT_DEFAULTS = {
   block_align: ["left", "center", "right"],
   block_spacing: ["normal", "compact", "roomy"],
+  block_box: ["", "on"],
+  block_box_bar: ["black", "accent", "secondary"],
   // The gap between blocks sharing a row (`sb-gap-*` on <body>).
   block_gap: ["", "s", "m", "l"],
 };
@@ -458,6 +460,48 @@ const SITE_SCRIPT = `(function () {
     var box = e.target.closest && e.target.closest(".sb-carousel");
     if (box) carouselDots(box);
   }, true);
+  var lightbox;
+  function showLight(links, i) {
+    if (!lightbox) {
+      lightbox = document.createElement("dialog");
+      lightbox.className = "sb-lightbox";
+      lightbox.innerHTML = '<figure><img alt=""><figcaption></figcaption></figure>' +
+        '<button type="button" class="sb-lightbox-go sb-lightbox-prev" data-light-go="-1" aria-label="Previous photo">&#8249;</button>' +
+        '<button type="button" class="sb-lightbox-go sb-lightbox-next" data-light-go="1" aria-label="Next photo">&#8250;</button>' +
+        '<button type="button" class="sb-lightbox-close" aria-label="Close">&#215;</button>';
+      document.body.appendChild(lightbox);
+      lightbox.addEventListener("click", function (e) {
+        var go = e.target.closest("[data-light-go]");
+        if (go) showLight(lightbox.links, lightbox.index + Number(go.getAttribute("data-light-go")));
+        else if (e.target === lightbox || e.target.closest(".sb-lightbox-close")) lightbox.close();
+      });
+      lightbox.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowLeft") showLight(lightbox.links, lightbox.index - 1);
+        if (e.key === "ArrowRight") showLight(lightbox.links, lightbox.index + 1);
+      });
+    }
+    i = (i + links.length) % links.length;
+    lightbox.links = links;
+    lightbox.index = i;
+    var link = links[i];
+    var thumb = link.querySelector("img");
+    var figure = link.closest("figure");
+    var caption = figure && figure.querySelector("figcaption");
+    var img = lightbox.querySelector("img");
+    img.src = link.getAttribute("href");
+    img.alt = thumb ? thumb.alt : "";
+    lightbox.querySelector("figcaption").textContent = caption ? caption.textContent : "";
+    lightbox.toggleAttribute("data-single", links.length < 2);
+    if (!lightbox.open) lightbox.showModal();
+  }
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest && e.target.closest("a[data-lightbox]");
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button || !window.HTMLDialogElement) return;
+    e.preventDefault();
+    var scope = link.closest(".sb-inner") || document;
+    var links = Array.prototype.slice.call(scope.querySelectorAll("a[data-lightbox]"));
+    showLight(links, links.indexOf(link));
+  });
 })();`;
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -802,8 +846,15 @@ function staffLinks(m, fields) {
   return links;
 }
 
+// The 800px preview of an uploaded photo when it has one (`<field>_preview`;
+// cards and avatars), else the photo.
+function smallPhoto(row, field) {
+  const preview = safeUrl(row[`${field}_preview`]);
+  return preview && preview !== "#" ? preview : safeUrl(row[field]);
+}
+
 function staffPhoto(m, cls) {
-  const photo = safeUrl(m.photo);
+  const photo = smallPhoto(m, "photo");
   return photo && photo !== "#" ? `<img class="${cls}" src="${esc(photo)}" alt="" loading="lazy">` : "";
 }
 
@@ -1422,8 +1473,9 @@ function postExtra(post) {
   return str(post.extra) ? `<span class="sb-post-extra">${post.extra}</span>` : "";
 }
 
-function postImage(post) {
-  const src = safeUrl(post.image);
+// The popup (full) shows the photo itself; lists and cards its preview.
+function postImage(post, full = false) {
+  const src = full ? safeUrl(post.image) : smallPhoto(post, "image");
   return src && src !== "#" ? `<img class="sb-post-photo" src="${esc(src)}" alt="" loading="lazy">` : "";
 }
 
@@ -1475,7 +1527,7 @@ function postDialog(post, dialog, albums, basePath) {
   return (
     `<dialog class="sb-post-dialog" id="${esc(dialog)}" aria-labelledby="${esc(dialog)}-title"><div class="sb-dialog-inner">` +
     '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>' +
-    `${postImage(post)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
+    `${postImage(post, true)}<h2 id="${esc(dialog)}-title">${esc(post.title)}</h2>${postExtra(post)}` +
     where(esc(post.team)) +
     postWhen(post) +
     // Schedule & News posts bring their place with a map link (place_html,
@@ -1693,7 +1745,7 @@ function albumItem(photo) {
       `${caption}</figure>`
     );
   }
-  return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener"><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
+  return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener" data-lightbox><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
 }
 
 // Every album with photos (newest first, `limit` of them), as cards that
@@ -1827,6 +1879,9 @@ const SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
 const PAYMENT_KINDS = { venmo: "Venmo", paypal: "PayPal", zelle: "Zelle", cashapp: "Cash App", check: "Check", link: "Pay online" };
 const PAYMENT_PURPOSES = ["support", "donation"];
 const PAYMENT_LAYOUTS = ["cards", "list"];
+// The club's store (Club Info `store`, items `on`): a Buy button each to the
+// sign-in link + /store/<item_id>; buyers sign in and pay online.
+const STORE_LAYOUTS = ["cards", "list"];
 const PAYMENT_QR_KINDS = ["venmo", "paypal", "zelle", "cashapp"];
 const PAYMENT_EXAMPLES = [
   { kind: "venmo", account: "YourClub", note: "Put your player's name in the memo." },
@@ -2207,16 +2262,44 @@ const RENDERERS = {
     let methods = list(info.payments).filter(
       (m) => typeof m.kind === "string" && Object.hasOwn(PAYMENT_KINDS, m.kind) && (!purpose || (Array.isArray(m.purposes) && m.purposes.includes(purpose)))
     );
+    // `online`: a button to give online (signed in: the club's sign-in link
+    // + /give, with the purpose).
+    const signIn = p.online === "on" ? safeUrl(ctx.signInUrl) : "";
+    const give = signIn ? `<p class="sb-pay-online">${button(str(p.buttonText) || "Give online", `${signIn}/give${purpose ? "/" + purpose : ""}`)}</p>` : "";
     // Nothing to show: the editor preview draws dimmed examples so the
     // layout can be judged; published pages skip the block.
-    const example = !methods.length;
+    const example = !methods.length && !give;
     if (example) {
       if (!ctx.preview) return "";
       methods = PAYMENT_EXAMPLES;
     }
     const cards = methods.map((m) => paymentCard(m, info)).join("");
     const cls = `sb-pay sb-pay-${layout}` + (example ? " sb-pay-example" : "");
-    return section(block, [], blockHeading(p) + `<div class="${cls}">${cards}</div>`);
+    return section(block, [], blockHeading(p) + (cards ? `<div class="${cls}">${cards}</div>` : "") + give);
+  },
+  store(block, p, ctx) {
+    const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && str(i.name) && /^[a-f0-9]{12}$/.test(str(i.item_id)));
+    if (!items.length) {
+      if (!ctx.preview) return "";
+      return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Club Info › Store."));
+    }
+    const layout = STORE_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const signIn = safeUrl(ctx.signInUrl);
+    const label = str(p.buttonText) || "Buy";
+    const cards = items.map((i) => {
+      const image = safeUrl(i.image);
+      const price = packagePrice(i.price_cents);
+      return `<div class="sb-store-item">`
+        + (image.startsWith("https://") ? `<img class="sb-store-img" src="${esc(image)}" alt="" loading="lazy">` : "")
+        + `<h3>${esc(i.name)}</h3>`
+        + (price ? `<p class="sb-store-price">${price}</p>` : "")
+        + (str(i.description) ? `<p class="sb-store-desc">${esc(i.description)}</p>` : "")
+        + (signIn ? `<p class="sb-store-buy">${button(label, `${signIn}/store/${i.item_id}`)}</p>` : "")
+        + "</div>";
+    }).join("");
+    const noteHtml = markdown(str(p.note));
+    const note = noteHtml ? `<div class="sb-store-note">${noteHtml}</div>` : "";
+    return section(block, [], blockHeading(p) + `<div class="sb-store-items sb-store-${layout}">${cards}</div>${note}`);
   },
   registration(block, p, ctx) {
     const today = str(ctx.today);
@@ -2681,7 +2764,7 @@ function rosterTeams(p) {
 // A player's photo (or their number on a tint), number, and details line,
 // shared by roster cards and the table's popups.
 function playerParts(x, showSize) {
-  const photo = safeUrl(x.photo);
+  const photo = smallPhoto(x, "photo");
   const image =
     photo && photo !== "#"
       ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
@@ -2758,8 +2841,63 @@ const LEGAL_KEYS = LEGAL_LINKS.map(([key]) => key);
 // COOKIE_POLICY in renderer.py.
 const COOKIE_POLICY = "Last updated: December 19, 2026\n\nThis site is built and hosted with Site Builder. This policy explains how cookies and similar technologies are used when you visit it. Site Builder writes and keeps it up to date, and it is the same on every club's site.\n\n# The short version\n\nThis site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.\n\n# What this site stores on your device\n\n- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.\n- **Signing in.** The Sign in link opens Site Builder's sign-in page, a separate site. Signing in there uses cookies that are strictly necessary to keep you signed in and protect your account, never for tracking. After you sign in, your session is kept only until you close that browser tab.\n\n# Content from other services\n\nSome parts of a page come from other services, which follow their own policies:\n\n- **Fonts** load from Google Fonts. Google receives your device's IP address to deliver them but does not set cookies for this.\n- **YouTube videos** use YouTube's privacy-enhanced mode (youtube-nocookie.com): nothing is stored until you play a video. Once you do, YouTube may store information on your device under its own policy.\n- **Links** to other sites (social media, payment services such as Venmo or PayPal, team stores, registration) take you to those sites, which use their own cookies.\n\n# Your choices\n\nThis site sets no optional cookies, so there is nothing to turn on or off here. You can block or delete cookies in your browser's settings at any time; blocking them on the sign-in page will stop you from signing in.\n\n# Changes and questions\n\nSite Builder may update this policy as the platform changes; the latest version is always on this page. For questions about this club's site, contact the club using the details on its site.";
 
-const legalText = (info, key) => (key === "cookies" ? COOKIE_POLICY : str(obj(info)[key]));
+// Visitor analytics a club turned on in Club Info (published pages only,
+// never the preview): a Google Analytics measurement ID and a Meta Pixel
+// ID, each a strict pattern so nothing typed reaches a script but an ID.
+// Mirrors analytics_ids.
+export function analyticsIds(info) {
+  const i = obj(info);
+  return {
+    ga: /^G-[A-Z0-9]{4,12}$/.test(str(i.analytics_ga)) ? str(i.analytics_ga) : "",
+    pixel: /^[0-9]{6,20}$/.test(str(i.analytics_pixel)) ? str(i.analytics_pixel) : "",
+  };
+}
+
+function analyticsTags(info) {
+  const { ga, pixel } = analyticsIds(info);
+  const out = [];
+  if (ga) {
+    out.push(`<script async src="https://www.googletagmanager.com/gtag/js?id=${ga}"></script>`);
+    out.push(`<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());gtag("config","${ga}");</script>`);
+  }
+  if (pixel) {
+    out.push(
+      '<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};' +
+        'if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;' +
+        's=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");' +
+        `fbq("init","${pixel}");fbq("track","PageView");</script>`
+    );
+  }
+  return out.join("");
+}
+
+// The cookie policy, saying which analytics the club turned on. Mirrors
+// cookie_policy.
+function cookiePolicy(info) {
+  const { ga, pixel } = analyticsIds(info);
+  if (!ga && !pixel) return COOKIE_POLICY;
+  const tools = [ga ? "- **Google Analytics** (Google): counts visits and the pages viewed. Google's privacy policy: policies.google.com/privacy." : "", pixel ? "- **Meta Pixel** (Meta): measures visits, and the club may use it for Facebook and Instagram ads. Meta's privacy policy: facebook.com/privacy/policy." : ""].filter((line) => line).join("\n");
+  return COOKIE_POLICY.replace("This site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.", "This club has turned on visitor analytics (listed below), which use cookies to count visits and see how the site is used. Site Builder itself does not sell or share your information with advertisers.")
+    .replace("- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.", "- **Analytics.** The tools listed under Analytics set cookies to count visits and see which pages are read.")
+    .replace("This site sets no optional cookies, so there is nothing to turn on or off here.", "You can block analytics cookies in your browser's settings, or with Google's opt-out add-on (tools.google.com/dlpage/gaoptout) for Google Analytics and your Facebook ad settings for the Meta Pixel.")
+    .replace("# Your choices", "# Analytics\n\n" + tools + "\n\n# Your choices");
+}
+
+const legalText = (info, key) => (key === "cookies" ? cookiePolicy(info) : str(obj(info)[key]));
 const hasLegal = (info, key) => /[^ \t\n\r\f]/.test(legalText(info, key));
+
+// Each album with photos gets a page at photos/<album_id>/, not in the nav.
+// Mirrors album_pages (publishing); the editor's preview shows them when an
+// album link is clicked.
+export function albumPages(albums) {
+  return [...albumsById(albums)].map(([id, album]) => ({
+    page_id: `album-${id}`,
+    title: str(album.title) || "Photos",
+    path: `photos/${id}`,
+    showInNav: false,
+    blocks: [{ id: "album", type: "album", props: { album: id } }],
+  }));
+}
 
 // The page each legal text gets, at legal/<key>/ (page paths are one
 // segment, so no club page can collide). Not in the nav.
@@ -2879,11 +3017,20 @@ function rows(rendered) {
   return out.join("\n");
 }
 
+// Website Style's boxed blocks (block_box "on"): every block but the Hero
+// gets a bordered, rounded light panel with its heading in a title bar
+// (block_box_bar), unless the block set its own Background (layout_bg_on
+// true or false). Mirrors _boxed.
+function boxed(type, p, theme) {
+  if (!theme || theme.block_box !== "on" || type === "hero" || own(p, "layout_bg_on")) return p;
+  return { ...p, layout_bg_on: true, layout_border: true, layout_rounded: true, layout_bar: theme.block_box_bar };
+}
+
 export function renderBlock(block, ctx) {
   block = obj(block);
   const type = str(block.type);
   if (!Object.prototype.hasOwnProperty.call(RENDERERS, type)) return "";
-  const props = ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props);
+  const props = boxed(type, ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props), ctx.theme);
   const layout = ctx.theme ? layoutClasses(drawnAs(type, props), props, ctx.theme) : [];
   const [panelClasses, panelStyle] = panel(props);
   // The Hero (retired) keeps its own heading.
@@ -3221,6 +3368,7 @@ export function renderPage(site, pages, page, ctx) {
     `<style>:root{--sb-primary:${theme.primary};--sb-bg:${theme.background};--sb-text:${theme.text};` +
       `--sb-heading-font:${pair.heading};--sb-body-font:${pair.body}${styleVars(theme)}}</style>`,
     `<script>${SITE_SCRIPT}</script>`,
+    ctx.preview ? null : analyticsTags(ctx.info) || null,
     "</head>",
     `<body ${bodyAttrs(theme, toc)}>`,
     header(theme, siteName, logo, ctx.basePath, nav, topSignIn),

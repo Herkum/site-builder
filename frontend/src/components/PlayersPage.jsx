@@ -15,6 +15,12 @@ export const roster = [
 const text = (name, label) => ({ name, label, type: "text", half: true });
 const personEmail = (p) => p.contact_email || p.email || "";
 
+// One person across teams (common.PERSON_FIELDS): a save on one row
+// changes these on the person's other rows (`also_changed`).
+const PERSON_FIELDS = ["first_name", "last_name", "birth_date", "birth_date_public", "email", "contact_email", "phone", "photo", "photo_preview",
+  "bio", "grade", "height", "weight", "sign_in_allowed", "hide_contact"];
+const personOf = (p) => p.person_id || p.player_id;
+
 export function Contact({ person, title }) {
   const email = personEmail(person);
   return (
@@ -75,14 +81,14 @@ export function PlayerEditor({ player, teams, admin, self = false, onSave, onClo
       { name: "bio", label: "Bio", type: "textarea", rows: 4, half: true },
     ] : []),
   ];
-  const save = () => onSave(Object.fromEntries([...fields, { name: "photo" }].filter(({ name }) => values[name] !== player[name]).map(({ name }) => [name, values[name]])));
+  const save = () => onSave(Object.fromEntries([...fields, { name: "photo" }, { name: "photo_preview" }].filter(({ name }) => values[name] !== player[name]).map(({ name }) => [name, values[name]])));
   return (
     <EditDetails title={nameOf(player)} uploading={uploading} onSave={save} onClose={onClose}>
       <p className="muted small">Player photos are public uploads. Photos and roster details may appear on the club website. Email and phone stay private.</p>
       <div className="field">
         <strong>Player photo</strong>
-        <ImageField field={{ crop: 1, uploadOnly: !admin }} value={values.photo} onBusy={setUploading}
-          onChange={(photo) => setValues((current) => ({ ...current, photo }))} />
+        <ImageField field={{ crop: 1, uploadOnly: !admin, preview: true }} value={values.photo} onBusy={setUploading}
+          onChange={(photo, preview) => setValues((current) => ({ ...current, photo, photo_preview: preview || "" }))} />
       </div>
       <FieldList fields={fields} values={values} onChange={setValues} />
       <p className="muted small">Leave contact email blank to use the sign-in address. {self ? "Your sign-in stays the same." : "Changing the sign-in email resets approval."}</p>
@@ -151,11 +157,30 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
   async function savePlayer(fields) {
     const saved = parent ? await api.updateChild(site.site_id, player.player_id, fields) : await api.updatePlayer(site.site_id, player.player_id, fields);
     const key = parent ? "children" : "players";
-    setClub((c) => ({ ...c, [key]: replaceIn(c[key], "player_id", { ...player, ...saved }) }));
+    const shared = Object.fromEntries(PERSON_FIELDS.filter((k) => k in saved).map((k) => [k, saved[k]]));
+    const also = new Set(saved.also_changed || []);
+    setClub((c) => ({
+      ...c,
+      [key]: replaceIn(c[key], "player_id", { ...player, ...saved }).map((p) => (also.has(p.player_id) ? { ...p, ...shared } : p)),
+    }));
     if (team && saved.team_id !== player.team_id) setTeam("");
     setSearch("");
     setSelected(saved.player_id);
   }
+
+  // Admins: the same person on another team (players Lambda `same_as`).
+  const [addError, setAddError] = useState("");
+  async function addToTeam(teamId) {
+    if (!teamId) return;
+    setAddError("");
+    try {
+      const row = await api.createPlayer(site.site_id, { team_id: teamId, same_as: player.player_id });
+      setClub((c) => ({ ...c, players: [...c.players, { ...row, guardians: player.guardians }] }));
+    } catch (e) {
+      setAddError(e.message);
+    }
+  }
+  const otherRows = player ? players.filter((p) => p.player_id !== player.player_id && personOf(p) === personOf(player)) : [];
 
   async function saveFamily(fields) {
     const update = parent ? api.updateMyFamily : api.updateFamily;
@@ -207,6 +232,17 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               <div>
                 <h2>{nameOf(player)}</h2>
                 <span className="muted">{teamNames.get(player.team_id) || "No team"}</span>
+                {otherRows.length > 0 && (
+                  <div className="small">
+                    Also on:{" "}
+                    {otherRows.map((r, i) => (
+                      <span key={r.player_id}>
+                        {i > 0 && ", "}
+                        <button className="link-button" onClick={() => setSelected(r.player_id)}>{teamNames.get(r.team_id) || "No team"}</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               {admin || head ? <button className="btn btn-primary" onClick={() => setEditing({})}>Edit player</button> : <span className="pill">Read only</span>}
             </div>
@@ -214,6 +250,18 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{player[key] || "—"}</dd></div>)}
             </dl>
             {player.bio && <p>{player.bio}</p>}
+            {admin && (
+              <div className="player-add-team">
+                <select aria-label="Add to another team" value="" onChange={(e) => addToTeam(e.target.value)}>
+                  <option value="">+ Add to another team…</option>
+                  {teams.filter((t) => t.team_id !== player.team_id && !otherRows.some((r) => r.team_id === t.team_id)).map((t) => (
+                    <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+                  ))}
+                </select>
+                <span className="muted small">Same person, profile and files; their own number and position on each team.</span>
+                {addError && <span className="error-text">{addError}</span>}
+              </div>
+            )}
             {(own || !parent) && (
               <>
                 <h3>Player contact</h3>

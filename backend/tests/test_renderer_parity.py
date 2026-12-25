@@ -319,6 +319,44 @@ class RendererParityTest(unittest.TestCase):
     def test_published(self):
         self.assert_same(SITE, PAGES, {"basePath": "/my-site/", "cssHref": "/_assets/site.css", "preview": False, "year": 2026})
 
+    def test_boxed_blocks(self):
+        blocks = [
+            {"id": "a", "type": "content", "props": {"heading": "Boxed by the site", "text": "Hi"}},
+            {"id": "b", "type": "content", "props": {"heading": "Own: no panel", "layout_bg_on": False}},
+            {"id": "c", "type": "content", "props": {"heading": "Own panel", "layout_bg_on": True, "layout_bg_color": "accent"}},
+            {"id": "d", "type": "hero", "props": {"heading": "Hero keeps its own"}},
+            {"id": "e", "type": "content", "props": {"text": "No heading"}},
+        ]
+        pages = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": blocks}]
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
+        for theme in ({"block_box": "on"}, {"block_box": "on", "block_box_bar": "secondary"}, {}):
+            self.assert_same(dict(SITE, theme=theme), pages, ctx)
+        html = _render_py(dict(SITE, theme={"block_box": "on"}), pages, ctx)[0]
+        self.assertIn('<div class="sb-bar sb-bar-black"><h2>Boxed by the site</h2></div>', html)
+        self.assertNotIn("sb-bar\"><h2>Own: no panel", html)
+        self.assertIn("sb-lay-panel-accent", html)
+
+    def test_analytics_on_published_pages_only(self):
+        pages = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": []}]
+        for info in ({"analytics_ga": "G-ABC123XYZ", "analytics_pixel": "123456789012"}, {"analytics_ga": "G-ABC123XYZ"},
+                     {"analytics_ga": 'G-1"><script>', "analytics_pixel": "12ab"}, {"analytics_pixel": ["1234567"]}, {}):
+            for preview in (False, True):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "info": info}
+                self.assert_same(SITE, pages, ctx)
+                self.assert_same(SITE, renderer.legal_pages(info), ctx)
+        info = {"analytics_ga": "G-ABC123XYZ", "analytics_pixel": "123456789012"}
+        published = _render_py(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "info": info})[0]
+        self.assertIn('gtag("config","G-ABC123XYZ")', published)
+        self.assertIn('fbq("init","123456789012")', published)
+        preview = _render_py(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": True, "year": 2026, "info": info})[0]
+        self.assertNotIn("gtag", preview)
+        bad = _render_py(SITE, pages, {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026,
+                                       "info": {"analytics_ga": 'G-1"><script>'}})[0]
+        self.assertNotIn("googletagmanager", bad)
+        policy = renderer.cookie_policy(info)
+        self.assertIn("# Analytics", policy)
+        self.assertNotIn("does not use cookies for advertising, tracking, or analytics", policy)
+
     def test_html_block(self):
         samples = [
             "<h2>Tryouts</h2><p>Bring <b>water</b> &amp; shoes &copy; 2026 &#169; &#xA9; & more</p>",
@@ -456,6 +494,31 @@ class RendererParityTest(unittest.TestCase):
         for info in ({"payments": methods, "mailing_address": "PO Box 1\r\nTown"}, {"payments": methods, "mailing_address": "PO Box 2\nCity"}, {"payments": methods}, {}, {"payments": "x"}):
             for preview in (False, True):
                 self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "info": info})
+
+    def test_give_online_and_store(self):
+        store = [
+            {"item_id": "a1b2c3d4e5f6", "name": "Shirt <M>", "price_cents": 2550, "description": "Cotton", "image": "https://x.example/s.jpg", "on": "on"},
+            {"item_id": "b1b2c3d4e5f6", "name": "Hat", "price_cents": 1000, "on": ""},
+            {"item_id": "bad", "name": "Bad id", "price_cents": 1000, "on": "on"},
+            {"item_id": "c1b2c3d4e5f6", "name": "Cap", "price_cents": "12", "image": "javascript:x", "on": "on"}, "junk",
+        ]
+        blocks = [{"id": f"g{i}", "type": t, "props": props} for i, (t, props) in enumerate([
+            ("payments", {"online": "on"}), ("payments", {"online": "on", "purpose": "donation", "buttonText": "Donate"}),
+            ("payments", {"online": True}), ("store", {}), ("store", {"layout": "list", "buttonText": "Order", "note": "**Pickup** at games"}),
+        ])]
+        page = {"page_id": "p", "title": "Give", "path": "", "blocks": blocks}
+        for info in ({"store": store, "payments": [{"kind": "venmo", "account": "Club1", "purposes": ["donation"]}]}, {"store": "x"}, {}):
+            for preview in (False, True):
+                for sign_in in ("https://app.example/#/club/s1", ""):
+                    self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026,
+                                                    "info": info, "signInUrl": sign_in})
+        html = _render_py(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "info": {"store": store},
+                                         "signInUrl": "https://app.example/#/club/s1"})[0]
+        self.assertIn('href="https://app.example/#/club/s1/give/donation">Donate</a>', html)
+        self.assertIn('href="https://app.example/#/club/s1/store/a1b2c3d4e5f6">Buy</a>', html)
+        self.assertIn("Shirt &lt;M&gt;", html)
+        self.assertNotIn("Hat", html)
+        self.assertNotIn("javascript", html)
 
     def test_content_block(self):
         blocks = [{"id": f"c{i}", "type": "content", "props": props} for i, props in enumerate([
@@ -1492,6 +1555,7 @@ class RendererParityTest(unittest.TestCase):
             {"header_signin": "header", "header_signin_label": "both"}, {"header_signin": "both"},
             {"header_signin_icon": "on"}, {"header_signin_icon": "only", "header_signin_label": "both", "nav": "split", "header_signin": "both"},
             {"header_signin_icon": "toString"}, {"block_align": "right"},
+            {"block_box": "on"}, {"block_box": "on", "block_box_bar": "accent"}, {"block_box": "yes", "block_box_bar": "__proto__"},
             {"header_custom": "on", "header_bg": "light"}, {"header_custom": "on", "header_bg": "#123abc", "header_text": "#ffd400"},
             {"header_custom": "on", "header_bg": "secondary", "header_text": "text", "secondary": "#e11d48"},
             {"header_custom": "on", "header_bg": "page", "header_text": "accent"},
@@ -1545,6 +1609,27 @@ class RendererParityTest(unittest.TestCase):
         ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "staff": STAFF}
         self.assert_same(SITE, pages, ctx)
         self.assert_same(SITE, pages, dict(ctx, preview=True, staff=[]))
+
+    def test_photo_previews(self):
+        def previewed(rows, field):
+            out = []
+            for i, row in enumerate(rows):
+                if isinstance(row, dict) and row.get(field):
+                    preview = ["https://x.example/p.preview.jpg", "javascript:x", 5, "", "<b>"][i % 5]
+                    row = dict(row, **{f"{field}_preview": preview})
+                out.append(row)
+            return out
+        players = previewed([dict(p, photo=p.get("photo") or "https://x.example/p.jpg") if isinstance(p, dict) else p for p in PLAYERS], "photo")
+        staff = previewed([dict(m, photo=m.get("photo") or "https://x.example/m.jpg") if isinstance(m, dict) else m for m in STAFF], "photo")
+        news = previewed([dict(n, image=n.get("image") or "https://x.example/n.jpg") if isinstance(n, dict) else n for n in NEWS], "image")
+        for preview in (False, True):
+            ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": TODAY, "players": players,
+                   "staff": staff, "news": news, "schedule": SCHEDULE, "teams": TEAMS, "locations": LOCATIONS}
+            self.assert_same(SITE, [ROSTER_PAGE, STAFF_PAGE, NEWS_PAGE, SCHEDULE_PAGE], ctx)
+        html = _render_py(SITE, [STAFF_PAGE], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026,
+                                               "staff": [{"name": "A", "show_on_site": True, "photo": "https://x.example/a.jpg",
+                                                          "photo_preview": "https://x.example/a.preview.jpg"}]})[0]
+        self.assertIn("a.preview.jpg", html)
 
     def test_schedule_block(self):
         ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY,

@@ -62,6 +62,26 @@ resource "aws_cloudfront_function" "sites_index" {
   JS
 }
 
+resource "aws_cloudfront_response_headers_policy" "uploads_cors" {
+  name = "${var.project_name}-uploads-cors"
+
+  cors_config {
+    access_control_allow_credentials = false
+    origin_override                  = true
+    access_control_max_age_sec       = 3000
+
+    access_control_allow_headers {
+      items = ["*"]
+    }
+    access_control_allow_methods {
+      items = ["GET", "HEAD", "OPTIONS"]
+    }
+    access_control_allow_origins {
+      items = [local.app_origin, local.local_dev_origin]
+    }
+  }
+}
+
 resource "aws_cloudfront_distribution" "sites" {
   enabled = true
   comment = "${var.project_name} published sites"
@@ -94,6 +114,29 @@ resource "aws_cloudfront_distribution" "sites" {
     function_association {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.sites_index.arn
+    }
+  }
+
+  # Uploaded images and videos: the editor reads an existing photo to make
+  # its preview ("Make previews" in Albums), so these answer CORS GETs from
+  # the editor's origin. Pages are left alone.
+  ordered_cache_behavior {
+    path_pattern               = "uploads/*"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    target_origin_id           = "s3-sites"
+    viewer_protocol_policy     = "redirect-to-https"
+    compress                   = true
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.uploads_cors.id
+    min_ttl                    = 0
+    default_ttl                = 3600
+    max_ttl                    = 86400
+
+    forwarded_values {
+      query_string = false
+      cookies {
+        forward = "none"
+      }
     }
   }
 

@@ -65,7 +65,10 @@ reader accepts both):
   Staff block.
 
 Adding staff writes the row and emails an invite (Email, below), so
-someone can be added before they have an account.
+someone can be added before they have an account. Every staff member edits
+their own website profile (**My Staff Profile**, `StaffProfile.jsx`: name,
+title, photo, bio, phone, show on site / show email; Scorekeeper-only staff
+just a name), never their roles (staff Lambda, PUT on their own email).
 
 **Workspaces** (`frontend/src/workspaces.js`): Home shows each club's
 action tiles from all the person's roles. Presentation only: **the Lambdas
@@ -153,7 +156,10 @@ workspace; the coach workspace stays read-only.
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
 checked against its domain), `privacy`/`terms` (Markdown, 30,000 chars;
 published at `legal/privacy/`, `legal/terms/` by `legal_pages()`, linked
-from every footer). Every site also gets Site Builder's Cookie policy
+from every footer), `analytics_ga` (`G-…`)/`analytics_pixel` (digits:
+published pages only, listed in the cookie policy), `store` (up to 30
+`{item_id, name, price_cents, description, image, on}`; admin-only like
+payment methods). Every site also gets Site Builder's Cookie policy
 (`COOKIE_POLICY`, `legal/cookies/`, always in the footer).
 
 Block text and links take `{{club.email}}` ... `{{club.name}}`: both
@@ -235,6 +241,12 @@ Emails: Email, below.
   cents), message}` adds "Add a donation?" to that checkout. **Pay-now
   only**: recorded as a ledger **donation** entry only if paid, never
   billed, outside the balance.
+- **Invite-only programs** (`invite_only`, `invited_families`,
+  `invited_teams`; admins and Club Managers): only invited families (by
+  name, or with a child on an invited team; `invited()`) see the program
+  in Registration and may submit (staff may still enter anyone). Never on
+  the website (`public_programs` skips them). While it's open, families
+  newly invited get an email (`_invite_emails`, after each save).
 
 ### Messages (team messaging, in-app)
 
@@ -294,7 +306,11 @@ and/or text (`also` on the POST; `source` "announcement").
 
 - Groups: `parents` (each open family's parent and contacts who sign in or
   get club updates, `notify`), `coaches`, `players` (signing in: 13+ or
-  approved), and club-wide `staff`. **Worked out when it goes out**.
+  approved), and club-wide `staff`; whole club only (admins, Club
+  Managers): `unpaid` (balance > 0), `overdue` (from the ledger then) and
+  saved lists `list:<id>` (Sites `send_lists`: up to 30 of chosen
+  families and staff, `PUT .../outbox-lists`, Send email/text › Lists).
+  **Worked out when it goes out**; each address once.
 - **Now** sends in the request; **Schedule** (up to 90 days) queues it
   (`queue` "due", the sparse `due` index); a **one-minute EventBridge
   sweep** (`{"send_due": true}`) claims each due row conditionally
@@ -330,12 +346,36 @@ moves).
   received this month, credit), the activity list and a CSV export.
   Parents (sign-in parents and contacts of open families) see their own
   families' live entries without internal notes or who entered them.
+- **Refunds** (`refund`: method, optional `registration_id`): money paid
+  back, up to the family's credit; it reduces what was paid, so the
+  balance goes back toward zero. Every entry has a printable **receipt**
+  (Billing › Receipt, `window.print`).
+- **Recurring bills** (Billing › Recurring & reminders; BillSchedules):
+  a description and amount to one family, a team's families (one per
+  player) or every family, on day 1-28 of each month from `start_month`
+  to `end_month`, due `due_days` later. The daily run (`{"billing_daily":
+  true}`, 14:30 UTC, `_post_schedules`) posts each due month once (id
+  `sched-<schedule>-<YYYY-MM>-<family>[-<player>]`, conditional put).
+- **Overdue reminders** (Sites `billing_settings` `{reminders, every_days
+  7/14/30}`, `PUT .../billing/settings`): the same daily run emails each
+  family with an overdue amount, at most every N days
+  (`billing_settings.reminded`). Account emails (test mode).
+- **Codes on bills**: a discount code whose `applies` includes `bills`
+  (Registration › Discount codes "Works on") is entered on a parent's
+  statement (`POST .../family/billing/code`): a **credit** of the percent
+  of the balance or the amount, capped at the balance, counted against
+  `max_uses`/`per_family` in the same transaction.
 - **Registration fees post here**: accepting a registration with a
   registration fee adds a charge to the family (`registration_id`, the
   child, "<Program> · <Division> registration") in the same transaction
   (`_fee_actions`); moving an accepted child voids it and bills the new
   division's fee; declining leaves it (void it in Billing). A billed fee
-  can't change in Registration. Monthly fees aren't billed automatically.
+  can't change in Registration. **Monthly fees** bill themselves: a daily
+  run (`{"monthly_fees": true}`, registrations Lambda `_bill_monthly`)
+  posts one charge per month due for each accepted registration with
+  `monthly_cents` (from the month of `accepted_at`, never before 2027-01,
+  up to `months`, within the season), id `monthly-<registration>-<YYYY-MM>`
+  so never twice; withdrawn or declined stops it.
   Registration's Billing column shows each fee's status from the ledger;
   its old `paid` flag is no longer set (`post_registration_fees.py` moved
   older accepted fees, and their Paid marks, into the ledger).
@@ -366,7 +406,22 @@ flow:
 
 Staff see online payments as Card payments (void a test one like any
 other); the Billing screen says when payments are in test mode. Not yet:
-refunds through the provider, donations on the public site, autopay.
+refunds through the provider, autopay.
+
+### Giving and the store (public site)
+
+The Payments block's **Give online** button and the **Store** block's
+**Buy** buttons open `#/club/<site_id>/give[/donation|support]` and
+`#/club/<site_id>/store/<item_id>` (`Give.jsx`). **Visitors must sign in**
+(any verified email; never anonymous); disabled emails can't. The billing
+Lambda's `.../give` routes (`GET` choices, `POST .../give/checkout`, then
+the same mock checkout at `#/club/<id>/give/pay/<payment_id>`) price the
+order from Club Info (never the request) and record, with `family_id` ""
+and the giver's `donor_email`/`donor_name`: a **donation** (`purpose`
+donation, non-profit clubs only, or support) or a **sale** (`items`,
+`note`), both outside every balance. The giver gets the receipt (a
+non-profit's says no goods or services were given, with its EIN). Staff
+see them in Billing (Activity: "<name> (online)"; Store sales totals).
 
 ### Email and texts
 
@@ -387,10 +442,15 @@ Moving to SES changes only `send_email` and `email.tf`.
 | Registration received / waitlisted | the family | registrations Lambda (submit) |
 | Registration accepted / waitlisted / declined | the family | registrations Lambda (status change) |
 | Payment received (receipt) | the family | billing Lambda (`record_payment`) |
+| Thank you (gift or store receipt) | the giver | billing Lambda (`_gift_receipt`) |
+| You're signed up / Reminder: … tomorrow | the volunteer (the reminder is optional) | signups Lambda (take a spot; daily `{"reminders": true}`) |
+| Message to a sign-up's volunteers | its volunteers (optional) | signups Lambda (`POST .../signups/{id}/message`) |
 
 | Club or team message (Send email/text, Announcement copies) | the chosen groups (optional: opt-outs skipped) | messages Lambda (`outbox.py`, now or the sweep) |
-
-Not yet: sign-up reminders, overdue reminders.
+| You're invited to register | families newly invited to an open invite-only program | registrations Lambda (program save) |
+| Overdue balance reminder | families with an overdue amount (when the club turns it on) | billing Lambda (daily `billing_daily`) |
+| New club to approve | platform admins | sites Lambda (club created) |
+| Club approved / website taken down / can publish again | the club's admins | sites Lambda (`/platform`) |
 
 **Rules** (CAN-SPAM, US carrier texting rules; choices in **ContactPrefs**,
 the **contacts** Lambda; legal follow-ups in docs/legal.md):
@@ -443,9 +503,22 @@ if the archive fails, nothing is deleted.
 API throttling (stage default 50/s, burst 100; tighter on `POST
 /unsubscribe`, `.../family/join`, `/uploads`), online joins capped at 50
 families per club and 3 clubs per account per 24 hours (429), uploads
-only for a club's staff and families. Who may create clubs, approving
-them and taking sites down come with the separate club sign-up workflow
-(docs/legal.md).
+only for a club's staff and families.
+
+**Platform admins** (Terraform `platform_admins`, env `PLATFORM_ADMINS`;
+none = off) open **Platform** (`#/platform`, `Platform.jsx`; `GET
+/platform/clubs`, `PUT /platform/clubs/{site_id}` in the sites Lambda,
+404 for anyone else):
+
+- New clubs start `approval` "pending": they build freely, but Publish
+  answers 403 (`publish_blocked`) until a platform admin **Approves**
+  (`approved_at`/`_by`). Clubs from before have no `approval` (approved).
+- **Take down** (a reason, emailed to the club's admins): sets `takedown`
+  `{at, by, reason}`, unpublishes (async `{"unpublish": site_id}` to the
+  publish Lambda) and refuses Publish until **Restore**. Data stays.
+- One account creates up to `MAX_CLUBS_PER_ACCOUNT` (3) clubs (429);
+  platform admins have no limit. Home shows "Waiting for approval" /
+  "Taken down".
 
 ### Tasks
 
@@ -468,9 +541,12 @@ A new kind: add it to `_tasks` (role-gated) and `GROUPS` in Tasks.jsx.
 ### Volunteer Sign-up
 
 **Volunteer Sign-up** tile for admins, coaches and parents (`Signups.jsx`, its own
-GET; the **signups** Lambda). A sign-up is one team's: title, date,
-start/end time, place (a club Location or typed), notes, and up to 20
-slots (what it's for, how many: 1-50). Who's who comes from club data on
+GET; the **signups** Lambda). A sign-up is one team's, or **club-wide**
+(`team_id` "": admins manage, every parent of an open family volunteers,
+every coach reads): title, date, start/end time, place (a club Location
+or typed), notes, up to 20 slots (what it's for, how many: 1-50), and
+optionally the **game or event** it's for (`game_id`: the team's, or a
+club-wide event; picking one fills date, time, place and a title). Who's who comes from club data on
 every request, as in Messages:
 
 - **Manage** (create, edit, delete, remove a volunteer): admins (every
@@ -486,7 +562,12 @@ every request, as in Messages:
 - Volunteers show **by name** (the family record's name, else "Parent")
   with opaque ids, never emails. Slots with volunteers can't be removed
   or lowered below their count.
-- No reminders or emails yet; not on the public site (TODO.md).
+- **Emails**: a confirmation on taking a spot; a reminder the day before
+  (daily EventBridge `{"reminders": true}`, `reminded_on` so once;
+  optional emails; also a **text** to the volunteer's phone on their
+  family record when it agreed to texts, `send_sms_bulk`); managers **Message volunteers** (optional emails).
+  **CSV** of who's helping (names only), in the editor. **Internal only**:
+  never on the public site, no anonymous volunteers (a product decision).
 
 ### Disabling access
 
@@ -499,12 +580,21 @@ family, files, schedule and sites Lambdas before any family role). You
 can't disable yourself or the last enabled admin; re-adding a disabled
 person keeps them disabled. The club GET returns `blocks` to admins.
 
+**Who has signed in**: the family Lambda's GET stamps `last_seen` (club
+day) on the caller's Family index rows; the club GET returns `seen`
+(email -> last day) to admins and Club Managers, and Parents shows "Last
+signed in …" or "Never signed in: check the email" (a filter too).
+
 ### Player and family files
 
 Private versioned bucket, read only by the files Lambda (backend/CLAUDE.md).
 Parents add files for their family and linked players and confirm only
 their own pending uploads; only admins replace, rename, delete. Every
-change and download goes to FileLog.
+change and download goes to FileLog. **Retention** (Club Info
+`file_retention_days`: "" forever, 30, 90, 365, 1095, 2555): a daily run
+(`{"purge_files": true}`, files Lambda `_purge`) erases every version of
+files deleted longer ago (row kept with `purged_at`, FileLog "purged");
+a player or family whose files are all deleted can be deleted.
 
 ## File storage (S3)
 
@@ -531,6 +621,13 @@ Teams photo; staff photo (Edit Access); News photo; player photo
 (Players; players and parents upload their own); Sponsors logo; Albums
 photos and videos (+ preview, converted MP4 and still).
 
+- **Photo previews**: news, staff and player photo fields (`preview: true`
+  in Fields.jsx, `api.uploadPhoto`) upload an 800px JPEG beside a large
+  photo and save `<field>_preview`; the Lambdas keep it only while it
+  matches the photo (`keep_preview`). Cards and avatars draw it
+  (`smallPhoto`/`_small_photo`); a news popup draws the photo.
+- **Unused uploads**: `backend/scripts/cleanup_uploads.py` (dry run unless
+  `--apply`, files older than 7 days whose uuid no club row names).
 - **Public uploads are per club and catalogued**: the uploads Lambda
   takes `site_id` (the editor reads it from the URL) and lets in only the
   club's staff and families; an **Uploads** row records who uploaded each
@@ -539,8 +636,8 @@ photos and videos (+ preview, converted MP4 and still).
   after the club): `info` (logo, QR codes), `pages` (blocks, Website
   Style), `teams`, `staff`, `news`, `albums`, `players`, `sponsors`,
   `other`; the editor sends the screen it uploaded from (`uploadPlace`,
-  api.js). Nothing deletes unused files yet (a separate cleanup task,
-  TODO.md). Deleting a club deletes its prefix. Older
+  api.js). `cleanup_uploads.py` deletes unused ones (below). Deleting a
+  club deletes its prefix. Older
   files under `uploads/<sub>/` stay until
   `backend/scripts/move_uploads_to_clubs.py` (dry run unless `--apply`)
   copies them to their clubs' category folders (by where each is used)
@@ -555,7 +652,8 @@ photos and videos (+ preview, converted MP4 and still).
 Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo`, `info`
-  (Club Info, also `nonprofit`, `ein`),
+  (Club Info, also `nonprofit`, `ein`, `file_retention_days`),
+  `send_lists`, `billing_settings`, `approval`/`approved_*`, `takedown`,
   `created_*`/`updated_at`/`published_at`, `theme`: `primary`/
   `background`/`text`; optional `secondary`, `surface`, `on_primary`
   (white when unset), written as `--sb-*` only when set;
@@ -564,7 +662,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   theme keys in rendering.md.
 - **Staff** - `site_id` + `email`. `roles`, `name`, `added_at`/`_by`,
   `disabled`, public profile `show_on_site`, `title` (default the role),
-  `photo`, `bio`, `phone`, `show_email`. GSI `by_email`. Renderers show
+  `photo` (+ `photo_preview`), `bio`, `phone`, `show_email`. GSI `by_email`. Renderers show
   only `show_on_site`, email only with `show_email`.
 - **Seasons** - `site_id` + `season_id`. `name`, `start_date`, `end_date`,
   `registration_opens`/`_closes`. Not deletable with teams. New seasons
@@ -572,7 +670,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
   `players_group` (Players + Coaches messaging; admins; not Under-14 divisions), `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
   with a child on the team when assigned), `photo`, `description`, `order`.
-- **News** - `site_id` + `post_id`. `title`, `date`, `end_date`, `image`,
+- **News** - `site_id` + `post_id`. `title`, `date`, `end_date`, `image` (+ `image_preview`),
   `body` (plain text), `album_id`. Shown `date`..`end_date` by `ctx.today`
   (published pages: the last publish day). Events are Schedule rows.
 - **Locations** - `site_id` + `location_id`. `name`, `address` (map link).
@@ -624,16 +722,18 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 
   Games and practices need a team; a team with rows can't be deleted.
 - **Players** - `site_id` + `player_id`, one row per player per team
-  (`team_id` `""` = no team: admins only). Public: `first_name`,
+  (`team_id` `""` = no team: admins only); `person_id` (People; unset =
+  its own person, `person_of`). Public: `first_name`,
   `last_name`, `number` (≤3 digits), `position`, `grade` (≤2), `height`,
-  `weight` (≤3), `photo`, `bio`. Private: `birth_date`, `email`, `phone`,
+  `weight` (≤3), `photo` (+ `photo_preview`), `bio`. Private: `birth_date`, `email`, `phone`,
   `contact_email`, `sign_in_allowed` (parents only), `hide_contact`.
   Private fields never reach a page: the publish Lambda drops them
   (`_public_player`) and renderers read only public ones (checking
   `birth_date_public` themselves). The sites Lambda limits coach rosters
   to their teams. A team with players can't be deleted.
 - **Families** - `site_id` + `family_id`. `parent` `{name, relationship,
-  email (signs in), phone, contact_email, hide_contact}`, `contacts` (up
+  email (signs in), phone, contact_email, hide_contact, prefers
+  (email/call/text), emergency (bool)}`, `contacts` (same extras; up
   to 3; older families with more keep them but can't add, also `notify`, `can_sign_in` (needs an email)), `player_ids` (up
   to 20 player rows; older `children` `[{player_ids}]` read by
   `family_players`, converted on save), `sign_in` on/off, `access_until`
@@ -646,7 +746,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   club (`_email_taken`); contacts may be in several. A family with files
   can't be deleted. Billing will attach to `family_id`.
 - **Programs** - `site_id` + `program_id` (registrations Lambda, admins).
-  `name`, `season_id`, `location`, `summary`, `status` draft (hidden) /
+  `name`, `season_id`, `location`, `summary`, `invite_only` (+
+  `invited_families`, `invited_teams`), `status` draft (hidden) /
   open / closed, `registration_opens`/`_closes` (unset = the season's),
   `fee_cents` (once), `monthly_cents` for `months` (0 = until withdrawn),
   `divisions` (up to 20 `{division_id, name, team_id ("" = camp or
@@ -662,6 +763,11 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **Discounts** - `site_id` + `code` (uppercase). `kind` percent/amount,
   `percent` or `amount_cents`, `program_ids` ([] = all), `expires`,
   `max_uses`/`per_family` (0 = no limit), `uses`, `active`, `note`,
+  `applies` (`registration`, `bills`; unset = registration),
+  created/updated at/by. Deleted with the club.
+- **BillSchedules** - `site_id` + `schedule_id`: recurring bills.
+  `description`, `amount_cents`, `family_id`/`team_id`/`all`, `day`,
+  `due_days`, `start_month`/`end_month`, `active`, `last_month`,
   created/updated at/by. Deleted with the club.
 - **Registrations** - `site_id` + `registration_id`: one child in one
   division. `program_id`, `division_id`, `family_id`, `player_id`, name,
@@ -670,6 +776,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   change), `paid` (+ `paid_at`/`_by`; old, no longer set: Billing says
   what's paid), `note`,
   `admin_note`, `roster_player_id`, `revision`, `answers`, `waivers`,
+  `accepted_at` (club day; monthly billing starts that month),
   `list_fee_cents`/`discount_code`/`discount_cents` (a code). Parents submit while the
   program is open (existing child, or a new one added on no team); one
   active registration per child per division (`_duplicate`, across
@@ -681,24 +788,45 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   charge alone.
 - **AccessBlocks** - `site_id` + `email`, `disabled_at`, `disabled_by`.
 - **Ledger** - `site_id` + `entry_id`. `family_id`, `kind`
-  charge/payment/credit/donation (a gift: listed and totalled, outside the
-  balance), `amount_cents` (positive, up to $100,000),
+  charge/payment/credit/refund/donation (a gift: listed and totalled,
+  outside the balance; `sched-…` ids from recurring bills; a bill code's
+  credit has `discount_code`), `amount_cents` (positive, up to $100,000),
   `date`, `description`, `note` (staff only), charges `due_date`,
   `player_id`/`player_name`, `batch_id`, `registration_id` (a billed
   registration fee, or a payment or donation made at registration),
   `payment_id` (online); payments and donations `method` (check, cash,
   venmo, zelle, paypal, cashapp, card, bank, other) and `reference`;
+  monthly fee charges `monthly_registration_id` + `month` (not
+  `registration_id`); public-site gifts and orders (`family_id` "")
+  `donor_email`/`donor_name`, donations `purpose`, `sale` (outside the
+  balance) `items`/`note`;
   `created_*`, `updated_*`, `voided_at`/`_by`, `void_reason`.
 - **Payments** - `site_id` + `payment_id`: an online checkout.
   `family_id`, `amount_cents`, `status` open/paid/expired/canceled,
   `provider` (mock), `created_by`, `created_at`/`updated_at`,
   `expires_at`, `attempts`, `error` (last decline), `last4`, `paid_at`,
-  `entry_id` (its Ledger payment). Deleted with the club.
+  `entry_id` (its Ledger payment); public-site ones `gift`
+  (donation/support/store), `donor_email`/`donor_name`, `items`, `note`.
+  Deleted with the club.
 - **Signups** - `site_id` + `sheet_id`. `team_id`, `title`, `date`,
   `start_time`/`end_time`, `location_id` or `location`, `notes`, `slots`
   (`{slot_id, task, needed, volunteers: [{email, name, at}]}`),
   `revision` (every write is conditional on it, so two parents can't take
-  the last spot), created/updated at/by. Deleted with the club.
+  the last spot), `game_id`, `reminded_on`, created/updated at/by.
+  Deleted with the club.
+- **People** - `site_id` + `person_id` (= the person's first row's
+  `player_id`): one child across teams and seasons. `player_ids` and the
+  shared profile (`PERSON_FIELDS` in common.py: name, birth date, emails,
+  phone, photo, bio, grade, height, weight, sign-in approval,
+  `hide_contact`); `number`/`position` stay per row. **Every write to a
+  row copies these to the person's other rows** (with their sign-in
+  links) and rewrites People (`sync_person`: players, family and families
+  Lambdas). Files are the person's: listed and downloadable through any
+  of their rows, by any of their teams' coaches. Admins add a player to
+  another team (`POST .../players` with `same_as`); accepting a
+  registration onto a new team links the new row. Existing rows:
+  `backend/scripts/link_people.py` (dry run unless `--apply`). Deleted
+  with the club.
 - **Messages** - `site_id` + `msg_key`: messages
   `m#<team_id>#<channel>#<message_id>` (`message_id` = 13-digit ms + `-` +
   8 hex, so keys sort by time; `body` up to 2,000 chars, `author` email,
@@ -709,7 +837,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `s3_key`, `message_id`; the message lists `attachments` with
   `version_id`). Every row has `team_id`.
 - **Family** - `email` + `link` (`<site_id>#player#<id>`,
-  `#family#<id>`, `#team_parent#<team_id>`), `site_id`, `kind`, `ref_id`.
+  `#family#<id>`, `#team_parent#<team_id>`), `site_id`, `kind`, `ref_id`,
+  `last_seen` (family portal opened; Parents' "signed in").
   GSI `by_site`. Index only (old `parent` rows grant nothing). Player and
   family writes commit with their links (`save_player`, `save_family`);
   `family_revision` rejects overlapping writes.
@@ -768,16 +897,17 @@ The **media** Lambda has no routes (EventBridge).
 
 | Route | Lambda | Who |
 | --- | --- | --- |
-| `GET/POST /sites` | sites | any user (their clubs with `roles`/`family_roles`; create) |
+| `GET/POST /sites` | sites | any user (their clubs with `roles`/`family_roles`; create, up to 3) |
+| `GET /platform/clubs`, `PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore) |
 | `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, club manager (not payment methods), site builder (look only); DELETE admin |
 | `POST .../pages`, `PUT/DELETE .../pages/{id}` | pages | admin, site builder |
 | `GET/POST/DELETE .../publish` | publish | admin, site builder (GET: changes since Publish) |
-| `POST .../staff`, `PUT/DELETE .../staff/{email}`, `PUT .../access/{email}` | staff | admin; club manager (not Admin or Accounting) |
+| `POST .../staff`, `PUT/DELETE .../staff/{email}`, `PUT .../access/{email}` | staff | admin; club manager (not Admin or Accounting); any staff PUT their own profile (not roles: My Staff Profile) |
 | `POST .../seasons`, `PUT/DELETE .../seasons/{id}` | seasons | admin, club manager |
 | `POST .../teams`, `PUT/DELETE .../teams/{id}` | teams | admin; coaches PUT theirs |
 | `POST .../news`, `PUT/DELETE .../news/{id}` | news | admin, content editor |
 | `POST .../schedule`, `PUT/DELETE .../schedule/{id}` | schedule | admin, content editor, assigned coaches, scorekeepers (games), flagged parents (team events) |
-| `POST .../players`, `PUT/DELETE .../players/{id}` | players | admin |
+| `POST .../players`, `PUT/DELETE .../players/{id}` | players | admin (POST `same_as`: the same person on another team) |
 | `POST .../locations`, `PUT/DELETE .../locations/{id}` | locations | admin, content editor |
 | `POST .../albums`, `PUT/DELETE .../albums/{id}` | albums | admin, content editor |
 | `GET .../family`, `PUT .../family/players/{id}`, `PUT .../family/families/{id}` | family | parents, players |
@@ -790,11 +920,15 @@ The **media** Lambda has no routes (EventBridge).
 | `POST .../sponsors`, `PUT/DELETE .../sponsors/{id}`, `PUT .../sponsor-tiers` | sponsors | admin, content editor |
 | `GET .../messages`, `GET/POST .../messages/{team_id}/{channel}`, `DELETE .../messages/{team_id}/{channel}/{message_id}`, `POST .../{channel}/attachments`, `POST .../{channel}/{message_id}/attachments/{attachment_id}` | messages | team members by channel; coaches attach; admins read all and remove |
 | `GET/POST .../billing`, `PUT .../billing/{entry_id}` | billing | admin, accounting (PUT: words or void) |
+| `PUT .../billing/settings`, `POST .../billing/schedules`, `PUT/DELETE .../billing/schedules/{schedule_id}` | billing | admin, accounting (overdue reminders, recurring bills) |
+| `POST .../family/billing/code` | billing | parents (a discount code on their bill) |
 | `GET .../tasks` | tasks | admin, club manager, accounting (each sees the kinds they can act on) |
 | `GET .../family/billing` | billing | parents (their families' statements) |
 | `POST .../family/billing/checkout`, `GET .../checkout/{payment_id}`, `POST .../checkout/{payment_id}/pay` | billing | parents (their families; `pay` only with the mock provider) |
+| `GET .../give`, `POST .../give/checkout`, `GET .../give/checkout/{payment_id}`, `POST .../{payment_id}/pay` | billing | anyone signed in (not disabled): gifts and store orders; a checkout only by its giver |
 | `GET/POST .../outbox`, `PUT/DELETE .../outbox/{outbox_id}` | messages | admin, club manager (club or any team); a team's coaches and Team Parent (that team) |
-| `GET/POST .../signups`, `PUT/DELETE .../signups/{sheet_id}`, `POST/DELETE .../signups/{sheet_id}/slots/{slot_id}` | signups | admins and Team Parents manage; the team's parents take or give up a spot (managers remove one with `?person=`); its coaches read |
+| `PUT .../outbox-lists` | messages | admin, club manager (saved send lists) |
+| `GET/POST .../signups`, `PUT/DELETE .../signups/{sheet_id}`, `POST/DELETE .../signups/{sheet_id}/slots/{slot_id}` | signups | admins and Team Parents manage; the team's parents take or give up a spot (managers remove one with `?person=`); its coaches read; `POST .../signups/{sheet_id}/message`: managers email its volunteers |
 | `POST /uploads` | uploads | the club's staff and families (`site_id`; images 10 MB; `video: true` 30 MB; `preview: true` adds a JPEG) |
 | `GET .../audit` | audit | admin |
 | `GET/PUT .../family/preferences` | contacts | parents (their families' people) |

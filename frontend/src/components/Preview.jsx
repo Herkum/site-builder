@@ -1,6 +1,6 @@
 import { clubTimeZone } from "../clubTimeZones.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { renderPage } from "../render/render.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { albumPages, renderPage } from "../render/render.js";
 import siteCss from "../../../shared/site.css?raw";
 
 // The generic player picture for development (frontend/public/dev/player.svg),
@@ -220,6 +220,11 @@ function previewScript(scrollY, selectedId, order) {
     if (insert) { parent.postMessage({ sb: "insert", after: insert.parentNode.getAttribute("data-after") }, "*"); return; }
     var nav = e.target.closest("[data-page-id]");
     if (nav) { parent.postMessage({ sb: "page", id: nav.getAttribute("data-page-id") }, "*"); return; }
+    // An album card or link: show that album's page (photos/<id>/).
+    var link = e.target.closest("a[href]");
+    var href = link && !link.hasAttribute("data-lightbox") ? link.getAttribute("href") : "";
+    var at = href.indexOf("/photos/");
+    if (at >= 0) { parent.postMessage({ sb: "album", id: href.slice(at + 8).split("/")[0] }, "*"); return; }
     var block = e.target.closest("[data-block-id]");
     if (block) parent.postMessage({ sb: "block", id: block.getAttribute("data-block-id") }, "*");
   });
@@ -296,7 +301,7 @@ function selectionCss(blockId, insertable, label) {
 export default function Preview({
   site,
   pages,
-  page,
+  page: pickedPage,
   news,
   staff,
   schedule,
@@ -314,7 +319,7 @@ export default function Preview({
   onSelectPage,
   // Called with the id of the block to add after ("" for the top); none
   // hides the "+ Add block here" points.
-  onInsertBlock,
+  onInsertBlock: insertBlockProp,
   // The selected block's toolbar in the preview: onBlockAction(action, id),
   // action "up" | "down" | "duplicate" | "delete".
   onBlockAction,
@@ -327,6 +332,16 @@ export default function Preview({
   selectedLabel = "",
 }) {
   const iframeRef = useRef(null);
+  // An album page (photos/<id>/), shown when an album link is clicked;
+  // read-only, and any page pick leaves it.
+  const [album, setAlbum] = useState({ id: null, from: null });
+  const albumId = album.from === pickedPage?.page_id ? album.id : null;
+  const pickedId = useRef(null);
+  pickedId.current = pickedPage?.page_id ?? null;
+  const setAlbumId = useCallback((id) => setAlbum({ id, from: pickedId.current }), []);
+  const albumPage = albumId ? albumPages(albums).find((p) => p.page_id === `album-${albumId}`) : null;
+  const page = albumPage || pickedPage;
+  const onInsertBlock = albumPage ? undefined : insertBlockProp;
   const scrollRef = useRef({ pageId: page?.page_id, y: 0 });
   const [html, setHtml] = useState("");
 
@@ -419,7 +434,11 @@ export default function Preview({
       }
       if (e.data.sb === "scroll") scrollRef.current.y = e.data.y;
       if (e.data.sb === "block") onSelectBlock(e.data.id);
-      if (e.data.sb === "page") onSelectPage(e.data.id);
+      if (e.data.sb === "page") {
+        setAlbumId(null);
+        onSelectPage(e.data.id);
+      }
+      if (e.data.sb === "album") setAlbumId(String(e.data.id || ""));
       if (e.data.sb === "insert" && onInsertBlock) onInsertBlock(String(e.data.after || ""));
       if (e.data.sb === "block-action" && onBlockAction) onBlockAction(String(e.data.action), String(e.data.id || ""));
       if (e.data.sb === "move" && onDropBlock) onDropBlock(String(e.data.id || ""), String(e.data.target || ""), e.data.after === true);
@@ -430,7 +449,7 @@ export default function Preview({
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction, onDropBlock]);
+  }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction, onDropBlock, setAlbumId]);
 
   // Desktop draws at a real desktop width scaled to fit; Phone is actual
   // size.
@@ -451,6 +470,12 @@ export default function Preview({
 
   return (
     <div ref={stageRef} className={`preview-stage preview-${device}`}>
+      {albumPage && (
+        <div className="preview-album-bar">
+          <span>Album page: {albumPage.title} (as published at photos/…)</span>
+          <button type="button" className="btn btn-sm" onClick={() => setAlbumId(null)}>Back to {pickedPage?.title || "the page"}</button>
+        </div>
+      )}
       {/* No allow-same-origin: the preview runs user content and must not
           reach the editor's localStorage token. */}
       <iframe ref={iframeRef} title="Page preview" sandbox="allow-scripts" srcDoc={html} style={frameStyle} />

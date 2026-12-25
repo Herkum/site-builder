@@ -183,6 +183,70 @@ function results(row) {
 
 const STATUS = { scheduled: "Scheduled", sending: "Sending", sent: "Sent", canceled: "Canceled", failed: "Failed" };
 
+// Saved lists (admins, Club Managers): chosen families and staff to send to
+// by name; plus "Families who owe" and "overdue" from Billing.
+function ListsModal({ siteId, data, onSaved, onClose }) {
+  const [lists, setLists] = useState(() => (data.lists || []).map((l) => ({ ...l })));
+  const [open, setOpen] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const update = (i, patch) => setLists((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const toggle = (i, key, value) => {
+    const current = lists[i][key] || [];
+    update(i, { [key]: current.includes(value) ? current.filter((x) => x !== value) : [...current, value] });
+  };
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.saveSendLists(siteId, lists);
+      onSaved();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  const list = lists[open];
+  return (
+    <Modal title="Lists" onClose={onClose} wide
+      footer={
+        <>
+          {error && <span className="error-text">{error}</span>}
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save lists"}</button>
+        </>
+      }>
+      <p className="muted small">Lists show as groups when sending to the whole club. Families who owe and families overdue come from Billing on their own.</p>
+      <div className="segmented">
+        {lists.map((l, i) => (
+          <button key={l.list_id || i} type="button" className={open === i ? "active" : ""} onClick={() => setOpen(i)}>{l.name || "New list"}</button>
+        ))}
+        <button type="button" onClick={() => { setLists((ls) => [...ls, { name: "", family_ids: [], staff_emails: [] }]); setOpen(lists.length); }}>+ List</button>
+      </div>
+      {list && (
+        <div className="send-list-edit">
+          <label className="field"><span>Name</span><input value={list.name} maxLength={60} onChange={(e) => update(open, { name: e.target.value })} /></label>
+          <h3>Families</h3>
+          <div className="chip-grid">
+            {data.families.map((f) => (
+              <button key={f.family_id} type="button" className={`chip${list.family_ids.includes(f.family_id) ? " on" : ""}`}
+                onClick={() => toggle(open, "family_ids", f.family_id)}>{f.name}</button>
+            ))}
+          </div>
+          <h3>Staff</h3>
+          <div className="chip-grid">
+            {data.staff.map((s) => (
+              <button key={s.email} type="button" className={`chip${list.staff_emails.includes(s.email) ? " on" : ""}`}
+                onClick={() => toggle(open, "staff_emails", s.email)}>{s.name}</button>
+            ))}
+          </div>
+          <button className="btn btn-sm btn-ghost danger-text" onClick={() => { setLists((ls) => ls.filter((_, j) => j !== open)); setOpen(0); }}>Delete list</button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export default function SendMessage({ siteId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -190,6 +254,7 @@ export default function SendMessage({ siteId }) {
   const [canceling, setCanceling] = useState(null);
   const [cancelError, setCancelError] = useState("");
   const [notice, setNotice] = useState("");
+  const [lists, setLists] = useState(false);
 
   const load = useCallback(() => api.getOutbox(siteId).then(setData, (e) => setError(e.message)), [siteId]);
   useEffect(() => {
@@ -251,6 +316,7 @@ export default function SendMessage({ siteId }) {
           </p>
         </div>
         <div className="heading-actions">
+          {data.club && <button className="btn" onClick={() => setLists(true)}>Lists</button>}
           <button className="btn btn-primary" onClick={() => { setNotice(""); setEditing({ row: null }); }}>+ New message</button>
         </div>
       </div>
@@ -259,6 +325,7 @@ export default function SendMessage({ siteId }) {
       {scheduled.length ? <div className="family-cards">{scheduled.map(card)}</div> : <p className="muted">Nothing scheduled.</p>}
       <h2>Sent and canceled</h2>
       {done.length ? <div className="family-cards">{done.map(card)}</div> : <p className="muted">Nothing sent yet.</p>}
+      {lists && <ListsModal siteId={siteId} data={data} onClose={() => setLists(false)} onSaved={() => { setLists(false); load(); }} />}
       {editing && (
         <Composer siteId={siteId} data={data} row={editing.row} onClose={() => setEditing(null)}
           onSaved={(row) => {

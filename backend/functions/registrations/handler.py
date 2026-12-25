@@ -7,7 +7,7 @@ import uuid
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (RUNS_CLUB, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
+from common import (RUNS_CLUB, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, person_of, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -160,6 +160,20 @@ def _apply_program(program, body, site_id, registrations):
         if body.get("status") not in PROGRAM_STATUSES:
             return "Status is Draft, Open, or Closed."
         program["status"] = body["status"]
+    # Invite-only: only invited families (or families with a child on an
+    # invited team) see it and register; never on the public site.
+    if "invite_only" in body:
+        program["invite_only"] = body.get("invite_only") is True
+    for field, table, key, label in (("invited_families", families_table, "family_id", "family"),
+                                     ("invited_teams", teams_table, "team_id", "team")):
+        if field in body:
+            ids = body.get(field) or []
+            if not isinstance(ids, list) or len(ids) > 500:
+                return "Invite up to 500 of each."
+            known = {r[key] for r in query_all(table, site_id)}
+            if any(str(i) not in known for i in ids):
+                return f"An invited {label} no longer exists."
+            program[field] = list(dict.fromkeys(str(i) for i in ids))
     for field in ("registration_opens", "registration_closes"):
         if field in body:
             value = str(body.get(field) or "")
@@ -376,6 +390,7 @@ def _programs(site_id, body, email, program_id, method, may_set_fees=True, fees_
             return json_response(403, {"error": FEES_ERROR})
         program.update(updated_at=program["created_at"], updated_by=email)
         programs_table.put_item(Item=program)
+        _invite_emails(site_id, program, None)
         return json_response(201, program)
 
     program = programs_table.get_item(Key={"site_id": site_id, "program_id": program_id}).get("Item") if program_id else None
@@ -383,6 +398,7 @@ def _programs(site_id, body, email, program_id, method, may_set_fees=True, fees_
         return json_response(404, {"error": "not found"})
     if method == "PUT":
         before, rest = _money(program), _without_fees(program)
+        previous = dict(program)
         error = _apply_program(program, body, site_id, registrations)
         if error:
             return json_response(400, {"error": error})
@@ -400,6 +416,7 @@ def _programs(site_id, body, email, program_id, method, may_set_fees=True, fees_
             if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
                 return json_response(409, {"error": "A registration was just accepted. Reload and save again."})
             raise
+        _invite_emails(site_id, program, previous)
         return json_response(200, program)
     if method == "DELETE":
         count = sum(1 for r in registrations if r["program_id"] == program_id)
@@ -500,6 +517,13 @@ def _apply_discount(discount, body, site_id):
     if "active" in body or "active" not in discount:
         discount["active"] = body.get("active", True) is not False
     discount["note"] = str(body.get("note", discount.get("note", "")) or "").strip()[:200]
+    # Where the code works: registration fees, family bills (Billing:
+    # a credit), or both.
+    if "applies" in body or "applies" not in discount:
+        applies = body.get("applies") or ["registration"]
+        if not isinstance(applies, list) or not applies or any(a not in ("registration", "bills") for a in applies):
+            return "A code works on registration fees, bills, or both."
+        discount["applies"] = sorted(set(applies))
     return None
 
 
@@ -514,7 +538,7 @@ def _discount_for(site, code, program, family, registrations):
     """(discount, error) for a parent's code on this program."""
     discount = discounts_table.get_item(Key={"site_id": site["site_id"], "code": _clean_code(code)}).get("Item")
     bad = "That code isn't valid for this program."
-    if not discount or not discount.get("active"):
+    if not discount or not discount.get("active") or "registration" not in (discount.get("applies") or ["registration"]):
         return None, bad
     if discount.get("program_ids") and program["program_id"] not in discount["program_ids"]:
         return None, bad
@@ -706,6 +730,8 @@ def _place(site_id, registration, division, family):
               "weight": "", "position": "", "height": "", "photo": "", "bio": "", "birth_date_public": False,
               "sign_in_allowed": False, "email": "", "phone": "", "birth_date": ""}
     player.update({k: source[k] for k in IDENTITY_FIELDS if k in source})
+    if source.get("player_id"):  # the same person on another team (People)
+        player["person_id"] = person_of(source)
     family["player_ids"] = family_players(family) + [player["player_id"]]
     family.pop("children", None)
     return None, player["player_id"], [(player, {}, _player_links(player), {})]
@@ -785,6 +811,9 @@ def _admin_registration(site_id, body, email, registration_id, method, may_set_f
     if status not in STATUSES:
         return json_response(400, {"error": "Unknown status."})
     accepting = status == "accepted" and (registration["status"] != "accepted" or moved)
+    if accepting and registration["status"] != "accepted":
+        site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
+        registration["accepted_at"] = club_today(site) if site else time.strftime("%Y-%m-%d")  # monthly fees start this month
     if accepting:
         lock = [_accept_lock(program)]  # `program` was read before the count below
         registrations = query_all(registrations_table, site_id)
@@ -825,6 +854,8 @@ def _submit(site_id, family, body, email, *, admin=False):
     program = programs_table.get_item(Key={"site_id": site_id, "program_id": str(body.get("program_id") or "")}).get("Item")
     if program is None or (not admin and program.get("status") == "draft"):
         return json_response(400, {"error": "Pick a program."})
+    if not admin and not invited(program, family, site_id):
+        return json_response(400, {"error": f"{program['name']} is by invitation. Ask the club."})
     if not admin:
         site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
         seasons = {s["season_id"]: s for s in query_all(seasons_table, site_id)}
@@ -914,6 +945,39 @@ def _submit(site_id, family, body, email, *, admin=False):
 # --- parents -----------------------------------------------------------------
 
 
+def invited(program, family, site_id):
+    """Whether `family` may see and register for `program` (not invite-only,
+    or invited itself or through a child's team)."""
+    if not program.get("invite_only"):
+        return True
+    if family["family_id"] in (program.get("invited_families") or []):
+        return True
+    teams = set(program.get("invited_teams") or [])
+    if not teams:
+        return False
+    for pid in family_players(family):
+        row = players_table.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") or {}
+        if row.get("team_id") in teams:
+            return True
+    return False
+
+
+def _invite_emails(site_id, program, before):
+    """Emails families newly invited to an open invite-only program."""
+    if not program.get("invite_only") or program.get("status") != "open":
+        return
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
+    club = site.get("name") or "The club"
+    for family in query_all(families_table, site_id):
+        # Skip families already invited to it while it was open.
+        if not invited(program, family, site_id) or (before and before.get("invite_only") and before.get("status") == "open"
+                                                     and invited(before, family, site_id)):
+            continue
+        send_email(family_sign_in_emails(family), f"{club}: you're invited to register for {program['name']}",
+                   f"{club} invited your family to register for {program['name']}.\n\n"
+                   f"Register: {app_link(f'#/sites/{site_id}/parent/registration')}\n\n{club}", site=site)
+
+
 def _parent_view(site, families):
     """Open programs (and ones the family registered for), the families'
     registrations, and their children to pick from."""
@@ -933,6 +997,8 @@ def _parent_view(site, families):
     programs = []
     for p in query_all(programs_table, site_id):
         if p.get("status") != "open" and p["program_id"] not in registered:
+            continue
+        if p["program_id"] not in registered and not any(invited(p, f, site_id) for f in families):
             continue
         season = seasons.get(p.get("season_id")) or {}
         divisions = []
@@ -1021,8 +1087,82 @@ def _parent(site, email, method, body, registration_id, check_code=False):
     return json_response(400, {"error": "unsupported request"})
 
 
+# Monthly fees (a division's monthly_cents for `months`, 0 = until withdrawn
+# or the season ends) post to Billing on the 1st of each month in the club's
+# time zone: one charge per accepted registration per month, from the month
+# it was accepted (or the season starts, if later). A daily run catches up;
+# each charge's id is fixed by registration and month, so nothing is billed
+# twice. Months before automatic billing started were billed by hand.
+MONTHLY_BILLING_FROM = "2027-01"
+MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+               "November", "December")
+
+
+def _next_month(month):
+    year, m = int(month[:4]), int(month[5:7])
+    return f"{year + (m == 12):04d}-{m % 12 + 1:02d}"
+
+
+def _months_due(registration, season, this_month):
+    """The months (YYYY-MM) a registration's monthly fee is owed for, up to
+    this month."""
+    start = max(MONTHLY_BILLING_FROM, str(registration.get("accepted_at") or "")[:7] or this_month,
+                str((season or {}).get("start_date") or "")[:7])
+    count = int(registration.get("months") or 0)
+    end = str((season or {}).get("end_date") or "")[:7] if not count else ""
+    out, month = [], start
+    while month <= this_month and (not count or len(out) < count) and (not end or month <= end):
+        out.append(month)
+        month = _next_month(month)
+    return out
+
+
+def _bill_monthly():
+    billed = 0
+    kwargs = {}
+    while True:
+        page = sites_table.scan(ProjectionExpression="site_id, info", **kwargs)
+        for site in page.get("Items", []):
+            site_id = site["site_id"]
+            due = [r for r in query_all(registrations_table, site_id)
+                   if r.get("status") == "accepted" and int(r.get("monthly_cents") or 0) > 0]
+            if not due:
+                continue
+            today = club_today(site)
+            programs = {p["program_id"]: p for p in query_all(programs_table, site_id)}
+            seasons = {s["season_id"]: s for s in query_all(seasons_table, site_id)}
+            for r in due:
+                program = programs.get(r.get("program_id")) or {}
+                division = next((d for d in program.get("divisions") or [] if d.get("division_id") == r.get("division_id")), {})
+                for month in _months_due(r, seasons.get(program.get("season_id")), today[:7]):
+                    charge = {
+                        "site_id": site_id, "entry_id": f"monthly-{r['registration_id']}-{month}", "family_id": r["family_id"],
+                        "kind": "charge", "amount_cents": int(r["monthly_cents"]),
+                        "date": max(f"{month}-01", str(r.get("accepted_at") or "")), "due_date": "",
+                        "description": f"{program.get('name') or 'Program'} · {division.get('name') or 'Division'} monthly fee "
+                                       f"({MONTH_NAMES[int(month[5:7]) - 1]} {month[:4]})",
+                        "player_id": r.get("roster_player_id") or r.get("player_id", ""), "player_name": _name(r),
+                        "monthly_registration_id": r["registration_id"], "month": month,
+                        "note": "", "created_at": _now(), "created_by": "Monthly billing",
+                    }
+                    try:
+                        ledger_table.put_item(Item=charge, ConditionExpression="attribute_not_exists(entry_id)")
+                        billed += 1
+                    except Exception as error:  # noqa: BLE001 - already billed
+                        if "ConditionalCheckFailed" not in str(error) and "ConditionalCheckFailed" not in type(error).__name__:
+                            raise
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    if billed:
+        print(f"monthly fees: {billed} charge(s)")
+    return {"billed": billed}
+
+
 @audited
 def handler(event, context):
+    if event.get("monthly_fees") is True and "requestContext" not in event:
+        return _bill_monthly()
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})

@@ -35,7 +35,11 @@ class MockProvider:
     label = "Test mode"
     test_mode = True
 
-    def checkout_url(self, site_id, payment_id):
+    def checkout_url(self, site_id, payment_id, give=False):
+        # `give`: a gift or store order from the public site (any signed-in
+        # person, not only families).
+        if give:
+            return f"#/club/{site_id}/give/pay/{payment_id}"
         return f"#/sites/{site_id}/parent/billing/pay/{payment_id}"
 
     def charge(self, card_number):

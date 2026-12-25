@@ -1,11 +1,14 @@
+import calendar
 import os
+import re
 import time
 import uuid
+from datetime import date as Date, timedelta
 
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, send_email, staff_member, staff_roles, statement, valid_date)
+from common import (access_blocked, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, send_email, staff_member, staff_roles, statement, valid_date)
 from payments import provider as payment_provider
 
 dynamodb = boto3.resource("dynamodb")
@@ -17,6 +20,8 @@ ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
 programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
 registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
+discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
+schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
 
 # Billing (docs/architecture.md, Billing): a ledger per family. Staff
 # record what families paid the club; parents can also pay online through
@@ -32,12 +37,24 @@ payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
 # - credit: a discount, scholarship or adjustment that lowers the balance.
 # - donation: a gift to the club (method, reference). Recorded and listed,
 #   but outside the balance: it pays nothing and is owed by no one.
-# Balance = charges - payments - credits. Payments and credits pay charges
+# - refund: money the club gave back (method, reference); it raises the
+#   balance, so at most the family's credit.
+# Balance = charges - payments - credits + refunds. Payments and credits pay charges
 # off oldest due date first, which gives each charge its status.
 #
 # Admins and Accounting manage every family; parents read their own
 # families' statements (no internal notes or who entered what).
-KINDS = ("charge", "payment", "credit", "donation")
+#
+# Giving and the store (public site; `.../give` routes): anyone signed in
+# with a verified email (never anonymous) gives a donation (non-profit
+# clubs) or support payment, or buys Club Info store items, through the
+# same checkout. Recorded with family_id "" and the giver's email and name:
+# a `donation` (`purpose` donation/support) or a `sale` (`items`), both
+# outside every balance. The giver gets the receipt.
+GIFTS = ("donation", "support")
+MAX_ORDER_LINES = 10
+MAX_QUANTITY = 20
+KINDS = ("charge", "payment", "credit", "donation", "refund")
 ACTIVE_REGISTRATIONS = ("pending", "accepted", "waitlisted")
 METHODS = ("check", "cash", "venmo", "zelle", "paypal", "cashapp", "card", "bank", "other")
 MAX_CENTS = 10_000_000  # $100,000 per entry
@@ -104,11 +121,14 @@ def _manager_view(site):
             "children": [{"player_id": p["player_id"], "name": _player_name(p), "team_id": p.get("team_id", "")} for p in kids],
             **{k: figures[k] for k in ("billed_cents", "received_cents", "balance_cents", "overdue_cents")},
         })
+    # Gifts and store orders from the public site belong to no family.
+    views += [_view(e, {"charges": {}}) for e in grouped.get("", [])]
     month = today[:7]
     live = [e for e in entries if not e.get("voided_at")]
     return json_response(200, {
         "online": _online(),
         "today": today,
+        "club": site.get("name", ""),
         "families": sorted(rows, key=lambda r: r["name"].lower()),
         "entries": sorted(views, key=lambda e: (e.get("date", ""), e.get("created_at", 0)), reverse=True),
         "teams": [{f: t.get(f, "") for f in ("team_id", "name", "division", "order")} for t in teams],
@@ -120,9 +140,226 @@ def _manager_view(site):
             "donations_month_cents": sum(int(e.get("amount_cents", 0)) for e in live
                                          if e.get("kind") == "donation" and str(e.get("date", "")).startswith(month)),
             "credit_cents": sum(-r["balance_cents"] for r in rows if r["balance_cents"] < 0),
+            "sales_month_cents": sum(int(e.get("amount_cents", 0)) for e in live
+                                     if e.get("kind") == "sale" and str(e.get("date", "")).startswith(month)),
         },
         "methods": list(METHODS),
+        "schedules": sorted((_schedule_view(s) for s in query_all(schedules_table, site_id)), key=lambda s: s["description"].lower()),
+        "settings": _settings(site),
     })
+
+
+# --- recurring bills, overdue reminders --------------------------------------
+#
+# A schedule bills a family, a team (one charge per player) or every family
+# the same amount each month on `day` (1-28), from `start_month` to
+# `end_month` ("" = no end), due `due_days` later. The daily run
+# (`{"billing_daily": true}`) posts what's due, once each (entry id
+# sched-<schedule>-<YYYY-MM>-<family>[-<player>]), and emails overdue
+# reminders when the club turned them on (`billing_settings`), at most
+# every `every_days` per family.
+MONTH_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+REMINDER_DAYS = (7, 14, 30)
+
+
+def _settings(site):
+    s = site.get("billing_settings") or {}
+    every = int(s.get("every_days") or 14)
+    return {"overdue_reminders": "on" if s.get("overdue_reminders") == "on" else "",
+            "every_days": every if every in REMINDER_DAYS else 14}
+
+
+def _save_settings(site, email, body):
+    settings = {"overdue_reminders": "on" if body.get("overdue_reminders") == "on" else ""}
+    try:
+        every = int(body.get("every_days") or 14)
+    except (TypeError, ValueError):
+        every = 0
+    if every not in REMINDER_DAYS:
+        return json_response(400, {"error": "Remind every 7, 14 or 30 days."})
+    settings["every_days"] = every
+    sites_table.update_item(Key={"site_id": site["site_id"]}, UpdateExpression="SET billing_settings = :s",
+                            ExpressionAttributeValues={":s": {**(site.get("billing_settings") or {}), **settings,
+                                                              "updated_at": _now(), "updated_by": email}})
+    return json_response(200, settings)
+
+
+def _schedule_view(s):
+    return {k: s.get(k, "") for k in ("schedule_id", "description", "amount_cents", "family_id", "team_id", "all", "day",
+                                      "start_month", "end_month", "due_days", "active", "last_month")}
+
+
+def _schedule(site, email, schedule_id, body, method):
+    site_id = site["site_id"]
+    if method == "DELETE":
+        schedules_table.delete_item(Key={"site_id": site_id, "schedule_id": schedule_id})  # posted charges stay
+        return json_response(204, {})
+    current = schedules_table.get_item(Key={"site_id": site_id, "schedule_id": schedule_id}).get("Item") if schedule_id else None
+    if schedule_id and not current:
+        return json_response(404, {"error": "not found"})
+    s = dict(current or {"site_id": site_id, "schedule_id": uuid.uuid4().hex[:12], "created_at": _now(), "created_by": email,
+                         "last_month": ""})
+    s["description"] = str(body.get("description", s.get("description", "")) or "").strip()[:200]
+    if not s["description"]:
+        return json_response(400, {"error": "Say what the bill is for, like \"Monthly dues\"."})
+    amount = _cents(body.get("amount_cents", s.get("amount_cents")))
+    if amount is None:
+        return json_response(400, {"error": "Enter an amount up to $100,000."})
+    s["amount_cents"] = amount
+    if not current or any(k in body for k in ("family_id", "team_id", "all")):
+        target = {k: body.get(k) for k in ("family_id", "team_id", "all") if body.get(k)}
+        if len(target) != 1:
+            return json_response(400, {"error": "Bill one family, one team, or every family."})
+        _found, _skipped, error = _targets(site_id, target)
+        if error:
+            return json_response(400, {"error": error})
+        s.update(family_id=str(target.get("family_id") or ""), team_id=str(target.get("team_id") or ""),
+                 all=target.get("all") is True)
+    try:
+        day = int(body.get("day", s.get("day", 1)))
+        due_days = int(body.get("due_days", s.get("due_days", 0)) or 0)
+    except (TypeError, ValueError):
+        return json_response(400, {"error": "The day and days until due are numbers."})
+    if not 1 <= day <= 28 or not 0 <= due_days <= 60:
+        return json_response(400, {"error": "Bill on day 1 to 28; due 0 to 60 days later."})
+    s.update(day=day, due_days=due_days)
+    for field in ("start_month", "end_month"):
+        value = str(body.get(field, s.get(field, "")) or "")
+        if value and not MONTH_RE.fullmatch(value):
+            return json_response(400, {"error": "Months look like 2027-03."})
+        s[field] = value
+    if not s["start_month"]:
+        s["start_month"] = club_today(site)[:7]
+    if s["end_month"] and s["end_month"] < s["start_month"]:
+        return json_response(400, {"error": "The last month is before the first."})
+    s["active"] = body.get("active", s.get("active", True)) is not False
+    s.update(updated_at=_now(), updated_by=email)
+    schedules_table.put_item(Item=s)
+    return json_response(200 if current else 201, _schedule_view(s))
+
+
+def _post_schedules(site, today):
+    """Posts this month's charge of every active schedule whose day has come."""
+    site_id, month, posted = site["site_id"], today[:7], 0
+    for s in query_all(schedules_table, site_id):
+        if not s.get("active") or month < s.get("start_month", "") or (s.get("end_month") and month > s["end_month"]):
+            continue
+        if int(today[8:10]) < int(s.get("day") or 1) or s.get("last_month") == month:
+            continue
+        target = {"family_id": s["family_id"]} if s.get("family_id") else {"team_id": s["team_id"]} if s.get("team_id") else {"all": True}
+        targets, _skipped, error = _targets(site_id, target)
+        if error:
+            continue
+        bill_day = f"{month}-{int(s.get('day') or 1):02d}"
+        due = (Date.fromisoformat(bill_day) + timedelta(days=int(s.get("due_days") or 0))).isoformat() if s.get("due_days") else ""
+        label = f"{calendar.month_name[int(month[5:])]} {month[:4]}"
+        for family, player in targets:
+            row = {"site_id": site_id, "family_id": family["family_id"], "kind": "charge", "amount_cents": int(s["amount_cents"]),
+                   "date": bill_day, "due_date": due, "description": f"{s['description']} ({label})", "note": "",
+                   "schedule_id": s["schedule_id"], "month": month, "created_at": _now(), "created_by": "Recurring bill",
+                   "entry_id": "-".join(filter(None, ("sched", s["schedule_id"], month, family["family_id"],
+                                                      player["player_id"] if player else "")))}
+            if player:
+                row.update(player_id=player["player_id"], player_name=_player_name(player))
+            try:
+                ledger_table.put_item(Item=row, ConditionExpression="attribute_not_exists(entry_id)")
+                posted += 1
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+        schedules_table.update_item(Key={"site_id": site_id, "schedule_id": s["schedule_id"]},
+                                    UpdateExpression="SET last_month = :m", ExpressionAttributeValues={":m": month})
+    return posted
+
+
+def _remind_overdue(site, today):
+    """Emails families with an overdue amount (account emails), at most
+    every `every_days` each."""
+    settings = _settings(site)
+    if settings["overdue_reminders"] != "on":
+        return 0
+    site_id = site["site_id"]
+    grouped = _by_family(query_all(ledger_table, site_id))
+    last = dict((site.get("billing_settings") or {}).get("reminded") or {})
+    cutoff = (Date.fromisoformat(today) - timedelta(days=settings["every_days"])).isoformat()
+    sent = 0
+    club = site.get("name") or "The club"
+    for family in query_all(families_table, site_id):
+        figures = statement(grouped.get(family["family_id"], []), today)
+        if figures["overdue_cents"] <= 0 or last.get(family["family_id"], "") > cutoff:
+            continue
+        body = (f"{club}: your family has {_dollars(figures['overdue_cents'])} overdue "
+                f"(balance {_dollars(figures['balance_cents'])}).\n\n"
+                f"See your statement and pay: {app_link(f'#/sites/{site_id}/parent/billing')}\n\n{club}")
+        sent += send_email(family_sign_in_emails(family), f"{club}: payment overdue, {_dollars(figures['overdue_cents'])}",
+                           body, site=site)
+        last[family["family_id"]] = today
+    if sent:
+        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET billing_settings.reminded = :r",
+                                ExpressionAttributeValues={":r": last})
+    return sent
+
+
+def _billing_daily():
+    posted = reminded = 0
+    kwargs = {}
+    while True:
+        page = sites_table.scan(**kwargs)
+        for site in page.get("Items", []):
+            today = club_today(site)
+            posted += _post_schedules(site, today)
+            reminded += _remind_overdue(site, today)
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    return {"posted": posted, "reminded": reminded}
+
+
+# --- discount codes on bills --------------------------------------------------
+# A code whose `applies` includes "bills" (registrations Lambda, Discounts)
+# gives a family a credit: percent of its balance, or an amount (never more
+# than the balance). Uses count conditionally, as at registration.
+def _bill_code(site, email, families, body):
+    family = next((f for f in families if f["family_id"] == str(body.get("family_id") or "")), None)
+    if family is None:
+        return json_response(404, {"error": "not found"})
+    code = str(body.get("code") or "").strip().upper()
+    discount = discounts_table.get_item(Key={"site_id": site["site_id"], "code": code}).get("Item") if code else None
+    bad = "That code isn't valid for bills."
+    if not discount or not discount.get("active") or "bills" not in (discount.get("applies") or ["registration"]):
+        return json_response(400, {"error": bad})
+    today = club_today(site)
+    if discount.get("expires") and today > discount["expires"]:
+        return json_response(400, {"error": "That code has expired."})
+    if discount.get("max_uses") and discount.get("uses", 0) >= discount["max_uses"]:
+        return json_response(400, {"error": "That code has been used up."})
+    entries = query_all(ledger_table, site["site_id"])
+    own = [e for e in entries if e.get("family_id") == family["family_id"]]
+    if discount.get("per_family") and sum(1 for e in own if e.get("discount_code") == code and not e.get("voided_at")) >= discount["per_family"]:
+        return json_response(400, {"error": "Your family has already used that code."})
+    balance = statement(own, today)["balance_cents"]
+    off = balance * int(discount.get("percent") or 0) // 100 if discount.get("kind") == "percent" else int(discount.get("amount_cents") or 0)
+    off = min(off, balance)
+    if off <= 0:
+        return json_response(400, {"error": "Your family has nothing to pay right now."})
+    if body.get("check") is True:
+        return json_response(200, {"code": code, "off_cents": off})
+    row = {"site_id": site["site_id"], "entry_id": str(uuid.uuid4()), "family_id": family["family_id"], "kind": "credit",
+           "amount_cents": off, "date": today, "description": f"Discount code {code}", "note": "", "discount_code": code,
+           "created_at": _now(), "created_by": email}
+    uses = int(discount.get("uses", 0))
+    try:
+        dynamodb.meta.client.transact_write_items(TransactItems=[
+            {"Update": {"TableName": discounts_table.name, "Key": {"site_id": site["site_id"], "code": code},
+                        "UpdateExpression": "SET uses = :new", "ConditionExpression": "uses = :old",
+                        "ExpressionAttributeValues": {":new": uses + 1, ":old": uses}}},
+            {"Put": {"TableName": ledger_table.name, "Item": row, "ConditionExpression": "attribute_not_exists(entry_id)"}},
+        ])
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] not in ("TransactionCanceledException", "ConditionalCheckFailedException"):
+            raise
+        return json_response(409, {"error": "Someone just used this code. Try again."})
+    return json_response(201, {k: v for k, v in row.items() if k != "site_id"})
 
 
 def _targets(site_id, body):
@@ -161,7 +398,7 @@ def _create(site, email, body):
     site_id = site["site_id"]
     kind = body.get("kind")
     if kind not in KINDS:
-        return json_response(400, {"error": "Choose a charge, a payment, a credit, or a donation."})
+        return json_response(400, {"error": "Choose a charge, a payment, a credit, a donation or a refund."})
     amount = _cents(body.get("amount_cents"))
     if amount is None:
         return json_response(400, {"error": "Enter an amount up to $100,000."})
@@ -180,15 +417,21 @@ def _create(site, email, body):
         entry["due_date"] = due
         targets, skipped, error = _targets(site_id, body)
     else:
-        if kind in ("payment", "donation"):
+        if kind in ("payment", "donation", "refund"):
             method = body.get("method") or "other"
             if method not in METHODS:
-                return json_response(400, {"error": "Choose how it was paid."})
+                return json_response(400, {"error": "Choose how it was paid." if kind != "refund" else "Choose how it was refunded."})
             entry.update(method=method, reference=str(body.get("reference") or "").strip()[:100])
-        elif not description:
+        if kind == "refund":
+            if body.get("registration_id"):
+                entry["registration_id"] = str(body["registration_id"])[:64]
+            credit = -_balance(site, str(body.get("family_id") or ""))
+            if amount > credit:
+                return json_response(400, {"error": f"Refund at most the family's credit ({_dollars(max(credit, 0))})."})
+        elif kind == "credit" and not description:
             return json_response(400, {"error": "Say what the credit is for, like \"Sibling discount\"."})
         if body.get("team_id") or body.get("all") is True:
-            return json_response(400, {"error": "Payments, credits and donations go to one family."})
+            return json_response(400, {"error": "Payments, credits, donations and refunds go to one family."})
         targets, skipped, error = _targets(site_id, {"family_id": body.get("family_id")})
     if error:
         return json_response(400, {"error": error})
@@ -282,7 +525,8 @@ def _payment_view(site, payment, families):
     prov = payment_provider()
     return {**{k: payment.get(k) for k in ("payment_id", "family_id", "amount_cents", "fee_cents", "donation_cents",
                                            "registration_id", "description", "player_name", "status", "error", "last4",
-                                           "entry_id", "created_at", "expires_at", "paid_at")},
+                                           "entry_id", "created_at", "expires_at", "paid_at", "gift", "items", "note",
+                                           "donor_name")},
             "family_name": _family_name(family), "club": site.get("name", ""),
             "online": prov.public() if prov and prov.name == payment.get("provider") else None}
 
@@ -364,6 +608,18 @@ def _close(payment, status, error=""):
     payment.update(status=status, error=error)
 
 
+def _gift_entries(payment, common):
+    """The ledger entry for a public-site gift or store order."""
+    base = {**common, "entry_id": str(uuid.uuid4()), "amount_cents": int(payment["amount_cents"]),
+            "donor_email": payment.get("donor_email", ""), "donor_name": payment.get("donor_name", "")}
+    if payment["gift"] == "store":
+        lines = ", ".join(f"{i['quantity']} × {i['name']}" for i in payment.get("items") or [])
+        return [{**base, "kind": "sale", "items": payment.get("items") or [], "note": payment.get("note", ""),
+                 "description": f"Store: {lines}"[:200]}]
+    return [{**base, "kind": "donation", "purpose": payment["gift"],
+             "description": "Donation" if payment["gift"] == "donation" else "Support payment"}]
+
+
 def record_payment(site, payment, last4, actor):
     """A paid checkout -> one ledger payment. Safe to call twice (a retried
     webhook): only the call that moves the row from open writes the entry."""
@@ -378,6 +634,9 @@ def record_payment(site, payment, last4, actor):
     fee = int(payment.get("fee_cents", payment["amount_cents"]) or 0)
     donation = int(payment.get("donation_cents") or 0)
     entries = []
+    if payment.get("gift"):
+        fee, donation = 0, 0
+        entries = _gift_entries(payment, common)
     if fee:
         entries.append({**common, "entry_id": str(uuid.uuid4()), "kind": "payment", "amount_cents": fee,
                         "description": payment.get("description") or "Online payment"})
@@ -402,8 +661,104 @@ def record_payment(site, payment, last4, actor):
             raise
         return payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
     payment.update(status="paid", entry_id=entry["entry_id"], last4=last4, paid_at=now, error="")
-    _receipt(site, payment, fee, donation, common["reference"])
+    if payment.get("gift"):
+        _gift_receipt(site, payment, entry, common["reference"])
+    else:
+        _receipt(site, payment, fee, donation, common["reference"])
     return payment
+
+
+def _gift_receipt(site, payment, entry, reference):
+    club = site.get("name") or "The club"
+    info = site.get("info") or {}
+    lines = [f"Thank you! {club} received {_dollars(entry['amount_cents'])} ({reference}).", entry["description"]]
+    if payment.get("note"):
+        lines.append(f"Your note: {payment['note']}")
+    if payment["gift"] == "donation" and info.get("nonprofit") == "on":
+        ein = f" (EIN {info['ein']})" if info.get("ein") else ""
+        lines.append(f"{club} is a non-profit organization{ein}. No goods or services were provided in exchange for this gift. "
+                     "Keep this email for your records.")
+    send_email([payment["donor_email"]], f"{club}: thank you, {_dollars(entry['amount_cents'])}", "\n\n".join(lines + [club]), site=site)
+
+
+def _give_info(site):
+    """What the Give screen needs: giving choices, the store, the provider."""
+    info = site.get("info") or {}
+    return json_response(200, {
+        "club": site.get("name", ""), "online": _online(), "nonprofit": info.get("nonprofit") == "on", "ein": info.get("ein", ""),
+        "gifts": [g for g in GIFTS if g != "donation" or info.get("nonprofit") == "on"],
+        "store": [{k: i.get(k, "") for k in ("item_id", "name", "price_cents", "description", "image")}
+                  for i in info.get("store") or [] if i.get("on") == "on"],
+    })
+
+
+def _give_checkout(site, email, body):
+    prov = payment_provider()
+    if prov is None:
+        return json_response(400, {"error": "Online payments aren't turned on for this club."})
+    info = site.get("info") or {}
+    gift = body.get("gift")
+    donor = " ".join(str(body.get("name") or "").split())[:100]
+    note = " ".join(str(body.get("note") or "").split())[:300]
+    if gift == "store":
+        items = {i["item_id"]: i for i in info.get("store") or [] if i.get("on") == "on"}
+        lines = body.get("items")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_ORDER_LINES:
+            return json_response(400, {"error": "Choose something from the store."})
+        order = []
+        for line in lines:
+            item = items.get(str((line or {}).get("item_id") or "")) if isinstance(line, dict) else None
+            try:
+                quantity = int(line.get("quantity"))
+            except (TypeError, ValueError, AttributeError):
+                quantity = 0
+            if not item:
+                return json_response(400, {"error": "Something in your order isn't for sale any more. Reload the store."})
+            if not 1 <= quantity <= MAX_QUANTITY:
+                return json_response(400, {"error": f"Order 1 to {MAX_QUANTITY} of each item."})
+            order.append({"item_id": item["item_id"], "name": item["name"], "price_cents": int(item["price_cents"]),
+                          "quantity": quantity})
+        amount = sum(i["price_cents"] * i["quantity"] for i in order)
+        fields = {"gift": "store", "items": order, "description": "Store order"}
+    elif gift in GIFTS:
+        if gift == "donation" and info.get("nonprofit") != "on":
+            return json_response(400, {"error": "This club takes support payments, not donations."})
+        amount = _cents(body.get("amount_cents"))
+        if amount is None or amount < MIN_ONLINE_CENTS:
+            return json_response(400, {"error": "Give $1.00 or more (up to $100,000)."})
+        fields = {"gift": gift, "description": "Donation" if gift == "donation" else "Support payment"}
+    else:
+        return json_response(400, {"error": "Choose a donation, a support payment, or store items."})
+    if amount > MAX_CENTS:
+        return json_response(400, {"error": "That's more than one online payment can be."})
+    now = _now()
+    payment = {"site_id": site["site_id"], "payment_id": str(uuid.uuid4()), "family_id": "", **fields,
+               "amount_cents": amount, "fee_cents": 0, "donation_cents": 0, "donor_email": email, "donor_name": donor,
+               "note": note, "status": "open", "provider": prov.name, "created_by": email, "created_at": now,
+               "updated_at": now, "expires_at": now + CHECKOUT_MS, "attempts": 0}
+    payments_table.put_item(Item=payment, ConditionExpression="attribute_not_exists(payment_id)")
+    return json_response(201, {**_payment_view(site, payment, []),
+                               "checkout_url": prov.checkout_url(site["site_id"], payment["payment_id"], give=True)})
+
+
+def _give_route(event, site, email, method, params):
+    if access_blocked(site["site_id"], email):
+        return json_response(404, {"error": "not found"})
+    route = event.get("routeKey") or ""
+    if method == "GET" and "/checkout" not in route:
+        return _give_info(site)
+    if method == "POST" and not params.get("payment_id"):
+        return _give_checkout(site, email, json_body(event))
+    payment = payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": params.get("payment_id") or ""}).get("Item")
+    if not payment or not payment.get("gift") or payment.get("donor_email") != email:
+        return json_response(404, {"error": "not found"})
+    if method == "GET":
+        if payment["status"] == "open" and _now() > int(payment.get("expires_at") or 0):
+            _close(payment, "expired")
+        return json_response(200, _payment_view(site, payment, []))
+    if method == "POST" and route.endswith("/pay"):
+        return _mock_pay(site, email, [], payment, json_body(event))
+    return json_response(405, {"error": "method not allowed"})
 
 
 def _receipt(site, payment, fee, donation, reference):
@@ -437,7 +792,7 @@ def _mock_pay(site, email, families, payment, body):
     if _now() > int(payment.get("expires_at") or 0):
         _close(payment, "expired")
         return json_response(400, {"error": "This checkout expired. Start again from Billing."})
-    if not payment.get("registration_id") and int(payment["amount_cents"]) > _balance(site, payment["family_id"]):
+    if not payment.get("registration_id") and not payment.get("gift") and int(payment["amount_cents"]) > _balance(site, payment["family_id"]):
         _close(payment, "canceled", "The balance changed before payment.")
         return json_response(400, {"error": "Your balance changed since you started. Start again from Billing."})
     if payment.get("registration_id") and any(
@@ -466,6 +821,8 @@ def _family_route(event, site, email, method, params):
     if not families:
         return json_response(404, {"error": "not found"})
     route = event.get("routeKey") or ""
+    if method == "POST" and route.endswith("/billing/code"):
+        return _bill_code(site, email, families, json_body(event))
     if "/checkout" not in route:
         return _parent_view(site, families) if method == "GET" else json_response(404, {"error": "not found"})
     if method == "POST" and not params.get("payment_id"):
@@ -484,6 +841,8 @@ def _family_route(event, site, email, method, params):
 
 @audited
 def handler(event, context):
+    if event.get("billing_daily") is True and "requestContext" not in event:
+        return _billing_daily()
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})
@@ -496,12 +855,19 @@ def handler(event, context):
 
     if "/family/" in (event.get("routeKey") or ""):
         return _family_route(event, site, email, method, params)
+    if "/give" in (event.get("routeKey") or ""):
+        return _give_route(event, site, email, method, params)
 
     member = staff_member(site_id, email)
     if member is None:
         return json_response(404, {"error": "not found"})
     if not staff_roles(member) & MANAGERS:
         return json_response(403, {"error": "Only club admins and accounting can manage billing."})
+    route = event.get("routeKey") or ""
+    if route.endswith("/billing/settings") and method == "PUT":
+        return _save_settings(site, email, json_body(event))
+    if "/billing/schedules" in route and method in ("POST", "PUT", "DELETE"):
+        return _schedule(site, email, params.get("schedule_id"), json_body(event) if method != "DELETE" else {}, method)
     if method == "GET":
         return _manager_view(site)
     if method == "POST" and not params.get("entry_id"):

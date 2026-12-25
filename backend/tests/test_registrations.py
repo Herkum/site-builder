@@ -160,7 +160,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual((reg["roster_player_id"], self.tables["Players"].items[(sid, ava["player_id"])]["team_id"]),
                          (ava["player_id"], team["team_id"]))
         # Capacity: U12 holds 2. Jo's family fills it; the next waits.
-        erin_family = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == th.ERIN)
+        erin_family = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == th.ERIN.lower())
         jo_id = erin_family["player_ids"][0]
         jo = self.register(sid, user=th.ERIN, program_id=pid, division_id=u12, player_id=jo_id)[1]
         self.assertEqual(self.decide(sid, jo["registration_id"], status="accepted")[1]["roster_player_id"], jo_id)
@@ -261,6 +261,63 @@ class RegistrationTest(unittest.TestCase):
         self.assertFalse(any(x.get("registration_id") == jo["registration_id"] for x in ledger()))
         self.decide(sid, rid, status="declined")
         self.assertEqual(len([x for x in ledger() if not x.get("voided_at")]), 1)
+
+    def test_invite_only_programs(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        pid = program["program_id"]
+        dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == th.DAN.lower())
+        erin_family = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == th.ERIN.lower())
+        visible = lambda user: [p["program_id"] for p in self.call("GET", "/sites/{site_id}/family/registrations", user=user,  # noqa: E731
+                                                                     site_id=sid)[1]["programs"]]
+        self.assertIn(pid, visible(th.ERIN))
+        self.assertEqual(self.program(sid, name="Bad", invite_only=True, invited_families=["nope"])[0], 400)
+        th.SNS.sent.clear()
+        status, saved = self.call("PUT", "/sites/{site_id}/programs/{program_id}", body={"invite_only": True,
+                                  "invited_families": [dan["family_id"]]}, site_id=sid, program_id=pid)
+        self.assertEqual(status, 200, saved)
+        self.assertTrue(any("invited to register" in m["subject"] for m in th.SNS.sent))
+        self.assertIn(pid, visible(th.DAN))
+        self.assertNotIn(pid, visible(th.ERIN))
+        jo = erin_family["player_ids"][0]
+        status, body = self.register(sid, user=th.ERIN, program_id=pid, division_id=clinic, player_id=jo)
+        self.assertEqual((status, "invitation" in body["error"]), (400, True))
+        # Inviting a team lets in families with a child on it; never public.
+        jo_team = self.tables["Players"].items[(sid, jo)].get("team_id")
+        if jo_team:
+            self.call("PUT", "/sites/{site_id}/programs/{program_id}", body={"invited_teams": [jo_team]}, site_id=sid, program_id=pid)
+            self.assertIn(pid, visible(th.ERIN))
+        site = self.tables["Sites"].items[(sid,)]
+        self.assertFalse(any(p["program_id"] == pid for p in sys.modules["common"].public_programs(
+            [self.tables["Programs"].items[(sid, pid)]], [])))
+        self.assertEqual(site["site_id"], sid)
+
+    def test_monthly_fees_bill_on_the_first_of_each_month(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        r = self.registrations
+        months = lambda reg, season, now: r._months_due(reg, season, now)  # noqa: E731
+        self.assertEqual(months({"accepted_at": "2027-01-20", "months": 4}, None, "2027-03"), ["2027-01", "2027-02", "2027-03"])
+        self.assertEqual(months({"accepted_at": "2027-01-20", "months": 2}, None, "2027-06"), ["2027-01", "2027-02"])
+        self.assertEqual(months({"accepted_at": "2026-10-02", "months": 0}, {"start_date": "2026-09-01", "end_date": "2027-02-28"}, "2027-05"),
+                         ["2027-01", "2027-02"])  # not before automatic billing began; stops at the season's end
+        self.assertEqual(months({"accepted_at": "2027-01-05", "months": 3}, {"start_date": "2027-03-01"}, "2027-03"), ["2027-03"])
+        self.assertEqual(months({"accepted_at": "2027-11-05", "months": 2}, None, "2027-12"), ["2027-11", "2027-12"])
+        # Accepting records the day; the daily run bills each month once.
+        rid = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
+        reg = self.decide(sid, rid, status="accepted")[1]
+        self.assertTrue(reg["accepted_at"])
+        self.tables["Registrations"].items[(sid, rid)]["accepted_at"] = "2027-01-20"
+        r.club_today = lambda site: "2027-03-05"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 3})
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})  # never twice
+        monthly = sorted((e for e in self.tables["Ledger"].items.values() if e.get("monthly_registration_id") == rid),
+                         key=lambda e: e["month"])
+        self.assertEqual([(e["date"], e["amount_cents"]) for e in monthly], [("2027-01-20", 9000), ("2027-02-01", 9000), ("2027-03-01", 9000)])
+        self.assertEqual(monthly[1]["description"], "Spring 2027 · Clinic monthly fee (February 2027)")
+        self.assertFalse(any("registration_id" in e for e in monthly))  # not mistaken for the registration fee
+        # Withdrawn or declined: no more months.
+        self.decide(sid, rid, status="declined")
+        r.club_today = lambda site: "2027-04-02"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})
 
     def test_waivers_questions_codes_donations_and_paying_at_registration(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()

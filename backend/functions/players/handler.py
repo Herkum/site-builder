@@ -4,7 +4,7 @@ import uuid
 
 import boto3
 
-from common import (apply_roster, audited, caller_email, json_body, json_response, player_files, refresh_site, runs_club, save_player, staff_member, valid_date)
+from common import (keep_preview, PERSON_FIELDS, apply_roster, audited, caller_email, json_body, json_response, person_of, person_rows, player_files, refresh_site, runs_club, save_player, staff_member, sync_person, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -15,7 +15,7 @@ files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 # One row per player per team. Public fields reach the site through Roster
 # blocks; PRIVATE_FIELDS never do, and coaches see them only for their teams.
 # Keep minors' data minimal.
-PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "height": 12, "photo": 500, "bio": 2000}
+PUBLIC_TEXT = {"first_name": 50, "last_name": 50, "position": 30, "height": 12, "photo": 500, "photo_preview": 500, "bio": 2000}
 PRIVATE_TEXT = {"email": 254, "contact_email": 254, "phone": 40}
 # birth_date is private unless birth_date_public is true. Parents are in
 # Families (the families Lambda), not on the player.
@@ -29,6 +29,7 @@ def _apply_fields(player, body):
         if field in body:
             value = str(body.get(field) or "")
             player[field] = value[:limit] if field == "bio" else value.strip()[:limit]
+    keep_preview(player, "photo")
     error = apply_roster(player, body)
     if error:
         return error
@@ -76,6 +77,12 @@ def handler(event, context):
         body = json_body(event)
         if not body.get("team_id") or not may_use(body.get("team_id")):
             return json_response(400, {"error": "Choose one of your teams."})
+        # `person_id` (or `same_as`, a row of theirs): the same person on
+        # another team, taking their profile.
+        same = str(body.get("same_as") or "")
+        source = players_table.get_item(Key={"site_id": site_id, "player_id": same}).get("Item") if same else None
+        if same and not source:
+            return json_response(400, {"error": "That player doesn't exist."})
         player = {
             "site_id": site_id,
             "player_id": str(uuid.uuid4()),
@@ -89,12 +96,17 @@ def handler(event, context):
             "weight": "",
             **{field: "" for field in {**PUBLIC_TEXT, **PRIVATE_TEXT}},
         }
+        if source:
+            if any(r.get("team_id") == body["team_id"] for r in person_rows(players_table, site_id, person_of(source))):
+                return json_response(400, {"error": "They're already on that team."})
+            player.update({k: source[k] for k in PERSON_FIELDS if k in source}, person_id=person_of(source))
         error = _apply_fields(player, body)
         if error:
             return json_response(400, {"error": error})
         error = save_player(dynamodb, player, {}, _family_emails(player), actor=email)
         if error:
             return error
+        sync_person(dynamodb, player, email)
         refresh_site(site_id)
         return json_response(201, player)
 
@@ -119,8 +131,9 @@ def handler(event, context):
         error = save_player(dynamodb, player, before, _family_emails(player), actor=email, original=original)
         if error:
             return error
+        others = sync_person(dynamodb, player, email)
         refresh_site(site_id)
-        return json_response(200, player)
+        return json_response(200, {**player, "also_changed": [r["player_id"] for r in others]})
 
     if method == "DELETE":
         # Files are records (contracts): an admin deletes them first, and

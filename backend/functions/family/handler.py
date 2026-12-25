@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import (ROSTER_FIELDS, access_blocked, app_link, apply_roster, audited, caller_email, caller_families, club_staff_emails, club_today, family_guardians, family_pending, family_player_ids, family_players, family_sign_in_emails, family_signs_in, guardian_extras, json_body, json_response, query_all, refresh_site, save_family, save_player, send_email, valid_date)
+from common import (keep_preview, ROSTER_FIELDS, access_blocked, app_link, apply_roster, audited, caller_email, caller_families, club_staff_emails, club_today, family_guardians, family_pending, family_player_ids, family_players, family_sign_in_emails, family_signs_in, guardian_extras, json_body, json_response, query_all, refresh_site, save_family, save_player, send_email, sync_person, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -119,9 +119,22 @@ def _family_view(family):
     return {f: family.get(f) for f in FAMILY_FIELDS} | {"player_ids": family_players(family)}
 
 
+def _mark_seen(site_id, email, today):
+    """Records the day a family email last opened the portal (on its Family
+    index rows for this club), so admins can spot emails nobody uses."""
+    try:
+        for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
+            if link.get("site_id") == site_id and link.get("last_seen") != today:
+                family_table.update_item(Key={"email": email, "link": link["link"]},
+                                         UpdateExpression="SET last_seen = :d", ExpressionAttributeValues={":d": today})
+    except Exception as exc:  # never fail the page over it
+        print(f"last_seen not recorded: {exc}")
+
+
 def _get(site, access, email):
     site_id = site["site_id"]
     today = _today()
+    _mark_seen(site_id, email, today)
     children, me = access["parent"], access["player"]
     team_ids = {p.get("team_id") for p in children + me}
     teams = [t for t in query_all(teams_table, site_id) if t["team_id"] in team_ids]
@@ -174,7 +187,7 @@ def _own_upload(site_id, url, email, sub):
 
 
 def _update_child(site_id, player, body, email, sub, *, parent):
-    if not parent and body.keys() - {*ROSTER_FIELDS, "phone", "contact_email", "photo"}:
+    if not parent and body.keys() - {*ROSTER_FIELDS, "phone", "contact_email", "photo", "photo_preview"}:
         return json_response(403, {"error": "Players can only edit roster details, photo and contact information."})
     original = dict(player)
     error = apply_roster(player, body)
@@ -185,6 +198,8 @@ def _update_child(site_id, player, body, email, sub, *, parent):
         if photo and not _own_upload(site_id, photo, email, sub):
             return json_response(400, {"error": "Upload a player photo using the photo picker."})
         player["photo"] = photo
+        player["photo_preview"] = str(body.get("photo_preview") or "").strip()[:500]
+        keep_preview(player, "photo")
     if "contact_email" in body:
         address = str(body["contact_email"] or "").strip()
         if address and (len(address) > 254 or not EMAIL_RE.fullmatch(address)):
@@ -206,6 +221,7 @@ def _update_child(site_id, player, body, email, sub, *, parent):
                         actor=email, original=original)
     if error:
         return error
+    sync_person(dynamodb, player, email)  # their rows on other teams too
     if any(original.get(k) != player.get(k) for k in (*ROSTER_FIELDS, "photo")):
         refresh_site(site_id)
     return json_response(200, _child_view(player, _today()) if parent else {k: player.get(k, "") for k in OWN_FIELDS})

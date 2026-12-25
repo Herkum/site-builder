@@ -1,3 +1,4 @@
+import { imagePreview } from "./media.js";
 import { getIdToken, logout } from "./auth.js";
 
 async function apiFetch(path, { method = "GET", body } = {}) {
@@ -120,11 +121,23 @@ export const api = {
   addBillingEntry: (siteId, entry) => apiFetch(`/sites/${siteId}/billing`, { method: "POST", body: entry }),
   updateBillingEntry: (siteId, entryId, fields) => apiFetch(`/sites/${siteId}/billing/${entryId}`, { method: "PUT", body: fields }),
   getFamilyBilling: (siteId) => apiFetch(`/sites/${siteId}/family/billing`),
+  // Recurring bills, overdue-reminder settings, discount codes on bills.
+  saveBillSchedule: (siteId, scheduleId, body) =>
+    apiFetch(`/sites/${siteId}/billing/schedules${scheduleId ? `/${scheduleId}` : ""}`, { method: scheduleId ? "PUT" : "POST", body }),
+  deleteBillSchedule: (siteId, scheduleId) => apiFetch(`/sites/${siteId}/billing/schedules/${scheduleId}`, { method: "DELETE" }),
+  saveBillingSettings: (siteId, body) => apiFetch(`/sites/${siteId}/billing/settings`, { method: "PUT", body }),
+  applyBillCode: (siteId, body) => apiFetch(`/sites/${siteId}/family/billing/code`, { method: "POST", body }),
   // Online payments (billing Lambda, payments.py): open a checkout, read it,
   // and pay it in the mock provider's test checkout.
   startCheckout: (siteId, familyId, amountCents) =>
     apiFetch(`/sites/${siteId}/family/billing/checkout`, { method: "POST", body: { family_id: familyId, amount_cents: amountCents } }),
   getCheckout: (siteId, paymentId) => apiFetch(`/sites/${siteId}/family/billing/checkout/${paymentId}`),
+  // Giving and the store from the public site (any signed-in person).
+  getGiveInfo: (siteId) => apiFetch(`/sites/${siteId}/give`),
+  startGive: (siteId, body) => apiFetch(`/sites/${siteId}/give/checkout`, { method: "POST", body }),
+  getGiveCheckout: (siteId, paymentId) => apiFetch(`/sites/${siteId}/give/checkout/${paymentId}`),
+  payGiveCheckout: (siteId, paymentId, cardNumber) =>
+    apiFetch(`/sites/${siteId}/give/checkout/${paymentId}/pay`, { method: "POST", body: { card_number: cardNumber } }),
   payCheckout: (siteId, paymentId, cardNumber) =>
     apiFetch(`/sites/${siteId}/family/billing/checkout/${paymentId}/pay`, { method: "POST", body: { card_number: cardNumber } }),
   // Volunteer sign-ups (the signups Lambda): the caller's teams' sheets;
@@ -134,6 +147,7 @@ export const api = {
   saveSignup: (siteId, sheetId, sheet) =>
     apiFetch(sheetId ? `/sites/${siteId}/signups/${sheetId}` : `/sites/${siteId}/signups`, { method: sheetId ? "PUT" : "POST", body: sheet }),
   deleteSignup: (siteId, sheetId) => apiFetch(`/sites/${siteId}/signups/${sheetId}`, { method: "DELETE" }),
+  messageVolunteers: (siteId, sheetId, body) => apiFetch(`/sites/${siteId}/signups/${sheetId}/message`, { method: "POST", body }),
   volunteer: (siteId, sheetId, slotId, joining, person) =>
     apiFetch(`/sites/${siteId}/signups/${sheetId}/slots/${slotId}${person ? `?person=${encodeURIComponent(person)}` : ""}`, {
       method: joining ? "POST" : "DELETE",
@@ -149,6 +163,10 @@ export const api = {
   // Send email/text (messages Lambda, outbox.py): to the whole club or a
   // team's parents, coaches, players (club: staff too), now or at send_at
   // (epoch ms). Scheduled ones can be edited or canceled until they go.
+  saveSendLists: (siteId, lists) => apiFetch(`/sites/${siteId}/outbox-lists`, { method: "PUT", body: { lists } }),
+  // Platform admins only (404 for everyone else).
+  getPlatformClubs: () => apiFetch("/platform/clubs"),
+  platformAction: (siteId, body) => apiFetch(`/platform/clubs/${siteId}`, { method: "PUT", body }),
   getOutbox: (siteId) => apiFetch(`/sites/${siteId}/outbox`),
   sendOutbox: (siteId, body) => apiFetch(`/sites/${siteId}/outbox`, { method: "POST", body }),
   updateOutbox: (siteId, outboxId, body) => apiFetch(`/sites/${siteId}/outbox/${outboxId}`, { method: "PUT", body }),
@@ -264,6 +282,25 @@ export const api = {
     return url;
   },
 
+  // A photo with an 800px preview beside it when it's large (news, staff and
+  // player photos: cards show the preview). Resolves to { url, preview }.
+  async uploadPhoto(file) {
+    if (tooLarge(file)) throw new Error(tooLarge(file));
+    const blob = file.type === "image/gif" ? null : await imagePreview(file);
+    const result = await apiFetch("/uploads", { method: "POST", body: { content_type: file.type, preview: !!blob, ...uploadPlace() } });
+    await postToS3(result.upload, file, "That image is too large (10 MB max).");
+    let preview = "";
+    if (blob) {
+      try {
+        await postToS3(result.preview_upload, blob, "");
+        preview = result.preview_url;
+      } catch {
+        // cards use the photo itself
+      }
+    }
+    return { url: result.url, preview };
+  },
+
   // An album photo or video with its preview stored beside it; resolves to an
   // album item. A failed preview upload is dropped.
   async uploadMedia(file, preview) {
@@ -284,6 +321,17 @@ export const api = {
       }
     }
     return { src: result.url, preview: previewUrl, type: video ? "video" : "image", caption: "" };
+  },
+
+  // A preview for a photo already uploaded (Albums' "Make previews"):
+  // stored beside it; resolves to its URL.
+  async uploadPreviewFor(src, blob) {
+    const { preview_upload, preview_url } = await apiFetch("/uploads", {
+      method: "POST",
+      body: { preview_for: src, ...uploadPlace("albums") },
+    });
+    await postToS3(preview_upload, blob, "That preview is too large.");
+    return preview_url;
   },
 };
 

@@ -237,6 +237,8 @@ EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("
 LAYOUT_DEFAULTS = {
     "block_align": ("left", "center", "right"),
     "block_spacing": ("normal", "compact", "roomy"),
+    "block_box": ("", "on"),
+    "block_box_bar": ("black", "accent", "secondary"),
     # The gap between blocks sharing a row (`sb-gap-*` on <body>).
     "block_gap": ("", "s", "m", "l"),
 }
@@ -460,6 +462,48 @@ SITE_SCRIPT = """(function () {
     var box = e.target.closest && e.target.closest(".sb-carousel");
     if (box) carouselDots(box);
   }, true);
+  var lightbox;
+  function showLight(links, i) {
+    if (!lightbox) {
+      lightbox = document.createElement("dialog");
+      lightbox.className = "sb-lightbox";
+      lightbox.innerHTML = '<figure><img alt=""><figcaption></figcaption></figure>' +
+        '<button type="button" class="sb-lightbox-go sb-lightbox-prev" data-light-go="-1" aria-label="Previous photo">&#8249;</button>' +
+        '<button type="button" class="sb-lightbox-go sb-lightbox-next" data-light-go="1" aria-label="Next photo">&#8250;</button>' +
+        '<button type="button" class="sb-lightbox-close" aria-label="Close">&#215;</button>';
+      document.body.appendChild(lightbox);
+      lightbox.addEventListener("click", function (e) {
+        var go = e.target.closest("[data-light-go]");
+        if (go) showLight(lightbox.links, lightbox.index + Number(go.getAttribute("data-light-go")));
+        else if (e.target === lightbox || e.target.closest(".sb-lightbox-close")) lightbox.close();
+      });
+      lightbox.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowLeft") showLight(lightbox.links, lightbox.index - 1);
+        if (e.key === "ArrowRight") showLight(lightbox.links, lightbox.index + 1);
+      });
+    }
+    i = (i + links.length) % links.length;
+    lightbox.links = links;
+    lightbox.index = i;
+    var link = links[i];
+    var thumb = link.querySelector("img");
+    var figure = link.closest("figure");
+    var caption = figure && figure.querySelector("figcaption");
+    var img = lightbox.querySelector("img");
+    img.src = link.getAttribute("href");
+    img.alt = thumb ? thumb.alt : "";
+    lightbox.querySelector("figcaption").textContent = caption ? caption.textContent : "";
+    lightbox.toggleAttribute("data-single", links.length < 2);
+    if (!lightbox.open) lightbox.showModal();
+  }
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest && e.target.closest("a[data-lightbox]");
+    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button || !window.HTMLDialogElement) return;
+    e.preventDefault();
+    var scope = link.closest(".sb-inner") || document;
+    var links = Array.prototype.slice.call(scope.querySelectorAll("a[data-lightbox]"));
+    showLight(links, links.indexOf(link));
+  });
 })();"""
 
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -475,6 +519,8 @@ IMAGE_WIDTHS = ["full", "wide", "narrow"]
 IMAGE_SIZES = ("small", "medium")
 # Image alignment: where the picture, or each row of photos, sits
 # (`sb-imgal-*`); unset keeps the original look.
+GA_ID = re.compile(r"G-[A-Z0-9]{4,12}")
+PIXEL_ID = re.compile(r"[0-9]{6,20}")
 IMAGE_ALIGNS = ("left", "center", "right")
 
 
@@ -911,8 +957,15 @@ def _staff_links(m, fields):
     return links
 
 
+def _small_photo(row, field):
+    """The 800px preview of an uploaded photo when it has one
+    (`<field>_preview`; cards and avatars), else the photo."""
+    preview = safe_url(row.get(f"{field}_preview"))
+    return preview if preview and preview != "#" else safe_url(row.get(field))
+
+
 def _staff_photo(m, cls):
-    photo = safe_url(m.get("photo"))
+    photo = _small_photo(m, "photo")
     return f'<img class="{cls}" src="{esc(photo)}" alt="" loading="lazy">' if photo and photo != "#" else ""
 
 
@@ -1103,8 +1156,9 @@ def _post_extra(post):
     return f'<span class="sb-post-extra">{post["extra"]}</span>' if _str(post.get("extra")) else ""
 
 
-def _post_image(post):
-    src = safe_url(post.get("image"))
+def _post_image(post, full=False):
+    """The popup (full) shows the photo itself; lists and cards its preview."""
+    src = safe_url(post.get("image")) if full else _small_photo(post, "image")
     return f'<img class="sb-post-photo" src="{esc(src)}" alt="" loading="lazy">' if src and src != "#" else ""
 
 
@@ -1160,7 +1214,7 @@ def _post_dialog(post, dialog, albums, base_path):
     return (
         f'<dialog class="sb-post-dialog" id="{esc(dialog)}" aria-labelledby="{esc(dialog)}-title"><div class="sb-dialog-inner">'
         '<button type="button" class="sb-dialog-close" data-close aria-label="Close">×</button>'
-        f'{_post_image(post)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{team}{_post_when(post)}{where}'
+        f'{_post_image(post, True)}<h2 id="{esc(dialog)}-title">{esc(post.get("title"))}</h2>{_post_extra(post)}{team}{_post_when(post)}{where}'
         f"{_paragraphs(post.get('body'))}{post.get('sponsor_html') if isinstance(post.get('sponsor_html'), str) else ''}{more}{strip}</div></dialog>"
     )
 
@@ -1850,7 +1904,7 @@ def _roster_teams(p):
 def _player_parts(x, show_size):
     """A player's photo (or their number on a tint), number, and details
     line, shared by roster cards and the table's popups."""
-    photo = safe_url(x.get("photo"))
+    photo = _small_photo(x, "photo")
     if photo and photo != "#":
         image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
     else:
@@ -2204,7 +2258,7 @@ def _album_item(photo):
             f'preload="{"none" if thumb else "metadata"}"></video>{caption}</figure>'
         )
     return (
-        f'<figure class="sb-album-photo"><a href="{src}" target="_blank" rel="noopener">'
+        f'<figure class="sb-album-photo"><a href="{src}" target="_blank" rel="noopener" data-lightbox>'
         f'<img src="{thumb}" alt="{esc(photo.get("caption"))}" loading="lazy"></a>{caption}</figure>'
     )
 
@@ -2455,16 +2509,59 @@ def _payments(block, p, ctx):
         for m in _list(info.get("payments"))
         if _str(m.get("kind")) in PAYMENT_KINDS and (not purpose or (isinstance(m.get("purposes"), list) and purpose in m["purposes"]))
     ]
+    # `online`: a button to give online (signed in: the club's sign-in link
+    # + /give, with the purpose).
+    sign_in = safe_url(ctx.get("sign_in_url")) if p.get("online") == "on" else ""
+    give = ""
+    if sign_in:
+        url = f"{sign_in}/give" + (f"/{purpose}" if purpose else "")
+        give = f'<p class="sb-pay-online">{_button(_str(p.get("buttonText")) or "Give online", url)}</p>'
     # Nothing to show: the editor preview draws dimmed examples so the
     # layout can be judged; published pages skip the block.
-    example = not methods
+    example = not methods and not give
     if example:
         if not ctx.get("preview"):
             return ""
         methods = PAYMENT_EXAMPLES
     cards = "".join(_payment_card(m, info) for m in methods)
     cls = f"sb-pay sb-pay-{layout}" + (" sb-pay-example" if example else "")
-    return _section(block, [], _block_heading(p) + f'<div class="{cls}">{cards}</div>')
+    return _section(block, [], _block_heading(p) + (f'<div class="{cls}">{cards}</div>' if cards else "") + give)
+
+
+# The club's store (Club Info `store`, items `on`): a Buy button each to the
+# sign-in link + /store/<item_id>; buyers sign in and pay online.
+STORE_LAYOUTS = ("cards", "list")
+STORE_ITEM_ID = re.compile(r"[a-f0-9]{12}")
+
+
+def _store_item(i, sign_in, label):
+    image = safe_url(i.get("image"))
+    price = package_price(i.get("price_cents"))
+    return (
+        '<div class="sb-store-item">'
+        + (f'<img class="sb-store-img" src="{esc(image)}" alt="" loading="lazy">' if image.startswith("https://") else "")
+        + f"<h3>{esc(i.get('name'))}</h3>"
+        + (f'<p class="sb-store-price">{price}</p>' if price else "")
+        + (f'<p class="sb-store-desc">{esc(i.get("description"))}</p>' if _str(i.get("description")) else "")
+        + (f'<p class="sb-store-buy">{_button(label, sign_in + "/store/" + i["item_id"])}</p>' if sign_in else "")
+        + "</div>"
+    )
+
+
+def _store(block, p, ctx):
+    items = [i for i in _list(_obj(ctx.get("info")).get("store"))
+             if i.get("on") == "on" and _str(i.get("name")) and STORE_ITEM_ID.fullmatch(_str(i.get("item_id")))]
+    if not items:
+        if not ctx.get("preview"):
+            return ""
+        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No store items for sale. Add them in Club Info › Store."))
+    layout = p.get("layout") if p.get("layout") in STORE_LAYOUTS else "cards"
+    sign_in = safe_url(ctx.get("sign_in_url"))
+    label = _str(p.get("buttonText")) or "Buy"
+    cards = "".join(_store_item(i, sign_in, label) for i in items)
+    note_html = _markdown(_str(p.get("note")))
+    note = f'<div class="sb-store-note">{note_html}</div>' if note_html else ""
+    return _section(block, [], _block_heading(p) + f'<div class="sb-store-items sb-store-{layout}">{cards}</div>{note}')
 
 
 # Sponsor packages ("Become a sponsor"): the club's levels with details
@@ -2933,6 +3030,7 @@ RENDERERS = {
     "packages": _packages,
     "registration": _registration,
     "payments": _payments,
+    "store": _store,
 }
 
 
@@ -2952,8 +3050,49 @@ NOT_BLANK = re.compile(r"[^ \t\n\r\f]")
 COOKIE_POLICY = "Last updated: December 19, 2026\n\nThis site is built and hosted with Site Builder. This policy explains how cookies and similar technologies are used when you visit it. Site Builder writes and keeps it up to date, and it is the same on every club's site.\n\n# The short version\n\nThis site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.\n\n# What this site stores on your device\n\n- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.\n- **Signing in.** The Sign in link opens Site Builder's sign-in page, a separate site. Signing in there uses cookies that are strictly necessary to keep you signed in and protect your account, never for tracking. After you sign in, your session is kept only until you close that browser tab.\n\n# Content from other services\n\nSome parts of a page come from other services, which follow their own policies:\n\n- **Fonts** load from Google Fonts. Google receives your device's IP address to deliver them but does not set cookies for this.\n- **YouTube videos** use YouTube's privacy-enhanced mode (youtube-nocookie.com): nothing is stored until you play a video. Once you do, YouTube may store information on your device under its own policy.\n- **Links** to other sites (social media, payment services such as Venmo or PayPal, team stores, registration) take you to those sites, which use their own cookies.\n\n# Your choices\n\nThis site sets no optional cookies, so there is nothing to turn on or off here. You can block or delete cookies in your browser's settings at any time; blocking them on the sign-in page will stop you from signing in.\n\n# Changes and questions\n\nSite Builder may update this policy as the platform changes; the latest version is always on this page. For questions about this club's site, contact the club using the details on its site."
 
 
+def analytics_ids(info):
+    """Visitor analytics a club turned on in Club Info (published pages only,
+    never the preview): a Google Analytics measurement ID and a Meta Pixel
+    ID, each a strict pattern so nothing typed reaches a script but an ID.
+    Mirrors analyticsIds."""
+    i = _obj(info)
+    ga, pixel = _str(i.get("analytics_ga")), _str(i.get("analytics_pixel"))
+    return {"ga": ga if GA_ID.fullmatch(ga) else "", "pixel": pixel if PIXEL_ID.fullmatch(pixel) else ""}
+
+
+def _analytics_tags(info):
+    ids = analytics_ids(info)
+    ga, pixel = ids["ga"], ids["pixel"]
+    out = []
+    if ga:
+        out.append(f'<script async src="https://www.googletagmanager.com/gtag/js?id={ga}"></script>')
+        out.append('<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag("js",new Date());'
+                   f'gtag("config","{ga}");</script>')
+    if pixel:
+        out.append(
+            '<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};'
+            'if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;'
+            's=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");'
+            f'fbq("init","{pixel}");fbq("track","PageView");</script>'
+        )
+    return "".join(out)
+
+
+def cookie_policy(info):
+    """The cookie policy, saying which analytics the club turned on. Mirrors
+    cookiePolicy."""
+    ids = analytics_ids(info)
+    if not ids["ga"] and not ids["pixel"]:
+        return COOKIE_POLICY
+    tools = "\n".join(line for line in ("- **Google Analytics** (Google): counts visits and the pages viewed. Google's privacy policy: policies.google.com/privacy." if ids["ga"] else "", "- **Meta Pixel** (Meta): measures visits, and the club may use it for Facebook and Instagram ads. Meta's privacy policy: facebook.com/privacy/policy." if ids["pixel"] else "") if line)
+    return (COOKIE_POLICY.replace('This site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.', 'This club has turned on visitor analytics (listed below), which use cookies to count visits and see how the site is used. Site Builder itself does not sell or share your information with advertisers.', 1)
+            .replace("- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.", '- **Analytics.** The tools listed under Analytics set cookies to count visits and see which pages are read.', 1)
+            .replace('This site sets no optional cookies, so there is nothing to turn on or off here.', "You can block analytics cookies in your browser's settings, or with Google's opt-out add-on (tools.google.com/dlpage/gaoptout) for Google Analytics and your Facebook ad settings for the Meta Pixel.", 1)
+            .replace("# Your choices", "# Analytics\n\n" + tools + "\n\n# Your choices", 1))
+
+
 def _legal_text(info, key):
-    return COOKIE_POLICY if key == "cookies" else _str(_obj(info).get(key))
+    return cookie_policy(info) if key == "cookies" else _str(_obj(info).get(key))
 
 
 def _has_legal(info, key):
@@ -3088,6 +3227,16 @@ def _panel(p):
     return classes, style
 
 
+def _boxed(block_type, p, theme):
+    """Website Style's boxed blocks (block_box "on"): every block but the Hero
+    gets a bordered, rounded light panel with its heading in a title bar
+    (block_box_bar), unless the block set its own Background (layout_bg_on
+    true or false). Mirrors boxed."""
+    if not theme or theme.get("block_box") != "on" or block_type == "hero" or "layout_bg_on" in p:
+        return p
+    return {**p, "layout_bg_on": True, "layout_border": True, "layout_rounded": True, "layout_bar": theme["block_box_bar"]}
+
+
 def render_block(block, ctx):
     block = _obj(block)
     block_type = _str(block.get("type"))
@@ -3096,6 +3245,7 @@ def render_block(block, ctx):
     props = _obj(block.get("props"))
     if ctx.get("tags"):
         props = _fill_tags(props, ctx["tags"])
+    props = _boxed(block_type, props, ctx.get("theme"))
     layout = _layout_classes(_drawn_as(block_type, props), props, ctx["theme"]) if ctx.get("theme") else []
     panel, panel_style = _panel(props)
     # The Hero (retired) keeps its own heading.
@@ -3432,6 +3582,7 @@ def render_page(site, pages, page, ctx):
         f"<style>:root{{--sb-primary:{theme['primary']};--sb-bg:{theme['background']};--sb-text:{theme['text']};"
         f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{style_vars(theme)}}}</style>",
         f"<script>{SITE_SCRIPT}</script>",
+        None if ctx.get("preview") else _analytics_tags(ctx.get("info")) or None,
         "</head>",
         f"<body {_body_attrs(theme, toc)}>",
         _header(theme, site_name, logo, base_path, nav, top_sign_in),

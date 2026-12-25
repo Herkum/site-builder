@@ -3326,6 +3326,68 @@ table.sb-roster {
   margin-top: 16px;
 }
 
+/* Payments block: the Give online button (signed-in giving). */
+.sb-pay-online {
+  margin: 20px 0 0;
+}
+
+/* Store: Club Info's items for sale, each with a Buy button. */
+.sb-store-items.sb-store-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.sb-store-items.sb-store-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sb-store-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--sb-radius-md);
+  background: var(--sb-surface, #fff);
+}
+
+.sb-store-item h3,
+.sb-store-item p {
+  margin: 0;
+}
+
+.sb-store-img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--sb-radius-sm);
+}
+
+.sb-store-list .sb-store-img {
+  width: 96px;
+}
+
+.sb-store-price {
+  font-weight: 700;
+}
+
+.sb-store-desc {
+  font-size: var(--sb-fs-md);
+  opacity: 0.8;
+}
+
+.sb-store-buy {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.sb-store-note {
+  margin-top: 16px;
+}
+
 /* A sponsor's own message (Sponsors action), under its name. */
 .sb-sponsor-message {
   font-size: var(--sb-fs-md);
@@ -3769,4 +3831,86 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 [class*="sb-imgal-"] .sb-album-grid > * {
   flex: 0 1 240px;
   min-width: 180px;
+}
+
+/* Album photos open in a lightbox (SITE_SCRIPT, a[data-lightbox]); without
+   JS they open in full in a new tab. */
+.sb-lightbox {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0;
+  padding: 48px 64px;
+  border: 0;
+  background: rgb(0 0 0 / 92%);
+  color: #fff;
+}
+
+.sb-lightbox::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.sb-lightbox figure {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+}
+
+.sb-lightbox img {
+  max-width: 100%;
+  max-height: calc(100% - 48px);
+  object-fit: contain;
+}
+
+.sb-lightbox figcaption {
+  font-size: var(--sb-fs-md);
+  text-align: center;
+}
+
+.sb-lightbox button {
+  position: absolute;
+  border: 0;
+  background: rgb(255 255 255 / 15%);
+  color: #fff;
+  font-size: var(--sb-fs-xl);
+  cursor: pointer;
+}
+
+.sb-lightbox-go {
+  top: 50%;
+  width: 44px;
+  height: 64px;
+  border-radius: var(--sb-radius-sm);
+  transform: translateY(-50%);
+}
+
+.sb-lightbox-prev {
+  left: 12px;
+}
+
+.sb-lightbox-next {
+  right: 12px;
+}
+
+.sb-lightbox[data-single] .sb-lightbox-go {
+  display: none;
+}
+
+.sb-lightbox-close {
+  top: 12px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+@media (max-width: 719px) {
+  .sb-lightbox {
+    padding: 48px 8px;
+  }
 }

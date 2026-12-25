@@ -42,7 +42,9 @@ values as `--sb-*` variables (`STYLE_VARS`, `style_vars`/`styleVars`);
   `header_icon_place` (title, or `corner` with a centered title; not in the
   side menu or on phones); `header_links` beside/below (top header only).
   Always: `header_signin` ("" in the page links, `header`/`both` in Header
-  + side menu's top band, `hidden`) and `header_signin_label`.
+  + side menu's top band, `hidden`) and `header_signin_label`;
+  `header_signin_icon` (`on`: a person icon before the label, `only`: the
+  icon alone with an aria-label; `sb-signin-icon`, `sb-account`).
   `footer_bg`/`footer_text` (same choices; `sb-ftr`, `sb-ftr-filled`,
   `--sb-ftr-*`; unset = page colors, softened). Drop-downs use the Card
   color. `footer_contact`/`footer_socials` (`"on"`) add Club Info contacts
@@ -91,7 +93,8 @@ default); classes only for non-default choices.
   full-width `image`, Contact's `staff` (`convert_old_settings.py` made a
   Background panel and a Staff block), `layout_width`/`block_width`,
   `layout_position`/`block_position`.
-- **Text alignment** (`content_align`; default site `block_align`;
+- **Text alignment** (`content_align`; default site `block_align`
+  left/center/right;
   `sb-lay-<align>` on heading, text, buttons). Older blocks keep
   `layout_align`; the Hero keeps its own.
 - **Background panel** (`layout_bg_on`, `_panel`/`panel()`): color
@@ -103,6 +106,10 @@ default); classes only for non-default choices.
   `barOn`/`_bar_on`) moves the heading into a strip
   (`<div class="sb-bar">` first in `.sb-inner`, by `renderBlock`/
   `render_block`; `blockHeading` then returns ""). Not the Hero.
+- **Boxed blocks** (site `block_box: "on"`, `block_box_bar`
+  black/accent/secondary): every block without its own `layout_bg_on`
+  key gets a light panel, border, rounded corners and a title bar
+  (`boxed`/`_boxed`, before `panel()`). Not the Hero.
 - A section's class is `sb-<type>`, so a same-named inner element needs a
   qualified selector (`div.sb-video`).
 
@@ -136,6 +143,17 @@ default); classes only for non-default choices.
   `sb-packages-cta`, default
   `mailto:{{club.email}}`); `note` Markdown under. None: preview
   placeholder, published pages skip it.
+- **Payments** (`payments`): Club Info's payment methods (`purpose`,
+  `layout`); `online: "on"` adds a **Give online** button (`buttonText`)
+  to the sign-in link + `/give[/<purpose>]` (`sb-pay-online`); with it
+  and no methods, only the button shows. No methods and no button:
+  preview examples, published pages skip it.
+- **Store** (`store`): Club Info's `store` items with `on` and a valid
+  12-hex `item_id`, as `cards`/`list` (`sb-store-items`, `sb-store-item`:
+  https picture, name, price via `packagePrice`, description) with a
+  **Buy** button (`buttonText`) to the sign-in link + `/store/<item_id>`;
+  `note` Markdown under. None: preview placeholder, published pages skip
+  it. In the fingerprint (`store`), as are the analytics IDs.
 - **Registration** (`registration`): the club's programs (`ctx.programs`
   = `common.public_programs`: open or closed, never draft; dates from the
   season; no capacity, waivers, questions or donations; the sites GET's
@@ -158,6 +176,9 @@ default); classes only for non-default choices.
   `show_on_site`, email only with `show_email`; never Scorekeeper-only
   staff (`scorekeeperOnly`/`scorekeeper_only`; Edit Access hides their
   website fields).
+- **Photo previews**: Staff, Roster and Schedule & News cards draw a
+  row's `photo_preview`/`image_preview` when set (`smallPhoto`/
+  `_small_photo`), else the photo; post popups draw the photo itself.
 - **Roster** (`ctx.players`, `ctx.teams`; public fields): `teams` in order,
   headed when 2+ (old `team` works); table or cards (square photos);
   height/weight only with `size: show`; table names open a popup.
@@ -214,8 +235,12 @@ default); classes only for non-default choices.
     unset ‹ › (`data-carousel-go`), `off`, `dots` (empty
     `sb-carousel-dots` + `sb-carousel-dotted` that SITE_SCRIPT fills),
     `both`. One timer finds carousels each tick, so preview swaps work.
-  - Album photos open in full; videos play in place; album cards link to
-    album pages (`albumItem`, `albumCards`).
+  - Album photos open in a **lightbox** (`data-lightbox` links; SITE_SCRIPT
+    builds one `<dialog class="sb-lightbox">` with ‹ › and arrow keys,
+    scoped to the block; plain links without JS); videos play in place;
+    album cards link to album pages (`albumItem`, `albumCards`). The
+    preview opens album pages in place (`albumPages`, Preview.jsx's
+    album bar).
 
   `image_align` left/center/right (`sb-imgal-*`; grids become fixed tiles).
   Older blocks keep `width` narrow/wide/full (`imageOwnWidth`/
@@ -255,8 +280,13 @@ Lambda queries the tables.
   `sb-has-toc` shifts header, title band and footer to line up.
 - **One script**: pages carry only `SITE_SCRIPT` (both ports): phone menu
   below 720px, team filters, calendars, paging, popups, Spotlight,
-  carousels. Things hide only once it ran (`html.sb-js`). User content
-  never adds script; safety tests count `<script`.
+  carousels, the lightbox. Things hide only once it ran (`html.sb-js`).
+  User content never adds script; safety tests count `<script`.
+- **Analytics** (Club Info `analytics_ga` `G-…`, `analytics_pixel`
+  digits; `analyticsIds`/`analytics_ids` re-check them): published pages
+  only (never the preview) add the GA gtag and/or Meta Pixel snippets
+  after SITE_SCRIPT (`analyticsTags`/`_analytics_tags`), and the cookie
+  policy (`cookiePolicy`/`cookie_policy`) names them.
 
 ## Published layout
 

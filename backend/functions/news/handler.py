@@ -3,7 +3,7 @@ import uuid
 
 import boto3
 
-from common import (audited, club_for_role, json_body, json_response, refresh_site, valid_date)
+from common import (keep_preview, audited, club_for_role, json_body, json_response, refresh_site, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
@@ -11,7 +11,7 @@ albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 
 # News stories (events are schedule rows). A story can link an album
 # (album_id).
-TEXT_LIMITS = {"title": 150, "image": 500, "body": 5000}
+TEXT_LIMITS = {"title": 150, "image": 500, "image_preview": 500, "body": 5000}
 
 
 def _apply_fields(post, body):
@@ -21,6 +21,7 @@ def _apply_fields(post, body):
         if field in body:
             value = str(body.get(field) or "")
             post[field] = value[:limit] if field == "body" else value.strip()[:limit]
+    keep_preview(post, "image")
     for field in ("date", "end_date"):
         if field in body:
             value = body.get(field) or ""

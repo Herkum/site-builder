@@ -323,6 +323,17 @@ export const BLOCK_TYPES = {
         ],
         hint: "Add payment methods, and what each is for, in Club Info.",
       },
+      {
+        name: "online",
+        label: "Give online button",
+        type: "select",
+        options: [
+          ["", "No"],
+          ["on", "Yes"],
+        ],
+        hint: "Visitors sign in, then give by card (donations for non-profit clubs, else support payments). Test mode until Stripe.",
+      },
+      { name: "buttonText", label: "Button text", type: "text", showIf: (v) => v.online === "on", hint: "Blank = Give online." },
     ],
     defaults: { heading: "Ways to give", purpose: "donation", layout: "cards" },
   },
@@ -373,6 +384,25 @@ export const BLOCK_TYPES = {
       buttonText: "Register",
       note: "Sign in with the email the club has for your family. New to the club? Email us at {{club.email}}.",
     },
+  },
+  store: {
+    label: "Store",
+    description: "Things your club sells (from Club Info › Store), each with a Buy button: buyers sign in and pay online",
+    fields: [
+      { name: "heading", label: "Header", type: "text" },
+      {
+        name: "layout",
+        label: "Display",
+        type: "select",
+        options: [
+          ["cards", "Cards"],
+          ["list", "List"],
+        ],
+      },
+      { name: "buttonText", label: "Button text", type: "text", hint: "Blank = Buy." },
+      { name: "note", label: "Text under the items", type: "textarea", rows: 3, hint: "Optional, e.g. when orders are handed out. " + MARKDOWN_HINT },
+    ],
+    defaults: { heading: "Club store", layout: "cards", buttonText: "Buy", note: "Orders are handed out at practice." },
   },
   packages: {
     label: "Sponsor packages",

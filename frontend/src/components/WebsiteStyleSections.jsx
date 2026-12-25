@@ -1044,6 +1044,17 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
         <TipLabel hint="The space between blocks that share a row (Block width 1/3, 1/2, 2/3).">Gap between side-by-side blocks</TipLabel>
         <Segmented label="Gap between side-by-side blocks" options={BLOCK_GAPS} value={theme.block_gap || ""} onChange={(v) => setTheme({ block_gap: v })} />
       </div>
+      <div className="field">
+        <TipLabel hint="Every block (but the old Hero) sits in a bordered box with its heading in a colored title bar. A block that sets its own Background keeps it.">Boxed blocks</TipLabel>
+        <Segmented label="Boxed blocks" options={[["", "Off"], ["on", "On"]]} value={theme.block_box || ""} onChange={(v) => setTheme({ block_box: v })} />
+      </div>
+      {theme.block_box === "on" && (
+        <div className="field">
+          <TipLabel hint="The title bar's color. Words turn white or near-black to stay readable.">Title bar color</TipLabel>
+          <Segmented label="Title bar color" options={[["black", "Black"], ["accent", "Accent"], ["secondary", "Secondary"]]}
+            value={theme.block_box_bar || "black"} onChange={(v) => setTheme({ block_box_bar: v })} />
+        </div>
+      )}
     </section>
   );
 }

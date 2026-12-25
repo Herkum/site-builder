@@ -7,7 +7,9 @@ import uuid
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (access_blocked, audited, caller_email, club_today, family_open, family_players, json_body, json_response, query_all, runs_club, staff_member, staff_roles, valid_date)
+from datetime import date, timedelta
+
+from common import (access_blocked, app_link, audited, caller_email, club_today, family_open, family_players, json_body, json_response, normalize_phone, query_all, runs_club, send_email, send_sms_bulk, staff_member, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -16,6 +18,7 @@ players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
 families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
 locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
+schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 
 # Volunteer sign-up sheets (docs/access.md, Volunteer sign-up). One sheet =
 # one team, one date/time and place, and slots: what's needed ("Snacks")
@@ -28,6 +31,15 @@ signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
 #   sign-ups and who's volunteering, nothing more
 # Volunteers are kept on the sheet row; `revision` makes each write
 # conditional, so two parents can't take the last spot at once.
+#
+# A **club-wide** sheet has team_id "" (CLUB): club admins manage it, every
+# parent of an open family may volunteer, every coach reads it. A sheet may
+# be **for a game or event** (`game_id`, a Schedule row of its team, or a
+# club-wide event): picking it fills the date, time and place. Taking a
+# spot emails a confirmation; a daily run (`{"reminders": true}`) emails
+# each volunteer the day before (optional emails: opt-outs skipped);
+# managers can message a sheet's volunteers.
+CLUB = ""
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 MAX_SLOTS = 20
 MAX_NEEDED = 50
@@ -55,7 +67,7 @@ def _club(site_id, email):
     teams = {t["team_id"]: t for t in query_all(teams_table, site_id)}
     coach_of = {tid for tid, t in teams.items() if email in map(_lower, t.get("coach_emails") or [])} \
         if "coach" in staff_roles(member) else set()
-    parent_of, name = set(), ""
+    parent_of, name, any_family = set(), "", False
     if not access_blocked(site_id, email):
         players = {p["player_id"]: p for p in query_all(players_table, site_id)}
         for family in query_all(families_table, site_id):
@@ -66,12 +78,33 @@ def _club(site_id, email):
             if not me:
                 continue
             name = name or str(me.get("name") or "").strip()
+            any_family = True
             parent_of |= {players[pid].get("team_id") for pid in family_players(family) if pid in players} - {"", None}
     manages = {tid for tid in parent_of if email in map(_lower, teams[tid].get("team_parent_emails") or [])} if parent_of else set()
     if admin:
-        manages = set(teams)
-    return {"site": site, "today": today, "admin": admin, "teams": teams, "parent_of": parent_of & set(teams),
+        manages = set(teams) | {CLUB}
+    parent_of &= set(teams)
+    if any_family:
+        parent_of.add(CLUB)
+    if "coach" in staff_roles(member):
+        coach_of.add(CLUB)
+    return {"site": site, "today": today, "admin": admin, "teams": teams, "parent_of": parent_of,
             "coach_of": coach_of, "manages": manages, "name": name}
+
+
+def _game_label(game):
+    if not game:
+        return ""
+    if game.get("kind") == "event":
+        return str(game.get("title") or "Event")
+    if game.get("kind") == "practice":
+        return "Practice"
+    side = "at" if game.get("home_away") == "away" else "vs"
+    return f"Game {side} {game.get('opponent') or 'TBD'}"
+
+
+def _game(site_id, game_id):
+    return schedule_table.get_item(Key={"site_id": site_id, "game_id": game_id}).get("Item") if game_id else None
 
 
 def _visible(club):
@@ -93,8 +126,10 @@ def _view(club, sheet, email):
             "volunteers": [{"id": _person_id(site_id, v.get("email", "")), "name": v.get("name") or "Parent",
                             "mine": v.get("email") == email} for v in volunteers],
         })
+    game = _game(site_id, sheet.get("game_id"))
     return {**{f: sheet.get(f, "") for f in ("sheet_id", "team_id", "title", "date", "start_time", "end_time", "location_id",
-                                            "location", "notes")},
+                                            "location", "notes", "game_id")},
+            "game": {"label": _game_label(game), "date": game.get("date", ""), "kind": game.get("kind", "")} if game else None,
             "revision": sheet.get("revision", 0), "past": past, "can_manage": team_id in club["manages"], "slots": slots}
 
 
@@ -103,6 +138,20 @@ def _clean(club, sheet, body):
     for field, limit in (("title", 100), ("location", 200), ("notes", 2000)):
         if field in body:
             sheet[field] = str(body.get(field) or "").strip()[:limit]
+    if "game_id" in body:
+        game_id = str(body.get("game_id") or "")
+        game = _game(club["site"]["site_id"], game_id)
+        if game_id and (not game or (game.get("team_id") or CLUB) not in (sheet.get("team_id"), CLUB)
+                        or (sheet.get("team_id") == CLUB and game.get("team_id"))):
+            return "Pick a game or event of this sign-up's team."
+        sheet["game_id"] = game_id
+        if game and not sheet.get("title"):
+            sheet["title"] = _game_label(game)[:100]
+        if game:  # the game's date, time and place, unless the body sets its own
+            for field, source in (("date", "date"), ("start_time", "time"), ("end_time", "end_time"), ("location_id", "location_id")):
+                timed = field in ("start_time", "end_time")
+                if not body.get(field) and game.get(source) and (not timed or TIME_RE.fullmatch(str(game[source]))):
+                    body = {**body, field: game[source]}
     if not sheet.get("title"):
         return "Give the sign-up a title, like \"Home game vs Eagles\"."
     if "date" in body:
@@ -111,7 +160,7 @@ def _clean(club, sheet, body):
         return "Choose a date."
     for field in ("start_time", "end_time"):
         if field in body:
-            value = str(body.get(field) or "")
+            value = str(body.get(field) or "")[:5]
             if value and not TIME_RE.fullmatch(value):
                 return "Times must be HH:MM (24-hour)."
             sheet[field] = value
@@ -169,11 +218,19 @@ def _list(club, email):
     visible = _visible(club)
     sheets = sorted((s for s in query_all(signups_table, site_id) if s.get("team_id") in visible),
                     key=lambda s: (s.get("date", ""), s.get("start_time", ""), s.get("title", "")))
-    teams = sorted((club["teams"][tid] for tid in visible), key=lambda t: (t.get("order", 0), t.get("name", "")))
+    teams = sorted((club["teams"][tid] for tid in visible if tid != CLUB), key=lambda t: (t.get("order", 0), t.get("name", "")))
+    if CLUB in visible:
+        teams.insert(0, {"team_id": CLUB, "name": "Whole club", "division": ""})
+    # Upcoming games and events a manager can tie a sign-up to.
+    games = [{"game_id": g["game_id"], "team_id": g.get("team_id") or CLUB, "label": _game_label(g), "date": g.get("date", ""),
+              "time": g.get("time", "")}
+             for g in query_all(schedule_table, site_id)
+             if (g.get("team_id") or CLUB) in club["manages"] and g.get("kind") in ("game", "event") and g.get("date", "") >= club["today"]]
     return json_response(200, {
         "admin": club["admin"], "today": club["today"],
         "teams": [{"team_id": t["team_id"], "name": t.get("name", ""), "division": t.get("division", ""),
                    "can_manage": t["team_id"] in club["manages"], "parent": t["team_id"] in club["parent_of"]} for t in teams],
+        "games": sorted(games, key=lambda g: (g["date"], g["time"])),
         "locations": [{f: loc.get(f, "") for f in ("location_id", "name", "address")} for loc in query_all(locations_table, site_id)],
         "sheets": [_view(club, s, email) for s in sheets],
     })
@@ -190,7 +247,7 @@ def _save(club, email, sheet_id, body):
             return json_response(403, {"error": "Only the team's Team Parents and club admins change sign-ups."})
         if "revision" in body and body["revision"] != sheet.get("revision"):
             return json_response(409, {"error": "Someone changed this sign-up. Reload it and try again."})
-        team_id = str(body.get("team_id") or sheet["team_id"])
+        team_id = str(body.get("team_id", sheet["team_id"]) or "")
     else:
         sheet = {"site_id": site_id, "sheet_id": str(uuid.uuid4()), "created_at": now, "created_by": email,
                  "title": "", "date": "", "start_time": "", "end_time": "", "location_id": "", "location": "", "notes": "",
@@ -199,7 +256,8 @@ def _save(club, email, sheet_id, body):
         if "slots" not in body:
             return json_response(400, {"error": "Add at least one thing to volunteer for."})
     if team_id not in club["manages"]:
-        return json_response(403, {"error": "Choose a team you're the Team Parent of."})
+        return json_response(403, {"error": "Only club admins post club-wide sign-ups." if team_id == CLUB else
+                                            "Choose a team you're the Team Parent of."})
     sheet["team_id"] = team_id
     revision = int(sheet.get("revision", 0))
     error = _clean(club, sheet, body)
@@ -250,6 +308,7 @@ def _volunteer(club, email, sheet_id, slot_id, joining, person=None):
                 if len(volunteers) >= int(slot.get("needed", 1)):
                     return json_response(409, {"error": f"{slot.get('task') or 'This slot'} is full."})
                 kept = volunteers + [{"email": email, "name": club["name"] or "Parent", "at": int(time.time() * 1000)}]
+                joined = slot
             else:
                 kept = [v for v in volunteers if v.get("email") != email]
         if kept == volunteers:
@@ -257,14 +316,127 @@ def _volunteer(club, email, sheet_id, slot_id, joining, person=None):
         slot["volunteers"] = kept
         try:
             _write(sheet, int(sheet.get("revision", 0)))
+            if joining and not person:
+                _confirm(club, sheet, joined, email)
             return json_response(200, _view(club, sheet, email))
         except ClientError:
             continue  # someone else signed up at the same moment: read again
     return json_response(409, {"error": "Lots of people are signing up right now. Try again."})
 
 
+def _when(sheet):
+    day = date.fromisoformat(sheet["date"])
+    text = f"{day.strftime('%A')}, {day.strftime('%B')} {day.day}"
+
+    def clock(value):
+        h, m = int(value[:2]), value[3:5]
+        return f"{h % 12 or 12}:{m} {'PM' if h >= 12 else 'AM'}"
+    if sheet.get("start_time"):
+        text += f", {clock(sheet['start_time'])}" + (f" to {clock(sheet['end_time'])}" if sheet.get("end_time") else "")
+    return text
+
+
+def _place_text(site_id, sheet):
+    if sheet.get("location_id"):
+        loc = locations_table.get_item(Key={"site_id": site_id, "location_id": sheet["location_id"]}).get("Item") or {}
+        return ", ".join(filter(None, (loc.get("name"), loc.get("address"))))
+    return sheet.get("location") or ""
+
+
+def _details(site_id, sheet, task):
+    lines = [f"What: {task}", f"Sign-up: {sheet.get('title') or 'Volunteer sign-up'}", f"When: {_when(sheet)}"]
+    place = _place_text(site_id, sheet)
+    if place:
+        lines.append(f"Where: {place}")
+    if sheet.get("notes"):
+        lines.append(f"Notes: {sheet['notes']}")
+    lines.append(f"Change or drop out: {app_link(f'#/sites/{site_id}/parent/signups')}")
+    return "\n".join(lines)
+
+
+def _confirm(club, sheet, slot, email):
+    site = club["site"]
+    send_email([email], f"You're signed up: {slot.get('task') or 'volunteer'}",
+               f"Thanks for volunteering with {site.get('name') or 'the club'}!\n\n"
+               f"{_details(site['site_id'], sheet, slot.get('task') or 'Volunteer')}", site=site)
+
+
+def _phones(site_id):
+    """Sign-in email -> phone, from the club's families (texts still need
+    that phone's consent: send_sms_bulk)."""
+    phones = {}
+    for family in query_all(families_table, site_id):
+        for person in [family.get("parent") or {}] + list(family.get("contacts") or []):
+            email = _lower(person.get("email"))
+            if email and normalize_phone(person.get("phone")):
+                phones.setdefault(email, person["phone"])
+    return phones
+
+
+def _remind():
+    """Daily: email (and text, where the phone agreed to texts) each
+    volunteer of tomorrow's sign-ups (club time zone), once per sheet and
+    date."""
+    sent = 0
+    texts = 0
+    kwargs = {}
+    while True:
+        page = sites_table.scan(**kwargs)
+        for site in page.get("Items", []):
+            site_id = site["site_id"]
+            tomorrow = (date.fromisoformat(club_today(site)) + timedelta(days=1)).isoformat()
+            phones = None
+            for sheet in query_all(signups_table, site_id):
+                if sheet.get("date") != tomorrow or sheet.get("reminded_on") == tomorrow:
+                    continue
+                if phones is None:
+                    phones = _phones(site_id)
+                for slot in sheet.get("slots") or []:
+                    for v in slot.get("volunteers") or []:
+                        sent += send_email([v.get("email")], f"Reminder: {slot.get('task') or 'volunteering'} tomorrow",
+                                           f"A reminder that you're volunteering with {site.get('name') or 'the club'} tomorrow.\n\n"
+                                           f"{_details(site_id, sheet, slot.get('task') or 'Volunteer')}", site=site, optional=True)
+                    numbers = [phones[v["email"]] for v in slot.get("volunteers") or [] if v.get("email") in phones]
+                    if numbers:
+                        place = _place_text(site_id, sheet)
+                        text = (f"Reminder: you're volunteering tomorrow ({slot.get('task') or 'volunteer'}), "
+                                f"{sheet.get('title') or 'sign-up'}, {_when(sheet)}" + (f", {place}" if place else "") + ".")
+                        texts += len(send_sms_bulk(site, numbers, text[:400])[0])
+                sheet["reminded_on"] = tomorrow
+                try:
+                    _write(sheet, int(sheet.get("revision", 0)))
+                except ClientError:
+                    pass  # changed meanwhile; the reminders went
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    return {"reminders": sent, "texts": texts}
+
+
+def _message(club, email, sheet_id, body):
+    """Managers email a sheet's volunteers (club updates: opt-outs skipped)."""
+    site = club["site"]
+    sheet = _get_sheet(site["site_id"], sheet_id)
+    if not sheet or sheet.get("team_id") not in _visible(club):
+        return json_response(404, {"error": "not found"})
+    if sheet["team_id"] not in club["manages"]:
+        return json_response(403, {"error": "Only the sign-up's managers message its volunteers."})
+    text = str(body.get("body") or "").strip()
+    subject = " ".join(str(body.get("subject") or "").split())[:120] or f"About {sheet.get('title') or 'your sign-up'}"
+    if not text or len(text) > 2000:
+        return json_response(400, {"error": "Write a message (up to 2,000 characters)."})
+    emails = {v.get("email") for s in sheet.get("slots") or [] for v in s.get("volunteers") or []} - {None, ""}
+    if not emails:
+        return json_response(400, {"error": "Nobody has signed up yet."})
+    sent = send_email(sorted(emails), subject, f"{text}\n\n—\n{sheet.get('title') or 'Volunteer sign-up'}: {_when(sheet)}",
+                      site=site, optional=True)
+    return json_response(200, {"sent": sent, "volunteers": len(emails)})
+
+
 @audited
 def handler(event, context):
+    if event.get("reminders") is True and "requestContext" not in event:
+        return _remind()
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})
@@ -275,6 +447,8 @@ def handler(event, context):
     if not club or not _visible(club) and not club["admin"]:
         return json_response(404, {"error": "not found"})
     sheet_id, slot_id = path.get("sheet_id"), path.get("slot_id")
+    if sheet_id and method == "POST" and str(event.get("routeKey", "")).endswith("/message"):
+        return _message(club, email, sheet_id, json_body(event))
     if slot_id and method in ("POST", "DELETE"):
         person = (event.get("queryStringParameters") or {}).get("person")
         return _volunteer(club, email, sheet_id, slot_id, method == "POST", person)

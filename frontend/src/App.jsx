@@ -5,6 +5,8 @@ import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
 import Editor from "./components/Editor.jsx";
 import FamilyPortal from "./components/FamilyPortal.jsx";
+import Platform from "./components/Platform.jsx";
+import Give from "./components/Give.jsx";
 import JoinClub from "./components/JoinClub.jsx";
 import Unsubscribe from "./components/Unsubscribe.jsx";
 import { WORKSPACES, clubRoles, workspaceBySlug, workspaceHref } from "./workspaces.js";
@@ -31,8 +33,13 @@ function useHashRoute() {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   if (hash === "#/register") return { name: "register" };
+  if (hash === "#/platform") return { name: "platform" };
   const unsubscribe = hash.match(/^#\/unsubscribe\/([\w-]+)/);
   if (unsubscribe) return { name: "unsubscribe", token: unsubscribe[1] };
+  // Giving and the store: #/club/<id>/give[/donation|support|pay/<id>|paid/<id>],
+  // #/club/<id>/store[/<item_id>].
+  const give = hash.match(/^#\/club\/([\w-]+)\/(give|store)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  if (give) return { name: "give", siteId: give[1], mode: give[2], arg: give[3] || "", paymentId: give[4] || "" };
   const club = hash.match(/^#\/club\/([\w-]+)(\/register)?/);
   if (club) return { name: "club", siteId: club[1], register: !!club[2] };
   const match = hash.match(/^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
@@ -87,18 +94,20 @@ function ClubLink({ siteId, email, register }) {
   );
 }
 
-function SignIn({ registering, joining, error }) {
+function SignIn({ registering, joining, giving, error }) {
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
         <div className="logo-mark" aria-hidden="true" />
-        <h1>{registering ? "Register a new club" : "Club member sign-in"}</h1>
+        <h1>{registering ? "Register a new club" : giving ? "Sign in to continue" : "Club member sign-in"}</h1>
         <p>
           {registering
             ? "Sign in or create an account to set up your club website. You’ll be the club’s first administrator."
             : joining
               ? "Sign in, or create an account if you're new to the club, to register your children."
-              : "Use the email your club has on file for you as a player, parent, coach or staff member."}
+              : giving
+                ? "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email."
+                : "Use the email your club has on file for you as a player, parent, coach or staff member."}
         </p>
         {error && <p className="error-text" role="alert">{error}</p>}
         <button className="btn btn-primary btn-lg" onClick={startLogin}>
@@ -173,11 +182,16 @@ export default function App() {
   if (auth === "pending") return <div className="centered-page">Signing in…</div>;
 
   if (auth === "out") {
-    return <SignIn registering={route.name === "register"} joining={route.name === "club" && route.register} error={authError} />;
+    return <SignIn registering={route.name === "register"} joining={route.name === "club" && route.register}
+      giving={route.name === "give"} error={authError} />;
   }
 
   let screen;
-  if (route.name === "club") {
+  if (route.name === "platform") {
+    screen = <Platform />;
+  } else if (route.name === "give") {
+    screen = <Give key={route.siteId} siteId={route.siteId} mode={route.mode} arg={route.arg} paymentId={route.paymentId} />;
+  } else if (route.name === "club") {
     screen = <ClubLink siteId={route.siteId} email={currentEmail()} register={route.register} />;
   } else if (route.name === "editor" && WORKSPACES[workspaceBySlug(route.workspace)]?.family) {
     screen = <FamilyPortal key={`${route.siteId}/${route.workspace}`} siteId={route.siteId} workspace={route.workspace} action={route.action} />;

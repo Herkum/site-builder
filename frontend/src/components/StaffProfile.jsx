@@ -12,7 +12,7 @@ const rolesOf = (m) => (Array.isArray(m?.roles) ? m.roles : m?.role ? [m.role] :
 export default function StaffProfile({ club, setClub, myEmail }) {
   const me = club.staff.find((m) => m.email === myEmail) || { email: myEmail };
   const [values, setValues] = useState(() => ({
-    name: me.name || "", title: me.title || "", phone: me.phone || "", photo: me.photo || "", bio: me.bio || "",
+    name: me.name || "", title: me.title || "", phone: me.phone || "", photo: me.photo || "", photo_preview: me.photo_preview || "", bio: me.bio || "",
     show_on_site: me.show_on_site === true, show_email: me.show_email === true,
   }));
   const [busy, setBusy] = useState(false);
@@ -42,7 +42,7 @@ export default function StaffProfile({ club, setClub, myEmail }) {
       { name: "show_on_site", label: "Website", type: "checkbox", text: "Show me on the website (Staff blocks)", half: true },
       { name: "show_email", label: "Public email", type: "checkbox", text: `Show my email (${myEmail})`, half: true },
       { name: "phone", label: "Public phone", type: "text", placeholder: "Optional", half: true },
-      { name: "photo", label: "Photo", type: "image", crop: 1 },
+      { name: "photo", label: "Photo", type: "image", crop: 1, preview: true },
       { name: "bio", label: "Profile", type: "textarea", rows: 4, placeholder: "Background, experience, what you love about the game" },
     ]),
   ];

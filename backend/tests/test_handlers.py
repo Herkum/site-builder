@@ -7,6 +7,7 @@ import importlib.util
 import json
 import time
 import os
+import re
 import sys
 import types
 import unittest
@@ -124,13 +125,19 @@ class FakeTable:
         item = self.items[self._key(Key)]
         names = ExpressionAttributeNames or {}
         values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=str))
-        if UpdateExpression.startswith("SET "):
-            for assignment in UpdateExpression[4:].split(", "):
-                field, placeholder = assignment.split(" = ")
-                item[names.get(field, field)] = values[placeholder]
-        elif UpdateExpression.startswith("REMOVE "):
-            for field in UpdateExpression[7:].split(", "):
-                item.pop(field, None)
+        # Clauses in either order: "SET a = :x REMOVE b".
+        for verb, body in re.findall(r"(SET|REMOVE) (.*?)(?= (?:SET|REMOVE) |$)", UpdateExpression):
+            if verb == "SET":
+                for assignment in body.split(", "):
+                    field, placeholder = assignment.split(" = ")
+                    *parents, leaf = [names.get(part, part) for part in field.split(".")]
+                    target = item
+                    for part in parents:  # a nested map path, which must exist
+                        target = target[part]
+                    target[leaf] = values[placeholder]
+            else:
+                for field in body.split(", "):
+                    item.pop(names.get(field, field), None)
 
     def scan(self, **kwargs):
         # FilterExpression is ignored; callers re-check what they need.
@@ -259,6 +266,14 @@ class FakeS3:
             else:
                 self.objects.pop(o["Key"], None)
 
+    def list_object_versions(self, Bucket, Prefix, **kwargs):
+        found = {"Versions": [], "DeleteMarkers": [], "IsTruncated": False}
+        for key, versions in self.versions.items():
+            if key.startswith(Prefix):
+                for v in versions:
+                    found["DeleteMarkers" if v.get("marker") else "Versions"].append({"Key": key, "VersionId": v["VersionId"]})
+        return found
+
     def generate_presigned_url(self, method, Params, ExpiresIn):
         self.signed = dict(Params, ExpiresIn=ExpiresIn)
         return f"https://signed.example/{Params['Key']}?version={Params.get('VersionId', '')}"
@@ -295,6 +310,8 @@ TABLE_KEYS = {
     "Registrations": ("site_id", "registration_id"),
     "Messages": ("site_id", "msg_key"),
     "Outbox": ("site_id", "outbox_id"),
+    "People": ("site_id", "person_id"),
+    "BillSchedules": ("site_id", "schedule_id"),
     "Signups": ("site_id", "sheet_id"),
     "Ledger": ("site_id", "entry_id"),
     "Payments": ("site_id", "payment_id"),
@@ -386,6 +403,8 @@ def install_fakes():
             "REGISTRATIONS_TABLE_NAME": "Registrations",
             "MESSAGES_TABLE_NAME": "Messages",
             "OUTBOX_TABLE_NAME": "Outbox",
+            "PEOPLE_TABLE_NAME": "People",
+            "BILL_SCHEDULES_TABLE_NAME": "BillSchedules",
             "SIGNUPS_TABLE_NAME": "Signups",
             "LEDGER_TABLE_NAME": "Ledger",
             "PAYMENTS_TABLE_NAME": "Payments",
@@ -2159,6 +2178,32 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(put(BOB, BOB, {"name": "", "show_on_site": True})[0], 400)
         self.assertEqual(put(DAN, DAN, {"name": "x"})[0], 404)  # not staff
 
+    def test_send_to_families_who_owe_and_saved_lists(self):
+        sid, _team, _other, _sam = self.family_club()
+        dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == DAN.lower())
+        self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": dan["family_id"], "amount_cents": 1000, "description": "Fee"})
+        groups = self.outbox("GET", ALICE, sid)[1]["groups"]
+        self.assertIn("unpaid", groups)
+        SNS.sent.clear()
+        status, row = self.outbox("POST", ALICE, sid, body={"channels": ["email"], "groups": ["unpaid"], "subject": "Dues",
+                                                            "body": "Please pay"})
+        self.assertEqual(status, 201, row)
+        self.assertGreaterEqual(row["results"]["emails"], 1)  # Dan's family (its notified contacts too)
+        self.assertIn(DAN.lower(), SNS.sent[-1]["message"].lower())
+        self.assertNotIn(ERIN.lower(), SNS.sent[-1]["message"].lower())  # owes nothing
+        # A saved list: families and staff, admins only.
+        e = event("PUT", user=ALICE, site_id=sid, body={"lists": [{"name": "Board", "family_ids": [dan["family_id"]],
+                                                                   "staff_emails": [BOB]}]})
+        e["routeKey"] = "PUT /sites/{site_id}/outbox-lists"
+        saved = json.loads(self.messages.handler(e, None)["body"])
+        list_id = saved["lists"][0]["list_id"]
+        e["requestContext"]["authorizer"]["jwt"]["claims"]["email"] = BOB
+        self.assertEqual(self.messages.handler(e, None)["statusCode"], 403)
+        status, row = self.outbox("POST", ALICE, sid, body={"channels": ["email"], "groups": [f"list:{list_id}"], "subject": "Board",
+                                                            "body": "Meeting"})
+        self.assertEqual((status, row["audience"]), (201, "Whole club: Board"), row)
+        self.assertIn(BOB.lower(), SNS.sent[-1]["message"].lower())
+
     def test_send_email_and_text_now_or_later(self):
         sid, team, other, sam = self.family_club()
         tid = team["team_id"]
@@ -2202,7 +2247,8 @@ class HandlerTest(unittest.TestCase):
         status, queued = self.outbox("POST", ALICE, sid, body=dict(base, team_id=tid, send_at=later))
         status, canceled = self.outbox("DELETE", ALICE, sid, queued["outbox_id"])
         self.assertEqual((status, canceled["status"]), (200, "canceled"))
-        self.assertEqual([r["status"] for r in self.outbox("GET", ALICE, sid)[1]["rows"]], ["canceled", "sent", "sent"])
+        # Newest first; rows made in the same millisecond may tie.
+        self.assertEqual(sorted(r["status"] for r in self.outbox("GET", ALICE, sid)[1]["rows"]), ["canceled", "sent", "sent"])
         self.assertEqual(len(self.outbox("GET", BOB, sid)[1]["rows"]), 1)  # their own
         # An Announcement can also go by email, now or later.
         status, posted = self.msg("POST", BOB, sid, tid, "announcements",
@@ -2439,6 +2485,47 @@ class HandlerTest(unittest.TestCase):
         result = self.signups.handler(e, None)
         return result["statusCode"], json.loads(result["body"]) if result["body"] else {}
 
+    def test_signups_club_wide_games_reminders_and_messages(self):
+        sid, team, other, _sam = self.family_club()
+        tid = team["team_id"]
+        game = call(self.schedule, "POST", site_id=sid, body={"kind": "game", "team_id": tid, "date": "2099-02-01", "time": "18:30",
+                                                              "opponent": "Eagles"})[1]
+        other_game = call(self.schedule, "POST", site_id=sid, body={"kind": "game", "team_id": other["team_id"], "date": "2099-02-01",
+                                                                    "opponent": "Hawks"})[1]
+        # A sheet for a game takes its date, time and a title.
+        self.assertEqual(self.signup("POST", ERIN, sid, body={"team_id": tid, "game_id": other_game["game_id"],
+                                                              "slots": [{"task": "Snacks", "needed": 1}]})[0], 400)
+        status, made = self.signup("POST", ERIN, sid, body={"team_id": tid, "game_id": game["game_id"],
+                                                            "slots": [{"task": "Snacks", "needed": 1}]})
+        self.assertEqual((status, made["title"], made["date"], made["start_time"], made["game"]["label"]),
+                         (201, "Game vs Eagles", "2099-02-01", "18:30", "Game vs Eagles"), made)
+        self.assertIn(game["game_id"], [g["game_id"] for g in self.signup("GET", ERIN, sid)[1]["games"]])
+        # Club-wide: admins post; any parent volunteers; Team Parents can't post one.
+        club = {"team_id": "", "title": "Field cleanup", "date": "2099-03-01", "slots": [{"task": "Rakes", "needed": 5}]}
+        self.assertEqual(self.signup("POST", ERIN, sid, body=club)[0], 403)
+        status, wide = self.signup("POST", ALICE, sid, body=club)
+        self.assertEqual((status, wide["team_id"]), (201, ""), wide)
+        SNS.sent.clear()
+        status, after = self.signup("POST", DAN, sid, wide["sheet_id"], wide["slots"][0]["slot_id"])
+        self.assertEqual((status, after["slots"][0]["filled"]), (200, 1), after)
+        self.assertTrue(any("You're signed up: Rakes" in m["subject"] for m in SNS.sent))  # a confirmation
+        # Managers message the volunteers; others can't.
+        self.assertEqual(self.signup_message(DAN, sid, wide["sheet_id"], {"body": "Bring gloves"})[0], 403)
+        status, sent = self.signup_message(ALICE, sid, wide["sheet_id"], {"body": "Bring gloves"})
+        self.assertEqual((status, sent["volunteers"]), (200, 1), sent)
+        # The day before, each volunteer gets a reminder, once.
+        self.signups.club_today = lambda site: "2099-02-28"
+        SNS.sent.clear()
+        self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 1)
+        self.assertIn("Reminder: Rakes tomorrow", SNS.sent[-1]["subject"])
+        self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 0)
+
+    def signup_message(self, user, sid, sheet_id, body):
+        e = event("POST", user=user, body=body, site_id=sid, sheet_id=sheet_id)
+        e["routeKey"] = "POST /sites/{site_id}/signups/{sheet_id}/message"
+        result = self.signups.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
     def test_signups_team_parents_manage_parents_volunteer(self):
         sid, team, other, _sam = self.family_club()
         tid = team["team_id"]
@@ -2481,12 +2568,12 @@ class HandlerTest(unittest.TestCase):
         coach = self.signup("GET", BOB, sid)[1]
         mine = next(s for s in coach["sheets"] if s["sheet_id"] == sheet_id)
         self.assertEqual((mine["can_manage"], mine["slots"][0]["can_sign_up"], mine["slots"][0]["filled"]), (False, False, 2))
-        self.assertEqual([t["team_id"] for t in coach["teams"]], [tid])
+        self.assertEqual([t["team_id"] for t in coach["teams"]], ["", tid])  # club-wide sheets too
         self.assertEqual(self.signup("POST", BOB, sid, sheet_id, clock)[0], 403)
         self.assertEqual(self.signup("PUT", BOB, sid, sheet_id, body={"title": "x"})[0], 403)
         self.assertEqual(self.signup("POST", BOB, sid, body=sheet)[0], 403)
         call(self.teams, "PUT", body={"coach_emails": []}, site_id=sid, team_id=tid)
-        self.assertEqual(self.signup("GET", BOB, sid)[0], 404)
+        self.assertNotIn(sheet_id, [s["sheet_id"] for s in self.signup("GET", BOB, sid)[1]["sheets"]])
         # Can't lower below or remove a slot with volunteers; can add slots.
         status, body = self.signup("PUT", ERIN, sid, sheet_id, body={"slots": [{"slot_id": snacks, "task": "Snacks", "needed": 1},
                                                                              {"slot_id": clock, "task": "Clock", "needed": 1}]})
@@ -2529,6 +2616,115 @@ class HandlerTest(unittest.TestCase):
         e["routeKey"] = f"{method} /sites/{{site_id}}/family/billing/checkout" + ("/{payment_id}" if payment_id else "") + suffix
         result = self.billing.handler(e, None)
         return result["statusCode"], json.loads(result["body"])
+
+    def test_refunds_recurring_bills_reminders_and_bill_codes(self):
+        sid, team, _other, _sam = self.family_club()
+        dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")
+        fid = dan["family_id"]
+        # Refunds: at most the family's credit; they raise the balance.
+        self.bill("POST", ALICE, sid, body={"kind": "payment", "family_id": fid, "amount_cents": 5000, "method": "check"})
+        self.assertEqual(self.bill("POST", ALICE, sid, body={"kind": "refund", "family_id": fid, "amount_cents": 6000})[0], 400)
+        status, made = self.bill("POST", ALICE, sid, body={"kind": "refund", "family_id": fid, "amount_cents": 5000,
+                                                           "method": "check", "reference": "1042"})
+        self.assertEqual(status, 201, made)
+        family = next(f for f in self.bill("GET", ALICE, sid)[1]["families"] if f["family_id"] == fid)
+        self.assertEqual(family["balance_cents"], 0)
+        # A recurring bill for the team posts each month once, on its day.
+        self.assertEqual(self.bill_route("POST", sid, "schedules", {"description": "", "amount_cents": 100, "team_id": team["team_id"]})[0], 400)
+        status, sched = self.bill_route("POST", sid, "schedules", {"description": "Dues", "amount_cents": 2000, "team_id": team["team_id"],
+                                                                    "day": 5, "due_days": 10, "start_month": "2027-01"})
+        self.assertEqual(status, 201, sched)
+        self.billing.club_today = lambda site: "2027-01-04"
+        self.assertEqual(self.billing.handler({"billing_daily": True}, None)["posted"], 0)  # not its day yet
+        self.billing.club_today = lambda site: "2027-01-06"
+        first = self.billing.handler({"billing_daily": True}, None)["posted"]
+        self.assertGreater(first, 0)
+        self.assertEqual(self.billing.handler({"billing_daily": True}, None)["posted"], 0)  # once a month
+        charge = next(e for e in self.tables["Ledger"].items.values() if e.get("schedule_id") == sched["schedule_id"])
+        self.assertEqual((charge["description"], charge["date"], charge["due_date"]), ("Dues (January 2027)", "2027-01-05", "2027-01-15"))
+        # Overdue reminders: only when on, then at most every N days.
+        self.billing.club_today = lambda site: "2027-01-20"
+        self.assertEqual(self.billing.handler({"billing_daily": True}, None)["reminded"], 0)
+        self.assertEqual(self.bill_route("PUT", sid, "settings", {"overdue_reminders": "on", "every_days": 7})[0], 200)
+        SNS.sent.clear()
+        self.assertGreater(self.billing.handler({"billing_daily": True}, None)["reminded"], 0)
+        self.assertIn("payment overdue", SNS.sent[-1]["subject"])
+        self.assertEqual(self.billing.handler({"billing_daily": True}, None)["reminded"], 0)
+        # A discount code for bills: a credit, counted once per family.
+        e = event("POST", user=ALICE, site_id=sid, body={"code": "HALF", "kind": "percent", "percent": 50, "applies": ["bills"], "per_family": 1})
+        e["routeKey"] = "POST /sites/{site_id}/discounts"
+        self.assertEqual(self.registrations_handler().handler(e, None)["statusCode"], 201)
+        owed = next(f for f in self.bill("GET", ALICE, sid)[1]["families"] if f["family_id"] == fid)["balance_cents"]
+        status, credit = self.bill_code(sid, {"family_id": fid, "code": "half"})
+        self.assertEqual((status, credit["amount_cents"], credit["kind"]), (201, owed // 2, "credit"), credit)
+        self.assertEqual(self.bill_code(sid, {"family_id": fid, "code": "HALF"})[0], 400)
+
+    def registrations_handler(self):
+        return load_handler("registrations")
+
+    def bill_route(self, method, sid, what, body):
+        e = event(method, user=ALICE, body=body, site_id=sid)
+        e["routeKey"] = f"{method} /sites/{{site_id}}/billing/{what}"
+        result = self.billing.handler(e, None)
+        return result["statusCode"], json.loads(result["body"]) if result["body"] else {}
+
+    def bill_code(self, sid, body):
+        e = event("POST", user=DAN, body=body, site_id=sid)
+        e["routeKey"] = "POST /sites/{site_id}/family/billing/code"
+        result = self.billing.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def give(self, method, user, sid, payment_id=None, body=None, suffix=""):
+        path = {k: v for k, v in (("site_id", sid), ("payment_id", payment_id)) if v}
+        e = event(method, user=user, body=body, **path)
+        route = "/sites/{site_id}/give" + ("/checkout" if payment_id or (method == "POST") else "")
+        e["routeKey"] = f"{method} {route}{'/{payment_id}' if payment_id else ''}{suffix}"
+        result = self.billing.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def test_giving_and_the_store_from_the_public_site(self):
+        sid, _team, _other, _sam = self.family_club()
+        stranger = "fan@example.com"  # signed in, not on the club
+        shirt = {"name": "Team shirt", "price_cents": 2500, "description": "Cotton", "on": "on"}
+        hidden = {"name": "Old hat", "price_cents": 1000, "on": ""}
+        # Only admins set up the store (money); Club Managers can't.
+        call(self.staff, "POST", body={"email": CAROL, "roles": ["club_manager"]}, site_id=sid)
+        self.assertEqual(call(self.sites, "PUT", user=CAROL, body={"info": {"store": [shirt]}}, site_id=sid)[0], 403)
+        self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [shirt, hidden], "nonprofit": "on", "ein": "12-3456789"}},
+                              site_id=sid)[0], 200)
+        info = self.give("GET", stranger, sid)[1]
+        self.assertEqual((info["gifts"], [i["name"] for i in info["store"]]), (["donation", "support"], ["Team shirt"]), info)
+        shirt_id = info["store"][0]["item_id"]
+        # A donation: $1 up; checkout on the give screen; only the giver opens it.
+        self.assertEqual(self.give("POST", stranger, sid, body={"gift": "donation", "amount_cents": 50})[0], 400)
+        status, gift = self.give("POST", stranger, sid, body={"gift": "donation", "amount_cents": 5000, "name": "A Fan"})
+        self.assertEqual((status, gift["checkout_url"]), (201, f"#/club/{sid}/give/pay/{gift['payment_id']}"), gift)
+        self.assertEqual(self.give("GET", DAN, sid, gift["payment_id"])[0], 404)
+        SNS.sent.clear()
+        status, paid = self.give("POST", stranger, sid, gift["payment_id"], {"card_number": "4242424242424242"}, "/pay")
+        self.assertEqual((status, paid["status"]), (200, "paid"), paid)
+        [entry] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == gift["payment_id"]]
+        self.assertEqual((entry["kind"], entry["purpose"], entry["family_id"], entry["donor_name"], entry["amount_cents"]),
+                         ("donation", "donation", "", "A Fan", 5000))
+        self.assertIn("EIN 12-3456789", SNS.sent[-1]["message"])
+        # A store order: prices from Club Info, never the request; hidden items refused.
+        self.assertEqual(self.give("POST", stranger, sid, body={"gift": "store", "items": [
+            {"item_id": [i for i in self.tables["Sites"].items[(sid,)]["info"]["store"] if i["name"] == "Old hat"][0]["item_id"],
+             "quantity": 1}]})[0], 400)
+        status, order = self.give("POST", stranger, sid, body={"gift": "store", "note": "Size M",
+                                                               "items": [{"item_id": shirt_id, "quantity": 2, "price_cents": 1}]})
+        self.assertEqual((status, order["amount_cents"]), (201, 5000), order)
+        self.give("POST", stranger, sid, order["payment_id"], {"card_number": "4242424242424242"}, "/pay")
+        [sale] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == order["payment_id"]]
+        self.assertEqual((sale["kind"], sale["description"], sale["note"]), ("sale", "Store: 2 × Team shirt", "Size M"))
+        # Staff see both; no family's balance changes.
+        view = self.bill("GET", ALICE, sid)[1]
+        self.assertEqual({e["kind"] for e in view["entries"] if e.get("donor_email")}, {"donation", "sale"})
+        self.assertEqual(view["totals"]["outstanding_cents"], 0)
+        # Not a non-profit: support payments only.
+        call(self.sites, "PUT", body={"info": {"store": [], "nonprofit": ""}}, site_id=sid)
+        self.assertEqual(self.give("POST", stranger, sid, body={"gift": "donation", "amount_cents": 500})[0], 400)
+        self.assertEqual(self.give("POST", stranger, sid, body={"gift": "support", "amount_cents": 500})[0], 201)
 
     def test_online_payments_with_the_mock_provider(self):
         sid, team, other, sam = self.family_club()
@@ -2970,6 +3166,96 @@ class HandlerTest(unittest.TestCase):
             listing = call(self.files, "GET", site_id=sid, **owner)[1]
             self.assertEqual(len(listing["files"][0]["versions"]), 1)
             self.assertEqual([(e["action"], e["email"]) for e in listing["log"] if e.get("file_id") == fid], [("created", DAN)])
+
+    def test_admins_see_which_family_emails_signed_in(self):
+        sid, _team, _other, _sam = self.family_club()
+        self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["seen"], {})
+        self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 200)
+        seen = call(self.sites, "GET", site_id=sid)[1]["seen"]
+        self.assertEqual(list(seen), [DAN.lower()])
+        self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["seen"], {})  # coaches don't get it
+
+    def test_deleted_files_erased_after_the_clubs_retention(self):
+        sid, _team, _other, sam = self.family_club()
+        pid = sam["player_id"]
+        fid = self.add_file(sid, pid)["file_id"]
+        key = f"files/{sid}/{pid}/{fid}"
+        self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=pid, file_id=fid)[0], 204)
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # keep forever by default
+        site = self.tables["Sites"].items[(sid,)]
+        site.setdefault("info", {})["file_retention_days"] = "30"
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # not 30 days yet
+        self.tables["PlayerFiles"].items[(sid, fid)]["deleted_at"] -= 31 * 86400 * 1000
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 1})
+        self.assertNotIn(key, self.s3.versions)
+        row = self.tables["PlayerFiles"].items[(sid, fid)]
+        self.assertTrue(row["purged_at"])
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # once
+        self.assertIn("purged", [r["action"] for r in self.tables["FileLog"].items.values()])
+        self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 204)  # no live files left
+        # Club Info accepts only the listed choices.
+        self.assertEqual(call(self.sites, "PUT", body={"info": {"file_retention_days": "12"}}, site_id=sid)[0], 400)
+
+    def test_platform_approval_limit_and_takedown(self):
+        def platform(method, user=BOB, site_id=None, body=None):
+            e = event(method, user=user, body=body, **({"site_id": site_id} if site_id else {}))
+            e["routeKey"] = f"{method} /platform/clubs" + ("/{site_id}" if site_id else "")
+            result = self.sites.handler(e, None)
+            return result["statusCode"], json.loads(result["body"])
+
+        os.environ["PLATFORM_ADMINS"] = BOB
+        self.addCleanup(os.environ.pop, "PLATFORM_ADMINS", None)
+        SNS.sent.clear()
+        sid, body = self.create_club()
+        self.assertEqual(body["site"]["approval"], "pending")
+        self.assertTrue(any("New club to approve" in m["subject"] for m in SNS.sent))
+        self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 403)  # builds, can't publish yet
+        self.assertEqual(platform("GET", user=ALICE)[0], 404)  # not a platform admin
+        self.assertEqual(platform("GET")[1]["clubs"][0]["site_id"], sid)
+        status, club = platform("PUT", site_id=sid, body={"action": "approve"})
+        self.assertEqual((status, "approval" in club, club["approved_by"]), (200, False, BOB.lower()))
+        self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 200)
+        # Takedown: needs a reason, unpublishes, blocks publishing until restored.
+        self.assertEqual(platform("PUT", site_id=sid, body={"action": "takedown"})[0], 400)
+        self.assertEqual(platform("PUT", site_id=sid, body={"action": "takedown", "reason": "Phishing"})[0], 200)
+        self.assertIn({"unpublish": sid}, [i[2] for i in self.lambda_client.invocations])
+        self.assertEqual(self.publish.handler({"unpublish": sid}, None), {"unpublish": 204})
+        self.assertNotIn("published_at", self.tables["Sites"].items[(sid,)])
+        self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 403)
+        platform("PUT", site_id=sid, body={"action": "restore"})
+        self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 200)
+        # Up to 3 clubs per account (platform admins: no limit).
+        self.create_club(slug="two")
+        self.create_club(slug="three")
+        self.assertEqual(call(self.sites, "POST", body={"name": "Four", "slug": "four"})[0], 429)
+        self.create_club(slug="bobs", user=BOB)
+
+    def test_one_person_across_teams(self):
+        sid, team, other, sam = self.family_club()
+        pid = sam["player_id"]
+        f = self.add_file(sid, pid, name="Physical")
+        # Admins add the same person to another team: profile copied, own number.
+        status, row = call(self.players, "POST", site_id=sid, body={"team_id": other["team_id"], "same_as": pid, "number": "7"})
+        self.assertEqual((status, row["person_id"], row["first_name"], row["number"]), (201, pid, sam["first_name"], "7"), row)
+        self.assertEqual(call(self.players, "POST", site_id=sid, body={"team_id": other["team_id"], "same_as": pid})[0], 400)
+        self.assertEqual(call(self.players, "POST", site_id=sid, body={"team_id": team["team_id"], "same_as": "nope"})[0], 400)
+        # The People record lists both rows.
+        person = self.tables["People"].items[(sid, pid)]
+        self.assertEqual(sorted(person["player_ids"]), sorted([pid, row["player_id"]]))
+        # Editing the profile on one row updates the other (not the number).
+        status, saved = call(self.players, "PUT", site_id=sid, player_id=row["player_id"],
+                             body={"bio": "Loves defense", "birth_date": "2014-05-01", "number": "9"})
+        self.assertEqual((status, saved["also_changed"]), (200, [pid]), saved)
+        first = self.tables["Players"].items[(sid, pid)]
+        self.assertEqual((first["bio"], first["birth_date"], first.get("number")), ("Loves defense", "2014-05-01", sam.get("number")))
+        self.assertEqual(self.tables["People"].items[(sid, pid)]["bio"], "Loves defense")
+        # Files belong to the person: listed and downloadable through either row,
+        # by the other team's coach too.
+        call(self.teams, "PUT", body={"coach_emails": [BOB]}, site_id=sid, team_id=other["team_id"])
+        call(self.teams, "PUT", body={"coach_emails": []}, site_id=sid, team_id=team["team_id"])
+        listing = call(self.files, "GET", user=BOB, site_id=sid, player_id=row["player_id"])[1]
+        self.assertEqual([x["name"] for x in listing["files"]], ["Physical"])
+        self.assertEqual(self.download(sid, row["player_id"], f["file_id"], user=BOB)[0], 200)
 
     def test_player_files(self):
         sid, team, _, player = self.family_club()

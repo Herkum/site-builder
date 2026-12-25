@@ -6,7 +6,7 @@ import { Modal } from "./Modal.jsx";
 // Types not listed in a group (a new one, say) show under Other.
 const GROUPS = [
   ["Text & media", ["content", "features", "image", "video"]],
-  ["Club data · updates by itself", ["feed", "roster", "staff", "sponsors", "packages", "registration", "albums"]],
+  ["Club data · updates by itself", ["feed", "roster", "staff", "sponsors", "packages", "registration", "store", "albums"]],
   ["Other", ["contact", "html"]],
 ];
 
@@ -26,6 +26,7 @@ const ICONS = {
   albums: "M3 3h18v18H3zM3 15l5-5 4 4 3-3 6 6",
   packages: "M20 12v9H4v-9M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z",
   registration: "M9 4h6v3H9zM6 5H5v16h14V5h-1M8 12l2 2 5-5M8 18h8",
+  store: "M3 9l2-5h14l2 5M3 9h18M3 9v11h18V9M9 20v-6h6v6",
   contact: "M3 5h18v14H3zM3 7l9 6 9-6",
   html: "M8 8l-4 4 4 4M16 8l4 4-4 4",
 };

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { clubTimeZone } from "../clubTimeZones.js";
 import { guardianExtraFields, playersGroupAllowed, teamLabel } from "../teams.js";
+import { CSV_TEMPLATE, gamesFromCsv } from "../csvGames.js";
 import { api, familyFiles } from "../api.js";
 import { FieldList } from "./Fields.jsx";
 import { FileLog, FilesPanel, PlayerFilesModal } from "./PlayerFiles.jsx";
@@ -646,11 +647,20 @@ function FamilyModal({ club, family, onSave, onClose }) {
   );
 }
 
+// When a family sign-in email last opened the portal (sites GET `seen`):
+// "Never signed in" often means a typo.
+function SeenNote({ day }) {
+  return day
+    ? <div className="muted small">Last signed in {formatDate(day)}</div>
+    : <div className="small warn-text">Never signed in: check the email</div>;
+}
+
 export function ParentsSection({ club, setClub }) {
-  const { site, teams, players = [], families = [], blocks = [] } = club;
+  const { site, teams, players = [], families = [], blocks = [], seen = {} } = club;
   const [search, setSearch] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
   const [accessFilter, setAccessFilter] = useState("");
+  const [seenFilter, setSeenFilter] = useState("");
   const [sort, setSort] = useState({ key: "name", dir: "asc" });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
@@ -683,7 +693,8 @@ export function ParentsSection({ club, setClub }) {
           .toLowerCase().includes(words)) &&
       (!teamFilter || (teamFilter === "none" ? f.teamIds.length === 0 : f.teamIds.includes(teamFilter)))
   &&
-      (!accessFilter || (accessFilter === "off") === f.access.off),
+      (!accessFilter || (accessFilter === "off") === f.access.off) &&
+      (!seenFilter || signInParents(f).some((person) => lower(person.email) && !seen[lower(person.email)])),
   );
   const sortValue = {
     name: (f) => parentName (f).toLowerCase(),
@@ -791,6 +802,13 @@ export function ParentsSection({ club, setClub }) {
                 <option value="off">Off or ended</option>
               </select>
             </label>
+            <label className="inline-field" title="Sign-in emails that have never opened the family portal: often a typo">
+              Signed in
+              <select value={seenFilter} onChange={(e) => refilter(setSeenFilter)(e.target.value)}>
+                <option value="">All</option>
+                <option value="never">Someone never signed in</option>
+              </select>
+            </label>
             <span className="muted small">{shown.length === rows.length ? `${rows.length} families` : `${shown.length} of ${rows.length} families`}</span>
           </>
         }
@@ -879,7 +897,16 @@ export function ParentsSection({ club, setClub }) {
               </>
             ),
           },
-          { label: "Email", sortKey: "email", render: (f) => f.parent?.email || <span className="muted">No email: can't sign in</span> },
+          {
+            label: "Email",
+            sortKey: "email",
+            render: (f) => f.parent?.email ? (
+              <>
+                {f.parent.email}
+                <SeenNote day={seen[lower(f.parent.email)]} />
+              </>
+            ) : <span className="muted">No email: can't sign in</span>,
+          },
           {
             label: "Contacts",
             render: (f) =>
@@ -890,6 +917,7 @@ export function ParentsSection({ club, setClub }) {
                       <span className="muted">
                         {c.notify ? " · notified" : ""}
                         {c.can_sign_in ? " · signs in" : ""}
+                        {c.can_sign_in && c.email && <SeenNote day={seen[lower(c.email)]} />}
                       </span>,
                     ),
                   )
@@ -1252,7 +1280,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           { name: "show_email", label: "Public email", showIf: onSite, type: "checkbox", text: "Show their email", half: true },
           { name: "phone", label: "Public phone", showIf: onSite, type: "text", placeholder: "Optional", half: true },
           // Cropped square when picked, as Staff and Contact blocks show it.
-          { name: "photo", label: "Photo", type: "image", crop: 1, showIf: onSite },
+          { name: "photo", label: "Photo", type: "image", crop: 1, preview: true, showIf: onSite },
           { name: "bio", label: "Profile", showIf: onSite, type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
         ]}
         newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
@@ -1261,10 +1289,10 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
         canEdit={(r) => r.isStaff && !protectedRow(r)}
         canDelete={() => false}
         onSave={async (values, member) => {
-          const { name, show_on_site, title, photo, bio, phone, show_email } = values;
+          const { name, show_on_site, title, photo, photo_preview = "", bio, phone, show_email } = values;
           // Older rows have a single `role`; the form edits `roles`.
           const roles = values.roles || rolesOf(values);
-          const profile = { name, roles, show_on_site: show_on_site === true, title, photo, bio, phone, show_email: show_email === true };
+          const profile = { name, roles, show_on_site: show_on_site === true, title, photo, photo_preview, bio, phone, show_email: show_email === true };
           const saved = member
             ? await api.updateStaff(site.site_id, member.email, profile)
             : await api.addStaff(site.site_id, { email: values.email, ...profile });
@@ -1342,7 +1370,7 @@ function NewsList({ club, setClub }) {
         { name: "title", label: "Headline", type: "text" },
         { name: "date", label: "Goes up", type: "date", half: true },
         { name: "end_date", label: "Comes down (optional)", type: "date", half: true },
-        { name: "image", label: "Photo", type: "image" },
+        { name: "image", label: "Photo", type: "image", preview: true },
         { name: "body", label: "Story", type: "textarea", rows: 6, placeholder: "Leave a blank line between paragraphs" },
         {
           name: "album_id",
@@ -1357,8 +1385,8 @@ function NewsList({ club, setClub }) {
       emptyText="No news yet."
       deleteMessage={(p) => `“${p.title}” will be deleted and removed from the live site.`}
       onSave={async (values, post) => {
-        const { title, date, end_date, image, body, album_id = "" } = values;
-        const fields = { title, date, end_date, image, body, album_id };
+        const { title, date, end_date, image, image_preview = "", body, album_id = "" } = values;
+        const fields = { title, date, end_date, image, image_preview, body, album_id };
         const saved = post ? await api.updatePost(site.site_id, post.post_id, fields) : await api.createPost(site.site_id, fields);
         setClub((c) => ({ ...c, news: replaceIn(c.news, "post_id", saved) }));
       }}
@@ -1541,6 +1569,8 @@ function GamesGrid(props) {
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
   const [albumRow, setAlbumRow] = useState(null); // row key whose album is being picked
+  const [imported, setImported] = useState(null); // { count, problems } after a CSV import
+  const csvRef = useRef(null);
   const today = todayIso();
   const albumTitle = (id) => (club.albums || []).find((a) => a.album_id === id)?.title;
 
@@ -1569,6 +1599,13 @@ function GamesGrid(props) {
     if (row.game) setDrafts(({ [row.key]: _, ...rest }) => rest);
     else setNewRows((all) => all.filter((r) => r.key !== row.key));
     setErrors(({ [row.key]: _, ...rest }) => rest);
+  }
+
+  // CSV: each line becomes a new, unsaved row to review, then Save all.
+  async function importCsv(file) {
+    const { rows: found, problems } = gamesFromCsv(await file.text(), { teams: gameTeams, locations: sortedLocations, teamLabel });
+    setNewRows((all) => [...all, ...found.map((values) => ({ key: `new-${crypto.randomUUID()}`, values }))]);
+    setImported({ count: found.length, problems });
   }
 
   function addRow() {
@@ -1831,12 +1868,32 @@ function GamesGrid(props) {
             </button>
           )}
           {gameTeams.length > 0 && (
-            <button className="btn" onClick={addRow}>
-              + Add row
-            </button>
+            <>
+              <input ref={csvRef} type="file" accept=".csv,text/csv" hidden
+                onChange={(e) => { if (e.target.files[0]) importCsv(e.target.files[0]); e.target.value = ""; }} />
+              <button className="btn" onClick={() => csvRef.current?.click()}>Import CSV</button>
+              <button className="btn" onClick={addRow}>
+                + Add row
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {imported && (
+        <div className="csv-import-note">
+          <p>
+            {imported.count ? `${imported.count} row${imported.count === 1 ? "" : "s"} added below, not saved yet: check them, then Save all.` : "No rows were added."}{" "}
+            <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`} download="schedule-template.csv">Download the template</a>
+            {" · "}
+            <button className="btn btn-ghost btn-sm" onClick={() => setImported(null)}>Dismiss</button>
+          </p>
+          {imported.problems.length > 0 && (
+            <ul className="error-text small">{imported.problems.slice(0, 20).map((m) => <li key={m}>{m}</li>)}</ul>
+          )}
+          {imported.problems.length > 20 && <p className="muted small">…and {imported.problems.length - 20} more.</p>}
+        </div>
+      )}
 
       <div className="record-toolbar">
         <TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />
@@ -2213,6 +2270,7 @@ const PLAYER_FIELDS = [
   "height",
   "weight",
   "photo",
+  "photo_preview",
   "bio",
   "birth_date",
   "birth_date_public",
@@ -2570,8 +2628,8 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
               <button
                 className="btn btn-primary"
                 onClick={() => {
-                  const { photo, bio, birth_date, birth_date_public, email, phone } = more.values;
-                  setValues(moreRow, { photo, bio, birth_date, birth_date_public, email, phone });
+                  const { photo, photo_preview = "", bio, birth_date, birth_date_public, email, phone } = more.values;
+                  setValues(moreRow, { photo, photo_preview, bio, birth_date, birth_date_public, email, phone });
                   setMore(null);
                 }}
               >
@@ -2583,7 +2641,7 @@ export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
           <FieldList
             fields={[
               // Cropped square when picked, as Roster cards show it.
-              { name: "photo", label: "Photo (public)", type: "image", crop: 1 },
+              { name: "photo", label: "Photo (public)", type: "image", crop: 1, preview: true },
               { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
               { name: "birth_date", label: "Birth date", type: "date", half: true },
               { name: "birth_date_public", label: "Birth date on website", type: "checkbox", text: "Public (shown on Roster blocks)", half: true },

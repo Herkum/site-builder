@@ -41,3 +41,15 @@ variable "google_client_secret" {
   sensitive   = true
   default     = ""
 }
+
+variable "platform_admins" {
+  description = "Emails of Site Builder operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
+  type        = list(string)
+  default     = []
+}
+
+variable "max_clubs_per_account" {
+  description = "How many clubs one account may create (platform admins: no limit)."
+  type        = number
+  default     = 3
+}

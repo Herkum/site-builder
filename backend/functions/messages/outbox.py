@@ -13,6 +13,10 @@ Send email/text). Lives in the messages Lambda to share its club data
   each copy has an unsubscribe link. Texts go only to phones with consent
   and never to a STOP-ed one (`send_sms_bulk`). Late or early texts go, with
   a warning for the sender.
+- Whole-club extras (admins and Club Managers): families who owe
+  (`unpaid`), families with an overdue amount (`overdue`, from the ledger
+  as it is when it goes out), and the club's saved **lists**
+  (`list:<id>`: chosen families and staff; Sites `send_lists`).
 - Scheduled rows carry `queue` = "due" (the sparse `due` index, sorted by
   `send_at`); a one-minute EventBridge sweep sends what's due. Claiming a
   row is conditional on its status, so two sweeps can't send it twice.
@@ -22,9 +26,15 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from common import club_timezone, family_players, normalize_phone, send_email, send_sms_bulk, sms_quiet_warning, staff_roles
+import re
+
+from common import club_timezone, club_today, family_players, normalize_phone, send_email, send_sms_bulk, sms_quiet_warning, staff_roles, statement
 
 GROUPS = {"parents": "Parents", "coaches": "Coaches", "players": "Players", "staff": "All staff"}
+BILLING_GROUPS = {"unpaid": "Families who owe", "overdue": "Families with an overdue amount"}
+MAX_LISTS = 30
+MAX_LIST_PEOPLE = 500
+LIST_ID = re.compile(r"[a-f0-9]{12}")
 TEAM_GROUPS = ("parents", "coaches", "players")  # a team's people; "staff" is club-wide only
 MAX_SUBJECT = 120
 MAX_BODY = 2000
@@ -58,6 +68,22 @@ def sendable_teams(club, email):
     return [t for t in club["teams"] if may_send(club, email, t)]
 
 
+def _lists(club):
+    return {lst["list_id"]: lst for lst in club["site"].get("send_lists") or [] if isinstance(lst, dict) and lst.get("list_id")}
+
+
+def group_label(club, group):
+    if group.startswith("list:"):
+        return (_lists(club).get(group[5:]) or {}).get("name") or "Deleted list"
+    return GROUPS.get(group) or BILLING_GROUPS.get(group) or group
+
+
+def _family_people(family):
+    people = [family.get("parent") or {}] + [
+        c for c in family.get("contacts") or [] if c.get("can_sign_in") is True or c.get("notify") is not False]
+    return [(_lower(p.get("contact_email") or p.get("email")), p.get("phone")) for p in people]
+
+
 def recipients(club, team_id, groups):
     """[(email, phone)] for an audience, from club data as it is now."""
     out = []
@@ -68,10 +94,24 @@ def recipients(club, team_id, groups):
             kids = {players[p].get("team_id") for p in family_players(family) if p in players}
             if team_id and team_id not in kids:
                 continue
-            people = [family.get("parent") or {}] + [
-                c for c in family.get("contacts") or [] if c.get("can_sign_in") is True or c.get("notify") is not False]
-            for person in people:
-                out.append((_lower(person.get("contact_email") or person.get("email")), person.get("phone")))
+            out += _family_people(family)
+    if not team_id and {"unpaid", "overdue"} & set(groups):
+        ledger = club["load_ledger"]()
+        today = club_today(club["site"])
+        for family in club["families"]:
+            figures = statement([e for e in ledger if e.get("family_id") == family["family_id"]], today)
+            if ("unpaid" in groups and figures["balance_cents"] > 0) or ("overdue" in groups and figures["overdue_cents"] > 0):
+                out += _family_people(family)
+    lists = _lists(club)
+    for group in groups:
+        lst = lists.get(group[5:]) if group.startswith("list:") and not team_id else None
+        if not lst:
+            continue
+        wanted = set(lst.get("family_ids") or [])
+        for family in club["families"]:
+            if family["family_id"] in wanted:
+                out += _family_people(family)
+        out += [(e, (club["staff"].get(e) or {}).get("phone")) for e in lst.get("staff_emails") or [] if e in club["staff"]]
     if "coaches" in groups:
         coaches = ({e for e, m in members.get(team_id, {}).items() if "coach" in m["roles"]} if team_id else
                    {e for e, m in club["staff"].items() if "coach" in staff_roles(m)})
@@ -84,7 +124,12 @@ def recipients(club, team_id, groups):
                 out.append((_lower(player.get("contact_email") or player.get("email")), player.get("phone")))
     if "staff" in groups and not team_id:
         out += [(e, m.get("phone")) for e, m in club["staff"].items()]
-    return [(e, p) for e, p in out if e or p]
+    unique, seen = [], set()
+    for e, p in out:  # one copy each, however many groups name them
+        if (e or p) and (e, p) not in seen:
+            seen.add((e, p))
+            unique.append((e, p))
+    return unique
 
 
 def _team_label(club, team_id):
@@ -117,7 +162,7 @@ def _clean(club, email, body, existing=None, checked=False):
         return "That team doesn't exist."
     if not checked and not may_send(club, email, team_id):
         return "You can send to your own teams." if not team_id else "You can't send to this team."
-    allowed = TEAM_GROUPS if team_id else tuple(GROUPS)
+    allowed = TEAM_GROUPS if team_id else (*GROUPS, *BILLING_GROUPS, *(f"list:{i}" for i in _lists(club)))
     groups = [g for g in allowed if g in (get("groups") or [])]
     if not groups:
         return "Pick who gets it."
@@ -150,7 +195,7 @@ def view(club, row):
     out = {k: row.get(k) for k in ("outbox_id", "status", "channels", "team_id", "groups", "subject", "body", "text", "send_at",
                                    "created_by_name", "created_at", "sent_at", "results", "source", "canceled_at")}
     out["audience"] = (_team_label(club, row["team_id"]) if row.get("team_id") else "Whole club") + ": " + ", ".join(
-        GROUPS[g] for g in row.get("groups") or [] if g in GROUPS)
+        group_label(club, g) for g in row.get("groups") or [])
     out["warning"] = sms_quiet_warning(club["site"], datetime.fromtimestamp(row["send_at"] / 1000, timezone.utc)) \
         if "sms" in row.get("channels", []) and row.get("status") == "scheduled" else ""
     return out
@@ -186,10 +231,48 @@ def list_rows(table, club, email, query_all):
     rows = sorted(query_all(table, club["site"]["site_id"]), key=lambda r: r["outbox_id"], reverse=True)
     rows = [r for r in rows if _mine(club, email, r)][:LIST_LIMIT]
     teams = sendable_teams(club, email)
-    return {"rows": [view(club, r) for r in rows], "club": email in club["admins"],
-            "teams": [{"team_id": t, "name": _team_label(club, t)} for t in teams],
-            "groups": GROUPS, "team_groups": list(TEAM_GROUPS), "timezone": club_timezone(club["site"]),
-            "max_text": MAX_TEXT}
+    admin = email in club["admins"]
+    extra = {**BILLING_GROUPS, **{f"list:{i}": lst.get("name") or "List" for i, lst in _lists(club).items()}} if admin else {}
+    out = {"rows": [view(club, r) for r in rows], "club": admin,
+           "teams": [{"team_id": t, "name": _team_label(club, t)} for t in teams],
+           "groups": {**GROUPS, **extra}, "team_groups": list(TEAM_GROUPS), "timezone": club_timezone(club["site"]),
+           "max_text": MAX_TEXT}
+    if admin:  # the list editor's choices
+        out["lists"] = list(_lists(club).values())
+        out["families"] = sorted(({"family_id": f["family_id"], "name": (f.get("parent") or {}).get("name") or
+                                   (f.get("parent") or {}).get("email") or "Family"} for f in club["families"]),
+                                 key=lambda f: f["name"].lower())
+        out["staff"] = sorted(({"email": e, "name": m.get("name") or e} for e, m in club["staff"].items()),
+                              key=lambda s: s["name"].lower())
+    return out
+
+
+def save_lists(sites_table, club, email, body):
+    """Admins and Club Managers replace the club's saved lists."""
+    if email not in club["admins"]:
+        return 403, {"error": "Only club admins and managers keep lists."}
+    wanted = body.get("lists")
+    if not isinstance(wanted, list) or len(wanted) > MAX_LISTS or not all(isinstance(x, dict) for x in wanted):
+        return 400, {"error": f"Up to {MAX_LISTS} lists."}
+    families = {f["family_id"] for f in club["families"]}
+    lists = []
+    for item in wanted:
+        name = " ".join(str(item.get("name") or "").split())[:60]
+        if not name:
+            return 400, {"error": "Give each list a name."}
+        family_ids = [str(i) for i in item.get("family_ids") or [] if str(i) in families]
+        staff_emails = [_lower(e) for e in item.get("staff_emails") or [] if _lower(e) in club["staff"]]
+        if not family_ids and not staff_emails:
+            return 400, {"error": f"Add someone to {name}."}
+        if len(family_ids) + len(staff_emails) > MAX_LIST_PEOPLE:
+            return 400, {"error": f"{name}: up to {MAX_LIST_PEOPLE} families and staff."}
+        list_id = str(item.get("list_id") or "")
+        lists.append({"list_id": list_id if LIST_ID.fullmatch(list_id) else uuid.uuid4().hex[:12], "name": name,
+                      "family_ids": family_ids, "staff_emails": staff_emails})
+    sites_table.update_item(Key={"site_id": club["site"]["site_id"]}, UpdateExpression="SET send_lists = :l",
+                            ExpressionAttributeValues={":l": lists})
+    club["site"]["send_lists"] = lists
+    return 200, {"lists": lists}
 
 
 def update(table, club, email, outbox_id, body, cancel=False):

@@ -13,6 +13,24 @@
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
+- `platform_admins` (terraform.tfvars, list of emails): who approves new
+  clubs and takes sites down at `#/platform`. Unset = new clubs publish
+  without approval. `max_clubs_per_account` (default 3).
+
+## Terraform state in S3 (prepared, not migrated)
+
+State is still the local `infra/terraform.tfstate`. To move it (once,
+when nobody else is applying):
+
+```
+cd infra/state-bootstrap && terraform init && terraform apply   # bucket + lock table
+cd .. && cp backend.tf.example backend.tf                       # fill in the bucket name
+terraform init -migrate-state                                   # copies local state to S3
+```
+
+Keep the local file until a `terraform plan` on the new backend shows no
+changes.
+
 ## Deploying
 
 Build first: `npm run build` makes `frontend/dist` and the minified

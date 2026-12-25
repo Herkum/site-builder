@@ -161,8 +161,11 @@ export default function Dashboard({ email, registering }) {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
+  const [platform, setPlatform] = useState(false);
   useEffect(() => {
     api.listSites().then(setSites, (e) => setError(e.message));
+    // Platform admins get a link to approve clubs and take sites down.
+    api.getPlatformClubs().then(() => setPlatform(true), () => {});
   }, []);
 
   async function confirmDelete() {
@@ -188,6 +191,7 @@ export default function Dashboard({ email, registering }) {
         </div>
         <div className="topbar-right">
           <span className="muted">{email}</span>
+          {platform && <a className="btn btn-ghost" href="#/platform">Platform</a>}
           <button className="btn btn-ghost" onClick={logout}>
             Sign out
           </button>
@@ -244,6 +248,8 @@ export default function Dashboard({ email, registering }) {
                   ) : (
                     <span className="pill">Draft</span>
                   )}
+                  {site.approval === "pending" && <span className="pill pill-warn" title="You can build it now and publish once Site Builder approves it.">Waiting for approval</span>}
+                  {site.takedown && <span className="pill pill-danger" title={site.takedown.reason}>Taken down</span>}
                   {rolesOf(site).includes("admin") && (
                     <button className="btn btn-ghost btn-sm" onClick={() => setDeleting(site)}>
                       Delete

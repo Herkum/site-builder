@@ -82,6 +82,8 @@ def handler(event, context):
     site_id = str(body.get("site_id") or "")
     if not _may_upload(site_id, email):
         return json_response(403, {"error": "Uploads are for the club's staff and families."})
+    if "preview_for" in body:
+        return _preview_for(site_id, email, str(body.get("preview_for") or ""))
     content_type = body.get("content_type")
     if content_type in IMAGE_TYPES:
         extension, max_bytes = IMAGE_TYPES[content_type], MAX_IMAGE_BYTES
@@ -108,6 +110,26 @@ def handler(event, context):
         row["preview_key"] = preview_key
     uploads_table.put_item(Item=row)
     return json_response(200, result)
+
+
+def _preview_for(site_id, email, url):
+    """A preview for a photo already uploaded (Albums' "Make previews"):
+    staff only, for this club's uploads; stored beside it as
+    <name>.preview.jpg."""
+    if not staff_member(site_id, email):
+        return json_response(403, {"error": "Only the club's staff make previews."})
+    prefix = f"{SITES_ORIGIN}/uploads/{site_id}/"
+    key = url[len(SITES_ORIGIN) + 1:] if url.startswith(prefix) else ""
+    name, dot, extension = key.rpartition(".")
+    if not dot or extension.lower() not in {"jpg", "jpeg", "png", "webp", "gif"} or ".preview" in name or "/../" in key:
+        return json_response(400, {"error": "That isn't one of this club's photos."})
+    preview_key = f"{name}.preview.jpg"
+    row = uploads_table.get_item(Key={"site_id": site_id, "upload_key": key}).get("Item")
+    if row:
+        row["preview_key"] = preview_key
+        uploads_table.put_item(Item=row)
+    return json_response(200, {"preview_upload": _presign(preview_key, "image/jpeg", MAX_PREVIEW_BYTES),
+                               "preview_url": f"{SITES_ORIGIN}/{preview_key}"})
 
 
 def _presign(key, content_type, max_bytes):

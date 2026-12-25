@@ -101,7 +101,13 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
     onBusy?.(true);
     setError("");
     try {
-      onChange(await api.uploadImage(file));
+      if (field.preview) {
+        // onChange(photo, its preview): FieldList stores `<name>_preview`.
+        const { url, preview } = await api.uploadPhoto(file);
+        onChange(url, preview);
+      } else {
+        onChange(await api.uploadImage(file));
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -131,7 +137,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
           {busy ? "Uploading…" : value ? "Replace" : "Upload"}
         </button>
         {value && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange("")}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange("", "")}>
             Remove
           </button>
         )}
@@ -261,7 +267,45 @@ function ImagesField({ value, onChange }) {
 function PhotosField({ field, value, onChange }) {
   const photos = Array.isArray(value) ? value : [];
   const max = field.max || 200;
+  const [making, setMaking] = useState(null); // { done, total } while making previews
+  const [madeNote, setMadeNote] = useState("");
+  // Photos from before previews (or whose preview failed): the grid and the
+  // site load the full photo. Read it from the sites address (CORS on
+  // uploads/), scale it here, store the preview beside it.
+  const missing = photos.filter((p) => p.type !== "video" && !p.preview && !p.status && p.src);
+  async function makePreviews() {
+    const made = {};
+    let failed = 0;
+    setMadeNote("");
+    setMaking({ done: 0, total: missing.length });
+    for (const [i, photo] of missing.entries()) {
+      try {
+        const response = await fetch(photo.src, { mode: "cors" });
+        if (!response.ok) throw new Error(String(response.status));
+        const blob = await response.blob();
+        const preview = await imagePreview(blob);
+        made[photo.src] = preview ? await api.uploadPreviewFor(photo.src, preview) : photo.src; // small: the photo is its own preview
+      } catch {
+        failed += 1;
+      }
+      setMaking({ done: i + 1, total: missing.length });
+    }
+    onChange(photos.map((p) => (made[p.src] ? { ...p, preview: made[p.src] } : p)));
+    setMaking(null);
+    setMadeNote(`${Object.keys(made).length} preview${Object.keys(made).length === 1 ? "" : "s"} made${failed ? `, ${failed} couldn't be read` : ""}. Save the album to keep them.`);
+  }
   return (
+    <>
+    {(missing.length > 0 || madeNote) && (
+      <div className="make-previews">
+        {missing.length > 0 && (
+          <button type="button" className="btn btn-sm" disabled={!!making} onClick={makePreviews}>
+            {making ? `Making previews… ${making.done} of ${making.total}` : `Make previews (${missing.length})`}
+          </button>
+        )}
+        <span className="muted small">{madeNote || "Smaller copies load faster in grids and on the site."}</span>
+      </div>
+    )}
     <UploadGrid
       items={photos}
       onChange={onChange}
@@ -292,6 +336,7 @@ function PhotosField({ field, value, onChange }) {
       )}
       caption={{ key: "caption", placeholder: "Caption" }}
     />
+    </>
   );
 }
 
@@ -973,7 +1018,7 @@ export function FieldList({ fields, values, onChange, visual = false }) {
     field.readOnly ? (
       <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
     ) : (
-      <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v) => onChange({ ...values, [field.name]: v })} />
+      <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v, preview) => onChange({ ...values, [field.name]: v, ...(field.preview ? { [`${field.name}_preview`]: preview || "" } : {}) })} />
     );
   return (
     <div className={visual ? "field-grid visual" : "field-grid"}>

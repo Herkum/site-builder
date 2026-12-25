@@ -14,8 +14,11 @@ import { Modal } from "./Modal.jsx";
 // `.../billing/paid/<id>`. Balances and statuses come from the Lambda.
 
 // Donations are gifts: listed and totalled, but outside the balance.
-const KIND_LABELS = { charge: "Charge", payment: "Payment", credit: "Credit", donation: "Donation" };
-const RECEIVED = ["payment", "donation"];
+const KIND_LABELS = { charge: "Charge", payment: "Payment", credit: "Credit", donation: "Donation", sale: "Store sale", refund: "Refund" };
+// Entries with a method and reference (money in, or back out).
+const RECEIVED = ["payment", "donation", "sale", "refund"];
+// Entries with a receipt to print.
+const RECEIPTS = ["payment", "donation", "sale", "refund"];
 const METHOD_LABELS = {
   check: "Check",
   cash: "Cash",
@@ -38,14 +41,17 @@ export function dollars(cents) {
 }
 
 function signed(entry) {
-  return entry.kind === "charge" ? entry.amount_cents : -entry.amount_cents;
+  return entry.kind === "charge" || entry.kind === "refund" ? entry.amount_cents : -entry.amount_cents;
 }
 
 function entryText(entry) {
   if (RECEIVED.includes(entry.kind)) {
     const how = METHOD_LABELS[entry.method] || "Payment";
-    const label = entry.kind === "donation" ? "Donation (not part of the balance)" : "Payment";
-    return [`${label} · ${how}`, entry.reference, entry.kind === "donation" ? "" : entry.description, entry.player_name].filter(Boolean).join(" · ");
+    const label = entry.kind === "donation"
+      ? `${entry.purpose === "support" ? "Support payment" : "Donation"} (not part of the balance)`
+      : entry.kind === "sale" ? "Store sale" : entry.kind === "refund" ? "Refund" : "Payment";
+    return [`${label} · ${how}`, entry.reference, entry.kind === "donation" ? "" : entry.description, entry.player_name,
+      entry.kind === "sale" && entry.note ? `Note: ${entry.note}` : ""].filter(Boolean).join(" · ");
   }
   return [entry.description, entry.player_name].filter(Boolean).join(" · ");
 }
@@ -116,7 +122,8 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
 
   return (
     <Modal
-      title={charge ? "New bill" : values.kind === "payment" ? "Record a payment" : values.kind === "donation" ? "Record a donation" : "Give a credit"}
+      title={charge ? "New bill" : values.kind === "payment" ? "Record a payment" : values.kind === "donation" ? "Record a donation"
+        : values.kind === "refund" ? "Record a refund" : "Give a credit"}
       onClose={onClose}
       footer={
         <>
@@ -134,6 +141,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
             <option value="payment">Payment received</option>
             <option value="credit">Credit (discount, scholarship, adjustment)</option>
             <option value="donation">Donation (a gift; not part of the balance)</option>
+            <option value="refund">Refund (money given back; at most the family's credit)</option>
           </select>
         </label>
         {charge && (
@@ -266,7 +274,7 @@ function VoidModal({ siteId, entry, onDone, onClose }) {
   );
 }
 
-function EntriesTable({ entries, familyName, onVoid, showFamily = true }) {
+function EntriesTable({ entries, familyName, onVoid, onReceipt, showFamily = true }) {
   if (!entries.length) return <p className="muted">Nothing yet.</p>;
   return (
     <div className="table-wrap">
@@ -278,14 +286,14 @@ function EntriesTable({ entries, familyName, onVoid, showFamily = true }) {
             <th>What</th>
             <th className="num">Amount</th>
             <th>Status</th>
-            {onVoid && <th />}
+            {(onVoid || onReceipt) && <th />}
           </tr>
         </thead>
         <tbody>
           {entries.map((e) => (
             <tr key={e.entry_id} className={e.voided_at ? "row-disabled" : ""}>
               <td>{formatDate(e.date)}</td>
-              {showFamily && <td>{familyName(e.family_id)}</td>}
+              {showFamily && <td>{familyName(e.family_id, e)}</td>}
               <td>
                 {entryText(e)}
                 {e.kind === "charge" && e.due_date && <div className="muted small">Due {formatDate(e.due_date)}</div>}
@@ -302,9 +310,12 @@ function EntriesTable({ entries, familyName, onVoid, showFamily = true }) {
                   <span className="pill">{KIND_LABELS[e.kind]}</span>
                 )}
               </td>
-              {onVoid && (
+              {(onVoid || onReceipt) && (
                 <td className="row-actions">
-                  {!e.voided_at && (
+                  {onReceipt && !e.voided_at && RECEIPTS.includes(e.kind) && (
+                    <button className="btn btn-sm btn-ghost" onClick={() => onReceipt(e)}>Receipt</button>
+                  )}
+                  {onVoid && !e.voided_at && (
                     <button className="btn btn-sm btn-ghost" onClick={() => onVoid(e)}>Void</button>
                   )}
                 </td>
@@ -317,7 +328,7 @@ function EntriesTable({ entries, familyName, onVoid, showFamily = true }) {
   );
 }
 
-function FamilyModal({ family, entries, onAdd, onVoid, onClose }) {
+function FamilyModal({ family, entries, onAdd, onVoid, onReceipt, onClose }) {
   const [status, cls] = balanceStatus(family);
   return (
     <Modal title={family.name} onClose={onClose} wide>
@@ -346,8 +357,9 @@ function FamilyModal({ family, entries, onAdd, onVoid, onClose }) {
         <button className="btn btn-sm" onClick={() => onAdd("charge")}>+ Charge</button>
         <button className="btn btn-sm" onClick={() => onAdd("payment")}>+ Payment</button>
         <button className="btn btn-sm" onClick={() => onAdd("credit")}>+ Credit</button>
+        {family.balance_cents < 0 && <button className="btn btn-sm" onClick={() => onAdd("refund")}>+ Refund</button>}
       </div>
-      <EntriesTable entries={entries} onVoid={onVoid} showFamily={false} />
+      <EntriesTable entries={entries} onVoid={onVoid} onReceipt={onReceipt} showFamily={false} />
     </Modal>
   );
 }
@@ -363,6 +375,7 @@ export default function Billing({ siteId }) {
   const [voiding, setVoiding] = useState(null);
   const [openFamily, setOpenFamily] = useState(null);
   const [notice, setNotice] = useState("");
+  const [receipt, setReceipt] = useState(null);
 
   const load = useCallback(() => api.getBilling(siteId).then(setData, (e) => setError(e.message)), [siteId]);
   useEffect(() => {
@@ -372,7 +385,10 @@ export default function Billing({ siteId }) {
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!data) return <p className="muted">Loading…</p>;
 
-  const familyName = (id) => data.families.find((f) => f.family_id === id)?.name || "Deleted family";
+  // Gifts and store orders from the public site have no family: the giver.
+  const familyName = (id, e) => id
+    ? data.families.find((f) => f.family_id === id)?.name || "Deleted family"
+    : `${e?.donor_name || e?.donor_email || "Someone"} (online)`;
   const family = openFamily && data.families.find((f) => f.family_id === openFamily);
   const q = search.trim().toLowerCase();
   const families = data.families.filter(
@@ -380,7 +396,7 @@ export default function Billing({ siteId }) {
       (!q || f.name.toLowerCase().includes(q) || f.children.some((c) => c.name.toLowerCase().includes(q))) &&
       (!owing || (owing === "overdue" ? f.overdue_cents > 0 : f.balance_cents > 0))
   );
-  const entries = data.entries.filter((e) => (!kind || e.kind === kind) && (!q || familyName(e.family_id).toLowerCase().includes(q)));
+  const entries = data.entries.filter((e) => (!kind || e.kind === kind) && (!q || familyName(e.family_id, e).toLowerCase().includes(q)));
   const { totals } = data;
 
   function exportCsv() {
@@ -388,7 +404,7 @@ export default function Billing({ siteId }) {
       ["Date", "Family", "Type", "Child", "Description", "Method", "Reference", "Amount", "Due", "Status", "Voided", "Void reason", "Note"],
       ...entries.map((e) => [
         e.date,
-        familyName(e.family_id),
+        familyName(e.family_id, e),
         KIND_LABELS[e.kind],
         e.player_name || "",
         e.description || "",
@@ -443,6 +459,12 @@ export default function Billing({ siteId }) {
           <span className="muted small">Credit on account</span>
           <strong>{dollars(totals.credit_cents)}</strong>
         </div>
+        {totals.sales_month_cents > 0 && (
+          <div className="billing-total">
+            <span className="muted small">Store sales this month</span>
+            <strong>{dollars(totals.sales_month_cents)}</strong>
+          </div>
+        )}
         {totals.donations_month_cents > 0 && (
           <div className="billing-total">
             <span className="muted small">Donations this month</span>
@@ -455,15 +477,17 @@ export default function Billing({ siteId }) {
 
       <div className="record-toolbar">
         <div className="segmented" role="tablist" aria-label="Billing">
-          {[["families", "Families"], ["activity", "Activity"]].map(([key, label]) => (
+          {[["families", "Families"], ["activity", "Activity"], ["recurring", "Recurring & reminders"]].map(([key, label]) => (
             <button key={key} role="tab" aria-selected={view === key} className={view === key ? "active" : ""} onClick={() => setView(key)}>
               {label}
             </button>
           ))}
         </div>
-        <input type="search" placeholder={view === "families" ? "Search families or children" : "Search families"} value={search}
-          onChange={(e) => setSearch(e.target.value)} />
-        {view === "families" ? (
+        {view !== "recurring" && (
+          <input type="search" placeholder={view === "families" ? "Search families or children" : "Search families"} value={search}
+            onChange={(e) => setSearch(e.target.value)} />
+        )}
+        {view === "recurring" ? null : view === "families" ? (
           <select aria-label="Balance" value={owing} onChange={(e) => setOwing(e.target.value)}>
             <option value="">All families</option>
             <option value="owing">Owes money</option>
@@ -477,13 +501,16 @@ export default function Billing({ siteId }) {
               <option value="payment">Payments</option>
               <option value="credit">Credits</option>
               <option value="donation">Donations</option>
+              <option value="sale">Store sales</option>
             </select>
             <button className="btn btn-sm" onClick={exportCsv} disabled={!entries.length}>Export CSV</button>
           </>
         )}
       </div>
 
-      {view === "families" ? (
+      {view === "recurring" ? (
+        <RecurringPanel siteId={siteId} data={data} onChanged={load} />
+      ) : view === "families" ? (
         data.families.length === 0 ? (
           <div className="empty-state"><p>No families yet. Add them in Parents first.</p></div>
         ) : (
@@ -521,8 +548,9 @@ export default function Billing({ siteId }) {
           </div>
         )
       ) : (
-        <EntriesTable entries={entries} familyName={familyName} onVoid={setVoiding} />
+        <EntriesTable entries={entries} familyName={familyName} onVoid={setVoiding} onReceipt={setReceipt} />
       )}
+      {receipt && <ReceiptModal club={data.club} who={familyName(receipt.family_id, receipt)} entry={receipt} onClose={() => setReceipt(null)} />}
 
       {family && (
         <FamilyModal
@@ -530,6 +558,7 @@ export default function Billing({ siteId }) {
           entries={data.entries.filter((e) => e.family_id === family.family_id)}
           onAdd={(k) => setAdding({ kind: k, family_id: family.family_id })}
           onVoid={setVoiding}
+          onReceipt={setReceipt}
           onClose={() => setOpenFamily(null)}
         />
       )}
@@ -670,25 +699,29 @@ function PayOnlineModal({ siteId, family, online, onClose }) {
 
 // The mock provider's checkout, standing in for Stripe's hosted page: takes
 // only test card numbers (a real one is refused by the Lambda, never stored).
-function MockCheckout({ siteId, paymentId }) {
+// The mock provider's test checkout. `give`: a gift or store order from the
+// public site (Give.jsx), with its own routes and return page.
+export function MockCheckout({ siteId, paymentId, give = false }) {
   const [payment, setPayment] = useState(null);
   const [card, setCard] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const paidHash = give ? `#/club/${siteId}/give/paid/${paymentId}` : billingHash(siteId, `/paid/${paymentId}`);
+  const backHash = give ? `#/club/${siteId}/give` : billingHash(siteId);
   useEffect(() => {
-    api.getCheckout(siteId, paymentId).then(setPayment, (e) => setError(e.message));
-  }, [siteId, paymentId]);
-  // Already paid (a reload after paying): back to the statement.
+    (give ? api.getGiveCheckout : api.getCheckout)(siteId, paymentId).then(setPayment, (e) => setError(e.message));
+  }, [siteId, paymentId, give]);
+  // Already paid (a reload after paying): on to the paid page.
   useEffect(() => {
-    if (payment?.status === "paid") window.location.hash = billingHash(siteId, `/paid/${paymentId}`);
-  }, [payment, siteId, paymentId]);
+    if (payment?.status === "paid") window.location.hash = paidHash;
+  }, [payment, paidHash]);
   if (!payment || payment.status === "paid") return error ? <div className="empty-state"><p>{error}</p></div> : <p className="muted">Loading…</p>;
   async function pay() {
     setBusy(true);
     setError("");
     try {
-      await api.payCheckout(siteId, paymentId, card);
-      window.location.hash = billingHash(siteId, `/paid/${paymentId}`);
+      await (give ? api.payGiveCheckout : api.payCheckout)(siteId, paymentId, card);
+      window.location.hash = paidHash;
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -701,7 +734,17 @@ function MockCheckout({ siteId, paymentId }) {
         <strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.
       </p>
       <h1>Pay {payment.club}</h1>
-      <p className="muted">{[payment.family_name, payment.player_name].filter(Boolean).join(" · ")}</p>
+      <p className="muted">{[payment.family_name, payment.player_name, payment.gift && payment.description].filter(Boolean).join(" · ")}</p>
+      {payment.items?.length > 0 && (
+        <div className="reg-cost">
+          {payment.items.map((i) => (
+            <div className="reg-line" key={i.item_id}>
+              <span>{i.quantity} × {i.name}</span>
+              <strong>{dollars(i.price_cents * i.quantity)}</strong>
+            </div>
+          ))}
+        </div>
+      )}
       {payment.donation_cents > 0 && (
         <div className="reg-cost">
           {payment.fee_cents > 0 && (
@@ -725,7 +768,7 @@ function MockCheckout({ siteId, paymentId }) {
           </label>
           {error && <p className="error-text">{error}</p>}
           <div className="billing-checkout-actions">
-            <a className="btn" href={billingHash(siteId)}>Cancel</a>
+            <a className="btn" href={backHash}>Cancel</a>
             <button className="btn btn-primary" disabled={busy || !card.trim()} onClick={pay}>
               Pay {dollars(payment.amount_cents)}
             </button>
@@ -749,9 +792,9 @@ function MockCheckout({ siteId, paymentId }) {
       ) : (
         <>
           <p className="error-text">
-            {payment.status === "expired" ? "This checkout expired." : payment.error || "This checkout was closed."} Start again from Billing.
+            {payment.status === "expired" ? "This checkout expired." : payment.error || "This checkout was closed."} Start again.
           </p>
-          <a className="btn" href={billingHash(siteId)}>Back to Billing</a>
+          <a className="btn" href={backHash}>{give ? "Back" : "Back to Billing"}</a>
         </>
       )}
     </div>
@@ -762,6 +805,7 @@ export function FamilyBilling({ siteId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [paying, setPaying] = useState(null);
+  const [receipt, setReceipt] = useState(null);
   const checkout = useCheckoutHash();
   const step = checkout?.step;
   useEffect(() => {
@@ -816,12 +860,227 @@ export function FamilyBilling({ siteId }) {
                 <strong>{dollars(f.received_cents)}</strong>
               </div>
             </div>
-            <EntriesTable entries={f.entries} showFamily={false} />
+            <EntriesTable entries={f.entries} showFamily={false} onReceipt={(e) => setReceipt({ ...e, who: f.name })} />
+            <BillCode siteId={siteId} family={f} onUsed={() => api.getFamilyBilling(siteId).then(setData)} />
           </section>
         );
       })}
       <HowToPay data={data} />
       {paying && <PayOnlineModal siteId={siteId} family={paying} online={data.online} onClose={() => setPaying(null)} />}
+      {receipt && <ReceiptModal club={data.club} who={receipt.who} entry={receipt} onClose={() => setReceipt(null)} />}
+    </div>
+  );
+}
+
+// A printable receipt (Print or Save as PDF from the browser's dialog).
+function ReceiptModal({ club, who, entry, onClose }) {
+  const refund = entry.kind === "refund";
+  return (
+    <Modal title="Receipt" onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Close</button>
+          <button className="btn btn-primary" onClick={() => window.print()}>Print or save as PDF</button>
+        </>
+      }>
+      <div className="receipt">
+        <h2>{club || "Club"}</h2>
+        <p className="muted">{refund ? "Refund receipt" : "Payment receipt"}</p>
+        <dl>
+          <div><dt>Date</dt><dd>{formatDate(entry.date)}</dd></div>
+          <div><dt>{refund ? "Refunded to" : "Received from"}</dt><dd>{who}</dd></div>
+          <div><dt>For</dt><dd>{entry.description || KIND_LABELS[entry.kind]}{entry.player_name ? ` · ${entry.player_name}` : ""}</dd></div>
+          {entry.method && <div><dt>Method</dt><dd>{METHOD_LABELS[entry.method] || entry.method}{entry.reference ? ` · ${entry.reference}` : ""}</dd></div>}
+          <div><dt>Amount</dt><dd><strong>{dollars(entry.amount_cents)}</strong></dd></div>
+        </dl>
+        <p className="muted small">Receipt {entry.entry_id.slice(0, 8)}</p>
+      </div>
+    </Modal>
+  );
+}
+
+// Recurring bills and overdue reminders (admins, Accounting).
+function RecurringPanel({ siteId, data, onChanged }) {
+  const [editing, setEditing] = useState(null);
+  const [settings, setSettings] = useState(data.settings || { overdue_reminders: "", every_days: 14 });
+  const [message, setMessage] = useState("");
+  const teamName = (id) => teamLabel(data.teams.find((t) => t.team_id === id) || { name: "Deleted team" });
+  const familyName = (id) => data.families.find((f) => f.family_id === id)?.name || "Deleted family";
+  async function saveSettings(next) {
+    setSettings(next);
+    setMessage("");
+    try {
+      setSettings(await api.saveBillingSettings(siteId, next));
+      setMessage("Saved.");
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+  return (
+    <div className="billing-recurring">
+      <div className="dashboard-heading">
+        <div>
+          <h2>Recurring bills</h2>
+          <p className="muted small">Billed automatically each month on the day you pick (one charge per player for a team).</p>
+        </div>
+        <button className="btn btn-primary" onClick={() => setEditing({})}>+ Recurring bill</button>
+      </div>
+      {data.schedules.length === 0 ? <p className="muted">None yet.</p> : (
+        <table className="record-table record-table-compact">
+          <thead><tr><th>Bill</th><th>Who</th><th className="num">Amount</th><th>When</th><th /></tr></thead>
+          <tbody>
+            {data.schedules.map((s) => (
+              <tr key={s.schedule_id} className={s.active ? "" : "row-disabled"}>
+                <td>{s.description}{!s.active && <span className="pill">Paused</span>}</td>
+                <td>{s.all ? "Every family" : s.team_id ? `${teamName(s.team_id)} (each player)` : familyName(s.family_id)}</td>
+                <td className="num">{dollars(s.amount_cents)}</td>
+                <td className="muted small">Day {s.day} from {s.start_month}{s.end_month ? ` to ${s.end_month}` : ""}{s.due_days ? `, due ${s.due_days} days later` : ""}</td>
+                <td className="row-actions"><button className="btn btn-sm btn-ghost" onClick={() => setEditing(s)}>Edit</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h2>Overdue reminders</h2>
+      <div className="billing-reminders">
+        <label className="field">
+          <span>Email families with an overdue amount</span>
+          <select value={settings.overdue_reminders} onChange={(e) => saveSettings({ ...settings, overdue_reminders: e.target.value })}>
+            <option value="">Off</option>
+            <option value="on">On</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>At most every</span>
+          <select value={settings.every_days} onChange={(e) => saveSettings({ ...settings, every_days: Number(e.target.value) })}>
+            {[7, 14, 30].map((d) => <option key={d} value={d}>{d} days</option>)}
+          </select>
+        </label>
+        {message && <span className="muted small">{message}</span>}
+      </div>
+      {editing && <ScheduleModal siteId={siteId} data={data} schedule={editing} onClose={() => setEditing(null)}
+        onDone={() => { setEditing(null); onChanged(); }} />}
+    </div>
+  );
+}
+
+function ScheduleModal({ siteId, data, schedule, onDone, onClose }) {
+  const existing = !!schedule.schedule_id;
+  const [v, setV] = useState({
+    description: schedule.description || "", amount: schedule.amount_cents ? String(schedule.amount_cents / 100) : "",
+    target: schedule.all ? "all" : schedule.family_id ? "family" : "team", team_id: schedule.team_id || "", family_id: schedule.family_id || "",
+    day: schedule.day || 1, due_days: schedule.due_days || 0, start_month: schedule.start_month || todayIso().slice(0, 7),
+    end_month: schedule.end_month || "", active: schedule.active !== false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (patch) => setV((x) => ({ ...x, ...patch }));
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const body = { description: v.description, amount_cents: toCents(v.amount, "Amount"), day: Number(v.day), due_days: Number(v.due_days),
+        start_month: v.start_month, end_month: v.end_month, active: v.active,
+        ...(v.target === "all" ? { all: true } : v.target === "family" ? { family_id: v.family_id } : { team_id: v.team_id }) };
+      await api.saveBillSchedule(siteId, schedule.schedule_id, body);
+      onDone();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api.deleteBillSchedule(siteId, schedule.schedule_id);
+      onDone();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={existing ? "Recurring bill" : "New recurring bill"} onClose={onClose}
+      footer={
+        <>
+          {error && <span className="error-text">{error}</span>}
+          {existing && <button className="btn btn-ghost danger-text" disabled={busy} onClick={remove}>Delete</button>}
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        </>
+      }>
+      <div className="field-grid">
+        <label className="field half"><span>What it's for</span><input value={v.description} maxLength={200} placeholder="Monthly dues" onChange={(e) => set({ description: e.target.value })} /></label>
+        <label className="field half"><span>Amount</span><input value={v.amount} inputMode="decimal" placeholder="$" onChange={(e) => set({ amount: e.target.value })} /></label>
+        <label className="field half">
+          <span>Bill</span>
+          <select value={v.target} onChange={(e) => set({ target: e.target.value })}>
+            <option value="team">Everyone on a team (one per player)</option>
+            <option value="family">One family</option>
+            <option value="all">Every family</option>
+          </select>
+        </label>
+        {v.target === "team" && (
+          <label className="field half"><span>Team</span>
+            <select value={v.team_id} onChange={(e) => set({ team_id: e.target.value })}>
+              <option value="">Choose a team</option>
+              {data.teams.map((t) => <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>)}
+            </select>
+          </label>
+        )}
+        {v.target === "family" && (
+          <label className="field half"><span>Family</span>
+            <select value={v.family_id} onChange={(e) => set({ family_id: e.target.value })}>
+              <option value="">Choose a family</option>
+              {data.families.map((f) => <option key={f.family_id} value={f.family_id}>{f.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="field half"><span>Day of the month (1-28)</span><input type="number" min={1} max={28} value={v.day} onChange={(e) => set({ day: e.target.value })} /></label>
+        <label className="field half"><span>Due (days later; 0 = no due date)</span><input type="number" min={0} max={60} value={v.due_days} onChange={(e) => set({ due_days: e.target.value })} /></label>
+        <label className="field half"><span>First month</span><input type="month" value={v.start_month} onChange={(e) => set({ start_month: e.target.value })} /></label>
+        <label className="field half"><span>Last month (blank = no end)</span><input type="month" value={v.end_month} onChange={(e) => set({ end_month: e.target.value })} /></label>
+        <label className="field half check-field"><input type="checkbox" checked={v.active} onChange={(e) => set({ active: e.target.checked })} /> <span>Active</span></label>
+      </div>
+    </Modal>
+  );
+}
+
+// A discount code for the family's bills (a credit on the statement).
+function BillCode({ siteId, family, onUsed }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [check, setCheck] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (family.balance_cents <= 0) return null;
+  if (!open) return <button className="btn btn-sm btn-ghost" onClick={() => setOpen(true)}>Have a discount code?</button>;
+  async function run(apply) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api.applyBillCode(siteId, { family_id: family.family_id, code, ...(apply ? {} : { check: true }) });
+      if (apply) {
+        setOpen(false);
+        setCheck(null);
+        setCode("");
+        onUsed();
+      } else setCheck(result);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="billing-code">
+      <input aria-label="Discount code" placeholder="Code" value={code} onChange={(e) => { setCode(e.target.value); setCheck(null); }} />
+      {check ? (
+        <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => run(true)}>Apply {dollars(check.off_cents)} off</button>
+      ) : (
+        <button className="btn btn-sm" disabled={busy || !code.trim()} onClick={() => run(false)}>Check</button>
+      )}
+      {error && <span className="error-text">{error}</span>}
     </div>
   );
 }

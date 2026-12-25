@@ -10,7 +10,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
+from common import (platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -36,6 +36,8 @@ registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
 signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
 outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
+people_table = dynamodb.Table(os.environ["PEOPLE_TABLE_NAME"])
+bill_schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
 ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
 payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
 discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
@@ -67,7 +69,7 @@ THEME_KEYS = (
     "tag_game_color", "tag_result_color", "tag_practice_color", "tag_event_color", "tag_news_color", "tag_text_color",
     "filter_color", "filter_text_color", "title_weight", "title_font", "title_case", "title_color",
     "h1_spacing", "h2_spacing", "h3_spacing", "title_spacing", "h1_scale", "h2_scale", "h3_scale",
-    "block_align", "block_spacing",
+    "block_align", "block_spacing", "block_box", "block_box_bar",
     "header_style", "header_logo_size", "header_tagline", "footer_contact", "footer_socials", "footer_bg", "footer_text",
     "header_custom", "header_bg", "header_text", "header_title_size", "header_title_align", "header_icon", "header_icon_size", "header_icon_place",
     "header_links", "header_signin", "header_signin_label", "header_signin_icon", "header_fixed", "toc",
@@ -106,6 +108,8 @@ PAYMENT_QR_KINDS = ("venmo", "paypal", "zelle", "cashapp")
 ZELLE_HOSTS = ("zellepay.com",)
 PAYMENT_PURPOSES = ("support", "donation")
 MAX_PAYMENTS = 10
+MAX_STORE_ITEMS = 30
+MAX_STORE_CENTS = 1_000_000  # $10,000 an item
 PAYMENT_NAMES = {
     "venmo": (re.compile(r"@?([A-Za-z0-9_-]{5,30})"), "The Venmo username should look like @YourClub (5 to 30 letters, numbers, - or _)."),
     "cashapp": (re.compile(r"\$?([A-Za-z][A-Za-z0-9_]{0,19})"), "The Cash App $Cashtag should look like $YourClub."),
@@ -186,6 +190,46 @@ def _clean_payments(value):
     return methods, None
 
 
+def _seen(site_id):
+    seen = {}
+    for link in query_all(family_table, site_id, IndexName="by_site"):
+        day = link.get("last_seen")
+        if day and day > seen.get(link["email"], ""):
+            seen[link["email"]] = day
+    return seen
+
+
+def _clean_store(value):
+    """Club Info's store items (sold on the public site; buyers sign in and
+    pay online): (items, error)."""
+    if value in (None, ""):
+        return [], None
+    if not isinstance(value, list) or len(value) > MAX_STORE_ITEMS or not all(isinstance(i, dict) for i in value):
+        return None, f"Up to {MAX_STORE_ITEMS} store items."
+    items, seen = [], set()
+    for n, item in enumerate(value, 1):
+        name = str(item.get("name") or "").strip()[:80]
+        if not name:
+            return None, f"Give store item {n} a name."
+        try:
+            price = int(str(item.get("price_cents")).strip())
+        except (TypeError, ValueError):
+            price = 0
+        if not 100 <= price <= MAX_STORE_CENTS:
+            return None, f"{name}: the price is $1 to $10,000."
+        image = str(item.get("image") or "").strip()[:1000]
+        if image and not (LINK_RE.fullmatch(image) and image.lower().startswith("https://")):
+            return None, f"{name}: upload the picture again."
+        item_id = str(item.get("item_id") or "")
+        if not re.fullmatch(r"[a-f0-9]{12}", item_id) or item_id in seen:
+            item_id = uuid.uuid4().hex[:12]
+        seen.add(item_id)
+        items.append({"item_id": item_id, "name": name, "price_cents": price,
+                      "description": str(item.get("description") or "").strip()[:500], "image": image,
+                      "on": "on" if item.get("on") == "on" else ""})
+    return items, None
+
+
 def _clean_info(body):
     """Club Info from a request: (info, error)."""
     if not isinstance(body, dict):
@@ -214,6 +258,10 @@ def _clean_info(body):
     if error:
         return None, error
     info["payments"] = payments
+    store, error = _clean_store(body.get("store"))
+    if error:
+        return None, error
+    info["store"] = store
     # Non-profit status: Registration can then ask for donations; the EIN
     # (tax ID) shows with donation receipts.
     info["nonprofit"] = "on" if body.get("nonprofit") == "on" else ""
@@ -221,6 +269,18 @@ def _clean_info(body):
     if ein and not re.fullmatch(r"\d{2}-?\d{7}", ein):
         return None, "The EIN looks like 12-3456789."
     info["ein"] = ein
+    # Visitor analytics on published pages (renderers re-check both).
+    ga = str(body.get("analytics_ga") or "").strip().upper()
+    if ga and not re.fullmatch(r"G-[A-Z0-9]{4,12}", ga):
+        return None, "The Google Analytics ID looks like G-XXXXXXXXXX."
+    pixel = str(body.get("analytics_pixel") or "").strip()
+    if pixel and not re.fullmatch(r"[0-9]{6,20}", pixel):
+        return None, "The Meta Pixel ID is a number, like 123456789012345."
+    info["analytics_ga"], info["analytics_pixel"] = ga, pixel
+    retention = str(body.get("file_retention_days") or "")
+    if retention and retention not in FILE_RETENTION_DAYS:
+        return None, "Pick how long deleted files are kept."
+    info["file_retention_days"] = retention
     return info, None
 
 
@@ -378,7 +438,22 @@ def _list_clubs(email):
     return json_response(200, clubs)
 
 
+MAX_CLUBS_PER_ACCOUNT = int(os.environ.get("MAX_CLUBS_PER_ACCOUNT") or 3)
+
+
+def _clubs_created_by(email):
+    memberships = staff_table.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+    count = 0
+    for member in memberships:
+        site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
+        count += bool(site and site.get("created_by") == email)
+    return count
+
+
 def _create_club(email, body):
+    admins = platform_admins()
+    if email not in admins and _clubs_created_by(email) >= MAX_CLUBS_PER_ACCOUNT:
+        return json_response(429, {"error": f"One account can create up to {MAX_CLUBS_PER_ACCOUNT} clubs. Contact support for more."})
     zone = body.get("timezone", PACIFIC)
     if zone not in CLUB_TIME_ZONES:
         return json_response(400, {"error": "Choose a U.S. club time zone."})
@@ -410,6 +485,10 @@ def _create_club(email, body):
         "created_at": now,
         "updated_at": now,
     }
+    # With platform admins set, a new club builds freely but publishes only
+    # once one approves it (publish_blocked).
+    if admins and email not in admins:
+        site["approval"] = "pending"
     member = {"site_id": site_id, "email": email, "roles": ["admin"], "name": "", "added_at": now, "added_by": email}
     pages = _club_template(site_id, name, slug)
     sites_table.put_item(Item=site)
@@ -417,6 +496,9 @@ def _create_club(email, body):
     with pages_table.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
+    if site.get("approval") == "pending":
+        send_email(sorted(admins), f"New club to approve: {name}",
+                   f"{email} created {name} (address /{slug}/). Review it and approve or take it down:\n{app_link('#/platform')}")
     return json_response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
 
 
@@ -572,6 +654,8 @@ def _delete_club(site, actor=""):
         (messages_table, "msg_key"),
         (signups_table, "sheet_id"),
         (outbox_table, "outbox_id"),
+        (people_table, "person_id"),
+        (bill_schedules_table, "schedule_id"),
         (ledger_table, "entry_id"),
         (payments_table, "payment_id"),
         (discounts_table, "code"),
@@ -597,6 +681,54 @@ def _delete_club(site, actor=""):
     return json_response(204, {})
 
 
+PLATFORM_FIELDS = ("site_id", "name", "slug", "created_by", "created_at", "updated_at", "published_at", "approval", "approved_at",
+                   "approved_by", "takedown")
+
+
+def _platform(email, method, site_id, body):
+    """Platform admins: every club, approve new ones, take sites down and
+    restore them. Anyone else: 404."""
+    if email not in platform_admins():
+        return json_response(404, {"error": "not found"})
+    if method == "GET" and not site_id:
+        clubs, kwargs = [], {}
+        while True:
+            page = sites_table.scan(**kwargs)
+            clubs += [{k: s.get(k) for k in PLATFORM_FIELDS if k in s} for s in page.get("Items", [])]
+            if "LastEvaluatedKey" not in page:
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
+        return json_response(200, {"clubs": clubs})
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id and method == "PUT" else None
+    if not site:
+        return json_response(404, {"error": "not found"})
+    action, now = body.get("action"), _now()
+    name = site.get("name") or "Your club"
+    admins = club_staff_emails(site_id, {"admin"})
+    if action == "approve":
+        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET approved_at = :t, approved_by = :e REMOVE approval",
+                                ExpressionAttributeValues={":t": now, ":e": email})
+        send_email(admins, f"{name} is approved", f"Your club can now publish its website:\n{app_link('#/')}", site=site)
+    elif action == "takedown":
+        reason = " ".join(str(body.get("reason") or "").split())[:500]
+        if not reason:
+            return json_response(400, {"error": "Say why it's taken down (the club's admins are told)."})
+        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET takedown = :d",
+                                ExpressionAttributeValues={":d": {"at": now, "by": email, "reason": reason}})
+        boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
+                                      Payload=json.dumps({"unpublish": site_id}))
+        send_email(admins, f"{name}'s website was taken down", f"Site Builder took down your club's website.\n\nReason: {reason}\n\n"
+                   "Reply to this email to ask about it.", site=site)
+    elif action == "restore":
+        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE takedown")
+        send_email(admins, f"{name}'s website can be published again", "Publish it from the Web Builder when ready.", site=site)
+    else:
+        return json_response(400, {"error": "Pick approve, takedown or restore."})
+    site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+    return json_response(200, {k: site.get(k) for k in PLATFORM_FIELDS if k in site})
+
+
 @audited
 def handler(event, context):
     email = caller_email(event)
@@ -605,6 +737,8 @@ def handler(event, context):
 
     method = event["requestContext"]["http"]["method"]
     site_id = (event.get("pathParameters") or {}).get("site_id")
+    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/platform"):
+        return _platform(email, method, site_id, json_body(event) if method == "PUT" else {})
 
     if not site_id:
         if method == "GET":
@@ -647,6 +781,9 @@ def handler(event, context):
             "staff": query_all(staff_table, site_id),
             # Emails whose access an admin disabled (Edit Access).
             "blocks": query_all(blocks_table, site_id) if RUNS_CLUB & set(roles) else [],
+            # The day each family sign-in email last opened the portal
+            # (family Lambda): admins spot emails nobody uses (typos).
+            "seen": _seen(site_id) if RUNS_CLUB & set(roles) else {},
             # Parents' records (the Parents section): admins and Club
             # Managers; Accounting reads them for Registration.
             "families": families if REGISTRATION_ROLES & set(roles) else [],
@@ -673,6 +810,9 @@ def handler(event, context):
         wanted, _error = _clean_payments(body["info"].get("payments"))
         if wanted != ((site.get("info") or {}).get("payments") or []):
             return json_response(403, {"error": "Only club admins change payment methods."})
+        store, _error = _clean_store(body["info"].get("store"))
+        if store != ((site.get("info") or {}).get("store") or []):
+            return json_response(403, {"error": "Only club admins change the store."})
     if method == "DELETE" and "admin" not in roles:
         return json_response(403, {"error": "Only club admins can delete the club."})
     if method == "PUT":

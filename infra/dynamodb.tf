@@ -525,6 +525,52 @@ resource "aws_dynamodb_table" "discounts" {
   }
 }
 
+# Recurring bills (billing Lambda): one row per schedule; the daily run
+# posts each month's charges to the Ledger.
+resource "aws_dynamodb_table" "bill_schedules" {
+  name         = "${var.project_name}-BillSchedules"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "schedule_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "schedule_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# One person across teams and seasons: the shared profile of the Players
+# rows that point to it (person_id; common.sync_person keeps it current).
+resource "aws_dynamodb_table" "people" {
+  name         = "${var.project_name}-People"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "person_id"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "person_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Player and family file records (names, current version, history); files
 # are in s3_files.tf. by_player / by_family list an owner's files (a row has
 # one of player_id, family_id).

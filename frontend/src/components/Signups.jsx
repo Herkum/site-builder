@@ -4,7 +4,10 @@ import { teamLabel } from "../teams.js";
 import { clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 
-// Volunteer sign-ups (the signups Lambda decides who may do what). Team
+// Volunteer sign-ups (the signups Lambda decides who may do what). A sheet
+// may be club-wide (team_id "": admins post, any parent volunteers) and may
+// be for a game or event (game_id; picking one fills date, time, place).
+// Volunteers get a confirmation and a reminder the day before by email. Team
 // Parents (their teams) and admins (every team) post a sign-up: date, time,
 // place, and what's needed with how many; parents of the team take a spot
 // or give it up; its coaches see them. Shared by Editor (admins) and FamilyPortal (parents), so
@@ -30,7 +33,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
     sheet
       ? { ...sheet, slots: sheet.slots.map((s) => ({ slot_id: s.slot_id, task: s.task, needed: s.needed, filled: s.filled })) }
       : {
-          team_id: managed[0]?.team_id || "",
+          team_id: (managed.find((t) => t.team_id) || managed[0])?.team_id || "",
           title: "",
           date: todayIso(),
           start_time: "",
@@ -38,6 +41,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
           location_id: "",
           location: "",
           notes: "",
+          game_id: "",
           slots: [{ task: "", needed: 1, filled: 0 }],
         }
   );
@@ -46,6 +50,14 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
   const set = (patch) => setValues((v) => ({ ...v, ...patch }));
   const setSlot = (i, patch) => set({ slots: values.slots.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   const sortedLocations = [...data.locations].sort((a, b) => a.name.localeCompare(b.name));
+  // The team's upcoming games and events, plus club-wide events.
+  const games = (data.games || []).filter((g) => g.team_id === values.team_id || g.team_id === "");
+  function pickGame(gameId) {
+    const game = games.find((g) => g.game_id === gameId);
+    if (!game) return set({ game_id: "" });
+    set({ game_id: gameId, date: game.date, ...(/^[0-2][0-9]:[0-5][0-9]$/.test(game.time || "") ? { start_time: game.time } : {}),
+      title: values.title || game.label });
+  }
 
   async function save() {
     setBusy(true);
@@ -59,6 +71,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
         end_time: values.end_time,
         location_id: values.location_id,
         location: values.location_id ? "" : values.location,
+        game_id: values.game_id || "",
         notes: values.notes,
         slots: values.slots.map(({ slot_id, task, needed }) => ({ ...(slot_id ? { slot_id } : {}), task, needed: Number(needed) })),
         ...(sheet ? { revision: sheet.revision } : {}),
@@ -90,13 +103,23 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
           <span>Team</span>
           <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
             {managed.map((t) => (
-              <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+              <option key={t.team_id || "club"} value={t.team_id}>{teamLabel(t)}</option>
             ))}
           </select>
         </label>
         <label className="field half">
           <span>Title</span>
           <input value={values.title} maxLength={100} placeholder="e.g. Home game vs Eagles" onChange={(e) => set({ title: e.target.value })} />
+        </label>
+        <label className="field">
+          <span>For a game or event <span className="muted small">(optional)</span></span>
+          <select value={values.game_id || ""} onChange={(e) => pickGame(e.target.value)}>
+            <option value="">Not tied to one</option>
+            {games.map((g) => (
+              <option key={g.game_id} value={g.game_id}>{[formatDate(g.date), clockLabel(g.time), g.label].filter(Boolean).join(" · ")}</option>
+            ))}
+            {values.game_id && !games.some((g) => g.game_id === values.game_id) && <option value={values.game_id}>{sheet?.game?.label || "Linked game"}</option>}
+          </select>
         </label>
         <label className="field half">
           <span>Date</span>
@@ -178,7 +201,56 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
   );
 }
 
-function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete }) {
+// Who's helping, as a spreadsheet (names only: emails stay private).
+function csvHref(sheet) {
+  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = [["Sign-up", "Date", "Time", "Task", "Volunteer"]];
+  for (const slot of sheet.slots) {
+    const names = slot.volunteers.length ? slot.volunteers.map((v) => v.name) : ["(open)"];
+    for (const name of names) rows.push([sheet.title, sheet.date, timeRange(sheet), slot.task, name]);
+  }
+  return `data:text/csv;charset=utf-8,${encodeURIComponent(rows.map((r) => r.map(cell).join(",")).join("\n"))}`;
+}
+
+function MessageVolunteers({ siteId, sheet, onClose }) {
+  const [subject, setSubject] = useState(`About ${sheet.title}`);
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  async function send() {
+    setBusy(true);
+    setError("");
+    try {
+      const { sent, volunteers } = await api.messageVolunteers(siteId, sheet.sheet_id, { subject, body });
+      setDone(`Sent to ${sent} of ${volunteers} volunteer${volunteers === 1 ? "" : "s"}${sent < volunteers ? " (others turned club emails off)" : ""}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Message volunteers" onClose={onClose}
+      footer={
+        <>
+          {error && <span className="error-text">{error}</span>}
+          <button className="btn" onClick={onClose}>{done ? "Close" : "Cancel"}</button>
+          {!done && <button className="btn btn-primary" disabled={busy || !body.trim()} onClick={send}>{busy ? "Sending…" : "Send email"}</button>}
+        </>
+      }>
+      {done ? <p>{done}</p> : (
+        <>
+          <label className="field"><span>Subject</span><input value={subject} maxLength={120} onChange={(e) => setSubject(e.target.value)} /></label>
+          <label className="field"><span>Message</span><textarea rows={6} maxLength={2000} value={body} onChange={(e) => setBody(e.target.value)} /></label>
+          <p className="muted small">Emailed to everyone signed up for {sheet.title}.</p>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete, onMessage }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const where = place(sheet, locations);
@@ -201,7 +273,7 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete 
         <div>
           <h3>{sheet.title}</h3>
           <div className="muted small">
-            {[team ? teamLabel(team) : "", formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
+            {[team ? teamLabel(team) : "", sheet.game?.label && `For: ${sheet.game.label}`, formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
             {where.name && (
               <>
                 {" · "}
@@ -219,6 +291,8 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete 
         {sheet.can_manage && (
           <div className="heading-actions">
             <button className="btn btn-sm" onClick={onEdit}>Edit</button>
+            <a className="btn btn-sm" href={csvHref(sheet)} download={`${sheet.title || "sign-up"} volunteers.csv`}>CSV</a>
+            {sheet.slots.some((s) => s.filled) && <button className="btn btn-sm" onClick={onMessage}>Message volunteers</button>}
             <button className="btn btn-sm" onClick={onDelete}>Delete</button>
           </div>
         )}
@@ -282,6 +356,7 @@ export default function Signups({ siteId }) {
   const [editing, setEditing] = useState(null); // { sheet | null }
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+  const [messaging, setMessaging] = useState(null);
   const [teamFilter, setTeamFilter] = useState("");
   const [showPast, setShowPast] = useState(false);
 
@@ -297,7 +372,8 @@ export default function Signups({ siteId }) {
   const canManage = data.teams.some((t) => t.can_manage);
   const teamOf = (id) => data.teams.find((t) => t.team_id === id);
   const order = (a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time);
-  const shown = data.sheets.filter((s) => !teamFilter || s.team_id === teamFilter);
+  // "" is the club-wide "team", so the filter calls it "club".
+  const shown = data.sheets.filter((s) => !teamFilter || (s.team_id || "club") === teamFilter);
   const upcoming = shown.filter((s) => !s.past).sort(order);
   const past = shown.filter((s) => s.past).sort((a, b) => order(b, a));
   const card = (sheet) => (
@@ -309,6 +385,7 @@ export default function Signups({ siteId }) {
       locations={data.locations}
       onChange={replace}
       onEdit={() => setEditing({ sheet })}
+      onMessage={() => setMessaging(sheet)}
       onDelete={() => {
         setDeleteError("");
         setDeleting(sheet);
@@ -341,7 +418,7 @@ export default function Signups({ siteId }) {
           <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
             <option value="">All teams</option>
             {data.teams.map((t) => (
-              <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+              <option key={t.team_id || "club"} value={t.team_id || "club"}>{teamLabel(t)}</option>
             ))}
           </select>
         </div>
@@ -376,6 +453,7 @@ export default function Signups({ siteId }) {
           }}
         />
       )}
+      {messaging && <MessageVolunteers siteId={siteId} sheet={messaging} onClose={() => setMessaging(null)} />}
       {deleting && (
         <ConfirmModal
           title="Delete sign-up"

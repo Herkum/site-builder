@@ -37,13 +37,14 @@ The dev server uses the real deployed API/Cognito and needs
 
 ## Platform cleanup still open
 
-- Terraform state is local only.
+- Terraform state is local only. S3 + lock table are ready to apply
+  (`infra/state-bootstrap`, then `backend.tf.example`; aws-and-deploy.md).
 - No custom domains (needs ACM in us-east-1 + Route 53, as
   basketball-website's `infra/dns.tf`; the sites domain must stay a
   different origin from the editor's).
-- Open sign-up + free hosting invites phishing: before going public, add an
-  allowlist or approval step (basketball-website's `post_auth_allowlist`),
-  per-user site limits, and a takedown path.
+- Sign-up abuse: built (club approval by `platform_admins`, 3 clubs per
+  account, takedown at `#/platform`); approval is **off until
+  `platform_admins` is set** in terraform.tfvars.
 - Cognito's built-in email sender (~50/day): move to SES before real
   traffic.
 - No version history beyond the session's undo/redo.

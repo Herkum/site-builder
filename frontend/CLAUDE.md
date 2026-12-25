@@ -10,7 +10,10 @@ Hash routes (`App.jsx`): `#/` (Home: clubs and action tiles),
 `#/sites/<site_id>/<admin|manager|site-builder|content|coach|scorekeeper|accounting|parent|player>/<action>`
 (one screen per action; `parent`/`player` open `FamilyPortal`, the rest
 `Editor`), `#/club/<site_id>` (a site's Sign-in link; `/register` from a
-Registration block: Registration for parents, else `JoinClub`). A family
+Registration block: Registration for parents, else `JoinClub`),
+`#/club/<site_id>/give[/…]` and `/store[/<item_id>]` (`Give.jsx`: any
+signed-in person gives or orders; the mock checkout is Billing.jsx's
+`MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
 Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
 Approve it in Parents.
@@ -18,7 +21,8 @@ Approve it in Parents.
 Home shows each club's tiles from all the person's roles, once each, no
 role picker: Tasks (open count on the tile), Club Info, Web Builder, Edit Content, Sponsors, Players,
 Parents, Edit Teams, Registration, Messages (unread count on the tile), Send email/text (also coaches, and Team Parents in the family portal),
-Volunteer Sign-up, Billing, Edit Access; family: My Family, Players, My
+Volunteer Sign-up, Billing, Edit Access, My Staff Profile (every staff
+workspace, `StaffProfile.jsx`); family: My Family, Players, My
 Team, Messages, Registration, Volunteer Sign-up, Billing, My Profile. A shared action opens through
 the first role in `clubRoles` order, except Players and Registration,
 which a parent also gets as "My players"/"My registrations"
