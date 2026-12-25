@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
+import { dollars } from "./Billing.jsx";
 
 // The audit log (audit Lambda), newest first, admins only: who changed what
 // and when, with the names of the fields sent (never their values). Written
@@ -10,6 +11,8 @@ const AREAS = {
   families: "Parents", registrations: "Registration", files: "Files", sponsors: "Sponsors", messages: "Messages",
   billing: "Billing", signups: "Volunteer Sign-up", uploads: "Uploads",
 };
+// Payments that didn't happen (billing Lambda, _not_paid).
+const OUTCOMES = { declined: "Card declined", stopped: "Payment stopped" };
 const VERBS = { POST: "Added", PUT: "Changed", DELETE: "Deleted" };
 
 function what(row) {
@@ -48,7 +51,7 @@ export default function Activity({ siteId }) {
 
   const term = search.trim().toLowerCase();
   const shown = entries.filter(
-    (r) => (!area || r.function === area) && (!term || [r.actor, r.route, ...(r.fields || []), ...Object.values(r.targets || {})].join(" ").toLowerCase().includes(term)),
+    (r) => (!area || r.function === area) && (!term || [r.actor, r.route, OUTCOMES[r.outcome], r.reason, r.about, r.last4, ...(r.fields || []), ...Object.values(r.targets || {})].join(" ").toLowerCase().includes(term)),
   );
   const areas = [...new Set(entries.map((r) => r.function))].filter(Boolean).sort();
 
@@ -57,7 +60,7 @@ export default function Activity({ siteId }) {
       <div className="dashboard-heading">
         <div>
           <h1>Activity</h1>
-          <p className="muted">Every change made in the club: who, when, and which fields (not their values). Kept when the club is deleted (archived).</p>
+          <p className="muted">Every change made in the club: who, when, and which fields (not their values). Declined cards and stopped payments too. Kept when the club is deleted (archived).</p>
         </div>
       </div>
       <div className="record-toolbar">
@@ -81,7 +84,7 @@ export default function Activity({ siteId }) {
             <th>When</th>
             <th>Who</th>
             <th>What</th>
-            <th>Fields</th>
+            <th>Details</th>
           </tr>
         </thead>
         <tbody>
@@ -90,10 +93,15 @@ export default function Activity({ siteId }) {
               <td className="small">{new Date(r.at).toLocaleString()}</td>
               <td>{r.actor || <span className="muted">System</span>}</td>
               <td>
-                {VERBS[r.method] || r.method} · {AREAS[r.function] || r.function}
-                <div className="muted small">{what(r)}</div>
+                {r.outcome ? (
+                  <strong className="error-text">{OUTCOMES[r.outcome] || r.outcome}</strong>
+                ) : (
+                  VERBS[r.method] || r.method
+                )}{" "}
+                · {AREAS[r.function] || r.function}
+                <div className="muted small">{r.outcome ? `${dollars(r.amount_cents)} · ${r.about}${r.last4 ? ` · card ···· ${r.last4}` : ""}` : what(r)}</div>
               </td>
-              <td className="small">{(r.fields || []).join(", ") || "—"}</td>
+              <td className="small">{r.outcome ? r.reason : (r.fields || []).join(", ") || "—"}</td>
             </tr>
           ))}
           {!shown.length && !loading && (

@@ -163,6 +163,9 @@ def _fingerprint(data, today):
         # Club Info: the identity in every page's header, and what tags show.
         "identity": data["identity"],
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
+        # The artwork behind banners. Adding this key (2026-12) also changed
+        # every fingerprint once, which moved live sites to the new look.
+        "sport": str(data["info"].get("sport") or "") if isinstance(data["info"], dict) else "",
         # Payment methods (Payments blocks).
         "payments": data["info"].get("payments") if isinstance(data["info"], dict) else None,
         # Store items (Store blocks) and visitor analytics (every page).

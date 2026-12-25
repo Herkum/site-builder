@@ -708,10 +708,11 @@ locals {
           Resource = aws_dynamodb_table.ledger.arn
         },
         # Checkouts: opened, then paid (with the ledger entry, one
-        # transaction), expired or canceled. No DeleteItem.
+        # transaction), expired or canceled. Listed for the declined and
+        # stopped ones Billing shows. No DeleteItem.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.payments.arn
         },
         # Recurring bills; the daily run goes through every club and keeps

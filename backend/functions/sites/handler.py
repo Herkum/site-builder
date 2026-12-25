@@ -328,7 +328,7 @@ def _club_template(site_id, name, slug):
                 {"title": "Teamwork", "text": "Every player learns to compete, support teammates, and win together."},
                 {"title": "Community", "text": "Families, volunteers, and sponsors who make the season possible."},
             ]),
-            _block("feed", heading="Upcoming games", team="", types=["games", "practices", "events"], layout="cards", limit="3",
+            _block("feed", heading="Upcoming games", team="", types=["games", "practices", "events"], layout="list", limit="4",
                    moreText="Full schedule", moreUrl=link("schedule")),
             _block("feed", heading="Latest news", team="", team_filter="off", types=["events", "news"], layout="featured", limit="4",
                    moreText="All news & events", moreUrl=link("news")),

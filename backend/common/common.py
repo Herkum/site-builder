@@ -819,6 +819,10 @@ def club_staff_emails(site_id, roles):
 # fields sent, never their values. One decorator on each handler, so a new
 # route is covered without remembering to log it. Written after the change
 # (best effort: a failed log write is printed, not raised).
+#
+# Something that didn't go through but matters (a declined card, a second try
+# at paying the same thing) is logged when the handler's response has `audit`:
+# {outcome, reason, ...}, kept on the row. It never reaches the caller.
 AUDIT_METHODS = ("POST", "PUT", "DELETE")
 
 
@@ -826,20 +830,21 @@ def audited(handler):
     @functools.wraps(handler)
     def wrapper(event, context):
         response = handler(event, context)
+        note = response.pop("audit", None) if isinstance(response, dict) else None
         try:
-            _audit(event, response, handler.__module__)
+            _audit(event, response, handler.__module__, note)
         except Exception as e:  # noqa: BLE001 - logging never fails the request
             print(json.dumps({"audit_failed": repr(e)}))
         return response
     return wrapper
 
 
-def _audit(event, response, module):
+def _audit(event, response, module, note=None):
     http = ((event or {}).get("requestContext") or {}).get("http") or {}
     params = dict((event or {}).get("pathParameters") or {})
     site_id = params.pop("site_id", None)
     status = (response or {}).get("statusCode", 0)
-    if http.get("method") not in AUDIT_METHODS or not site_id or not 200 <= status < 300 or not os.environ.get("AUDIT_TABLE_NAME"):
+    if http.get("method") not in AUDIT_METHODS or not site_id or not (note or 200 <= status < 300) or not os.environ.get("AUDIT_TABLE_NAME"):
         return
     if http.get("method") == "DELETE" and not params and (event.get("routeKey") == "DELETE /sites/{site_id}"
                                                           or module.startswith("sites")):
@@ -861,4 +866,5 @@ def _audit(event, response, module):
         "targets": {k: str(v) for k, v in params.items() if v},
         "fields": sorted(str(k) for k in body)[:50] if isinstance(body, dict) else [],
         "status": status,
+        **(note or {}),
     })

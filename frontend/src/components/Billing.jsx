@@ -44,7 +44,15 @@ function signed(entry) {
   return entry.kind === "charge" || entry.kind === "refund" ? entry.amount_cents : -entry.amount_cents;
 }
 
+// A payment that didn't happen (billing Lambda, _failed_tries): the card said
+// no, or it was already paid. Beside the entries, part of no balance.
+const OUTCOMES = { declined: "Declined", stopped: "Stopped" };
+
 function entryText(entry) {
+  if (entry.kind === "failed") {
+    return ["Online payment", entry.description !== "Online payment" && entry.description, entry.player_name, entry.last4 && `card ···· ${entry.last4}`]
+      .filter(Boolean).join(" · ");
+  }
   if (RECEIVED.includes(entry.kind)) {
     const how = METHOD_LABELS[entry.method] || "Payment";
     const label = entry.kind === "donation"
@@ -299,10 +307,13 @@ function EntriesTable({ entries, familyName, onVoid, onReceipt, showFamily = tru
                 {e.kind === "charge" && e.due_date && <div className="muted small">Due {formatDate(e.due_date)}</div>}
                 {e.note && <div className="muted small">Note: {e.note}</div>}
                 {e.voided_at && <div className="muted small">Voided: {e.void_reason}</div>}
+                {e.kind === "failed" && <div className="muted small">{e.reason}</div>}
               </td>
-              <td className="num">{dollars(signed(e))}</td>
+              <td className="num">{e.kind === "failed" ? <s className="muted" title="Not charged">{dollars(e.amount_cents)}</s> : dollars(signed(e))}</td>
               <td>
-                {e.voided_at ? (
+                {e.kind === "failed" ? (
+                  <span className={e.outcome === "declined" ? "pill pill-danger" : "pill pill-warn"}>{OUTCOMES[e.outcome] || "Not paid"}</span>
+                ) : e.voided_at ? (
                   <span className="pill">Voided</span>
                 ) : e.kind === "charge" ? (
                   <span className={STATUS_CLASS[e.status] || "pill"}>{STATUS_LABELS[e.status] || ""}</span>
@@ -315,7 +326,7 @@ function EntriesTable({ entries, familyName, onVoid, onReceipt, showFamily = tru
                   {onReceipt && !e.voided_at && RECEIPTS.includes(e.kind) && (
                     <button className="btn btn-sm btn-ghost" onClick={() => onReceipt(e)}>Receipt</button>
                   )}
-                  {onVoid && !e.voided_at && (
+                  {onVoid && !e.voided_at && e.kind !== "failed" && (
                     <button className="btn btn-sm btn-ghost" onClick={() => onVoid(e)}>Void</button>
                   )}
                 </td>
@@ -396,7 +407,8 @@ export default function Billing({ siteId }) {
       (!q || f.name.toLowerCase().includes(q) || f.children.some((c) => c.name.toLowerCase().includes(q))) &&
       (!owing || (owing === "overdue" ? f.overdue_cents > 0 : f.balance_cents > 0))
   );
-  const entries = data.entries.filter((e) => (!kind || e.kind === kind) && (!q || familyName(e.family_id, e).toLowerCase().includes(q)));
+  const all = [...data.entries, ...(data.failed || [])].sort((a, b) => (a.date === b.date ? (b.created_at || 0) - (a.created_at || 0) : a.date < b.date ? 1 : -1));
+  const entries = all.filter((e) => (!kind || e.kind === kind) && (!q || familyName(e.family_id, e).toLowerCase().includes(q)));
   const { totals } = data;
 
   function exportCsv() {
@@ -405,14 +417,14 @@ export default function Billing({ siteId }) {
       ...entries.map((e) => [
         e.date,
         familyName(e.family_id, e),
-        KIND_LABELS[e.kind],
+        e.kind === "failed" ? "Payment not made" : KIND_LABELS[e.kind],
         e.player_name || "",
         e.description || "",
         RECEIVED.includes(e.kind) ? METHOD_LABELS[e.method] || e.method : "",
         e.reference || "",
-        (signed(e) / 100).toFixed(2),
+        e.kind === "failed" ? "" : (signed(e) / 100).toFixed(2), // blank, so a column still adds up
         e.due_date || "",
-        e.voided_at ? "voided" : e.kind === "charge" ? STATUS_LABELS[e.status] || "" : "",
+        e.kind === "failed" ? `${OUTCOMES[e.outcome] || "Not paid"} (${dollars(e.amount_cents)} not charged): ${e.reason}` : e.voided_at ? "voided" : e.kind === "charge" ? STATUS_LABELS[e.status] || "" : "",
         e.voided_at ? "yes" : "",
         e.void_reason || "",
         e.note || "",
@@ -502,6 +514,7 @@ export default function Billing({ siteId }) {
               <option value="credit">Credits</option>
               <option value="donation">Donations</option>
               <option value="sale">Store sales</option>
+              <option value="failed">Declined and stopped</option>
             </select>
             <button className="btn btn-sm" onClick={exportCsv} disabled={!entries.length}>Export CSV</button>
           </>
@@ -555,7 +568,7 @@ export default function Billing({ siteId }) {
       {family && (
         <FamilyModal
           family={family}
-          entries={data.entries.filter((e) => e.family_id === family.family_id)}
+          entries={all.filter((e) => e.family_id === family.family_id)}
           onAdd={(k) => setAdding({ kind: k, family_id: family.family_id })}
           onVoid={setVoiding}
           onReceipt={setReceipt}

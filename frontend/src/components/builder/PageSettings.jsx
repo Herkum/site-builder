@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { InfoTip } from "../InfoTip.jsx";
-import { Section } from "./BlockSettings.jsx";
 import { PATH_RE, linksTo } from "./pageLinks.js";
 
 // A page's address: changed with a button, not per key. Refused while blocks
@@ -141,45 +140,26 @@ function ExternalLinkField({ page, onChange }) {
   );
 }
 
-// The selected page's settings in sections like a block's (Content, Search
-// result), one open at a time.
+// The selected page's settings, opened from the panel's page menu.
 export default function PageSettings({ page, pages, site, updatePage }) {
-  const slug = site.slug;
-  const [openSection, setOpenSection] = useState("content");
-  useEffect(() => setOpenSection("content"), [page.page_id]);
-  const toggle = (id) => () => setOpenSection(openSection === id ? null : id);
   return (
     <div className="stack">
-      <div className="settings-sections">
-        <Section id="page-content" title="Content" open={openSection === "content"} onToggle={toggle("content")}>
-          <div className="stack">
-            <label className="field">
-              <span>Title</span>
-              <input value={page.title || ""} maxLength={100} onChange={(e) => updatePage(page.page_id, { title: e.target.value })} />
-            </label>
-            {/* A link to another website is only a menu item: no address of its own, no search summary. */}
-            {!page.link && (
-              <AddressField page={page} pages={pages} slug={slug} onChange={(path) => updatePage(page.page_id, { path }, null)} />
-            )}
-            <label className="checkbox switch">
-              <input type="checkbox" checked={page.showInNav !== false} onChange={(e) => updatePage(page.page_id, { showInNav: e.target.checked })} />
-              Show in navigation
-            </label>
-            {page.path !== "" && <ExternalLinkField page={page} onChange={(link) => updatePage(page.page_id, { link })} />}
-          </div>
-        </Section>
-        {!page.link && (
-          <Section
-            id="page-search"
-            title="Search result"
-            note={page.description ? "Set" : "Uses club description"}
-            open={openSection === "search"}
-            onToggle={toggle("search")}
-          >
-            <SearchSummary page={page} site={site} onChange={(description) => updatePage(page.page_id, { description })} />
-          </Section>
-        )}
-      </div>
+      <label className="field">
+        <span>Title</span>
+        <input value={page.title || ""} maxLength={100} onChange={(e) => updatePage(page.page_id, { title: e.target.value })} />
+      </label>
+      {/* A link to another website is only a menu item: no address of its own, no search summary. */}
+      {!page.link && (
+        <AddressField page={page} pages={pages} slug={site.slug} onChange={(path) => updatePage(page.page_id, { path }, null)} />
+      )}
+      <label className="switch-row">
+        <span>Show in the menu</span>
+        <span className="checkbox switch">
+          <input type="checkbox" checked={page.showInNav !== false} onChange={(e) => updatePage(page.page_id, { showInNav: e.target.checked })} />
+        </span>
+      </label>
+      {!page.link && <SearchSummary page={page} site={site} onChange={(description) => updatePage(page.page_id, { description })} />}
+      {page.path !== "" && <ExternalLinkField page={page} onChange={(link) => updatePage(page.page_id, { link })} />}
     </div>
   );
 }

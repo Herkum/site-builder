@@ -506,7 +506,11 @@ Every successful change through the API (POST/PUT/DELETE with a club in
 the path) is logged by the `common.audited` decorator on each handler:
 **AuditLog** row with who, when, the Lambda and route, the ids in the
 path, and the **names** of the fields sent (never values). Best effort
-after the change. Admins read it in **Activity** (`Activity.jsx`, the
+after the change. A payment that didn't happen is logged too (billing's
+`_not_paid`, the response's `audit`): `outcome` `declined` (the card) or
+`stopped` (already paid, so not charged again), with the reason, amount,
+what for and the card's last 4 (also on the checkout's `tries`, which
+Billing lists for staff as `failed`, outside every total). Admins read it in **Activity** (`Activity.jsx`, the
 read-only **audit** Lambda, `GET .../audit`, 100 a page, newest first).
 **Deleting a club archives its log first**: gzipped JSON Lines with a final
 row naming who deleted it, at `archives/<site_id>/audit-<time>.jsonl.gz`
@@ -819,7 +823,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **Payments** - `site_id` + `payment_id`: an online checkout.
   `family_id`, `amount_cents`, `status` open/paid/expired/canceled,
   `provider` (mock), `created_by`, `created_at`/`updated_at`,
-  `expires_at`, `attempts`, `error` (last decline), `last4`, `paid_at`,
+  `expires_at`, `attempts`, `error` (last decline), `tries` (payments that
+  didn't happen: `outcome`, `reason`, `last4`, `at`), `last4`, `paid_at`,
   `entry_id` (its Ledger payment); public-site ones `gift`
   (donation/support/store), `donor_email`/`donor_name`, `items`, `note`.
   Deleted with the club.
@@ -863,7 +868,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   updated/deleted at/by. GSIs `by_player`, `by_family`.
 - **AuditLog** - `site_id` + `log_id` (`<ISO time>#<8 hex>`). `at`,
   `actor`, `function`, `route`, `method`, `targets` (path ids), `fields`
-  (names only), `status`. Append-only (every function PutItem); archived
+  (names only), `status`; a failed payment also `outcome`, `reason`,
+  `amount_cents`, `about`, `last4`. Append-only (every function PutItem); archived
   to S3 and deleted with the club.
 - **ContactPrefs** - `site_id` + `address` (email, or E.164 phone).
   `email_opt_out` (+ `_at`, `_source`), `sms_opt_in`, `sms_consent` {at,

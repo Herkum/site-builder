@@ -122,6 +122,7 @@ def _family_view(family):
 def _mark_seen(site_id, email, today):
     """Records the day a family email last opened the portal (on its Family
     index rows for this club), so admins can spot emails nobody uses."""
+    today = today.isoformat()  # DynamoDB has no date type
     try:
         for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
             if link.get("site_id") == site_id and link.get("last_seen") != today:

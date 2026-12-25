@@ -3,6 +3,7 @@ boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
 import copy
 import gzip
+from decimal import Decimal
 import importlib.util
 import json
 import time
@@ -70,6 +71,14 @@ class Key:
         return ("exists", self.name)
 
 
+def stored(value):
+    """How DynamoDB keeps a value: it takes Decimals (kept as text here), but
+    not dates or anything else."""
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f"Unsupported type {type(value)} for value {value!r}")
+
+
 class FakeTable:
     def __init__(self, name, keys):
         self.name, self.keys, self.items = name, keys, {}
@@ -89,7 +98,7 @@ class FakeTable:
         if not condition:
             return
         item = item or {}
-        values = json.loads(json.dumps(values or {}, default=str))
+        values = json.loads(json.dumps(values or {}, default=stored))
 
         def holds(term):
             term = term.strip()
@@ -112,7 +121,7 @@ class FakeTable:
 
     def put_item(self, Item, ConditionExpression=None, ExpressionAttributeNames=None, ExpressionAttributeValues=None):
         self._check(self.items.get(self._key(Item)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
-        self.items[self._key(Item)] = json.loads(json.dumps(Item, default=str))
+        self.items[self._key(Item)] = json.loads(json.dumps(Item, default=stored))
 
     def delete_item(self, Key, ConditionExpression=None, ExpressionAttributeValues=None):
         self._check(self.items.get(self._key(Key)), ConditionExpression, None, ExpressionAttributeValues)
@@ -124,17 +133,21 @@ class FakeTable:
         self._check(self.items.get(self._key(Key)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         item = self.items[self._key(Key)]
         names = ExpressionAttributeNames or {}
-        values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=str))
+        values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=stored))
         # Clauses in either order: "SET a = :x REMOVE b".
         for verb, body in re.findall(r"(SET|REMOVE) (.*?)(?= (?:SET|REMOVE) |$)", UpdateExpression):
             if verb == "SET":
-                for assignment in body.split(", "):
+                for assignment in re.split(r", (?![^(]*\))", body):  # not the commas in a function's arguments
                     field, placeholder = assignment.split(" = ")
                     *parents, leaf = [names.get(part, part) for part in field.split(".")]
                     target = item
                     for part in parents:  # a nested map path, which must exist
                         target = target[part]
-                    target[leaf] = values[placeholder]
+                    append = re.fullmatch(r"list_append\(if_not_exists\((\w+), (:\w+)\), (:\w+)\)", placeholder)
+                    if append:
+                        target[leaf] = item.get(append[1], values[append[2]]) + values[append[3]]
+                    else:
+                        target[leaf] = values[placeholder]
             else:
                 for field in body.split(", "):
                     item.pop(names.get(field, field), None)
@@ -2807,6 +2820,20 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.pay("POST", DAN, sid, pid, {"card_number": "4242424242424242"}, "/pay")[1]["status"], "paid")
         [entry] = ledger()
         self.assertEqual((entry["amount_cents"], entry["method"], entry["payment_id"], entry["family_id"]), (5000, "card", pid, fid))
+        # The Activity log has the decline and the second try, without card numbers.
+        failed = lambda: sorted(((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
+                                 if r.get("outcome")))
+        self.assertEqual(failed(), [("declined", "0002", 5000, DAN), ("stopped", "", 5000, DAN)])
+        self.assertNotIn("4242424242424242", json.dumps(list(self.tables["AuditLog"].items.values()), default=str))
+        self.assertNotIn("audit", body)
+        # Billing lists them for staff, outside every total; families don't get them.
+        books = self.bill("GET", ALICE, sid)[1]
+        self.assertEqual([(f["kind"], f["outcome"], f["last4"], f["amount_cents"], f["family_id"]) for f in books["failed"]],
+                         [("failed", "declined", "0002", 5000, fid), ("failed", "stopped", "", 5000, fid)])
+        self.assertEqual(books["totals"]["received_month_cents"], 5000)
+        self.assertFalse([e for e in books["entries"] if e["kind"] == "failed"])
+        self.assertNotIn("failed", self.bill("GET", DAN, sid, family=True)[1])
+        self.assertNotIn("tries", json.dumps([paid, self.pay("GET", DAN, sid, pid)[1]]))
         self.assertIn("Test mode", entry["reference"])
         statement = self.bill("GET", DAN, sid, family=True)[1]["families"][0]
         self.assertEqual(statement["balance_cents"], 7000)
@@ -2817,6 +2844,7 @@ class HandlerTest(unittest.TestCase):
         self.bill("POST", ALICE, sid, body={"kind": "payment", "family_id": fid, "amount_cents": 7000, "method": "check"})
         status, body = self.pay("POST", DAN, sid, second["payment_id"], {"card_number": "4242424242424242"}, "/pay")
         self.assertEqual((status, self.pay("GET", DAN, sid, second["payment_id"])[1]["status"]), (400, "canceled"))
+        self.assertEqual(failed()[-1], ("stopped", "", 7000, DAN))  # the family had paid by check
         self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": fid, "amount_cents": 3000, "description": "Fee"})
         third = self.pay("POST", DAN, sid, body={"family_id": fid, "amount_cents": 3000})[1]
         self.tables["Payments"].items[(sid, third["payment_id"])]["expires_at"] = 1

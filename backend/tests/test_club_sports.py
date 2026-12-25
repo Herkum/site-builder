@@ -1,4 +1,5 @@
-"""Club Info's sport list is the same in the editor and the sites Lambda."""
+"""Club Info's sport list is the same in the editor and the sites Lambda, and
+each has a drawing."""
 
 import os
 import re
@@ -7,8 +8,10 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "backend", "common"))
+sys.path.insert(0, os.path.join(ROOT, "backend", "functions", "publish"))
 
 import common  # noqa: E402
+import sport_art  # noqa: E402
 
 
 class ClubSportsTest(unittest.TestCase):
@@ -17,6 +20,9 @@ class ClubSportsTest(unittest.TestCase):
             keys = re.findall(r'\["(\w*)", "', f.read())
         self.assertEqual(tuple(keys), common.CLUB_SPORTS)
         self.assertEqual(keys[0], "")  # "Not set" first
+
+    def test_every_sport_has_a_banner_drawing(self):
+        self.assertEqual(set(sport_art.SPORT_ART), set(common.CLUB_SPORTS))
 
 
 if __name__ == "__main__":

@@ -6,9 +6,10 @@ export function InfoTip({ children }) {
   const id = useId();
   return (
     <span className="info-tip">
-      <button type="button" className="info-tip-button" aria-label="More about this" aria-describedby={id}>
+      {/* Not a <button>: inside a <label> that would be what the label's words click, not its switch or box. */}
+      <span role="button" tabIndex={0} className="info-tip-button" aria-label="More about this" aria-describedby={id} onClick={(e) => e.preventDefault()}>
         i
-      </button>
+      </span>
       <span className="info-tip-text" role="tooltip" id={id}>
         {children}
       </span>

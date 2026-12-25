@@ -635,13 +635,13 @@ textarea {
   min-height: 0;
   display: grid;
   /* Pages mode: one side panel (Outline / Settings) and a wide preview. */
-  grid-template-columns: 450px 1fr;
+  grid-template-columns: 400px 1fr;
 }
 
 /* Web Builder's Website Style mode: the settings in a wider side panel,
    beside the same live preview. */
 .editor-body.style-mode {
-  grid-template-columns: 420px 1fr;
+  grid-template-columns: 400px 1fr;
 }
 
 .website-style-inner {
@@ -938,37 +938,6 @@ textarea {
   align-self: center;
 }
 
-.block-menu {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding-bottom: 16px;
-}
-
-.block-menu-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.block-menu-item:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.block-menu-item span {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
 /* The editor needs room for three columns; below that it stacks, which is
    usable on a tablet but not meant for phones. */
 @media (max-width: 960px) {
@@ -1001,6 +970,11 @@ textarea {
     min-height: var(--topbar-h);
     flex-wrap: wrap;
     padding: 8px 16px;
+  }
+
+  .topbar-left,
+  .topbar-right {
+    flex-wrap: wrap;
   }
 }
 
@@ -1071,6 +1045,35 @@ textarea {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+}
+
+/* Phones: the buttons go under the title and its text when there isn't room
+   for both. */
+@media (max-width: 767px) {
+  .record-section .dashboard-heading {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .record-section .dashboard-heading > :first-child {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+
+  /* Just a title and Save: they fit. */
+  .record-section.club-info .dashboard-heading,
+  .club-info .dashboard-heading {
+    flex-wrap: nowrap;
+  }
+
+  .club-info .dashboard-heading > :first-child {
+    flex: 0 1 auto;
+  }
+
+  .heading-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 }
 
 .games-grid {
@@ -1584,7 +1587,11 @@ textarea {
   object-fit: contain;
 }
 
+/* As wide as the boxes under it (.home-inner less its padding). */
 .home-band {
+  width: min(1200px, 100% - 40px);
+  margin: 28px auto 0;
+  border-radius: var(--radius-lg);
   background: var(--band);
   color: var(--band-text);
 }
@@ -1935,6 +1942,11 @@ a.home-tool:hover {
 
   .home-email {
     display: none;
+  }
+
+  .home-band {
+    width: calc(100% - 32px);
+    margin-top: 16px;
   }
 
   .home-band > .home-inner {
@@ -2782,59 +2794,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   }
 }
 
-/* Web Builder's page tree: blocks nested under their page. */
-.page-tree > .page-node {
-  display: block;
-}
-
-.page-tree > .page-node:hover {
-  background: none;
-}
-
-.page-row {
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-sm);
-}
-
-.page-row:hover {
-  background: var(--bg);
-}
-
-.page-row.selected {
-  background: var(--accent-soft);
-}
-
-.page-row.current {
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.page-row.current .item-main > span {
-  font-weight: 600;
-}
-
-/* Page buttons (settings, move, delete) always show; block buttons
-   still wait for hover. */
-.page-row .item-actions {
-  opacity: 1;
-}
-
-.tree-caret {
-  display: inline-block;
-  width: 1em;
-  color: var(--muted);
-}
-
-.block-children {
-  margin: 2px 0 8px 14px;
-  padding-left: 10px;
-  border-left: 2px solid var(--border);
-}
-
-.block-children .add-block:hover {
-  background: none;
-}
-
 /* Website Style: text styles (WebsiteStyleSections.jsx) */
 .style-section-wide {
   grid-column: 1 / -1;
@@ -3132,99 +3091,698 @@ th[aria-sort="descending"] .th-sort-arrow {
   border: 1px solid var(--border);
 }
 
-/* Pages mode's side panel: tabs on top (they stay put while the panel
-   scrolls), then the outline or the settings form. */
-.builder-panel {
-  padding: 16px;
-  gap: 0;
-}
-
-/* Settings opened in place in the outline: under the selected block, or
-   under the page row (its ⋯). A card joined to the row above it. */
-.item-list li.inline-settings,
-.inline-settings {
-  display: block;
-  margin: 0 0 8px;
-  padding: 12px;
-  border: 1px solid var(--accent);
-  border-top: 0;
-  border-radius: 0 0 var(--radius) var(--radius);
-  /* A light tint of the accent, so the open settings stand out from the
-     white outline around them (the boxes inside stay white). */
-  background: var(--accent-faint);
-  cursor: default;
-  /* Darker borders inside (sections, boxes, cards, inputs), to show on the tint. */
-  --border: var(--border-hover);
-  --border-strong: var(--disabled);
-}
-
-.item-list li.inline-settings:hover {
-  background: var(--accent-faint);
-}
-
-.page-inline-settings {
-  margin-top: 0;
-}
-
-/* The row whose settings are open: joined to its card. */
-.item-list li.selected,
-.page-row.selected:has(+ .page-inline-settings) {
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 .icon-btn.on {
   color: var(--accent);
   background: var(--accent-soft);
 }
 
-/* The top bar's one status: saving, then whether the latest is live. */
-.publish-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: var(--fs-md);
-  font-weight: 600;
-  white-space: nowrap;
+/* Dragging a row to reorder. */
+.drag-handle {
+  align-self: center;
   color: var(--muted);
+  font-size: var(--fs-md);
+  cursor: grab;
+  user-select: none;
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
+.record-table td.drag-handle {
+  width: 28px;
+  text-align: center;
 }
 
-.status-live {
-  color: var(--ok);
-  border-color: var(--ok-border);
-  background: var(--ok-soft);
+.edit-back {
+  align-self: flex-start;
+  margin: -4px 0 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
 }
 
-.status-pending {
-  color: var(--warn-text);
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
+.edit-back:hover {
+  text-decoration: underline;
 }
 
-.status-pending .status-dot {
-  background: var(--warn);
+.edit-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+}
+
+/* Web Builder's top bar: Home, the club's website, Pages / Style. */
+.home-icon {
+  width: 40px;
+  height: 40px;
+  color: var(--text);
+}
+
+.builder-title {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-base);
+}
+
+.publish-status {
+  padding: 0 4px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .status-error {
-  color: var(--danger);
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-weight: 600;
 }
 
-/* Website Style beside the preview: its sections stack in one column. */
+/* Web Builder's side panel: the page, then its blocks (PageOutline). */
+.builder-panel {
+  gap: 0;
+}
+
+.page-switch {
+  display: flex;
+  gap: 8px;
+}
+
+.page-switch-name,
+.page-switch-settings {
+  min-height: 52px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.page-switch-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  text-align: left;
+}
+
+.page-switch-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-switch-name small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.page-switch-name[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.page-switch-settings {
+  flex: none;
+  width: 52px;
+  display: grid;
+  place-items: center;
+}
+
+.page-switch-name:hover,
+.page-switch-settings:hover {
+  background: var(--bg);
+}
+
+.page-switch-settings.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.page-list {
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.1);
+}
+
+.page-list li.child {
+  margin-left: 20px;
+}
+
+.page-list-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 4px 4px;
+  border-top: 1px solid var(--border);
+}
+
+.divider-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  cursor: default;
+}
+
+.divider-line {
+  flex: 1;
+  min-width: 12px;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.divider-label {
+  flex: 0 1 170px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--fs-md);
+}
+
+.page-settings-card {
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--accent-faint);
+}
+
+.page-link-note {
+  margin: 20px 0 0;
+}
+
+.blocks-heading {
+  margin: 22px 0 8px;
+  color: var(--text);
+  font-size: var(--fs-base);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.builder-panel .item-list li {
+  padding: 0 4px;
+  border-radius: var(--radius);
+}
+
+.block-list .item-main {
+  min-height: 50px;
+  justify-content: center;
+}
+
+.builder-panel .item-main > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.builder-panel .item-list li.dragging {
+  opacity: 0.4;
+}
+
+.builder-panel .item-list li.drop-before {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.builder-panel .item-list li.drop-into {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.builder-panel .item-list li.drop-after {
+  box-shadow: 0 2px 0 var(--accent);
+}
+
+/* The open block and its settings read as one card. */
+.block-list li.selected:has(+ .block-settings) {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.builder-panel .item-list li.block-settings,
+.builder-panel .item-list li.block-settings:hover {
+  display: block;
+  margin: -2px 0 8px;
+  padding: 8px 14px 4px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--accent-soft);
+}
+
+.add-block-button {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent-hover);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.add-block-button:hover {
+  background: var(--accent-faint);
+}
+
+/* A row's ⋯ and its menu (RowMenu): shown on hover, for the open row, and
+   always on touch screens. */
+.row-menu-button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.item-list li:hover > .row-menu-button,
+.item-list li.selected > .row-menu-button,
+.row-menu-button:focus-visible,
+.row-menu-button.on {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .row-menu-button {
+    opacity: 1;
+  }
+}
+
+.row-menu-button:hover,
+.row-menu-button.on {
+  background: rgba(16, 24, 40, 0.08);
+}
+
+.row-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 210px;
+  max-width: 300px;
+  max-height: min(420px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.18);
+}
+
+.row-menu button {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-menu button:hover:not(:disabled),
+.row-menu button:focus-visible {
+  background: var(--subtle);
+}
+
+.row-menu button:disabled {
+  color: var(--disabled);
+  cursor: default;
+}
+
+.row-menu button.danger:not(:disabled) {
+  color: var(--danger-text);
+}
+
+.row-menu-title {
+  margin: 4px 10px 6px;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+/* A block's settings (BlockSettings): one flat form. */
+.block-form,
+.block-more {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.block-more {
+  padding-bottom: 14px;
+}
+
+.block-fold + .block-fold,
+.block-background {
+  margin-top: -16px;
+}
+
+.block-background {
+  padding-top: 8px;
+  border-top: 1px solid var(--accent-pale);
+}
+
+
+.settings-box.on {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.block-form .choices-pictures {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.block-form .choices-pictures .choice {
+  align-items: center;
+}
+
+.block-form .choices-pictures .choice-title {
+  font-size: var(--fs-md);
+  text-align: center;
+}
+
+.block-form .choices-segmented {
+  background: var(--accent-pale);
+}
+
+.more-toggle {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--accent-pale);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.more-toggle svg {
+  flex: none;
+  margin-left: auto;
+}
+
+.more-toggle .summary-note {
+  max-width: 40%;
+}
+
+.more-toggle .summary-note + svg {
+  margin-left: 0;
+}
+
+.more-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+/* A setting that's on or off: its name, then the switch. */
+.switch-row {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preview-hint {
+  color: var(--text-soft);
+}
+
+/* "Add a block": a picture of each kind (BlockMenu). */
+.modal-blocks {
+  width: min(1040px, calc(100% - 32px));
+}
+
+.modal-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.block-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.block-menu-head p {
+  margin: 0;
+}
+
+.block-menu-search {
+  width: 240px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  font: inherit;
+}
+
+.block-menu-group h3 {
+  margin: 22px 0 12px;
+  color: var(--text);
+  font-size: var(--fs-lg);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.block-menu {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 16px;
+}
+
+.block-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.block-menu-item svg {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.block-menu-item:hover svg {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.block-menu-item strong {
+  margin-top: 8px;
+  font-weight: 600;
+}
+
+.block-menu-item span {
+  color: var(--text-soft);
+  font-size: var(--fs-md);
+}
+
+/* Website style's first screen: two colors, a headline font, and the way to
+   the rest (WebsiteStyle). */
+.style-main {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.style-main h2,
+.style-screen-title {
+  margin: 0;
+  font-size: var(--fs-xl);
+}
+
+.style-main h2 + p {
+  margin: 4px 0 0;
+}
+
+.style-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.style-choice > strong,
+.style-choice .label-with-tip strong {
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.swatch {
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border-hover);
+  cursor: pointer;
+}
+
+.swatch.on {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.swatch-other {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.font-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.font-choice {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.font-choice:hover {
+  border-color: var(--border-hover);
+}
+
+.font-choice.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.font-choice-sample {
+  font-size: var(--fs-title-sm);
+  font-weight: 700;
+}
+
+.style-rows {
+  border-top: 1px solid var(--border);
+}
+
+.style-rows button {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.style-rows button:hover {
+  color: var(--accent-hover);
+}
+
+.style-rows svg {
+  transform: rotate(-90deg);
+}
+
+.style-back {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -4px 0 6px -4px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-hover);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.style-back svg {
+  transform: rotate(90deg);
+}
+
+.style-screen-title {
+  margin-bottom: 14px;
+}
+
+.style-tabs {
+  margin-bottom: 16px;
+}
+
+/* Website style beside the preview: its sections stack in one column. */
 .style-panel {
   border-right: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--surface);
 }
 
 .style-panel .dashboard-heading {
@@ -3298,18 +3856,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   color: #fff;
 }
 
-/* The status pill opens the review, so it's a button. */
-button.publish-status {
-  font: inherit;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-button.publish-status:disabled {
-  cursor: default;
-}
-
 /* Review before publishing: what's changed, page by page. */
 .change-list {
   list-style: none;
@@ -3368,115 +3914,6 @@ button.publish-status:disabled {
 .change-removed {
   background: var(--danger-soft);
   color: var(--danger-text);
-}
-
-/* "Add a block": groups of block types, each with an icon (BlockMenu). */
-.block-menu-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.block-menu-head p {
-  margin: 0;
-}
-
-.block-menu-search {
-  min-width: 220px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font: inherit;
-}
-
-.block-menu-group {
-  margin-bottom: 16px;
-}
-
-.block-menu-group h3 {
-  margin: 0 0 8px;
-}
-
-.block-menu-group .block-menu {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  padding-bottom: 0;
-}
-
-.block-menu-group .block-menu-item {
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-}
-
-.block-menu-item .block-menu-icon {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius);
-}
-
-.block-menu-item .tint-media {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.block-menu-item .tint-data {
-  background: var(--ok-soft);
-  color: var(--ok-text);
-}
-
-.block-menu-item .tint-other {
-  background: var(--subtle);
-  color: var(--text-soft);
-}
-
-.block-menu-item .block-menu-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: inherit;
-  color: inherit;
-}
-
-.block-menu-text strong {
-  font-size: var(--fs-base);
-  color: var(--text);
-}
-
-/* Dragging a block in the Outline: the line shows where it will land. */
-.drag-handle {
-  align-self: center;
-  padding-right: 2px;
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: grab;
-  user-select: none;
-}
-
-.page-row.dragging,
-.block-children li.dragging {
-  opacity: 0.4;
-}
-
-.page-row.drop-before,
-.block-children li.drop-before {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-
-.page-row.drop-after,
-/* A block dragged onto another page's row: it moves to that page. */
-.page-row.drop-into {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.block-children li.drop-after {
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* Block settings' visual controls (FieldList with `visual`, Fields.jsx). */
@@ -3673,14 +4110,33 @@ button.publish-status:disabled {
 /* As the page draws it: one wide item, the rest in a row under it. */
 .pic-featured {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: 3fr 2fr;
+  grid-template-columns: 3fr 2fr;
+  grid-template-rows: repeat(3, 1fr);
   gap: 4px;
   height: 100%;
 }
 
 .pic-featured i:first-child {
-  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+}
+
+/* A row of cards running off both sides. */
+.pic-slides {
+  display: grid;
+  grid-template-columns: 1fr 3fr 1fr;
+  gap: 4px;
+}
+
+.pic-slides i {
+  height: 26px;
+}
+
+.pic-slides i:first-child {
+  border-radius: 0 2px 2px 0; /* stylelint-disable-line declaration-property-value-allowed-list -- a picture's own proportions */
+}
+
+.pic-slides i:last-child {
+  border-radius: 2px 0 0 2px; /* stylelint-disable-line declaration-property-value-allowed-list -- a picture's own proportions */
 }
 
 .pic-spot {
@@ -3907,20 +4363,6 @@ button.publish-status:disabled {
   font-size: var(--fs-base);
 }
 
-/* Website Style's groups (Colors / Header / Blocks / Text), as tabs. */
-.style-tabs {
-  position: sticky;
-  top: -16px;
-  z-index: 2;
-  margin: 0 -16px 16px;
-  padding: 0 16px;
-  background: var(--bg);
-}
-
-.style-tabs button {
-  padding: 10px 0;
-}
-
 /* Website Style > Start from a look. */
 .scheme-choices {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4065,34 +4507,6 @@ button.publish-status:disabled {
   padding-left: 18px;
 }
 
-/* Settings' header: what's being edited. A page is grey, a block blue
-   (EditingHeader.jsx). */
-.edit-back {
-  align-self: flex-start;
-  margin: -4px 0 8px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.edit-back:hover {
-  text-decoration: underline;
-}
-
-.edit-context {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-}
-
 .edit-context-icon {
   flex: none;
   width: 40px;
@@ -4147,55 +4561,6 @@ button.publish-status:disabled {
   color: var(--text-soft);
 }
 
-.block-description {
-  margin: -6px 0 0;
-}
-
-/* Block settings' sections (Content, Button, Layout): one open at a time. */
-.settings-sections {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.settings-section + .settings-section {
-  border-top: 1px solid var(--border);
-}
-
-.settings-section h3 {
-  margin: 0;
-  font-size: inherit;
-  text-transform: none;
-  letter-spacing: 0;
-  color: inherit;
-}
-
-.settings-section h3 button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 11px 12px;
-  border: 0;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.settings-section h3 button:hover {
-  background: var(--bg);
-}
-
-.settings-section.open h3 button {
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-}
-
 .settings-caret {
   width: 12px;
   color: var(--muted);
@@ -4211,10 +4576,6 @@ button.publish-status:disabled {
   font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
-}
-
-.settings-section > div {
-  padding: 12px;
 }
 
 /* A field label with an ⓘ that shows a note on hover or focus (InfoTip). */
@@ -4448,11 +4809,6 @@ button.publish-status:disabled {
   width: 28px;
 }
 
-.record-table td.drag-handle {
-  width: 28px;
-  text-align: center;
-}
-
 .record-table tr.row-dragging {
   opacity: 0.4;
 }
@@ -4620,31 +4976,6 @@ button.publish-status:disabled {
   font-weight: 600;
 }
 
-/* Block settings' Content section: boxes for the block's own fields,
-   Background, and Border (the last two with a switch in the title). */
-.settings-box {
-  min-width: 0;
-  margin: 0 0 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.settings-box:last-child {
-  margin-bottom: 0;
-}
-
-.settings-box > legend {
-  padding: 0 6px;
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-
-.settings-box > legend .checkbox.switch {
-  gap: 8px;
-  font-size: var(--fs-md);
-}
-
 /* Layout picture: a month calendar (Schedule & News block). */
 .pic-cal {
   display: grid;
@@ -4656,50 +4987,6 @@ button.publish-status:disabled {
 .pic-cal i {
   height: 6px;
   border-radius: 1px; /* stylelint-disable-line declaration-property-value-allowed-list -- a picture's own proportions */
-}
-
-/* Outline: menu dividers and sub-pages (PageOutline.jsx). */
-.panel-heading-actions {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.page-node.child {
-  margin-left: 18px;
-}
-
-.divider-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: default;
-}
-
-.divider-line {
-  flex: 1;
-  min-width: 12px;
-  height: 1px;
-  background: var(--border-strong);
-}
-
-.divider-label {
-  flex: 0 1 150px;
-  min-width: 0;
-  padding: 3px 8px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-align: center;
-  text-transform: uppercase;
-}
-
-.divider-label:focus {
-  border-style: solid;
-  color: var(--text);
 }
 
 /* Website Style > Colors: numbered rows beside a sample page tagged with
@@ -4800,7 +5087,7 @@ button.publish-status:disabled {
 .cm-fill {
   position: absolute;
   inset: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
 }
 
 .cm-button > :not(.cm-fill),
@@ -4920,7 +5207,7 @@ button.publish-status:disabled {
 
 .club-colors-button {
   padding: 4px 12px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
 }
 
 .club-colors-tile,
@@ -5066,7 +5353,7 @@ button.publish-status:disabled {
 .fm-button {
   align-self: flex-start;
   padding: 4px 12px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   font-weight: 600;
 }
 

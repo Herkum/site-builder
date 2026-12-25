@@ -48,12 +48,27 @@ The header shows Home, "Club · Action" over the role, and the task's tools.
 
 ## Web Builder
 
-Two modes, both drafts until Publish: **Pages** (side panel: **Outline** of
-pages with the current page's blocks, draggable; **Settings** for the
-selected page or block under a "Page › Block" trail; page picker and
-Desktop/Phone above the preview) and **Style** (`builder/WebsiteStyle.jsx`:
-Colors, Header, Blocks, Text; sections in `WebsiteStyleSections.jsx`). Site
-address and Unpublish sit in the menu beside Publish. `Editor.jsx` holds
+Two modes, both drafts until Publish, each one side panel beside a
+full-width preview:
+
+- **Pages** (`PageOutline`): a page menu (every page and divider; its
+  settings button beside it) over that page's blocks. Rows drag; the rest is
+  in each row's ⋯ (`RowMenu`). A block's settings open in place under it
+  (`BlockSettings`): heading, display (with its own options), the rest, then
+  the Layout section (alignment, width, spacing) and Background and button. Choices are pictures or icons
+  with the detail as a tooltip, never descriptions: a new `layout` choice
+  needs a drawing in `PICTURES` (Fields.jsx). Picking a block there scrolls the preview to it.
+- **Add a block** (`BlockMenu`) offers *kinds* (`builder/blockKinds.js`): a
+  block type, or one set up for a job (Hero, Call to action; Schedule, News).
+  `blockKind(block)` names a block by what it's set up as now; nothing extra
+  is saved.
+- **Style** (`builder/WebsiteStyle.jsx`): club color, highlight color
+  (`secondary`) and headline font (`FONT_PAIRS`), then screens for header
+  and menu, footer, and fine-tuning (`WebsiteStyleSections.jsx`). Ready-made
+  looks show only while a site has no style of its own (or after Reset all).
+
+The Publish button counts what's waiting; Help, the address and Unpublish
+sit in the ⋯ beside it. `Editor.jsx` holds
 state, edit actions and layout; parts in `components/builder/`.
 
 - **Autosave** (`useAutosave`): the preview updates at once; dirty

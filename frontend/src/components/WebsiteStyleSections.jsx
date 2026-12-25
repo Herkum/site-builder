@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { contrastRatio, luminance } from "../home.js";
-import { FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
+import { wordsOn, FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
 import { ChoiceIcon, ColorInput, ColorSelect, FieldList } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
@@ -141,8 +141,9 @@ const TEXT_ROWS = [
         "button_shape",
         "Shape",
         [
-          ["pill", "Pill"],
+          ["soft", "Soft corners"],
           ["rounded", "Rounded"],
+          ["round", "Pill"],
           ["square", "Square"],
         ],
       ],
@@ -190,11 +191,11 @@ function tagDefaults(theme) {
   const mix = (n) => mixHex(theme.text, theme.background, n) || `color-mix(in srgb, ${theme.text} ${n}%, ${theme.background})`;
   return {
     tag_game_color: theme.primary,
-    // Result and Practice: soft tints whose words are the text color.
+    // Result, Practice and News: soft tints whose words are the text color.
     tag_result_color: mix(22),
     tag_practice_color: mix(10),
-    tag_event_color: theme.secondary || "#7c3aed",
-    tag_news_color: "#b45309",
+    tag_event_color: theme.secondary || theme.primary,
+    tag_news_color: mix(14),
   };
 }
 const TAG_LABELS = [
@@ -204,18 +205,21 @@ const TAG_LABELS = [
   ["tag_event_color", "Event"],
   ["tag_news_color", "News"],
 ];
-// The site's Text on primary color (white until it's set), and a text
+// The site's Text on primary color (until it's set, near-black on a light
+// primary, else white, as render.js wordsOn), and a text
 // color setting that follows it unless it's set ("auto").
-const onPrimaryOf = (theme) => theme.on_primary || "#ffffff";
-const textOn = (key, theme) => (!theme[key] || theme[key] === "auto" ? onPrimaryOf(theme) : colorOf(theme[key], theme));
+const onPrimaryOf = (theme) => theme.on_primary || wordsOn(theme.primary);
+// The words on a color picked for it (as the renderers' wordsFor).
+const wordsFor = (value, theme) => (!value || value === "auto" || value === "accent" ? onPrimaryOf(theme) : wordsOn(colorOf(value, theme)));
+const textOn = (key, theme, on = "") => (!theme[key] || theme[key] === "auto" ? wordsFor(on, theme) : colorOf(theme[key], theme));
 
 // The team filter's selected button until it's set: the buttons' colors.
 const filterDefault = (key, theme) =>
-  key === "filter_color" ? colorOf(theme.button_color || "accent", theme) : textOn("button_text_color", theme);
+  key === "filter_color" ? colorOf(theme.button_color || "accent", theme) : !theme.filter_color || theme.filter_color === "auto" ? textOn("button_text_color", theme, theme.button_color) : wordsFor(theme.filter_color, theme);
 const filterColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? filterDefault(key, theme) : colorOf(theme[key], theme));
-// Result and Practice left at their default: a soft tint with words in the
+// Result, Practice and News left at their default: a soft tint with words in the
 // text color (site.css), not the tags' own text color.
-const softTag = (key, theme) => (key === "tag_result_color" || key === "tag_practice_color") && (!theme[key] || theme[key] === "auto");
+const softTag = (key, theme) => ["tag_result_color", "tag_practice_color", "tag_news_color"].includes(key) && (!theme[key] || theme[key] === "auto");
 const tagColor = (key, theme) => (!theme[key] || theme[key] === "auto" ? tagDefaults(theme)[key] : colorOf(theme[key], theme));
 
 const VAR_FOR = Object.fromEntries(STYLE_VARS.map(([key, cssVar, choices]) => [key, { cssVar, choices }]));
@@ -322,22 +326,22 @@ function Sample({ row, theme }) {
       </div>
     );
   } else if (row.tag === "tags") {
-    const pill = { display: "inline-block", marginRight: 6, padding: "1px 8px", borderRadius: 999, fontSize: 12, fontWeight: 600, color: textOn("tag_text_color", theme) };
+    const pill = { display: "inline-block", marginRight: 6, padding: "1px 8px", borderRadius: 3, fontSize: 12, fontWeight: 600 };
     return (
       <div className="style-sample" style={{ background: theme.background }}>
         {TAG_LABELS.map(([key, label]) => (
-          <span key={key} style={{ ...pill, background: tagColor(key, theme), ...(softTag(key, theme) ? { color: theme.text } : {}) }}>
+          <span key={key} style={{ ...pill, background: tagColor(key, theme), color: softTag(key, theme) ? theme.text : textOn("tag_text_color", theme, tagColor(key, theme)) }}>
             {label}
           </span>
         ))}
       </div>
     );
   } else if (row.tag === "filter") {
-    const chip = { display: "inline-block", marginRight: 6, padding: "4px 12px", borderRadius: 999, fontSize: 13, fontFamily: pair.body };
+    const chip = { display: "inline-block", marginRight: 6, padding: "4px 12px", borderRadius: 6, fontSize: 13, fontFamily: pair.body };
     return (
       <div className="style-sample" style={{ background: theme.background }}>
         <span style={{ ...chip, background: filterColor("filter_color", theme), color: filterColor("filter_text_color", theme) }}>All teams</span>
-        <span style={{ ...chip, border: `1px solid color-mix(in srgb, ${theme.text} 20%, transparent)`, color: theme.text }}>U12 Black</span>
+        <span style={{ ...chip, border: `1px solid color-mix(in srgb, ${theme.text} 38%, transparent)`, color: theme.text }}>U12 Black</span>
       </div>
     );
   } else if (row.tag === "a") {
@@ -347,9 +351,9 @@ function Sample({ row, theme }) {
       fontFamily: pair.body,
       display: "inline-block",
       padding: "8px 20px",
-      borderRadius: css("button_shape", "999px"),
+      borderRadius: css("button_shape", "6px"),
       background: css("button_color", theme.primary),
-      color: textOn("button_text_color", theme),
+      color: textOn("button_text_color", theme, theme.button_color),
       fontWeight: 600,
       textTransform: css("button_case", "none"),
       boxShadow: css("button_effect", "none"),
@@ -491,7 +495,7 @@ const ALL_FONTS_CSS =
     .join("&") +
   "&display=swap";
 
-function useFontPreviewCss() {
+export function useFontPreviewCss() {
   useEffect(() => {
     // Reuse the <link> if there is one, but always set the full list: an
     // older one (e.g. left by a hot reload) may load only some fonts.
@@ -688,7 +692,7 @@ export function FontPickers({ theme, setTheme }) {
         <span className="fm-p" data-f="body" style={bodyFont}>
           Practices run Tuesdays at the main gym. {n("body")}
         </span>
-        <span className="fm-button" data-f="body" style={{ ...bodyFont, background: theme.primary, color: theme.on_primary || "#ffffff" }}>
+        <span className="fm-button" data-f="body" style={{ ...bodyFont, background: theme.primary, color: onPrimaryOf(theme) }}>
           Register
         </span>
         <span className="fm-card" style={{ background: theme.surface || defaultSurface(theme) }}>
@@ -728,7 +732,7 @@ function headerColors(theme) {
   }
   const bgs = { page: theme.background, light: theme.surface || mixHex(theme.text, theme.background, 5), accent: theme.primary, secondary: theme.secondary || theme.primary };
   const bg = bgs[theme.header_bg] ?? theme.header_bg;
-  const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : onPrimaryOf(theme);
+  const auto = theme.header_bg === "page" || theme.header_bg === "light" ? theme.text : wordsFor(theme.header_bg, theme);
   return [bg, theme.header_text === "auto" ? auto : colorOf(theme.header_text, theme)];
 }
 
@@ -825,11 +829,10 @@ export function clubPalette(colors, page = "light") {
   const darkWords = page === "dark" ? background : text;
   const onPrimary = readable("#ffffff", primary) ? "#ffffff" : readable(darkWords, primary) ? darkWords : "#ffffff";
   primary = fit(primary, onPrimary);
-  // Secondary: the second colorful color, else the primary in a shade the
-  // same words read on. A club's black works when words read on it, unless
-  // it's the primary.
-  const clubDark = dark && dark !== primary && readable(onPrimary, dark) ? dark : "";
-  const secondary = fit(colorful[1] || clubDark || greys[0] || shade(primary, onPrimary === "#ffffff" ? -0.12 : 0.18), onPrimary);
+  // Secondary: the second colorful color as it is (words on it turn dark or
+  // white by themselves), else the club's black, a grey, or the primary shaded.
+  const clubDark = dark && dark !== primary ? dark : "";
+  const secondary = colorful[1] || clubDark || greys[0] || shade(primary, onPrimary === "#ffffff" ? -0.12 : 0.18);
   const look = {
     primary,
     secondary,
@@ -840,19 +843,9 @@ export function clubPalette(colors, page = "light") {
     // Each look sets its own link color; "" goes back to the primary.
     link_color: readable(primary, background) ? "" : fit(primary, background),
   };
-  // Tag colors, nudged where their words wouldn't read. Result and Practice
-  // go back to their default soft tints.
-  const tags = {
-    tag_game_color: primary,
-    tag_event_color: colorful[2] || secondary,
-    tag_news_color: "#b45309",
-  };
-  for (const [key, color] of Object.entries(tags)) {
-    const fitted = fit(color, onPrimary);
-    look[key] = fitted !== color || (key === "tag_event_color" && colorful[2]) ? fitted : "";
-  }
-  look.tag_result_color = "";
-  look.tag_practice_color = "";
+  // Tags go back to their defaults, but a third colorful color is Event's.
+  for (const key of ["tag_game_color", "tag_result_color", "tag_practice_color", "tag_news_color"]) look[key] = "";
+  look.tag_event_color = colorful[2] || "";
   return look;
 }
 
@@ -864,7 +857,7 @@ function ClubColors({ draft, setDraft, setTheme, onUsed }) {
   const setPage = (v) => setDraft((d) => ({ ...d, page: v }));
   const look = clubPalette(third ? colors : colors.slice(0, 2), page);
   const set = (i, v) => setDraft((d) => ({ ...d, colors: d.colors.map((c, j) => (j === i ? v : c)) }));
-  const onPrimary = look.on_primary || "#ffffff";
+  const onPrimary = look.on_primary || wordsOn(look.primary);
   return (
     <div className="club-colors">
       <div className="label-with-tip">
@@ -901,7 +894,7 @@ function ClubColors({ draft, setDraft, setTheme, onUsed }) {
           <span className="club-colors-button" style={{ background: look.primary, color: onPrimary }}>
             Register
           </span>
-          <span className="club-colors-tile" style={{ background: look.secondary, color: onPrimary }}>
+          <span className="club-colors-tile" style={{ background: look.secondary, color: wordsOn(look.secondary) }}>
             DEC 16
           </span>
           <span className="club-colors-card" style={{ background: look.surface }}>
@@ -1100,6 +1093,7 @@ export function blockLayoutFields(type, theme) {
     {
       background: "background",
       name: "layout_bg_color",
+      custom: "layout_bg_hex",
       label: "Color",
       type: "colorselect",
       options: [
@@ -1127,10 +1121,12 @@ export function blockLayoutFields(type, theme) {
       showIf: (p) => p.layout_bg_on === true && p.layout_bg_kind === "photo",
     },
     // The block's heading in a colored strip across the panel's top: a
-    // color picker like the background's (Custom adds its own color).
-    {
+    // color picker like the background's (Custom adds its own color). Custom
+    // HTML has no heading to put there.
+    type !== "html" && {
       background: "background",
       name: "layout_bar",
+      custom: "layout_bar_hex",
       label: "Title bar",
       type: "colorselect",
       options: [
@@ -1180,6 +1176,43 @@ export function blockLayoutFields(type, theme) {
   ].filter(Boolean);
 }
 
+// Which blocks draw cards, by their settings: they get a Card color, beside
+// the block's Background (renderers' cardColor).
+const HAS_CARDS = {
+  features: () => true,
+  sponsors: () => true,
+  store: () => true,
+  packages: () => true,
+  staff: (p) => (p.layout || "cards") === "cards",
+  feed: (p) => ["cards", "featured"].includes(p.layout || "cards"),
+  roster: (p) => p.layout === "cards",
+  registration: (p) => p.layout !== "list",
+  payments: (p) => p.layout !== "list",
+};
+export function cardFields(type, values, theme) {
+  if (!HAS_CARDS[type]?.(values)) return [];
+  // Unset: the site's Card color, or for blocks that are plain until there is
+  // one, none.
+  const plain = !theme.surface && (type === "features" || type === "staff");
+  return [
+    {
+      name: "card_color",
+      custom: "card_color_hex",
+      label: "Card color",
+      type: "colorselect",
+      options: [
+        ["", "Default", plain ? "none" : lightTint(theme)],
+        ["page", "Background", theme.background],
+        ["accent", "Primary color", theme.primary],
+        ["secondary", "Secondary color", theme.secondary || theme.primary],
+        ["custom", "Custom", null],
+      ],
+      hint: "The cards in this block. Their words turn dark or white to stay readable. Default is the site's Card color (Style).",
+    },
+    { name: "card_color_hex", label: "Custom card color", type: "color", inline: true, showIf: (p) => p.card_color === "custom" },
+  ];
+}
+
 // Header & footer: menu layout (nav), the header's settings, the Sign-in
 // link, and the footer's Club Info extras.
 const MENU_LAYOUTS = [
@@ -1198,9 +1231,9 @@ const headerBgs = (theme) => [
   ["accent", "Primary", theme.primary],
   ["secondary", "Secondary", theme.secondary || theme.primary],
 ];
-// Default: the text color on page/light, Text on primary otherwise.
+// Default: the text color on page/light, else whichever reads on it.
 const headerTexts = (theme, bg) => [
-  ["auto", "Default", bg === "page" || bg === "light" ? theme.text : onPrimaryOf(theme)],
+  ["auto", "Default", bg === "page" || bg === "light" ? theme.text : wordsFor(bg, theme)],
   ["text", "Text", theme.text],
   ["white", "White", "#ffffff"],
   ["accent", "Primary", theme.primary],
@@ -1325,10 +1358,11 @@ export function PageBackground({ theme, setTheme }) {
   return <FieldList fields={PAGE_BG_FIELDS} values={values} onChange={(next) => setTheme(Object.fromEntries(PAGE_BG_FIELDS.map((f) => [f.name, next[f.name] || ""])))} />;
 }
 
-export function HeaderFooter({ site, theme, setTheme }) {
+// `show`: which of its three boxes, the first one open.
+export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", "footer"] }) {
   // Until a club changes its header here, its settings show (and start
   // from) its old bar or banner; the first change saves them all.
-  const [openBoxes, setOpenBoxes] = useState(() => new Set(["header"]));
+  const [openBoxes, setOpenBoxes] = useState(() => new Set([show[0]]));
   const toggleBox = (id) =>
     setOpenBoxes((was) => {
       const next = new Set(was);
@@ -1367,6 +1401,7 @@ export function HeaderFooter({ site, theme, setTheme }) {
   );
   // Three folding boxes: header (open), menu, footer.
   const box = (id, title, children) => {
+    if (!show.includes(id)) return null;
     const isOpen = openBoxes.has(id);
     return (
       <section className={isOpen ? "style-section stack" : "style-section stack folded"}>

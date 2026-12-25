@@ -1,14 +1,16 @@
 import calendar
+import json
 import os
 import re
 import time
 import uuid
-from datetime import date as Date, timedelta
+from datetime import date as Date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (access_blocked, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, send_email, staff_member, staff_roles, statement, valid_date)
+from common import (access_blocked, app_link, audited, caller_email, caller_families, club_timezone, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, send_email, staff_member, staff_roles, statement, valid_date)
 from payments import provider as payment_provider
 
 dynamodb = boto3.resource("dynamodb")
@@ -131,6 +133,7 @@ def _manager_view(site):
         "club": site.get("name", ""),
         "families": sorted(rows, key=lambda r: r["name"].lower()),
         "entries": sorted(views, key=lambda e: (e.get("date", ""), e.get("created_at", 0)), reverse=True),
+        "failed": _failed_tries(site),
         "teams": [{f: t.get(f, "") for f in ("team_id", "name", "division", "order")} for t in teams],
         "totals": {
             "outstanding_cents": sum(max(r["balance_cents"], 0) for r in rows),
@@ -527,7 +530,7 @@ def _payment_view(site, payment, families):
                                            "registration_id", "description", "player_name", "status", "error", "last4",
                                            "entry_id", "created_at", "expires_at", "paid_at", "gift", "items", "note",
                                            "donor_name")},
-            "family_name": _family_name(family), "club": site.get("name", ""),
+            "family_name": _family_name(family) if family else "", "club": site.get("name", ""),
             "online": prov.public() if prov and prov.name == payment.get("provider") else None}
 
 
@@ -689,6 +692,9 @@ def _gift_receipt(site, payment, entry, reference):
     send_email([payment["donor_email"]], f"{club}: thank you, {_dollars(entry['amount_cents'])}", "\n\n".join(lines + [club]), site=site)
 
 
+ALREADY_PAID = "Already paid, so it wasn't charged again."
+
+
 def _give_info(site):
     """What the Give screen needs: giving choices, the store, the provider."""
     info = site.get("info") or {}
@@ -787,6 +793,44 @@ def _dollars(cents):
     return f"${cents / 100:,.2f}".replace(".00", "")
 
 
+# Failed tries kept per checkout: enough for anyone's mistakes.
+MAX_TRIES = 50
+
+
+def _failed_tries(site):
+    """Payments that didn't happen, for staff, as rows beside the ledger's
+    (`kind` failed). They are no part of any balance or total."""
+    try:
+        payments = query_all(payments_table, site["site_id"])
+    except ClientError as exc:  # Billing still opens without them
+        print(json.dumps({"failed_payments_not_read": repr(exc)}))
+        return []
+    zone = ZoneInfo(club_timezone(site))
+    return [{
+        "entry_id": f"{p['payment_id']}-try-{n}", "kind": "failed", "outcome": t.get("outcome"), "reason": t.get("reason", ""),
+        "last4": t.get("last4", ""), "amount_cents": p.get("amount_cents", 0), "created_at": t.get("at", 0),
+        "date": datetime.fromtimestamp(int(t.get("at") or 0) / 1000, zone).date().isoformat(),
+        **{k: p.get(k, "") for k in ("family_id", "description", "player_name", "donor_name", "donor_email")},
+    } for p in payments for n, t in enumerate(p.get("tries") or [])]
+
+
+def _not_paid(response, payment, outcome, reason, last4=""):
+    """The response, with a line for the club's Activity log: a payment that
+    didn't happen (`declined` by the card, or `stopped` here because it was
+    already paid). Kept on the checkout too (`tries`), for Billing. Never a
+    card number, only its last 4."""
+    if len(payment.get("tries") or []) < MAX_TRIES:
+        try:
+            payments_table.update_item(
+                Key={"site_id": payment["site_id"], "payment_id": payment["payment_id"]},
+                UpdateExpression="SET tries = list_append(if_not_exists(tries, :none), :try)",
+                ExpressionAttributeValues={":none": [], ":try": [{"outcome": outcome, "reason": reason, "last4": last4, "at": _now()}]})
+        except ClientError as exc:  # the answer to the payer matters more
+            print(json.dumps({"try_not_recorded": repr(exc)}))
+    return {**response, "audit": {"outcome": outcome, "reason": reason, "amount_cents": int(payment.get("amount_cents") or 0),
+                                  "about": payment.get("description") or "Online payment", "last4": last4}}
+
+
 def _mock_pay(site, email, families, payment, body):
     """The mock provider's checkout: a test card succeeds or is declined,
     as Stripe's hosted page would, then record_payment as its webhook would."""
@@ -794,7 +838,7 @@ def _mock_pay(site, email, families, payment, body):
     if not prov or prov.name != "mock" or payment.get("provider") != "mock":
         return json_response(404, {"error": "not found"})
     if payment["status"] == "paid":
-        return json_response(200, _payment_view(site, payment, families))
+        return _not_paid(json_response(200, _payment_view(site, payment, families)), payment, "stopped", ALREADY_PAID)
     if payment["status"] != "open":
         return json_response(400, {"error": "This checkout is closed. Start again from Billing."})
     if _now() > int(payment.get("expires_at") or 0):
@@ -802,12 +846,14 @@ def _mock_pay(site, email, families, payment, body):
         return json_response(400, {"error": "This checkout expired. Start again from Billing."})
     if not payment.get("registration_id") and not payment.get("gift") and int(payment["amount_cents"]) > _balance(site, payment["family_id"]):
         _close(payment, "canceled", "The balance changed before payment.")
-        return json_response(400, {"error": "Your balance changed since you started. Start again from Billing."})
+        return _not_paid(json_response(400, {"error": "Your balance changed since you started. Start again from Billing."}),
+                         payment, "stopped", "The family owed less than this by then, so it wasn't charged.")
     if payment.get("registration_id") and any(
             e.get("registration_id") == payment["registration_id"] and e.get("kind") in ("payment", "donation")
             and not e.get("voided_at") for e in query_all(ledger_table, site["site_id"])):
         _close(payment, "canceled", "This registration was already paid.")
-        return json_response(400, {"error": "This registration is already paid. See Billing for your balance."})
+        return _not_paid(json_response(400, {"error": "This registration is already paid. See Billing for your balance."}),
+                         payment, "stopped", "This registration was already paid, so it wasn't charged again.")
     ok, error, last4 = prov.charge(body.get("card_number"))
     if not last4:  # not a test card: refused, nothing recorded
         return json_response(400, {"error": error})
@@ -818,8 +864,12 @@ def _mock_pay(site, email, families, payment, body):
             ExpressionAttributeNames={"#e": "error"},
             ExpressionAttributeValues={":e": error, ":n": int(payment.get("attempts") or 0) + 1, ":now": _now()})
         payment.update(error=error)
-        return json_response(402, {"error": error, "payment": _payment_view(site, payment, families)})
-    return json_response(200, _payment_view(site, record_payment(site, payment, last4, email), families))
+        return _not_paid(json_response(402, {"error": error, "payment": _payment_view(site, payment, families)}),
+                         payment, "declined", error, last4)
+    recorded = record_payment(site, payment, last4, email)
+    response = json_response(200, _payment_view(site, recorded, families))
+    # Another tab or a double click got there first (record_payment).
+    return response if recorded is payment else _not_paid(response, payment, "stopped", ALREADY_PAID, last4)
 
 
 def _family_route(event, site, email, method, params):

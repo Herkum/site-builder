@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ColorInput } from "../Fields.jsx";
+import { Icon } from "../Icons.jsx";
 import { InfoTip, TipLabel } from "../InfoTip.jsx";
-import { DEFAULT_THEME, HEADER_SETTINGS, LAYOUT_DEFAULTS, PAGE_BG_SETTINGS, STYLE_VARS, resolveTheme } from "../../render/render.js";
-import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles, defaultSurface } from "../WebsiteStyleSections.jsx";
+import { DEFAULT_THEME, FONT_PAIRS, HEADER_SETTINGS, LAYOUT_DEFAULTS, PAGE_BG_SETTINGS, STYLE_VARS, resolveTheme, wordsOn } from "../../render/render.js";
+import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles, defaultSurface, useFontPreviewCss } from "../WebsiteStyleSections.jsx";
 
-// A Website Style box that folds to its title (with its tooltip).
+// A Website style box that folds to its title (with its tooltip).
 function FoldBox({ title, tip, open, onToggle, children }) {
   return (
     <section className={open ? "style-section stack" : "style-section stack folded"}>
@@ -28,9 +29,9 @@ const SITE_COLORS = [
   ["primary", "Primary", "Buttons, links, the selected menu item, and filled headers."],
   ["background", "Background", "The page behind everything."],
   ["text", "Text", "Headings and paragraphs."],
-  ["secondary", "Secondary", "Details on cards: titles, date tiles, tags, and social icons.", "the primary color", "Use primary"],
+  ["secondary", "Secondary", "The banner's button and next game, Event tags, and social icons.", "the primary color", "Use primary"],
   ["surface", "Card color", "Cards, and blocks with a Light background.", "a light tint", "Light tint"],
-  ["on_primary", "Text on primary", "Words on primary and secondary colors: buttons, tags, date tiles, the selected team filter, and filled headers.", "white", "Use white"],
+  ["on_primary", "Text on primary", "Words on the primary color: the banner, buttons, tags, the selected team filter, and filled headers.", "white, or near-black on a light primary", "Automatic"],
 ];
 
 function SiteColors({ theme, setTheme, open, onToggle }) {
@@ -44,7 +45,7 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
   const accent = theme.primary;
   const secondary = theme.secondary || theme.primary;
   const surface = theme.surface || defaultSurface(theme);
-  const onPrimary = theme.on_primary || "#ffffff";
+  const onPrimary = theme.on_primary || wordsOn(theme.primary);
   return (
     <FoldBox
       title="Colors"
@@ -57,7 +58,7 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
           {SITE_COLORS.map(([key, label, use, fallbackLabel, resetText]) => {
             const optional = !!fallbackLabel;
             const value = theme[key];
-            const fallback = key === "secondary" ? theme.primary : key === "on_primary" ? "#ffffff" : defaultSurface(theme);
+            const fallback = key === "secondary" ? theme.primary : key === "on_primary" ? wordsOn(theme.primary) : defaultSurface(theme);
             return (
               <div
                 key={key}
@@ -120,13 +121,14 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
             {n("surface")}
             <span className="cm-date">
               <span className="cm-fill" data-c="secondary" style={{ background: secondary }} />
-              <span data-c="on_primary" style={{ color: onPrimary }}>
+              <span data-c="secondary" style={{ color: wordsOn(secondary) }}>
                 DEC 16
               </span>
             </span>
+            {n("secondary")}
             <span>
-              <strong data-c="secondary" style={{ color: secondary }}>
-                vs Eagles {n("secondary")}
+              <strong data-c="text">
+                vs Eagles
               </strong>
               <small data-c="text">6:00 PM · Main Gym</small>
             </span>
@@ -137,87 +139,236 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
   );
 }
 
-// The settings each tab's "Reset this tab" clears (the site title's size,
-// stored with the header's, belongs to Text).
-const TAB_KEYS = {
-  colors: [
-    "primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font",
-    ...Object.keys(PAGE_BG_SETTINGS), "bg_image",
-  ],
-  header: [
-    "nav", "header_style", "header_logo_size", "header_tagline", "header_custom", "header_bg", "header_text",
-    "footer_contact", "footer_socials", "footer_bg", "footer_text", ...Object.keys(HEADER_SETTINGS).filter((k) => k !== "header_title_size"),
-  ],
-  blocks: Object.keys(LAYOUT_DEFAULTS),
-  text: [...STYLE_VARS.map(([key]) => key), "header_title_size"],
-};
-const TAB_RESET_TEXT = {
-  colors: "the six colors, the fonts, and the page background",
-  header: "the header, menu, and footer",
-  blocks: "the block layout defaults",
-  text: "the site title, headings, text, links, buttons, tags, and team filter",
-};
-
-// Website Style's groups, as tabs: [key, tab label, full name].
-const STYLE_GROUPS = [
-  ["colors", "Colors", "Colors & fonts"],
-  ["header", "Header", "Header & footer"],
-  ["blocks", "Blocks", "Block layout"],
-  ["text", "Text", "Text styles"],
+// The colors most clubs pick from; any other goes in the box under them.
+const CLUB_COLORS = [
+  ["Green", "#0f3d2e"],
+  ["Navy", "#14315c"],
+  ["Royal blue", "#1d4ed8"],
+  ["Red", "#c8102e"],
+  ["Maroon", "#6d1a2b"],
+  ["Black", "#1c1c22"],
+];
+const HIGHLIGHT_COLORS = [
+  ["Yellow", "#f4c430"],
+  ["Orange", "#f58220"],
+  ["Sky blue", "#8fd3ff"],
+  ["Lime", "#c9f26b"],
+  ["Red", "#e03131"],
+  ["Silver", "#c3cad4"],
 ];
 
-// Website Style (Web Builder's second mode): site-wide look and settings
-// beside the live preview. Drafts until Publish.
+function Swatches({ label, hint, colors, value, onChange, children }) {
+  return (
+    <div className="style-choice">
+      <TipLabel hint={hint}>
+        <strong>{label}</strong>
+      </TipLabel>
+      <div className="swatches" role="radiogroup" aria-label={label}>
+        {colors.map(([name, color]) => (
+          <button
+            key={color}
+            type="button"
+            role="radio"
+            aria-checked={value === color}
+            aria-label={name}
+            title={name}
+            className={value === color ? "swatch on" : "swatch"}
+            style={{ background: color }}
+            onClick={() => onChange(color)}
+          />
+        ))}
+      </div>
+      <div className="swatch-other">
+        <span className="muted">Or your exact color</span>
+        <ColorInput value={value} label={label} onChange={onChange} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// The headline choices: each a pair of fonts, picked by how it looks.
+function HeadlineFonts({ theme, setTheme }) {
+  useFontPreviewCss();
+  // Fonts picked one by one (Fonts, in Fine-tune) aren't any of these.
+  const custom = !!(theme.heading_font || theme.body_font);
+  return (
+    <div className="style-choice">
+      <strong>Headline font</strong>
+      <div className="font-choices" role="radiogroup" aria-label="Headline font">
+        {Object.entries(FONT_PAIRS).map(([key, pair]) => {
+          const on = !custom && theme.fonts === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              className={on ? "font-choice on" : "font-choice"}
+              onClick={() => setTheme({ fonts: key, heading_font: "", body_font: "" })}
+            >
+              <span className="font-choice-sample" style={{ fontFamily: pair.heading }}>
+                Game day
+              </span>
+              <span className="muted">{pair.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {custom && <p className="muted small">This site uses fonts picked one by one in Fine-tune colors and text. Choosing one here replaces them.</p>}
+    </div>
+  );
+}
+
+const HEADER_KEYS = ["nav", "header_style", "header_logo_size", "header_tagline", "header_custom", "header_bg", "header_text", ...Object.keys(HEADER_SETTINGS).filter((k) => k !== "header_title_size")];
+// What each screen's Reset clears (the site title's size, stored with the
+// header's, belongs to Text), and how it says so.
+const RESETS = {
+  header: [HEADER_KEYS, "the header and menu"],
+  footer: [["footer_contact", "footer_socials", "footer_bg", "footer_text"], "the footer"],
+  colors: [
+    ["primary", "background", "text", "secondary", "surface", "on_primary", "fonts", "heading_font", "body_font", ...Object.keys(PAGE_BG_SETTINGS), "bg_image"],
+    "the six colors, the fonts, and the page background",
+  ],
+  text: [[...STYLE_VARS.map(([key]) => key), "header_title_size"], "the site title, headings, text, links, buttons, tags, and team filter"],
+  blocks: [Object.keys(LAYOUT_DEFAULTS), "the block layout defaults"],
+};
+
+// The screens behind Website style's first one, as its rows list them.
+const SCREENS = {
+  looks: "Ready-made looks",
+  header: "Header and menu",
+  footer: "Footer",
+  tune: "Fine-tune colors and text",
+};
+// Fine-tune's tabs.
+const TUNE_TABS = [
+  ["colors", "Colors"],
+  ["text", "Text"],
+  ["blocks", "Blocks"],
+];
+
+// Resetting one screen (`which`, a RESETS key) or, without it, everything.
+function ResetStyle({ which, theme, updateSite }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => setAsking(false), [which]);
+  if (!asking) {
+    return (
+      <div className="style-reset">
+        <button type="button" className="btn btn-sm" onClick={() => setAsking(true)}>
+          {which ? "Reset these settings" : "Reset all style settings"}
+        </button>
+      </div>
+    );
+  }
+  function reset() {
+    const defaults = resolveTheme({});
+    updateSite({ theme: which ? { ...theme, ...Object.fromEntries(RESETS[which][0].map((k) => [k, defaults[k]])) } : { ...DEFAULT_THEME } }, null);
+    setAsking(false);
+  }
+  return (
+    <div className="style-reset">
+      <span className="small">
+        Reset {which ? RESETS[which][1] : "the colors, fonts, header and footer, block layout, and text styles"} to the defaults? (Not live until you
+        Publish.)
+      </span>
+      <button type="button" className="btn btn-sm btn-danger-outline" onClick={reset}>
+        Reset
+      </button>
+      <button type="button" className="btn btn-sm" onClick={() => setAsking(false)}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+// Website style (Web Builder's second mode), beside the live preview: two
+// club colors and a headline font, then the finer settings on screens of
+// their own. Drafts until Publish.
 export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [group, setGroup] = useState("colors");
-  // The Colors tab's boxes: Colors starts open, Fonts folded.
+  const [screen, setScreen] = useState(null); // a SCREENS key, or the first one
+  const [tab, setTab] = useState("colors");
   const [openBoxes, setOpenBoxes] = useState(() => new Set(["colors"]));
+  const top = useRef(null);
+  // Ready-made looks are only for a site with no style of its own: never
+  // given colors, or after "Reset all style settings".
+  const unstyled = theme.primary === DEFAULT_THEME.primary && !theme.secondary;
+  const shown = screen === "looks" && !unstyled ? null : screen;
   const toggleBox = (id) =>
     setOpenBoxes((was) => {
       const next = new Set(was);
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
-  // "Start from a look" shows only for a site whose colors were never
-  // changed, and again after "Reset all style settings"; using a look hides it.
-  const [showLooks, setShowLooks] = useState(() => theme.primary === DEFAULT_THEME.primary && !theme.secondary);
-  return (
-    <div className="website-style-inner">
-      <div className="dashboard-heading">
+  const go = (next) => {
+    setScreen(next);
+    top.current?.closest(".panel")?.scrollTo(0, 0);
+  };
+
+  if (!shown) {
+    return (
+      <div className="style-main" ref={top}>
         <div>
-          <h2>Website Style</h2>
-          <p className="muted small">
-            The look of every page, shown in the preview as you change it.
-            Changes go live when you Publish.
-          </p>
+          <h2>Website style</h2>
+          <p className="muted">Two club colors and a headline font restyle every page.</p>
         </div>
+        {/* Words on it go back to picking their own color, so they stay readable. */}
+        <Swatches
+          label="Club color"
+          hint="The banner, buttons, links, and the team filter."
+          colors={CLUB_COLORS}
+          value={theme.primary}
+          onChange={(primary) => setTheme({ primary, on_primary: "" })}
+        />
+        <Swatches
+          label="Highlight color"
+          hint="The banner's button and next game, Event tags, and social icons."
+          colors={HIGHLIGHT_COLORS}
+          value={theme.secondary}
+          onChange={(secondary) => setTheme({ secondary })}
+        >
+          {theme.secondary && (
+            <button type="button" className="link-button" onClick={() => setTheme({ secondary: "" })}>
+              Don't use one
+            </button>
+          )}
+        </Swatches>
+        <HeadlineFonts theme={theme} setTheme={setTheme} />
+        <div className="style-rows">
+          {Object.entries(SCREENS).filter(([key]) => key !== "looks" || unstyled).map(([key, label]) => (
+            <button key={key} type="button" onClick={() => go(key)}>
+              {label}
+              <Icon name="chevron" size={18} />
+            </button>
+          ))}
+        </div>
+        <ResetStyle theme={theme} updateSite={updateSite} />
       </div>
+    );
+  }
 
-      <div className="tabs style-tabs" role="tablist" aria-label="Website Style">
-        {STYLE_GROUPS.map(([key, label, full]) => (
-          <button
-            key={key}
-            role="tab"
-            id={`style-tab-${key}`}
-            aria-controls="style-group"
-            aria-selected={group === key}
-            title={full}
-            className={group === key ? "active" : ""}
-            onClick={() => {
-              setGroup(key);
-              setConfirmReset(false);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="style-sections" role="tabpanel" id="style-group" aria-labelledby={`style-tab-${group}`}>
-        {group === "colors" && (
+  return (
+    <div ref={top}>
+      <button type="button" className="style-back" onClick={() => go(null)}>
+        <Icon name="chevron" size={18} />
+        Website style
+      </button>
+      <h2 className="style-screen-title">{SCREENS[shown]}</h2>
+      {shown === "tune" && (
+        <div className="tabs style-tabs" role="tablist" aria-label={SCREENS.tune}>
+          {TUNE_TABS.map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="style-sections">
+        {shown === "looks" && <ColorSchemes theme={theme} setTheme={setTheme} onUsed={() => go(null)} />}
+        {shown === "header" && <HeaderFooter key="header" show={["header", "menu"]} site={site} theme={theme} setTheme={setTheme} />}
+        {shown === "footer" && <HeaderFooter key="footer" show={["footer"]} site={site} theme={theme} setTheme={setTheme} />}
+        {shown === "tune" && tab === "colors" && (
           <>
-            {showLooks && <ColorSchemes theme={theme} setTheme={setTheme} open onUsed={() => setShowLooks(false)} />}
             <SiteColors theme={theme} setTheme={setTheme} open={openBoxes.has("colors")} onToggle={() => toggleBox("colors")} />
             <FoldBox
               title="Fonts"
@@ -237,54 +388,10 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
             </FoldBox>
           </>
         )}
-        {group === "header" && <HeaderFooter site={site} theme={theme} setTheme={setTheme} />}
-        {group === "blocks" && <BlockLayoutDefaults theme={theme} setTheme={setTheme} />}
-        {group === "text" && <TextStyles theme={theme} setTheme={setTheme} />}
+        {shown === "tune" && tab === "text" && <TextStyles theme={theme} setTheme={setTheme} />}
+        {shown === "tune" && tab === "blocks" && <BlockLayoutDefaults theme={theme} setTheme={setTheme} />}
       </div>
-
-      {/* "Reset this tab" on every tab; resetting everything only on Colors.
-          confirmReset: "tab" or "all" while it asks. */}
-      <div className="style-reset">
-        {confirmReset ? (
-          <>
-            <span className="small">
-              {confirmReset === "all"
-                ? "Reset the colors, fonts, header and footer, block layout, and text styles to the defaults?"
-                : `Reset ${TAB_RESET_TEXT[group]} to the defaults?`}{" "}
-              (Not published until you Publish.)
-            </span>
-            <button
-              className="btn btn-sm btn-danger-outline"
-              onClick={() => {
-                if (confirmReset === "all") {
-                  updateSite({ theme: { ...DEFAULT_THEME } }, null);
-                } else {
-                  const defaults = resolveTheme({});
-                  updateSite({ theme: { ...theme, ...Object.fromEntries(TAB_KEYS[group].map((k) => [k, defaults[k]])) } }, null);
-                }
-                if (confirmReset === "all" || group === "colors") setShowLooks(true);
-                setConfirmReset(false);
-              }}
-            >
-              Reset
-            </button>
-            <button className="btn btn-sm" onClick={() => setConfirmReset(false)}>
-              Cancel
-            </button>
-          </>
-        ) : (
-          <>
-            <button className="btn btn-sm" onClick={() => setConfirmReset("tab")}>
-              Reset this tab
-            </button>
-            {group === "colors" && (
-              <button className="btn btn-sm btn-ghost" onClick={() => setConfirmReset("all")}>
-                Reset all style settings
-              </button>
-            )}
-          </>
-        )}
-      </div>
+      {shown !== "looks" && <ResetStyle which={shown === "tune" ? tab : shown} theme={theme} updateSite={updateSite} />}
     </div>
   );
 }

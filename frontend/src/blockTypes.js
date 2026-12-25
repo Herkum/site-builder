@@ -2,11 +2,13 @@ import { FEED_DEFAULT_TYPES } from "./render/render.js";
 import { teamLabel } from "./teams.js";
 
 // Each block type's form fields and starting props. Looks live in the
-// renderers; a new type also needs both renderers and a parity case.
+// renderers; a new type also needs both renderers, a parity case and a kind
+// in "Add a block" (builder/blockKinds.js).
+// A field's `group` "button" or "banner" puts it under the settings' "more"
+// (BlockSettings.jsx); `onOff: [on, off]` draws a two-way choice as a switch;
+// `emptyIsAll`: a checklist with nothing picked means every choice.
 
-// A field's `group` picks its settings section (SETTINGS_GROUPS in
-// BlockSettings.jsx; default Content). Sponsor levels for block fields, as
-// the sponsors Lambda's default.
+// Sponsor levels for block fields, as the sponsors Lambda's default.
 const sponsorLevels = (club) => (club.sponsor_tiers || ["Banner", "Court", "Friend of the Program"]).map((t) => [t, t]);
 
 // Block text fields that take Markdown (renderers' markdown()).
@@ -20,21 +22,46 @@ export const BLOCK_TYPES = {
   // Content: heading, text, button, all optional; alignment, spacing, and
   // tint in Layout. Replaces hero/text/cta (see becomes).
   content: {
-    label: "Content",
-    // Settings sections in this order (BlockSettings): Layout before the extras.
-    sectionOrder: ["content", "layout", "button"],
+    label: "Text",
     description: "A heading, text, and an optional button",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       { name: "text", label: "Text", type: "textarea", rows: 6, hint: MARKDOWN_HINT },
       {
         name: "show_button",
-        label: "",
+        label: "Show a button",
         type: "checkbox",
-        text: "Show a button",
+        onOff: [true, false],
         group: "button",
         // Blocks from before this toggle show a button when it has text.
         fallback: (p) => !!p.buttonText,
+      },
+      {
+        name: "banner",
+        onOff: ["on", "off"],
+        label: "Club-color banner",
+        type: "select",
+        group: "banner",
+        // Unset: on for the block that opens a page (render.js isBanner). The
+        // switch shows which it is (BlockSettings).
+        options: [
+          ["on", "On"],
+          ["off", "Off"],
+        ],
+        hint: "Fills this block with your primary color and your sport's field or court (Club Info › Sport).",
+      },
+      {
+        name: "next_game",
+        onOff: ["", "off"],
+        label: "Next game",
+        type: "select",
+        group: "banner",
+        options: [
+          ["", "Show"],
+          ["off", "Hide"],
+        ],
+        hint: "The club's next game, under the banner.",
+        showIf: (p) => p.banner !== "off",
       },
       { name: "buttonText", label: "Button text", type: "text", half: true, group: "button", showIf: (p) => p.show_button === true },
       { name: "buttonUrl", label: "Button link", type: "url", half: true, group: "button", showIf: (p) => p.show_button === true },
@@ -49,7 +76,7 @@ export const BLOCK_TYPES = {
     },
   },
   hero: {
-    label: "Content",
+    label: "Text",
     hidden: true,
     // Banner -> large heading, text from the subheading, its alignment and
     // big padding as Layout, its photo as a photo Background.
@@ -67,7 +94,7 @@ export const BLOCK_TYPES = {
     description: "Big headline with an optional button and background photo",
   },
   text: {
-    label: "Content",
+    label: "Text",
     hidden: true,
     becomes: (p) => ({ type: "content", props: { ...p, text: p.body || "" } }),
     description: "A heading and paragraphs",
@@ -78,7 +105,7 @@ export const BLOCK_TYPES = {
   // with one image and no source still draw it
   // (backend/scripts/convert_old_settings.py switched saved ones).
   image: {
-    label: "Image & photos",
+    label: "Photos",
     description: "Images, a photo album, or all albums, in a grid or a carousel",
     fields: [
       {
@@ -141,7 +168,7 @@ export const BLOCK_TYPES = {
         hint: "Each picture is at least this wide, and grows to fill the row.",
         showIf: (p) => !!p.source && !p.display && !(p.source === "upload" && singleImage(p)),
       },
-      { name: "heading", label: "Header", type: "text", showIf: (p) => p.source === "upload" || p.source === "albums" },
+      { name: "heading", label: "Heading", type: "text", showIf: (p) => p.source === "upload" || p.source === "albums" },
       {
         name: "image_align",
         label: "Image alignment",
@@ -200,19 +227,17 @@ export const BLOCK_TYPES = {
     defaults: { source: "upload", images: [] },
   },
   features: {
-    label: "Features",
-    description: "A grid of cards: services, highlights, reasons",
+    label: "Highlights",
+    description: "Reasons, services or highlights, side by side",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
-        name: "collapse",
+        name: "fold",
         group: "cards",
-        label: "",
+        label: "Fold up to their titles",
         type: "checkbox",
-        text: "Collapsible: show titles, open to read the text",
-        hint: "Cards without both a title and text always show in full.",
-        // Unset (blocks from before this setting) means collapsible.
-        fallback: () => true,
+        onOff: [true, false],
+        hint: "Visitors open a card to read its text. Cards without both a title and text always show in full.",
       },
       {
         name: "items",
@@ -231,7 +256,6 @@ export const BLOCK_TYPES = {
     ],
     defaults: {
       heading: "What we offer",
-      collapse: true,
       items: [
         { title: "First thing", text: "A short description." },
         { title: "Second thing", text: "A short description." },
@@ -254,7 +278,7 @@ export const BLOCK_TYPES = {
     description: "A grid of photos uploaded to this block",
   },
   cta: {
-    label: "Content",
+    label: "Text",
     hidden: true,
     // Centered, on a light Background panel, as the Call to action was.
     becomes: (p) => ({
@@ -267,7 +291,7 @@ export const BLOCK_TYPES = {
     label: "Contact",
     description: "Email, phone, addresses, and social links, all from Club Info",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       // Display and what to show are in Content, as on the other blocks.
       {
         name: "layout",
@@ -297,10 +321,10 @@ export const BLOCK_TYPES = {
     defaults: { heading: "Contact", show: ["email", "phone", "street", "socials"], layout: "list" },
   },
   payments: {
-    label: "Payments",
+    label: "Ways to pay",
     description: "Ways to pay or donate (from Club Info's payment methods)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       // Display as picture cards, as the other blocks show it.
       {
         name: "layout",
@@ -325,6 +349,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "online",
+        onOff: ["on", ""],
         label: "Give online button",
         type: "select",
         options: [
@@ -341,7 +366,7 @@ export const BLOCK_TYPES = {
     label: "Registration",
     description: "Your programs open for registration, with dates, prices and divisions, and a Register button (from the Registration action)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "layout",
         label: "Display",
@@ -353,8 +378,9 @@ export const BLOCK_TYPES = {
       },
       {
         name: "include",
-        label: "Programs",
+        label: "Also show closed programs",
         type: "select",
+        onOff: ["all", ""],
         options: [
           ["", "Open and opening soon"],
           ["all", "Also closed ones"],
@@ -389,7 +415,7 @@ export const BLOCK_TYPES = {
     label: "Store",
     description: "Things your club sells (from Club Info › Store), each with a Buy button: buyers sign in and pay online",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "layout",
         label: "Display",
@@ -408,7 +434,7 @@ export const BLOCK_TYPES = {
     label: "Sponsor packages",
     description: "Your sponsor levels with price, what's offered, and benefits, to invite new sponsors (from the Sponsors action)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "layout",
         label: "Display",
@@ -423,7 +449,8 @@ export const BLOCK_TYPES = {
         label: "Levels",
         type: "checklist",
         options: sponsorLevels,
-        hint: "Show only these levels. None ticked: every level. Levels show only between their start and end dates.",
+        emptyIsAll: true,
+        hint: "Which levels to show. With all of them on, new levels show too. Levels show only between their start and end dates.",
       },
       {
         name: "show",
@@ -451,10 +478,9 @@ export const BLOCK_TYPES = {
   sponsors: {
     label: "Sponsors",
     // Display and levels are in Content; then Layout, then the Button.
-    sectionOrder: ["content", "layout", "button"],
     description: "Your sponsors as cards, by level, or one at a time as a Spotlight (from the Sponsors action)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "thanks",
         label: "Text",
@@ -505,7 +531,8 @@ export const BLOCK_TYPES = {
         label: "Levels",
         type: "checklist",
         options: sponsorLevels,
-        hint: "Show only sponsors at these levels. None ticked: every level.",
+        emptyIsAll: true,
+        hint: "Which levels' sponsors to show. With all of them on, new levels show too.",
       },
       {
         name: "show",
@@ -530,6 +557,7 @@ export const BLOCK_TYPES = {
           ["m", "Medium: up to 160px tall, wider cards"],
           ["l", "Large: up to 240px tall, widest cards"],
         ],
+        icons: { "": "img-small", m: "img-medium", l: "img-large" },
       },
       { name: "moreText", label: "Button text", type: "text", hint: "e.g. All sponsors. Leave empty for no button.", group: "button", showIf: (p) => p.layout === "spotlight" },
       { name: "moreUrl", label: "Button link", type: "url", group: "button", showIf: (p) => p.layout === "spotlight" },
@@ -546,17 +574,17 @@ export const BLOCK_TYPES = {
     },
   },
   staff: {
-    label: "Staff",
+    label: "Coaches and staff",
     description: "Coaches and staff (from Edit Access)",
     // Everything (who, display, and what to show) is in Content; then Layout.
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "which",
         label: "Who",
         type: "select",
         options: [
-          ["all", "Everyone on the website"],
+          ["all", "Everyone"],
           ["coaches", "Coaches"],
           ["admins", "Admins"],
         ],
@@ -569,7 +597,7 @@ export const BLOCK_TYPES = {
         options: [
           ["cards", "Photo cards"],
           ["list", "Compact list"],
-          ["list2", "Compact list, two columns"],
+          ["list2", "Two columns: a compact list"],
           ["table", "Table"],
         ],
         half: true,
@@ -595,7 +623,7 @@ export const BLOCK_TYPES = {
     // Teams, Display, and Height and weight are all in Content; then Layout.
     description: "One or more teams' players, in the order you pick (from Teams and Players)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "teams",
         label: "Teams",
@@ -621,6 +649,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "size",
+        onOff: ["show", ""],
         label: "Height and weight",
         type: "select",
         options: [
@@ -648,10 +677,9 @@ export const BLOCK_TYPES = {
   // which convert on first edit (feedFromOld).
   feed: {
     label: "Schedule & News",
-    sectionOrder: ["content", "layout", "button"],
     description: "Games, results, practices, events, and news stories (from Edit Content)",
     fields: [
-      { name: "heading", label: "Header", type: "text" },
+      { name: "heading", label: "Heading", type: "text" },
       {
         name: "types",
         label: "Show",
@@ -677,6 +705,7 @@ export const BLOCK_TYPES = {
       },
       {
         name: "team_filter",
+        onOff: ["", "off"],
         label: "Team filter",
         type: "select",
         segmented: true,
@@ -693,10 +722,10 @@ export const BLOCK_TYPES = {
         type: "select",
         options: [
           ["cards", "Cards: photo grid with short previews"],
-          ["featured", "Featured: one large item, the rest as cards"],
+          ["featured", "Featured: one large item, the rest listed beside it"],
           ["calendar", "Calendar: a month at a time"],
           ["table", "Table: grouped by month"],
-          ["list", "List: full items with photos"],
+          ["list", "Fixtures: a row each, with big dates"],
           ["compact", "Compact: dates and headlines only"],
         ],
         fallback: "cards",
@@ -716,9 +745,9 @@ export const BLOCK_TYPES = {
       },
       {
         name: "show_button",
-        label: "",
+        label: "Show a button",
         type: "checkbox",
-        text: "Show a button",
+        onOff: [true, false],
         group: "button",
         // Blocks from before this toggle show a button when it has text.
         fallback: (p) => !!p.moreText,
@@ -782,11 +811,11 @@ export const BLOCK_TYPES = {
   },
 };
 
-// Every block's Header gets the same size icons (blockHeading /
+// Every block's Heading gets the same size icons (blockHeading /
 // _block_heading), shown with the heading.
 const HEADING_SIZE = {
   name: "heading_size",
-  label: "Header size",
+  label: "Heading size",
   type: "select",
   inline: true,
   options: [

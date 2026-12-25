@@ -46,7 +46,7 @@ values as `--sb-*` variables (`STYLE_VARS`, `style_vars`/`styleVars`);
   `header_signin_icon` (`on`: a person icon before the label, `only`: the
   icon alone with an aria-label; `sb-signin-icon`, `sb-account`).
   `footer_bg`/`footer_text` (same choices; `sb-ftr`, `sb-ftr-filled`,
-  `--sb-ftr-*`; unset = page colors, softened). Drop-downs use the Card
+  `--sb-ftr-*`; unset = near-black tinted with the primary). Drop-downs use the Card
   color. `footer_contact`/`footer_socials` (`"on"`) add Club Info contacts
   and socials; Privacy policy and Cookie policy links always show, Terms
   when Club Info has them.
@@ -70,9 +70,31 @@ values as `--sb-*` variables (`STYLE_VARS`, `style_vars`/`styleVars`);
   `page_families`), case, color, letter spacing; body size; link
   color/underline; button color/text/shape/case/effect (`button_effect`
   groove/outset/shadow).
-- **Tags**: pills `sb-tag-game/result/practice/event/news` with
-  `tag_*_color` ("auto" = site.css) and `tag_text_color`; a colored Result
-  or Practice also writes `--sb-tag-result-text`/`-practice-text`. The team
+- **Defaults retired 2026-12**: saved themes hold every default, so the old
+  ones draw as the new: `fonts: "modern"` as `athletic` (Barlow Condensed /
+  Barlow; Inter is now `clean`), `button_shape: "pill"` as `soft` (`round`
+  is the pill). Heading sizes are cut for the narrow font; others scale by
+  `--sb-fit`.
+- **Words on colors** (`lookVars`/`_look_vars`, `wordsOn`/`_words_on`: white
+  or near-black, whichever reads): `--sb-band-text` on the primary (or
+  `on_primary`), `--sb-on-secondary`, `--sb-accent(-text)` for the banner's
+  button and next game, and `--sb-ink` for links when the primary is too
+  close to the page color. Colors picked for tags, buttons and the filter
+  get theirs from `PICKED_COLORS`/`WORDS_FOR`. Never draw words in the
+  secondary color.
+- **Words on a panel**: outside a card they take the panel's color, not the
+  club's (end of site.css). A custom panel color the page's text wouldn't
+  read on adds `sb-lay-panel-words` + `--sb-panel-text` (`panel`/`_panel`).
+- **Carousels**: SITE_SCRIPT marks one with nothing to scroll `data-still`
+  (no arrows).
+- **Card color**: the site's (`surface`), or one block's own (`card_color`:
+  page, accent, secondary, custom + `card_color_hex`; `cardColor`/
+  `_card_color` write `--sb-card`, `--sb-card-text`; `sb-cards-own`). A
+  card's words always go by the card, never by the panel behind it (site.css
+  "Words on cards"): add any new kind of card to its lists there, and to
+  `HAS_CARDS` in WebsiteStyleSections.jsx.
+- **Tags**: `sb-tag-game/result/practice/event/news` with
+  `tag_*_color` ("auto" = site.css) and `tag_text_color`. The team
   filter's selected button: `filter_color`/`filter_text_color`.
 
 ## Block layout
@@ -81,7 +103,7 @@ Site defaults in `theme`, per-block `layout_*` props (empty = site
 default); classes only for non-default choices.
 
 - **Block width** (`layout_span` `2-3`/`1-2`/`1-3`, `sb-span-*`; unset =
-  full): each run of such blocks is a 1080px `<div class="sb-row">` of
+  full): each run of such blocks is a 1128px `<div class="sb-row">` of
   `<div class="sb-col sb-span-*">` (`rows`/`_rows`). The first blocks that
   fit start the columns; each later one stacks under the column of its
   width with the fewest blocks (leftmost on a tie), so 2/3 + 1/3 becomes a
@@ -121,6 +143,18 @@ default); classes only for non-default choices.
   uses these via `blockHeading`/`_block_heading`), `text` (Markdown), a
   button (`show_button`; older blocks show it when it has text). Old
   `sponsor_*` props are ignored.
+  - **Banner** (`isBanner`/`_is_banner`, `sb-banner`): the primary color in
+    the same box as a Background panel with the club's sport drawn on it (`SPORT_ART`, one per
+    `CLUB_SPORTS` key; Club Info `sport`, in the fingerprint). `banner`
+    `on`/`off`; unset = on for a block with a heading that opens a page
+    (`ctx.opens`): `home` large, with the next game under it (unless
+    `next_game: "off"`); `page` small (`sb-banner-page`). The plain
+    Background panel gives way to it; another panel color, a photo, a title
+    bar or a Small heading keeps the block as it is. In a column, the whole
+    row is the banner (`openingRow`), if `rowCanOpen`: one line of short
+    blocks. Not on pages with a `page_title` band, or legal/album pages.
+  - Any other block that opens an inner page has its heading in the small
+    banner (`isHeaded`/`headed`, `sb-headed`; its `banner: "off"` stops it).
 - **Sponsors** (`sponsors`; `levels` limits tiers): `cards`, `tiers`
   ("Other sponsors" for unknown tiers), `spotlight` (random per visit via
   SITE_SCRIPT; the first without it), `carousel` (SITE_SCRIPT moves one
@@ -192,9 +226,13 @@ default); classes only for non-default choices.
     (`upcomingFirst`/`upcoming_first`); same day by start time
     (`byDateTime`/`_by_date_time`). The fingerprint records it
     (`feed_order`).
-  - Games become posts tagged Game/Result/Practice with tags and score as
-    `extra`. Items read title, tag, date (`numericDate`), time
-    (`postWhen`), place (`postWhere`).
+  - Games become posts tagged Home/Away (else Game)/Result/Practice with
+    tags and score as `extra`. Items read title, tag, date, time
+    (`postWhen`: "Sat, Mar 13" ahead, "Mar 13, 2027" for stories and
+    results), place (`postWhere`: a Google Maps link when the Location has
+    an address, in every layout). Cards and List show a game's or event's
+    day as a date block (`postDate`, `sb-date`). Featured draws the sport
+    on a leading story without a photo.
   - Every item opens a popup (`postDialog`, Card color, `sb-post-dialog`:
     tags, score, team on a one-team block, date, place with map link
     (`place_html`; never stories), text, "Sponsored by" for an event of a
@@ -261,8 +299,10 @@ default); classes only for non-default choices.
   Text/CTA): paragraphs (newline = `<br>`), `#`-`###` as h2-h4, `-`/`1.`
   lists, `>`, fenced code, `---`, bold/italic/strike/code, `[text](url)`
   (checked), backslash escapes; `<` always escaped. Not for club data.
-- **Features**: cards with title and text are `<details>` unless
-  `collapse: false`.
+- **Features**: columns under a rule, or cards when the club has a Card color
+  (`--sb-card-pad`; staff and the lead story too); `fold: true` makes cards with title
+  and text `<details>` (the old `collapse`, on by default, is ignored).
+- **Staff** without a photo show initials (`initials`/`_initials`).
 
 Data blocks read `ctx` (`news`, `schedule`, `teams`, `players`, `staff`,
 `albums`, `today`), not props: the editor passes club state, the publish

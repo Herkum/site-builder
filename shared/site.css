@@ -10,9 +10,9 @@
   --sb-fs-lg: 1.25rem;
   --sb-fs-xl: 1.5rem;
   --sb-radius-xs: 4px;
-  --sb-radius-sm: 8px;
-  --sb-radius-md: 12px;
-  --sb-radius-lg: 16px;
+  --sb-radius-sm: 6px;
+  --sb-radius-md: 8px;
+  --sb-radius-lg: 8px;
 }
 
 *,
@@ -39,13 +39,13 @@ body {
 h1,
 h2,
 h3 {
-  line-height: 1.15;
+  line-height: 1.1;
   margin: 0 0 0.5em;
 }
 
 h1 {
   font-family: var(--sb-h1-font, var(--sb-heading-font));
-  font-size: var(--sb-h1-scale, var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem)));
+  font-size: var(--sb-h1-scale, var(--sb-h1-size, calc(clamp(2.75rem, 7vw, 4.5rem) * var(--sb-fit, 1))));
   font-weight: var(--sb-h1-weight, 700);
   color: var(--sb-h1-color, inherit);
   text-transform: var(--sb-h1-case, none);
@@ -54,7 +54,7 @@ h1 {
 
 h2 {
   font-family: var(--sb-h2-font, var(--sb-heading-font));
-  font-size: var(--sb-h2-scale, var(--sb-h2-size, clamp(1.6rem, 3.5vw, 2.25rem)));
+  font-size: var(--sb-h2-scale, var(--sb-h2-size, calc(clamp(2.1rem, 4.6vw, 3.1rem) * var(--sb-fit, 1))));
   font-weight: var(--sb-h2-weight, 700);
   color: var(--sb-h2-color, inherit);
   text-transform: var(--sb-h2-case, none);
@@ -62,8 +62,8 @@ h2 {
 }
 
 h3 {
-  font-family: var(--sb-h3-font, var(--sb-heading-font));
-  font-size: var(--sb-h3-scale, var(--sb-h3-size, 1.2rem));
+  font-family: var(--sb-h3-font, var(--sb-body-font));
+  font-size: var(--sb-h3-scale, var(--sb-h3-size, 1.3rem));
   font-weight: var(--sb-h3-weight, 700);
   color: var(--sb-h3-color, inherit);
   text-transform: var(--sb-h3-case, none);
@@ -79,7 +79,7 @@ p:last-child {
 }
 
 a {
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
   text-decoration: var(--sb-link-decoration, underline);
 }
 
@@ -100,7 +100,7 @@ img {
 }
 
 .sb-inner {
-  max-width: 1080px;
+  max-width: 1128px;
   margin: 0 auto;
   padding: 0 24px;
 }
@@ -212,7 +212,7 @@ div.sb-video iframe {
 }
 
 .sb-rich a {
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
 }
 
 /* Markdown in block text (lists, quotes, code, rules). */
@@ -281,8 +281,8 @@ pre.sb-md code {
   align-items: center;
   justify-content: space-between;
   gap: 8px 24px;
-  padding-top: 18px;
-  padding-bottom: 18px;
+  padding-top: 14px;
+  padding-bottom: 14px;
 }
 
 /* The site title (the club name in the header): Website Style's Site
@@ -293,7 +293,8 @@ pre.sb-md code {
   gap: 10px;
   font-family: var(--sb-title-font, var(--sb-heading-font));
   font-weight: var(--sb-title-weight, 700);
-  font-size: var(--sb-fs-lg);
+  font-size: calc(1.65rem * var(--sb-fit, 1));
+  line-height: 1.1;
   color: var(--sb-title-color, var(--sb-text));
   text-transform: var(--sb-title-case, none);
   letter-spacing: var(--sb-title-spacing, normal);
@@ -316,14 +317,14 @@ pre.sb-md code {
 .sb-nav a {
   color: var(--sb-text);
   text-decoration: none;
-  opacity: 0.75;
-  font-size: var(--sb-fs-md);
+  font-size: 1rem;
+  font-weight: 500;
 }
 
 .sb-nav a:hover,
 .sb-nav a.sb-active {
   opacity: 1;
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
 }
 
 /* Sub-menus and dividers: a CSS drop-down on hover or focus in the top
@@ -380,7 +381,7 @@ pre.sb-md code {
 
 .sb-header .sb-nav .sb-nav-sub a:hover,
 .sb-header .sb-nav .sb-nav-sub a.sb-active {
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
 }
 
 .sb-nav-divider {
@@ -408,19 +409,36 @@ pre.sb-md code {
 .sb-nav a.sb-signin {
   opacity: 1;
   font-weight: 600;
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
+}
+
+/* The top header's Sign-in link is a button, until the header has colors of
+   its own (Header settings, the banner header). */
+@media (min-width: 720px) {
+  .sb-nav-top .sb-header:not(.sb-hdr, .sb-header-banner) .sb-nav {
+    align-items: center;
+  }
+
+  .sb-nav-top .sb-header:not(.sb-hdr, .sb-header-banner) .sb-nav > a.sb-signin {
+    padding: 9px 18px;
+    border-radius: var(--sb-button-radius, var(--sb-radius-sm));
+    background: var(--sb-button-color, var(--sb-primary));
+    color: var(--sb-button-text, var(--sb-band-text));
+  }
 }
 
 .sb-footer {
   border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
-  padding: 32px 0;
+  padding: 36px 0;
   font-size: var(--sb-fs-md);
 }
 
-/* Soft text, until the footer has colors of its own (footer_bg /
-   footer_text: --sb-ftr-bg, --sb-ftr-text). */
-.sb-footer:not(.sb-ftr) > .sb-inner {
-  opacity: 0.7;
+/* Dark, tinted with the club's color, until the footer has colors of its own
+   (footer_bg / footer_text: --sb-ftr-bg, --sb-ftr-text). */
+.sb-footer:not(.sb-ftr) {
+  border-top: 0;
+  background: var(--sb-foot, color-mix(in srgb, var(--sb-primary) 18%, #10151a));
+  color: #fff;
 }
 
 .sb-ftr {
@@ -437,7 +455,7 @@ pre.sb-md code {
 .sb-header-banner {
   border-bottom: 0;
   background: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
 }
 
 .sb-header-banner .sb-inner {
@@ -448,7 +466,7 @@ pre.sb-md code {
 .sb-header-banner .sb-brand {
   gap: 16px;
   padding-bottom: 18px;
-  color: var(--sb-title-color, var(--sb-on-primary, #fff));
+  color: var(--sb-title-color, var(--sb-band-text));
 }
 
 .sb-brand-text {
@@ -493,13 +511,13 @@ pre.sb-md code {
 
 .sb-header-banner .sb-nav a,
 .sb-header-banner .sb-nav a.sb-signin {
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
 }
 
 .sb-header-banner .sb-nav a:hover,
 .sb-header-banner .sb-nav a.sb-active {
   opacity: 1;
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
   text-decoration: underline;
   text-underline-offset: 6px;
 }
@@ -517,7 +535,7 @@ pre.sb-md code {
   .sb-js .sb-header-banner .sb-menu-button {
     margin-bottom: 18px;
     border-color: rgba(255, 255, 255, 0.5);
-    color: var(--sb-on-primary, #fff);
+    color: var(--sb-band-text);
   }
 
   .sb-js.sb-menu-open .sb-header-banner .sb-nav {
@@ -578,7 +596,7 @@ pre.sb-md code {
 .sb-hdr .sb-nav a:hover,
 .sb-hdr .sb-nav a.sb-active,
 .sb-hdr .sb-nav a.sb-signin {
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
 }
 
 .sb-hdr-filled {
@@ -686,7 +704,7 @@ pre.sb-md code {
    "header" or "both"). */
 .sb-signin-top {
   margin-left: auto;
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
   font-size: var(--sb-fs-md);
   font-weight: 600;
   text-decoration: none;
@@ -712,9 +730,9 @@ pre.sb-md code {
     radial-gradient(ellipse 7px 5px at 50% 100%, currentcolor 0 96%, transparent 100%);
 }
 
-/* On the older banner's accent band it's white, like the banner's links. */
+/* On the older banner's accent band it's like the banner's links. */
 .sb-header-banner .sb-signin-top {
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
 }
 
 @media (max-width: 719px) {
@@ -979,7 +997,7 @@ pre.sb-md code {
   .sb-nav-side .sb-hdr .sb-nav a:hover,
   .sb-nav-side .sb-hdr .sb-nav a.sb-active,
   .sb-nav-side .sb-hdr .sb-nav a.sb-signin {
-    color: var(--sb-link-color, var(--sb-primary));
+    color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
     text-decoration: none;
   }
 
@@ -1076,13 +1094,13 @@ pre.sb-md code {
   }
 
   .sb-nav-split .sb-nav a.sb-signin {
-    color: var(--sb-link-color, var(--sb-primary));
+    color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
   }
 
   .sb-nav-split .sb-nav a.sb-active,
   .sb-nav-split .sb-header-banner .sb-nav a:hover,
   .sb-nav-split .sb-header-banner .sb-nav a.sb-active {
-    color: var(--sb-link-color, var(--sb-primary));
+    color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
     text-decoration: none;
   }
 
@@ -1117,7 +1135,7 @@ pre.sb-md code {
   .sb-nav-split .sb-hdr .sb-nav a:hover,
   .sb-nav-split .sb-hdr .sb-nav a.sb-active,
   .sb-nav-split .sb-hdr .sb-nav a.sb-signin {
-    color: var(--sb-link-color, var(--sb-primary));
+    color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
     text-decoration: none;
   }
 
@@ -1150,16 +1168,16 @@ pre.sb-md code {
 /* Blocks */
 
 .sb-block {
-  padding: 36px 0;
+  padding: clamp(32px, 4.5vw, 56px) 0;
 }
 
 .sb-button {
   display: inline-block;
   margin-top: 8px;
-  padding: 12px 26px;
-  border-radius: var(--sb-button-radius, 999px);
+  padding: 11px 24px;
+  border-radius: var(--sb-button-radius, var(--sb-radius-sm));
   background: var(--sb-button-color, var(--sb-primary));
-  color: var(--sb-button-text, var(--sb-on-primary, #fff));
+  color: var(--sb-button-text, var(--sb-band-text));
   font-weight: 600;
   text-decoration: none;
   text-transform: var(--sb-button-case, none);
@@ -1204,16 +1222,199 @@ pre.sb-md code {
 }
 
 .sb-content-large {
-  padding: 112px 0;
+  padding: clamp(56px, 9vw, 104px) 0;
+}
+
+/* Content as a banner (render.js banner): the club's color in the same
+   box as a Background panel, so its words line up with the blocks under it,
+   its sport's playing surface at the right, its next game in the accent
+   color. */
+.sb-banner,
+.sb-block.sb-banner {
+  max-width: 1128px;
+  margin-right: auto;
+  margin-left: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--sb-radius-lg);
+  background: var(--sb-primary);
+  color: var(--sb-band-text);
+}
+
+.sb-banner-main {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(44px, 7.5vw, 96px) 0;
+}
+
+.sb-banner-main > .sb-inner {
+  position: relative;
+}
+
+/* As round as the block's Border says. */
+.sb-banner.sb-banner-r-small {
+  border-radius: var(--sb-radius-sm);
+}
+
+.sb-banner.sb-banner-r-large {
+  border-radius: 28px;
+}
+
+/* The drawing keeps to the right, clear of the words. */
+.sb-banner-main > .sb-art {
+  left: auto;
+  width: 62%;
+}
+
+.sb-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sb-art-shade {
+  fill: var(--sb-band-text);
+  opacity: 0.06;
+}
+
+.sb-art-line {
+  fill: none;
+  stroke: var(--sb-band-text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-opacity: 0.34;
+  stroke-width: 3;
+}
+
+.sb-art-ball {
+  fill: var(--sb-accent);
+}
+
+.sb-banner .sb-content-body {
+  max-width: 560px;
+}
+
+.sb-banner h1,
+.sb-banner h2,
+.sb-banner h3 {
+  color: var(--sb-h1-color, inherit);
+  overflow-wrap: break-word;
+}
+
+.sb-banner h1,
+.sb-banner h2 {
+  margin-bottom: 0.2em;
+  font-size: calc(clamp(3.1rem, 9vw, 6.5rem) * var(--sb-fit, 1));
+  line-height: 1;
+}
+
+/* A page's opening heading, smaller than Home's. */
+.sb-banner-page .sb-banner-main {
+  padding: clamp(26px, 3.6vw, 46px) 0;
+}
+
+.sb-banner-page h1,
+.sb-banner-page h2 {
+  margin: 0;
+  font-size: calc(clamp(2.4rem, 5vw, 3.8rem) * var(--sb-fit, 1));
+}
+
+.sb-banner-page .sb-content-text {
+  margin-top: 12px;
+}
+
+.sb-banner-page .sb-art-ball {
+  display: none;
+}
+
+/* A banner across the row that opens a page: the first block's words, and the
+   blocks beside them as they are. */
+.sb-banner .sb-row {
+  position: relative;
+  align-items: center;
+}
+
+.sb-banner .sb-col {
+  align-self: center;
+}
+
+.sb-banner .sb-row .sb-block {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Room under it before the next block, however tight the site's spacing. */
+main > .sb-banner {
+  margin-top: 26px;
+  margin-bottom: 26px;
+}
+
+/* A block whose heading is the page's opening banner. */
+.sb-block.sb-headed.sb-headed {
+  padding-top: 0;
+}
+
+.sb-headed > .sb-banner {
+  margin-top: 26px;
+  margin-bottom: 40px;
+}
+
+.sb-banner .sb-content-text a {
+  color: inherit;
+}
+
+.sb-banner .sb-button {
+  margin-top: 16px;
+  padding: 13px 28px;
+  background: var(--sb-accent);
+  color: var(--sb-accent-text);
+}
+
+.sb-next {
+  background: var(--sb-next-bg, var(--sb-accent));
+  color: var(--sb-next-text, var(--sb-accent-text));
+}
+
+.sb-next .sb-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 28px;
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.sb-next-who {
+  font-weight: 600;
+}
+
+.sb-next a {
+  color: inherit;
+}
+
+/* Beside narrow or centered words the drawing would run through them. */
+@media (max-width: 899px) {
+  .sb-banner-main .sb-art {
+    display: none;
+  }
+
+  .sb-banner .sb-row {
+    row-gap: 24px;
+  }
+}
+
+.sb-banner.sb-lay-center .sb-art,
+.sb-banner.sb-lay-right .sb-art {
+  display: none;
 }
 
 .sb-content-xlarge h1 {
-  font-size: calc(var(--sb-h1-size, clamp(2.25rem, 6vw, 3.75rem)) * 1.3);
+  font-size: calc(var(--sb-h1-size, clamp(2.75rem, 7vw, 4.5rem) * var(--sb-fit, 1)) * 1.3);
 }
 
 .sb-content-large .sb-content-text {
   font-size: var(--sb-fs-lg);
-  opacity: 0.85;
+  opacity: 0.92;
 }
 
 .sb-hero.sb-has-image {
@@ -1276,18 +1477,22 @@ pre.sb-md code {
 .sb-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 24px;
+  gap: 28px 40px;
   margin-top: 24px;
 }
 
+/* A Card color (Colors tab) makes them cards (--sb-card-pad), else they're
+   plain columns under a rule. */
 .sb-card {
-  padding: 28px;
-  border-radius: var(--sb-radius-lg);
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  padding: 18px var(--sb-card-pad, 0) var(--sb-card-pad, 0);
+  border-top: 4px solid var(--sb-primary);
+  border-radius: 0 0 var(--sb-radius-md) var(--sb-radius-md);
+  background: var(--sb-card, var(--sb-surface, transparent));
 }
 
-.sb-card h3 {
-  color: var(--sb-secondary, var(--sb-primary));
+/* On a panel in the primary color the rule wouldn't show. */
+.sb-lay-panel-accent .sb-card {
+  border-top-color: var(--sb-accent);
 }
 
 /* Features cards that open to their text (<details>). Each opens on its
@@ -1316,7 +1521,7 @@ pre.sb-md code {
 .sb-card-fold summary::after {
   content: "+";
   flex: none;
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   font-size: var(--sb-fs-xl);
   line-height: 1;
 }
@@ -1347,7 +1552,7 @@ div.sb-gallery img {
 }
 
 .sb-album-card:hover h3 {
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
 }
 
 .sb-album-cover {
@@ -1517,6 +1722,24 @@ div.sb-gallery,
   display: block;
 }
 
+/* Nothing to scroll to: every item fits (SITE_SCRIPT). */
+.sb-js .sb-carousel[data-still] > .sb-carousel-go {
+  display: none;
+}
+
+/* Beside the sponsors, not over their names. */
+.sb-js .sb-sponsor-carousel:not([data-still]):has(> .sb-carousel-go) {
+  padding: 0 52px;
+}
+
+.sb-js .sb-sponsor-carousel > .sb-carousel-prev {
+  left: 0;
+}
+
+.sb-js .sb-sponsor-carousel > .sb-carousel-next {
+  right: 0;
+}
+
 .sb-carousel-prev {
   left: 8px;
 }
@@ -1541,6 +1764,7 @@ div.sb-gallery,
 }
 
 .sb-carousel-dots button {
+  position: relative;
   width: 12px;
   height: 12px;
   padding: 0;
@@ -1550,6 +1774,13 @@ div.sb-gallery,
   color: inherit;
   opacity: 0.45;
   cursor: pointer;
+}
+
+/* A finger's worth of room around each. */
+.sb-carousel-dots button::after {
+  content: "";
+  position: absolute;
+  inset: -10px -6px;
 }
 
 .sb-carousel-dots button[aria-current] {
@@ -1595,8 +1826,7 @@ ul.sb-contact li {
 }
 
 ul.sb-contact span {
-  font-weight: 600;
-  opacity: 0.6;
+  font-weight: 700;
 }
 
 /* Contact layouts (cards, one line) use the block's full width, not the 720px
@@ -1611,10 +1841,10 @@ ul.sb-contact-cards {
 
 ul.sb-contact-cards li {
   grid-template-columns: 1fr;
+  align-content: start;
   gap: 4px;
-  padding: 16px 18px;
-  border-radius: var(--sb-radius-md);
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  padding: 14px 0 0;
+  border-top: 4px solid var(--sb-primary);
 }
 
 ul.sb-contact-inline {
@@ -1645,7 +1875,7 @@ ul.sb-contact-inline li {
   height: 40px;
   border-radius: 50%;
   background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-text);
+  color: var(--sb-on-secondary);
   text-decoration: none;
 }
 
@@ -1741,13 +1971,22 @@ ul.sb-contact-inline li {
   flex: none;
 }
 
+/* No photo: the initials, in the list's small round. */
+.sb-staff-avatar.sb-person-initials {
+  font-size: var(--sb-fs-lg);
+}
+
+.sb-staff-table a[href^="tel:"] {
+  white-space: nowrap;
+}
+
 .sb-staff-list strong {
   display: block;
 }
 
 .sb-staff-title {
   display: block;
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   font-weight: 600;
   font-size: var(--sb-fs-md);
 }
@@ -1766,7 +2005,7 @@ ul.sb-contact-inline li {
 .sb-staff-table th,
 .sb-staff-table td {
   padding: 10px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   text-align: left;
 }
 
@@ -1783,27 +2022,45 @@ ul.sb-contact-inline li {
 
 .sb-people {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 24px;
-  margin-top: 40px;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 44%), 1fr));
+  gap: 24px clamp(14px, 2vw, 24px);
+  margin-top: 24px;
 }
 
 .sb-person {
   display: flex;
   flex-direction: column;
-  border-radius: var(--sb-radius-lg);
   overflow: hidden;
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  border-radius: var(--sb-radius-md);
+  background: var(--sb-card, var(--sb-surface, transparent));
 }
 
 .sb-person-photo {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
+  border-radius: var(--sb-radius-md);
+}
+
+/* No photo yet: initials on the club's color. */
+.sb-person-initials {
+  display: grid;
+  place-items: center;
+  background: var(--sb-primary);
+  color: var(--sb-band-text);
+  font-family: var(--sb-heading-font);
+  font-size: calc(clamp(3rem, 7vw, 4.6rem) * var(--sb-fit, 1));
+  font-weight: 700;
+  line-height: 1;
 }
 
 .sb-person-text {
-  padding: 20px 22px 22px;
+  padding: 14px var(--sb-card-pad, 0) var(--sb-card-pad, 0);
+}
+
+.sb-person h3,
+.sb-player h3 {
+  overflow-wrap: anywhere;
 }
 
 .sb-person h3 {
@@ -1811,10 +2068,9 @@ ul.sb-contact-inline li {
 }
 
 .sb-person-title {
-  margin-bottom: 12px;
-  color: var(--sb-secondary, var(--sb-primary));
-  font-weight: 600;
-  font-size: var(--sb-fs-md);
+  margin-bottom: 10px;
+  color: color-mix(in srgb, currentColor 72%, transparent);
+  font-size: 1rem;
 }
 
 .sb-person-text p:not(.sb-person-title):not(.sb-person-contact) {
@@ -1844,13 +2100,15 @@ ul.sb-contact-inline li {
 }
 
 .sb-team-filter button {
-  padding: 6px 14px;
-  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
-  border-radius: 999px;
+  min-height: 44px;
+  padding: 6px 16px;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: var(--sb-radius-sm);
   background: transparent;
-  color: var(--sb-text);
+  color: inherit;
   font: inherit;
-  font-size: var(--sb-fs-md);
+  font-size: 1rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1859,7 +2117,7 @@ ul.sb-contact-inline li {
 .sb-team-filter button[aria-pressed="true"] {
   border-color: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
   background: var(--sb-filter-color, var(--sb-button-color, var(--sb-primary)));
-  color: var(--sb-filter-text, var(--sb-button-text, var(--sb-on-primary, #fff)));
+  color: var(--sb-filter-text, var(--sb-button-text, var(--sb-band-text)));
 }
 
 .sb-month {
@@ -1880,7 +2138,7 @@ table.sb-schedule {
 
 .sb-schedule td {
   padding: 12px 12px 12px 0;
-  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   vertical-align: top;
 }
 
@@ -1896,6 +2154,10 @@ table.sb-schedule {
 .sb-schedule td.sb-col-date {
   min-width: 7.5em;
   font-weight: 600;
+}
+
+.sb-schedule .sb-col-event {
+  min-width: 11em;
 }
 
 .sb-schedule .sb-col-time {
@@ -1928,11 +2190,11 @@ table.sb-schedule {
 }
 
 .sb-result-win {
-  color: #2e7d32;
+  color: color-mix(in srgb, #2e7d32 60%, var(--sb-card-text, var(--sb-text)));
 }
 
 .sb-result-loss {
-  color: #c62828;
+  color: color-mix(in srgb, #c62828 60%, var(--sb-card-text, var(--sb-text)));
 }
 
 .sb-game-grid {
@@ -1947,7 +2209,7 @@ table.sb-schedule {
   gap: 16px;
   padding: 16px;
   border-radius: var(--sb-radius-lg);
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  background: var(--sb-card, var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg))));
 }
 
 .sb-game-date {
@@ -1959,7 +2221,7 @@ table.sb-schedule {
   padding: 8px 0;
   border-radius: var(--sb-radius-md);
   background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-on-secondary);
   font-size: var(--sb-fs-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2053,7 +2315,7 @@ p.sb-game-details {
 
 .sb-game-card.sb-kind-event .sb-game-date {
   background: transparent;
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   border: 2px solid var(--sb-secondary, var(--sb-primary));
 }
 
@@ -2063,7 +2325,7 @@ p.sb-game-details {
 }
 
 .sb-game-list li.sb-kind-event .sb-game-matchup {
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
 }
 
 /* Roster block. Layouts: table, cards. */
@@ -2088,13 +2350,15 @@ table.sb-roster {
 
 .sb-roster td {
   padding: 10px 12px 10px 0;
-  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .sb-roster-number {
   width: 3em;
+  font-family: var(--sb-heading-font);
+  font-size: calc(1.6rem * var(--sb-fit, 1));
   font-weight: 700;
-  color: var(--sb-secondary, var(--sb-primary));
+  line-height: 1.1;
 }
 
 /* Roster block with several teams: each team's name above its roster,
@@ -2116,10 +2380,18 @@ table.sb-roster {
   margin-top: 16px;
 }
 
+/* Phones: two across, so a whole team isn't one long scroll. */
+@media (max-width: 719px) {
+  .sb-roster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
 .sb-player {
   border-radius: var(--sb-radius-lg);
   overflow: hidden;
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  background: var(--sb-card, var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg))));
 }
 
 /* Square, kept a little above center so faces stay in frame. */
@@ -2139,7 +2411,7 @@ table.sb-roster {
 
 .sb-player-link:hover,
 .sb-player-link:focus-visible {
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   text-decoration: underline;
 }
 
@@ -2176,10 +2448,15 @@ table.sb-roster {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--sb-secondary, var(--sb-primary)) 15%, var(--sb-bg));
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   font-family: var(--sb-heading-font);
   font-size: 3rem;
   font-weight: 700;
+}
+
+/* Its tint is the page's, whatever the Card color. */
+.sb-cards-own .sb-player-nophoto {
+  color: var(--sb-text);
 }
 
 .sb-player-text {
@@ -2192,7 +2469,7 @@ table.sb-roster {
 
 .sb-player-number {
   margin: 0;
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   font-weight: 700;
   font-size: var(--sb-fs-md);
 }
@@ -2229,20 +2506,21 @@ table.sb-roster {
 .sb-post-tag {
   display: inline-block;
   margin-right: 8px;
-  padding: 1px 8px;
-  border-radius: 999px;
+  padding: 1px 9px;
+  border-radius: var(--sb-radius-xs);
   background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-tag-text, var(--sb-on-primary, #fff));
-  font-size: var(--sb-fs-xs);
+  color: var(--sb-tag-text, var(--sb-on-secondary));
+  font-size: var(--sb-fs-sm);
   font-weight: 600;
   vertical-align: 1px;
 }
 
 .sb-tag-game {
   background: var(--sb-tag-game, var(--sb-primary));
+  color: var(--sb-tag-game-text, var(--sb-tag-text, var(--sb-band-text)));
 }
 
-/* Result and Practice: soft by default (a tint and the text color); given a
+/* Result, Practice and News: soft by default (a tint and the text color); given a
    color, their words use --sb-tag-*-text. */
 .sb-tag-result {
   background: var(--sb-tag-result, color-mix(in srgb, var(--sb-text) 22%, var(--sb-bg)));
@@ -2255,12 +2533,53 @@ table.sb-roster {
 }
 
 .sb-tag-event {
-  /* The Secondary color, or purple so it differs from a Game's accent. */
-  background: var(--sb-tag-event, var(--sb-secondary, #7c3aed));
+  background: var(--sb-tag-event, var(--sb-secondary, var(--sb-primary)));
+  color: var(--sb-tag-event-text, var(--sb-tag-text, var(--sb-on-secondary)));
 }
 
 .sb-tag-news {
-  background: var(--sb-tag-news, #b45309);
+  background: var(--sb-tag-news, color-mix(in srgb, var(--sb-text) 14%, var(--sb-bg)));
+  color: var(--sb-tag-news-text, var(--sb-text));
+}
+
+/* A game's, practice's or event's day, beside or above it. */
+.sb-date {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font-family: var(--sb-heading-font);
+  font-size: calc(1.15rem * var(--sb-fit, 1));
+  font-weight: 600;
+  line-height: 1.05;
+}
+
+.sb-date strong {
+  font-size: calc(2.5rem * var(--sb-fit, 1));
+  font-weight: 700;
+  line-height: 1;
+}
+
+.sb-post-card .sb-date {
+  margin-bottom: 12px;
+}
+
+.sb-post-brief .sb-date {
+  flex-direction: column;
+}
+
+.sb-post-art {
+  position: relative;
+  overflow: hidden;
+  background: var(--sb-primary);
+}
+
+/* The right half of the drawing, where the playing surface is. */
+.sb-post-art .sb-art {
+  right: 0;
+  left: auto;
+  width: 100%;
+  min-width: 480px;
 }
 
 .sb-post-photo {
@@ -2272,7 +2591,7 @@ table.sb-roster {
 
 .sb-post h3,
 .sb-post-card h3 {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 /* List: full stories, photo beside the text (like basketball-website's
@@ -2290,10 +2609,17 @@ table.sb-roster {
   grid-template-columns: 1fr;
 }
 
+.sb-post.sb-post-brief:has(> .sb-date) {
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 0;
+}
+
 /* Cards and featured */
 .sb-post-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 20px;
 }
 
@@ -2303,7 +2629,7 @@ table.sb-roster {
   flex-direction: column;
   border-radius: var(--sb-radius-lg);
   overflow: hidden;
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  background: var(--sb-card, var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg))));
   color: inherit;
   text-decoration: none;
 }
@@ -2328,7 +2654,14 @@ table.sb-roster {
 
 .sb-post-card:has(.sb-post-link):hover h3,
 .sb-post-row:has(.sb-post-link):hover .sb-post-title {
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
+}
+
+/* A place's map link, over the link that covers its card or row. */
+.sb-post-where a {
+  position: relative;
+  z-index: 1;
+  color: inherit;
 }
 
 .sb-post-photos {
@@ -2362,41 +2695,65 @@ table.sb-roster {
   opacity: 0.85;
 }
 
-/* Featured: the cards under the lead go three to a row, and a short last
-   row stretches across, so the rows always fill the width. */
+/* Featured: the lead story, with the rest listed beside it. */
+@media (min-width: 720px) {
+  .sb-posts-featured:has(.sb-post-grid) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 0 48px;
+  }
+
+  /* In a narrow column (Block width) the list goes under the lead. */
+  .sb-col .sb-posts-featured {
+    display: block;
+  }
+}
+
 .sb-posts-featured .sb-post-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: block;
 }
 
-.sb-posts-featured .sb-post-card:not(.sb-post-lead) {
-  flex: 1 1 calc((100% - 40px) / 3);
-  min-width: 200px;
+.sb-posts-featured .sb-post-card {
+  overflow: visible;
+  border-radius: 0;
+  background: none;
 }
 
-.sb-post-lead {
-  display: grid;
-  grid-template-columns: 3fr 2fr;
-  margin-bottom: 20px;
+.sb-posts-featured .sb-post-card .sb-post-text {
+  padding: 16px 0;
 }
 
-.sb-post-lead .sb-post-photo {
-  height: 100%;
-  aspect-ratio: auto;
-  min-height: 260px;
+.sb-posts-featured .sb-post-grid .sb-post-card {
+  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 16%, transparent);
 }
 
-.sb-post-lead:not(:has(.sb-post-photo)) {
-  grid-template-columns: 1fr;
+.sb-posts-featured .sb-post-grid .sb-post-photo {
+  display: none;
 }
 
-.sb-post-lead .sb-post-text {
-  padding: 28px;
-  align-self: center;
+.sb-posts-featured .sb-post-grid .sb-date {
+  margin-bottom: 4px;
+}
+
+.sb-posts-featured .sb-post-grid .sb-date strong {
+  font-size: inherit;
+}
+
+.sb-posts-featured .sb-post-lead .sb-post-photo {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--sb-radius-md);
+}
+
+.sb-posts-featured > .sb-post-lead {
+  align-self: start;
+  padding: var(--sb-card-pad, 0);
+  border-radius: var(--sb-radius-md);
+  background: var(--sb-card, var(--sb-surface, transparent));
 }
 
 .sb-post-lead h3 {
-  font-size: var(--sb-fs-xl);
+  font-size: 1.7rem;
 }
 
 .sb-post-lead .sb-post-excerpt {
@@ -2431,8 +2788,8 @@ table.sb-roster {
 .sb-post-meta,
 .sb-post-where {
   margin: 0 0 6px;
-  color: color-mix(in srgb, currentColor 70%, transparent);
-  font-size: var(--sb-fs-sm);
+  color: color-mix(in srgb, currentColor 74%, transparent);
+  font-size: 1rem;
 }
 
 .sb-post-title {
@@ -2448,10 +2805,6 @@ table.sb-roster {
 }
 
 @media (max-width: 719px) {
-  .sb-block {
-    padding: 48px 0;
-  }
-
   .sb-hero {
     padding: 72px 0;
   }
@@ -2461,16 +2814,15 @@ table.sb-roster {
     gap: 2px;
   }
 
+  ul.sb-contact-inline li {
+    gap: 0 8px;
+    flex-wrap: wrap;
+  }
+
   .sb-post,
-  .sb-post-lead,
   .sb-post-row,
   .sb-game-list li {
     grid-template-columns: 1fr;
-  }
-
-  .sb-post-lead .sb-post-photo {
-    min-height: 0;
-    aspect-ratio: 16 / 10;
   }
 }
 
@@ -2500,7 +2852,7 @@ table.sb-roster {
   margin-left: auto;
 }
 
-/* Block width (layout_span): blocks share a row of the standard 1080px
+/* Block width (layout_span): blocks share a row of the standard 1128px
    column (`sb-row`), in columns of their width (`sb-col`, filled by the
    renderers' rows/_rows), so a short block's neighbor stacks right under
    it. Phones stack the columns. The gap between blocks is Website Style's
@@ -2510,7 +2862,7 @@ table.sb-roster {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sb-row-gap, 0px);
-  max-width: 1080px;
+  max-width: 1128px;
   margin: 0 auto;
 }
 
@@ -2655,14 +3007,14 @@ table.sb-roster {
 .sb-bar-accent,
 .sb-page-title-accent {
   background: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
 }
 
 .sb-lay-panel-secondary > .sb-inner,
 .sb-bar-secondary,
 .sb-page-title-secondary {
   background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-on-secondary);
 }
 
 /* Background panel. */
@@ -2681,9 +3033,12 @@ table.sb-roster {
   color: #fff;
 }
 
-.sb-lay-panel-accent > .sb-inner :is(h1, h2, h3, a:not(.sb-button)),
+.sb-lay-panel-accent > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
+  color: var(--sb-band-text);
+}
+
 .sb-lay-panel-secondary > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-on-secondary);
 }
 
 .sb-lay-panel-photo > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
@@ -2691,13 +3046,19 @@ table.sb-roster {
 }
 
 .sb-lay-panel-accent .sb-button {
-  background: var(--sb-on-primary, #fff);
-  color: var(--sb-primary);
+  background: var(--sb-accent);
+  color: var(--sb-accent-text);
 }
 
 .sb-lay-panel-secondary .sb-button {
-  background: var(--sb-on-primary, #fff);
+  background: var(--sb-on-secondary);
   color: var(--sb-secondary, var(--sb-primary));
+}
+
+/* A custom color the page's own words wouldn't read on. */
+.sb-lay-panel-words > .sb-inner,
+.sb-lay-panel-words > .sb-inner :is(h1, h2, h3, a:not(.sb-button)) {
+  color: var(--sb-panel-text);
 }
 
 /* Strong enough to see on any panel: the text color on light ones, a
@@ -2793,7 +3154,7 @@ table.sb-roster {
 }
 
 .sb-page-title-on_primary {
-  background: var(--sb-on-primary, #fff);
+  background: var(--sb-band-text);
   color: var(--sb-primary);
 }
 
@@ -2843,7 +3204,7 @@ table.sb-roster {
 .sb-view-toggle button[aria-pressed="true"] {
   background: var(--sb-primary);
   border-color: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
+  color: var(--sb-band-text);
 }
 
 .sb-js [data-view-hidden] {
@@ -2866,21 +3227,21 @@ table.sb-roster {
 }
 
 .sb-cal-grid {
-  border-top: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
-  border-left: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .sb-cal-day,
 .sb-cal-pad {
   min-height: 92px;
   padding: 6px 8px;
-  border-right: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
+  border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   font-size: var(--sb-fs-sm);
 }
 
 .sb-cal-pad {
-  background: color-mix(in srgb, var(--sb-text) 3%, var(--sb-bg));
+  background: color-mix(in srgb, currentColor 4%, transparent);
 }
 
 .sb-cal-date {
@@ -2933,6 +3294,10 @@ table.sb-roster {
   margin-top: 0;
 }
 
+.sb-cal {
+  container-type: inline-size;
+}
+
 .sb-cal:focus-visible {
   outline: 2px solid var(--sb-primary);
   outline-offset: 6px;
@@ -2956,10 +3321,10 @@ table.sb-roster {
   visibility: hidden;
   width: 38px;
   height: 38px;
-  border: 1px solid color-mix(in srgb, var(--sb-text) 22%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   border-radius: 999px;
   background: transparent;
-  color: var(--sb-text);
+  color: inherit;
   font: inherit;
   font-size: var(--sb-fs-lg);
   line-height: 1;
@@ -2972,7 +3337,7 @@ table.sb-roster {
 
 .sb-cal-nav button:hover:not(:disabled) {
   border-color: var(--sb-primary);
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
 }
 
 .sb-cal-nav button:disabled {
@@ -2986,8 +3351,8 @@ table.sb-roster {
   opacity: 0.7;
 }
 
-/* Phones: just the days with something on, as a list. */
-@media (max-width: 719px) {
+/* Phones and narrow columns: just the days with something on, as a list. */
+@container (max-width: 600px) {
   .sb-cal-head,
   .sb-cal-pad,
   .sb-cal-day:not(.sb-cal-busy) {
@@ -3007,6 +3372,10 @@ table.sb-roster {
 
   .sb-cal-dow {
     display: inline;
+  }
+
+  .sb-cal-link {
+    min-height: 40px;
   }
 
   .sb-cal-none {
@@ -3039,8 +3408,8 @@ table.sb-roster {
 .sb-view-toggle button,
 .sb-pager button {
   padding: 6px 14px;
-  border: 1px solid color-mix(in srgb, var(--sb-text) 20%, transparent);
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  border-radius: var(--sb-radius-sm);
   background: none;
   color: inherit;
   font: inherit;
@@ -3081,9 +3450,9 @@ table.sb-roster {
 }
 
 .sb-pay-cards .sb-pay-method {
-  padding: 22px;
+  padding: 24px;
   border-radius: var(--sb-radius-lg);
-  background: color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg));
+  background: var(--sb-card, var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg))));
 }
 
 .sb-pay-list .sb-pay-method {
@@ -3133,11 +3502,10 @@ table.sb-roster {
 
 /* Sponsors block: cards, by level, or a Spotlight card. */
 .sb-sponsor-group {
-  margin: 28px 0 12px;
-  font-size: var(--sb-fs-sm);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.7;
+  margin: 24px 0 14px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--sb-text) 16%, transparent);
+  font-size: 1.1rem;
 }
 
 /* A Spotlight card sits in the same grid, so it's as wide as one card. */
@@ -3154,10 +3522,13 @@ table.sb-roster {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 10px;
+  min-height: 92px;
   padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--sb-text) 16%, transparent);
   border-radius: var(--sb-radius-lg);
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 4%, var(--sb-bg)));
+  background: var(--sb-card, var(--sb-surface, var(--sb-bg)));
   text-align: center;
 }
 
@@ -3166,6 +3537,7 @@ table.sb-roster {
   flex: 1;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
 }
 
 .sb-sponsor-logo {
@@ -3221,9 +3593,19 @@ table.sb-roster {
   flex-direction: column;
   gap: 8px;
   padding: 20px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: var(--sb-radius-md);
-  background: var(--sb-surface, #fff);
+  background: var(--sb-card, var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg))));
+}
+
+/* The first level leads in the club's color, unless the block has a Card
+   color of its own. */
+.sb-block:not(.sb-cards-own) .sb-packages-cards .sb-package:first-child:not(:only-child) {
+  background: var(--sb-primary);
+  color: var(--sb-band-text);
+}
+
+.sb-block:not(.sb-cards-own) .sb-packages-cards .sb-package:first-child:not(:only-child) :is(h3, .sb-package-price) {
+  color: inherit;
 }
 
 .sb-store-item {
@@ -3241,14 +3623,44 @@ table.sb-roster {
 
 .sb-package-price {
   margin: 0;
-  color: var(--sb-primary);
-  font-size: var(--sb-fs-xl);
+  color: var(--sb-ink, var(--sb-primary));
+  font-family: var(--sb-heading-font);
+  font-size: calc(2.9rem * var(--sb-fit, 1));
   font-weight: 700;
+  line-height: 1;
 }
 
 .sb-program-price,
 .sb-store-price {
+  font-size: 1.15rem;
   font-weight: 700;
+}
+
+/* A list of programs: ruled rows, the button at the end. */
+.sb-programs-list {
+  gap: 0;
+  container-type: inline-size;
+}
+
+.sb-programs-list .sb-program {
+  position: relative;
+  padding: 20px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 0;
+  background: none;
+}
+
+@container (min-width: 560px) {
+  .sb-programs-list .sb-program:has(.sb-program-cta) {
+    padding-right: 190px;
+  }
+
+  .sb-programs-list .sb-program-cta {
+    position: absolute;
+    top: 14px;
+    right: 0;
+    padding: 0;
+  }
 }
 
 .sb-package-desc p,
@@ -3274,7 +3686,7 @@ table.sb-roster {
 }
 
 .sb-program-open .sb-program-when {
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
   font-weight: 600;
   opacity: 1;
 }
@@ -3290,8 +3702,48 @@ table.sb-roster {
   border-radius: var(--sb-radius-sm);
 }
 
+/* A list of items: the picture, the words, and the button at the end (under
+   the words when narrow). */
+.sb-store-list {
+  container-type: inline-size;
+}
+
+.sb-store-list .sb-store-item {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px 16px;
+}
+
+.sb-store-list .sb-store-item:has(> .sb-store-img) {
+  grid-template-columns: 96px 1fr;
+}
+
+.sb-store-list .sb-store-item > :not(.sb-store-img) {
+  grid-column: -2;
+}
+
 .sb-store-list .sb-store-img {
-  width: 96px;
+  grid-row: 1 / span 4;
+}
+
+@container (min-width: 560px) {
+  .sb-store-list .sb-store-item {
+    grid-template-columns: 1fr auto;
+  }
+
+  .sb-store-list .sb-store-item:has(> .sb-store-img) {
+    grid-template-columns: 96px 1fr auto;
+  }
+
+  .sb-store-list .sb-store-item > :not(.sb-store-img, .sb-store-buy) {
+    grid-column: -3;
+  }
+
+  .sb-store-list .sb-store-buy {
+    grid-row: 1 / span 4;
+    align-self: center;
+    padding: 0;
+  }
 }
 
 /* The block's button, pushed to the card's foot. */
@@ -3336,7 +3788,7 @@ table.sb-roster {
 .sb-sponsor-tier {
   display: block;
   margin-bottom: 4px;
-  color: var(--sb-secondary, var(--sb-primary));
+  color: var(--sb-ink, var(--sb-primary));
   font-size: var(--sb-fs-sm);
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -3480,7 +3932,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 .sb-toc ul {
   display: flex;
   gap: 6px 22px;
-  max-width: 1080px;
+  max-width: 1128px;
   margin: 0 auto;
   padding: 12px 24px;
   overflow-x: auto;
@@ -3493,7 +3945,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 }
 
 .sb-toc a {
-  color: var(--sb-link-color, var(--sb-primary));
+  color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
   font-size: var(--sb-fs-md);
   text-decoration: none;
 }
@@ -3517,7 +3969,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 }
 
 @media (min-width: 1200px) {
-  .sb-nav-top .sb-toc-wrap {
+  .sb-has-toc .sb-toc-wrap {
     display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 8px;
@@ -3525,13 +3977,13 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 
   /* The header, page title band, and footer line up with the blocks: the
      same 228px (column + gap) on the left, then centered in the rest. */
-  .sb-nav-top.sb-has-toc .sb-header,
-  .sb-nav-top.sb-has-toc .sb-page-title,
-  .sb-nav-top.sb-has-toc .sb-footer {
+  .sb-has-toc .sb-header,
+  .sb-has-toc .sb-page-title,
+  .sb-has-toc .sb-footer {
     padding-left: 228px;
   }
 
-  .sb-nav-top .sb-toc {
+  .sb-has-toc .sb-toc {
     position: sticky;
     top: 0;
     align-self: start;
@@ -3542,33 +3994,33 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
     background: transparent;
   }
 
-  .sb-nav-top.sb-header-fixed .sb-toc {
+  .sb-has-toc.sb-header-fixed .sb-toc {
     top: 72px;
     max-height: calc(100vh - 72px);
   }
 
-  .sb-nav-top .sb-toc ul {
+  .sb-has-toc .sb-toc ul {
     display: block;
     padding: 0;
     overflow: visible;
     white-space: normal;
   }
 
-  .sb-nav-top .sb-toc li {
+  .sb-has-toc .sb-toc li {
     margin: 0 0 4px;
   }
 
-  .sb-nav-top .sb-toc a {
+  .sb-has-toc .sb-toc a {
     display: block;
     padding: 4px 0 4px 12px;
     border-left: 2px solid color-mix(in srgb, var(--sb-text) 12%, transparent);
   }
 
-  .sb-nav-top .sb-toc a:hover {
-    border-left-color: var(--sb-link-color, var(--sb-primary));
+  .sb-has-toc .sb-toc a:hover {
+    border-left-color: var(--sb-link-color, var(--sb-ink, var(--sb-primary)));
   }
 
-  .sb-nav-top .sb-toc-title {
+  .sb-has-toc .sb-toc-title {
     display: block;
     margin: 0 0 10px;
     font-size: var(--sb-fs-xs);
@@ -3673,7 +4125,7 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
 }
 
 .sb-post-brief:has(.sb-post-link):hover h3 {
-  color: var(--sb-primary);
+  color: var(--sb-ink, var(--sb-primary));
 }
 
 /* Calendar items that open a popup: start time, team, and tag. */
@@ -3838,4 +4290,98 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   .sb-lightbox {
     padding: 48px 8px;
   }
+}
+
+/* Words on cards. A card's words go by the card, not by the Background panel
+   it may sit on: the page's text color, or (a block's own Card color,
+   sb-cards-own) words that read on that. Highlights, people and the lead
+   story are only cards when there's a Card color; else they're plain words on
+   whatever is behind them. */
+:is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item) {
+  color: var(--sb-card-text, var(--sb-text));
+}
+
+:is(.sb-card, .sb-person, .sb-posts-featured > .sb-post-lead) {
+  color: var(--sb-card-text, var(--sb-card-ink, inherit));
+}
+
+.sb-lay-panel > .sb-inner :is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item, .sb-card, .sb-person, .sb-posts-featured > .sb-post-lead) :is(h1, h2, h3, a:not(.sb-button)),
+.sb-cards-own > .sb-inner :is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item, .sb-card, .sb-person, .sb-posts-featured > .sb-post-lead) :is(h1, h2, h3, a:not(.sb-button)) {
+  color: inherit;
+}
+
+.sb-lay-panel > .sb-inner :is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item) .sb-button {
+  background: var(--sb-button-color, var(--sb-primary));
+  color: var(--sb-button-text, var(--sb-band-text));
+}
+
+.sb-cards-own > .sb-inner :is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item, .sb-card, .sb-person, .sb-posts-featured > .sb-post-lead) {
+  --sb-ink: var(--sb-card-text);
+}
+
+.sb-cards-own > .sb-inner :is(.sb-post-card:not(.sb-posts-featured *), .sb-album-card, .sb-player, .sb-game-card, .sb-pay-cards .sb-pay-method, .sb-sponsor, .sb-sponsor-spotlight, .sb-package, .sb-programs-cards .sb-program, .sb-store-item, .sb-card, .sb-person, .sb-posts-featured > .sb-post-lead) .sb-button {
+  background: var(--sb-card-text);
+  color: var(--sb-card);
+}
+
+/* The quieter lines too: a strong color leaves no room to fade them. */
+.sb-cards-own .sb-inner :is(.sb-person-title, .sb-post-meta, .sb-post-where, .sb-post-excerpt, .sb-sponsor-kind, .sb-program-meta, .sb-program-when, .sb-pay-note, .sb-result, .sb-store-desc, .sb-player-meta) {
+  color: inherit;
+  opacity: 1;
+}
+
+/* Words on a colored panel or a photo. Colors picked for the page (the
+   club's color on titles, dates and prices; green and red scores) can vanish
+   there, so words outside a card take the panel's own, and quiet lines aren't
+   faded. */
+:is(.sb-lay-panel-accent, .sb-lay-panel-secondary, .sb-lay-panel-photo, .sb-lay-panel-words) > .sb-inner :is(.sb-staff-title, .sb-programs-list .sb-program-when, .sb-player-link:hover, .sb-schedule .sb-result) {
+  color: inherit;
+}
+
+:is(.sb-lay-panel-accent, .sb-lay-panel-secondary, .sb-lay-panel-photo, .sb-lay-panel-words) > .sb-inner :is(.sb-schedule th, .sb-roster th, .sb-game-notes, .sb-pager-status, .sb-cal-head span, .sb-cal-date, .sb-programs-list .sb-program-meta, .sb-programs-list .sb-program-when, .sb-pay-list .sb-pay-note, .sb-sponsor-thanks, .sb-figure figcaption, .sb-video-caption) {
+  opacity: 1;
+}
+
+:is(.sb-lay-panel-accent, .sb-lay-panel-secondary, .sb-lay-panel-photo, .sb-lay-panel-words) > .sb-inner :is(.sb-post-row, .sb-post-list, .sb-post-compact, .sb-post-brief) :is(.sb-post-meta, .sb-post-where) {
+  color: inherit;
+}
+
+:is(.sb-lay-panel-accent, .sb-lay-panel-secondary, .sb-lay-panel-photo, .sb-lay-panel-words) > .sb-inner .sb-cal-items li {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* Highlights are plain words over the panel unless the site has a card color. */
+:is(.sb-lay-panel-photo, .sb-lay-panel-words):not(.sb-cards-own) .sb-card {
+  border-top-color: currentColor;
+}
+
+:is(.sb-lay-panel-accent, .sb-lay-panel-photo, .sb-lay-panel-words, .sb-cards-own) .sb-card-fold summary::after {
+  color: inherit;
+}
+
+/* On the club's own color, things filled with it need another fill. */
+.sb-lay-panel-accent > .sb-inner :is(.sb-team-filter, .sb-view-toggle) button[aria-pressed="true"] {
+  border-color: var(--sb-filter-color, var(--sb-accent));
+  background: var(--sb-filter-color, var(--sb-accent));
+  color: var(--sb-filter-text, var(--sb-accent-text));
+}
+
+.sb-lay-panel-accent > .sb-inner .sb-person-initials,
+.sb-cards-own > .sb-inner .sb-person-initials,
+.sb-lay-panel-accent:not(.sb-cards-own) > .sb-inner .sb-packages-cards .sb-package:first-child:not(:only-child) {
+  background: color-mix(in srgb, #000 22%, var(--sb-primary));
+}
+
+.sb-lay-panel-accent ul.sb-contact-cards li {
+  border-top-color: var(--sb-accent);
+}
+
+/* Closed programs step back, but not so far on a color of their own. */
+.sb-cards-own .sb-programs-cards .sb-program-closed {
+  opacity: 0.9;
+}
+
+/* A place in a line already faded: the line's color, underlined. */
+.sb-game-card a {
+  color: inherit;
 }

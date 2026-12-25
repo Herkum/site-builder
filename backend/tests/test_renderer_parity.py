@@ -336,6 +336,157 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("sb-bar\"><h2>Own: no panel", html)
         self.assertIn("sb-lay-panel-accent", html)
 
+    def test_banner(self):
+        top = {"heading": "Riverside FC", "heading_size": "large", "text": "Hi", "buttonText": "Join", "buttonUrl": "/join"}
+        cases = {
+            "auto": top, "medium": dict(top, heading_size=""), "small": dict(top, heading_size="small"), "off": dict(top, banner="off"), "on": dict(top, heading_size="", banner="on"),
+            "panel": dict(top, layout_bg_on=True, layout_border=True), "color_panel": dict(top, banner="on", layout_bg_on=True, layout_bg_color="accent"),
+            "bar": dict(top, layout_bg_on=True, layout_bar="black"), "narrow": dict(top, banner="on", layout_span="1-2"),
+            "no_game": dict(top, next_game="off"), "centered": dict(top, content_align="center"), "junk": dict(top, banner='"><b>', next_game=5),
+        }
+        shown = {"auto", "on", "no_game", "centered", "junk", "medium", "panel"}
+        games = [
+            {"game_id": "p", "team_id": "t1", "date": "2027-03-02", "time": "09:00", "opponent": "Past"},
+            {"game_id": "x", "team_id": "t1", "date": "2027-03-10", "kind": "practice"},
+            {"game_id": "n", "team_id": "t1", "date": "2027-03-13", "time": "09:00", "opponent": "<b>Lakeside", "home_away": "home", "location": "North Field"},
+            {"game_id": "l", "team_id": "t1", "date": "2027-03-20", "opponent": "Later"},
+        ]
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2027, "today": "2027-03-05", "schedule": games,
+               "teams": [{"team_id": "t1", "name": "Red"}], "info": {"sport": "soccer"}}
+        for name, props in cases.items():
+            pages = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": [
+                {"id": "a", "type": "content", "props": props}, {"id": "b", "type": "content", "props": top}]}]
+            with self.subTest(name):
+                self.assert_same(SITE, pages, ctx)
+                html = _render_py(SITE, pages, ctx)[0]
+                self.assertEqual(len(re.findall('class="sb-block sb-content sb-banner[ "]', html)), int(name in shown))  # only the first block
+                self.assertEqual('class="sb-next"' in html, name in (shown | {"narrow"}) and name != "no_game")
+                self.assertEqual(html.count('<div class="sb-banner sb-banner-row">'), int(name == "narrow"))  # the row is the banner
+                if name == "auto":
+                    self.assertIn("&lt;b&gt;Lakeside", html)
+                    self.assertIn("<span>Sat, Mar 13 · 9:00 AM</span>", html)
+                    self.assertNotIn("Later", html)
+        # The older hero block too, unless it has a photo.
+        for image, shows in (("", 1), ("https://a.example/x.jpg", 0)):
+            pages = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": [
+                {"id": "a", "type": "hero", "props": {"heading": "Hi", "subheading": "Sub", "image": image}}]}]
+            self.assert_same(SITE, pages, ctx)
+            self.assertEqual(_render_py(SITE, pages, ctx)[0].count('class="sb-block sb-content sb-banner'), shows)
+        # Other pages open with a smaller one, without the next game.
+        other = [{"page_id": "x", "title": "X", "path": "x", "order": 0, "blocks": [{"id": "a", "type": "content", "props": top}]}]
+        self.assert_same(SITE, other, ctx)
+        html = _render_py(SITE, other, ctx)[0]
+        self.assertEqual(html.count("sb-banner-page"), 1)
+        self.assertNotIn('class="sb-next"', html)
+        # Not under a page title band, which already names the page.
+        banded = dict(SITE, theme={"page_title": "accent"})
+        self.assert_same(banded, other, ctx)
+        self.assertNotIn("sb-banner", _render_py(banded, other, ctx)[0])
+
+    def test_opening_heading_of_other_blocks(self):
+        """A page's first block of any other type: its heading in the banner, once."""
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS, "staff": STAFF, "info": {"sport": "golf"}}
+        for type_, props in (("staff", {}), ("features", {"items": [{"title": "A", "text": "B"}]}), ("video", {"url": "https://youtu.be/dQw4w9WgXcQ"}),
+                             ("feed", {"types": ["news"]}), ("sponsors", {}), ("contact", {}), ("html", {"html": "<p>x</p>"})):
+            for extra in ({}, {"heading_size": "large"}, {"heading_size": "small"}, {"banner": "off"}, {"layout_bg_on": True, "layout_border": True},
+                          {"layout_bg_on": True, "layout_bg_color": "secondary"}, {"layout_span": "1-2"}, {"page_head": True}, {"heading": "  "}):
+                for path in ("", "x"):
+                    with self.subTest(type=type_, extra=extra, path=path):
+                        block = {"id": "a", "type": type_, "props": {"heading": "<i>Top", **props, **extra}}
+                        pages = [{"page_id": "p", "title": "T", "path": path, "order": 0, "blocks": [block, dict(block, id="b")]}]
+                        self.assert_same(SITE, pages, ctx)
+                        html = _render_py(SITE, pages, ctx)[0]
+                        on = path == "x" and type_ != "html" and (extra in ({}, {"heading_size": "large"}, {"page_head": True}) or "layout_border" in extra)
+                        self.assertEqual("sb-headed" in html, on)
+                        if type_ != "html" and "heading" not in extra:
+                            self.assertEqual(html.count("&lt;i&gt;Top</h"), 2)
+
+    def test_card_color(self):
+        """A block's own Card color: listed values or a hex color, with words that read on it, on any panel."""
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "news": NEWS, "staff": STAFF}
+        cases = [("accent", "", "--sb-card:var(--sb-primary)"), ("secondary", "", "--sb-card-text:var(--sb-on-secondary)"), ("page", "", "--sb-card:var(--sb-bg)"),
+                 ("custom", "#ffee00", "--sb-card:#ffee00;--sb-card-text:#141414"), ("custom", "#112233", "--sb-card-text:#ffffff"),
+                 ("custom", "red;}*{x:y", None), ("custom", ["#112233"], None), ("", "#112233", None), ("toString", "", None), (5, None, None)]
+        for color, hex_, expected in cases:
+            for panel in ({}, {"layout_bg_on": True, "layout_bg_color": "secondary"}, {"layout_bg_on": True, "layout_bg_color": "custom", "layout_bg_hex": "#abcdef"}):
+                with self.subTest(color=color, hex=hex_, panel=panel):
+                    props = {"heading": "H", "items": [{"title": "A", "text": "B"}], "card_color": color, "card_color_hex": hex_, **panel}
+                    pages = [{"page_id": "p", "title": "T", "path": "", "order": 0, "blocks": [{"id": t, "type": t, "props": props} for t in ("features", "staff", "feed")]}]
+                    self.assert_same(SITE, pages, ctx)
+                    html = _render_py(SITE, pages, ctx)[0]
+                    self.assertEqual("sb-cards-own" in html, expected is not None)
+                    if expected:
+                        self.assertIn(expected, html)
+                    self.assertNotIn("x:y", html)
+
+    def test_opening_row_dark_site(self):
+        """A dark club site whose Home opens with a row: words in a plain panel beside a sponsor carousel."""
+        theme = {"primary": "#ea580c", "background": "#1f2229", "text": "#ffffff", "secondary": "#8b92a0", "surface": "#2f3138", "heading_font": "oswald"}
+        blocks = [
+            {"id": "a", "type": "content", "props": {"heading": "Rowdy", "layout_bg_on": True, "layout_span": "2-3"}},
+            {"id": "b", "type": "sponsors", "props": {"layout": "carousel", "arrows": "both", "levels": ["Court"], "layout_span": "1-3"}},
+            {"id": "c", "type": "content", "props": {"heading": "Two"}}, {"id": "d", "type": "content", "props": {"heading": "Three"}},
+        ]
+        sponsors = [{"sponsor_id": str(i), "name": f"S{i}", "tier": "Court"} for i in range(3)]
+        for path in ("", "about"):
+            for toc in ("", "off"):
+                pages = [{"page_id": "p", "title": "T", "path": path, "order": 0, "blocks": blocks}]
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "sponsors": sponsors, "info": {"sport": "basketball"}}
+                site = dict(SITE, theme=dict(theme, toc=toc))
+                self.assert_same(site, pages, ctx)
+                html = _render_py(site, pages, ctx)[0]
+                self.assertIn('<div class="sb-banner sb-banner-row', html)
+                self.assertNotIn("sb-lay-panel", html)  # the plain panel gives way
+                self.assertIn("sb-sponsor-carousel", html)
+                self.assertEqual('class="sb-toc"' in html, toc == "")  # where every page has them
+                self.assertEqual("sb-has-toc" in html.split("<body", 1)[1][:120], toc == "")
+        self.assertIn("--sb-card-pad:20px", html)
+        self.assertIn("--sb-foot:", html)
+        # As round as the block's Border setting, alone, in a row, or as another block's heading.
+        round_ = {"heading": "Rowdy", "layout_bg_on": True, "layout_rounded": True, "layout_radius": "large"}
+        for first in ({"type": "content", "props": round_}, {"type": "content", "props": {**round_, "layout_span": "2-3"}}, {"type": "contact", "props": round_}):
+            pages = [{"page_id": "p", "title": "T", "path": "about", "order": 0, "blocks": [{"id": "a", **first}]}]
+            self.assert_same(site, pages, ctx)
+            self.assertIn("sb-banner-r-large", _render_py(site, pages, ctx)[0])
+        # A main column and sidebar isn't one banner; nor is a row with a schedule in it.
+        for more in ([{"id": "e", "type": "content", "props": {"heading": "Under", "layout_span": "1-3"}}], None):
+            row = blocks[:2] + more if more else [blocks[0], {"id": "f", "type": "feed", "props": {"types": ["games"], "layout_span": "1-3"}}]
+            pages = [{"page_id": "p", "title": "T", "path": "", "order": 0, "blocks": row}]
+            self.assert_same(site, pages, ctx)
+            self.assertNotIn("sb-banner-main", _render_py(site, pages, ctx)[0])
+
+    def test_banner_colors_and_sport(self):
+        page = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": [
+            {"id": "a", "type": "content", "props": {"heading": "Hi", "banner": "on"}},
+            {"id": "s", "type": "features", "props": {"heading": "Why", "fold": True, "items": [{"title": "A", "text": "B"}]}},
+            {"id": "o", "type": "features", "props": {"heading": "Why", "collapse": True, "items": [{"title": "A", "text": "B"}]}}]}]
+        themes = [
+            {"primary": "#ffd400"}, {"primary": "#ffd400", "on_primary": "#112233"}, {"primary": "#0b3d2e", "secondary": "#ffd400"},
+            {"primary": "#7a1420", "secondary": "#7a2030"}, {"primary": "#111111", "background": "#141414", "text": "#ffffff"},
+            {"fonts": "modern", "button_shape": "pill"}, {"fonts": "clean"}, {"heading_font": "barlow-condensed", "fonts": "clean"},
+            {"heading_font": "oswald"}, {"button_shape": "round"}, {"tag_news_color": "#b45309"},
+            {"tag_event_color": "#ffee00", "tag_game_color": "secondary", "tag_result_color": "text", "tag_practice_color": "white", "button_color": "#ffee00"},
+            {"button_color": "secondary", "button_text_color": "white", "filter_color": "#112233"}, {"button_color": "accent", "filter_color": "accent"},
+            {"footer_bg": "#ffee00", "header_custom": "on", "header_bg": "secondary"},
+        ]
+        for theme in themes:
+            for sport in ("swimming", "nope", "", 5):
+                with self.subTest(theme=theme, sport=sport):
+                    self.assert_same(dict(SITE, theme=theme), page, {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2027, "info": {"sport": sport}})
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2027}
+        html = lambda theme: _render_py(dict(SITE, theme=theme), page, ctx)[0]  # noqa: E731
+        self.assertIn("--sb-band-text:#141414", html({"primary": "#ffd400"}))
+        self.assertIn("--sb-ink:var(--sb-text)", html({"primary": "#ffd400"}))
+        self.assertNotIn("--sb-ink", html({"primary": "#0b3d2e"}))
+        picked = html({"tag_event_color": "#ffee00", "button_color": "#112233"})
+        self.assertIn("--sb-tag-event-text:var(--sb-tag-text, #141414)", picked)
+        self.assertIn("--sb-button-text:#ffffff", picked)
+        # The old default font and buttons are the new ones now.
+        self.assertIn("Barlow Condensed", html({"fonts": "modern", "button_shape": "pill"}))
+        self.assertNotIn("--sb-button-radius", html({"button_shape": "pill"}))
+        self.assertIn("--sb-button-radius:999px", html({"button_shape": "round"}))
+        self.assertEqual(html({}).count("<details"), 1)  # fold only, not the old collapse
+
     def test_analytics_on_published_pages_only(self):
         pages = [{"page_id": "home", "title": "Home", "path": "", "order": 0, "blocks": []}]
         for info in ({"analytics_ga": "G-ABC123XYZ", "analytics_pixel": "123456789012"}, {"analytics_ga": "G-ABC123XYZ"},
@@ -718,6 +869,33 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("<img src=x", html)
         self.assertIn('<p class="sb-post-where">Gym</p>', html)
 
+    def test_blanks_filled_and_words_that_read(self):
+        """No photo: initials. No logo and no name asked for: the name. One
+        uploaded picture keeps its Heading. A custom panel the page's words
+        wouldn't read on brings its own."""
+        site = {"slug": "s", "name": "S", "theme": {"text": "#ffffff", "background": "#1f2229"}}
+        blocks = [
+            {"id": "a", "type": "staff", "props": {"layout": "list", "fields": ["photo"]}},
+            {"id": "b", "type": "roster", "props": {"teams": ["t1"], "layout": "cards"}},
+            {"id": "c", "type": "sponsors", "props": {"layout": "cards", "show": []}},
+            {"id": "d", "type": "image", "props": {"heading": "Our gym", "source": "upload", "images": [{"src": "/u/a.png"}]}},
+            {"id": "e", "type": "content", "props": {"text": "x", "layout_bg_on": True, "layout_bg_color": "custom", "layout_bg_hex": "#ffee00"}},
+            {"id": "f", "type": "content", "props": {"text": "x", "layout_bg_on": True, "layout_bg_color": "custom", "layout_bg_hex": "#123abc"}},
+        ]
+        page = {"page_id": "h", "title": "Home", "path": "", "blocks": blocks}
+        data = {"today": "2026-06-01", "teams": [{"team_id": "t1", "name": "Black"}],
+                "staff": [{"name": "Marcus Reed", "show_on_site": True, "roles": ["coach"]}],
+                "players": [{"player_id": "p", "team_id": "t1", "first_name": "Owen", "last_name": "Patel", "number": ""}],
+                "sponsors": [{"sponsor_id": "s", "name": "Corner Cafe"}]}
+        self.assert_same(site, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, **data})
+        html = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, **data})
+        self.assertIn('<div class="sb-staff-avatar sb-person-initials" aria-hidden="true">MR</div>', html)
+        self.assertIn('sb-player-nophoto">OP</div>', html)
+        self.assertIn("<h3>Corner Cafe</h3>", html)
+        self.assertIn('<h2>Our gym</h2><figure class="sb-figure">', html)
+        self.assertIn('style="--sb-panel-bg:#ffee00;--sb-panel-text:#141414"', html)
+        self.assertIn('style="--sb-panel-bg:#123abc"', html)
+
     def test_background_panels(self):
         combos = [
             {"layout_bg_on": True}, {"layout_bg_on": True, "layout_bg_color": "accent", "layout_border": True, "layout_rounded": True},
@@ -740,7 +918,8 @@ class RendererParityTest(unittest.TestCase):
         for preview in (False, True):
             self.assert_same(SITE, [page], {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026})
         html = renderer.render_page({"name": "S"}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
-        self.assertIn('<div class="sb-inner" style="--sb-panel-bg:#123abc">', html)
+        # Dark text wouldn't read on it, so the panel brings its own.
+        self.assertIn('<div class="sb-inner" style="--sb-panel-bg:#123abc;--sb-panel-text:#ffffff">', html)
         self.assertNotIn("display:none", html)
         self.assertNotIn("javascript:", html)
         self.assertEqual(html.count("<script"), 1)
@@ -1081,7 +1260,8 @@ class RendererParityTest(unittest.TestCase):
         lst = html[html.index('data-block-id="list"'):html.index('data-block-id="compact"')]
         self.assertIn('<h3 class="sb-post-head"><a class="sb-post-link" href="#sb-dlg-list-g1" data-dialog="sb-dlg-list-g1">Black (14U): vs Eagles</a>'
                       '<span class="sb-post-tag sb-tag-game">Game</span></h3>', lst)
-        self.assertIn('<p class="sb-post-meta">12/16/2026 · 6:00 PM</p><p class="sb-post-where">Main Gym</p>', lst)
+        self.assertIn('<p class="sb-post-meta">6:00 PM</p><p class="sb-post-where"><a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Main%20St" target="_blank" rel="noopener">Main Gym</a></p>', lst)
+        self.assertIn('<div class="sb-date"><span>Wed</span><strong>16</strong><span>Dec</span></div>', lst)
         self.assertIn('id="sb-dlg-list-g1"', lst)
         # Calendar beside a list (the switch) gets its own popups.
         both = html[html.index('data-block-id="cards"'):html.index('data-block-id="one"')]
@@ -1089,7 +1269,7 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('id="sb-dlg-cards-cal-g1"', both)
         # The popup has everything: the place with its map link, and on a
         # one-team block (whose titles leave the team out) the team.
-        self.assertIn('<p class="sb-post-meta"><span class="sb-post-tag sb-tag-game">Game</span>12/16/2026 · 6:00 PM</p>'
+        self.assertIn('<p class="sb-post-meta"><span class="sb-post-tag sb-tag-game">Game</span>Wed, Dec 16 · 6:00 PM</p>'
                       '<p class="sb-post-where"><a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Main%20St" target="_blank" '
                       'rel="noopener">Main Gym</a></p>', lst)
         one = html[html.index('data-block-id="one"'):]
@@ -1192,7 +1372,7 @@ class RendererParityTest(unittest.TestCase):
         self.assertIn('<footer class="sb-footer"><div class="sb-inner sb-footer-full"><span>&copy; 2026 Club</span>'
                       '<span class="sb-footer-legal"><a href="/s/legal/privacy/">Privacy policy</a><a href="/s/legal/cookies/">Cookie policy</a></span></div></footer>', html)
         footer = lambda theme: renderer.render_page({"name": "Club", "theme": theme}, PAGES[:1], PAGES[0], ctx)
-        self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-primary);--sb-ftr-text:var(--sb-on-primary, #fff)">', footer({"footer_bg": "accent"}))
+        self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-primary);--sb-ftr-text:var(--sb-band-text)">', footer({"footer_bg": "accent"}))
         self.assertIn('<footer class="sb-footer sb-ftr sb-ftr-filled" style="--sb-ftr-bg:var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)))">',
                       footer({"footer_bg": "light"}))
         self.assertIn('<footer class="sb-footer sb-ftr" style="--sb-ftr-text:#ffeedd">', footer({"footer_text": "#ffeedd"}))
@@ -1214,7 +1394,7 @@ class RendererParityTest(unittest.TestCase):
                                                                   "header_signin": "header", "header_signin_label": "up"}},
                                       PAGES[:1], PAGES[0], dict(ctx, sign_in_url="https://app.example/#/club/x"))
         self.assertIn('<header class="sb-header sb-hdr sb-hdr-filled sb-hdr-title-s sb-hdr-left sb-hdr-icon-s sb-hdr-links-beside"'
-                      ' style="--sb-hdr-bg:var(--sb-primary);--sb-hdr-text:var(--sb-on-primary, #fff)">', custom)
+                      ' style="--sb-hdr-bg:var(--sb-primary);--sb-hdr-text:var(--sb-band-text)">', custom)
         self.assertIn('<a class="sb-signin sb-signin-top" href="https://app.example/#/club/x">Sign up</a>', custom)
         self.assertNotIn('<a class="sb-signin" href', custom)  # "header": not in the sidebar too
         split = renderer.render_page({"name": "Club", "theme": {"header_style": "banner", "nav": "split"}}, PAGES[:1], PAGES[0], ctx)
@@ -1369,7 +1549,7 @@ class RendererParityTest(unittest.TestCase):
         # Blocks with a Block width (layout_span) share a row, one row per run
         # of them; full-width blocks (and unknown values) end the run.
         spans = ["1-2", "1-2", "", "1-3", "2-3", "1-3", "bogus", "2-3", ["1-2"], 5, "1-3"]
-        blocks = [{"id": f"b{i}", "type": "content", "props": {"heading": f"H{i}", "layout_span": span, "layout_position": {4: "right", 5: "center"}.get(i, ""),
+        blocks = [{"id": f"b{i}", "type": "content", "props": {"banner": "off", "heading": f"H{i}", "layout_span": span, "layout_position": {4: "right", 5: "center"}.get(i, ""),
                                                                 "layout_width": "narrow" if i == 3 else ""}}
                   for i, span in enumerate(spans)]
         blocks.insert(1, {"id": "gone", "type": "content", "props": {"heading": "", "text": "", "layout_span": "1-2"}})  # renders nothing
@@ -1759,13 +1939,13 @@ class RendererSafetyTest(unittest.TestCase):
         titles = ("Ongoing", "Today", "No kind = news", "Tom &amp; Jerry", "Same day", "Tournament")
         # Each compact row's title opens its popup (the popups come after the rows).
         order = [re.search(f'data-dialog="[^"]*">{re.escape(t)}', html).start() for t in titles]
-        # Title first, then the date (MM/DD/YYYY) and time, then the place.
+        # Title first, then the date and time, then the place.
         # One line: title, date, place.
         self.assertIn('<div class="sb-post-row"><span class="sb-post-head"><span class="sb-post-title"><a class="sb-post-link"', html)
-        self.assertIn('<span class="sb-post-at">12/02/2026</span></span><span class="sb-post-snippet">', html)
+        self.assertIn('<span class="sb-post-at">Dec 2, 2026</span></span><span class="sb-post-snippet">', html)
         self.assertEqual(order, sorted(order))
         self.assertNotIn('class="sb-post-group"', html)  # no "Upcoming events" / "News" headings
-        self.assertIn('12/20/2026 – 12/22/2026 · 9:00 AM</p><p class="sb-post-where">Main Gym</p>', html)
+        self.assertIn('Sun, Dec 20 – Tue, Dec 22 · 9:00 AM</p><p class="sb-post-where">Main Gym</p>', html)
 
     def test_staff_privacy(self):
         page = STAFF_PAGE
@@ -1828,7 +2008,7 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Stale", html)  # the saved venue wins over old free text
         self.assertIn('query=9%20Side%20St" target="_blank" rel="noopener">Home</a>', html)  # unnamed venue, home game
         self.assertIn("Fallback text", html)  # a deleted venue falls back
-        self.assertIn('12/21/2026 · 9:00 AM – 3:30 PM</p><p class="sb-post-where">Bulldog Arena</p>', html)  # events on News blocks too
+        self.assertIn('Mon, Dec 21 · 9:00 AM – 3:30 PM</p><p class="sb-post-where"><a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Main%20St%2C%20Town" target="_blank" rel="noopener">Bulldog Arena</a></p>', html)  # events on News blocks too
         self.assertIn('<td class="sb-col-time">12:05 AM</td>', html)
         self.assertIn('<td class="sb-col-time">12:00 PM – 1:30 PM</td>', html)
         self.assertIn('<td class="sb-col-time">24:00</td>', html)  # not a time: shown as typed
@@ -1836,6 +2016,25 @@ class RendererSafetyTest(unittest.TestCase):
         self.assertNotIn("Old label", html)  # tags win over the old label
         self.assertIn('Tags not a list</span> <span class="sb-game-label">Kept</span>', html)
         self.assertNotIn("Practices have none", html)
+
+    def test_places_link_to_maps_in_every_layout(self):
+        """A place with an address links to Google Maps wherever a layout lists it; one without stays text, and a story can't add markup."""
+        locations = [{"location_id": "l1", "name": "Civic <Center>", "address": "1 Main St"}, {"location_id": "l2", "name": "No Address Gym", "address": ""}]
+        schedule = [{"game_id": "a", "team_id": "t1", "date": "2027-01-09", "opponent": "A", "location_id": "l1"},
+                    {"game_id": "b", "team_id": "t1", "date": "2027-01-10", "opponent": "B", "location_id": "l2"},
+                    {"game_id": "c", "kind": "event", "title": "Clinic", "date": "2027-01-11", "location_id": "l1"}]
+        news = [{"post_id": "n", "title": "Story", "date": "2026-12-01", "location": "Typed", "place_html": "<a href=x>bad</a>"}]
+        link = '<a href="https://www.google.com/maps/search/?api=1&amp;query=1%20Main%20St" target="_blank" rel="noopener">Civic &lt;Center&gt;</a>'
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": "2026-12-12", "schedule": schedule, "news": news, "locations": locations, "teams": TEAMS}
+        for layout, links in (("cards", 4), ("featured", 4), ("list", 4), ("compact", 2), ("table", 2), ("calendar", 2)):
+            with self.subTest(layout):
+                pages = [{"page_id": "p", "title": "T", "path": "x", "order": 0, "blocks": [
+                    {"id": "f", "type": "feed", "props": {"types": ["games", "events", "news"], "layout": layout}}]}]
+                RendererParityTest.assert_same(self, SITE, pages, ctx)
+                html = _render_py(SITE, pages, ctx)[0]
+                self.assertEqual(html.count(link), links)  # in the list itself, and in each popup
+                self.assertNotIn("bad</a>", html)
+                self.assertNotIn(">No Address Gym</a>", html)
 
     def test_schedule_upcoming_and_one_team(self):
         page = {"page_id": "p", "title": "Home", "path": "", "blocks": [
@@ -1953,7 +2152,7 @@ class RendererSafetyTest(unittest.TestCase):
         def render(theme):
             return renderer.render_page({"name": "S", "theme": theme}, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
         plain = render({})
-        self.assertIn("--sb-body-font:'Inter', system-ui, sans-serif}</style>", plain)  # defaults add nothing
+        self.assertIn("--sb-body-font:'Barlow', system-ui, sans-serif;--sb-band-text:#ffffff;--sb-on-secondary:#ffffff;--sb-accent:#ffffff;--sb-accent-text:#2f5bea}</style>", plain)  # defaults add nothing
         # The old full-width background was replaced by the Background panel.
         self.assertIn('class="sb-block sb-text"', plain)
         self.assertNotIn("sb-lay-bg", plain)

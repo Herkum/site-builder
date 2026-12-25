@@ -2,8 +2,19 @@
 // backend/functions/publish/renderer.py: test_renderer_parity.py requires
 // identical output, so change both together.
 
+import { SPORT_ART } from "./sportArt.js";
+
+// `fit` scales the big heading sizes (--sb-fit): 1 suits Athletic's narrow
+// letters; wider fonts are drawn smaller. "modern" is the retired default,
+// which saved themes carry whether or not anyone picked it (resolveTheme).
 export const FONT_PAIRS = {
-  modern: {
+  athletic: {
+    label: "Athletic",
+    families: ["Barlow Condensed", "Barlow"],
+    heading: "'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif",
+    body: "'Barlow', system-ui, sans-serif",
+  },
+  clean: {
     label: "Modern",
     families: ["Inter"],
     heading: "'Inter', system-ui, sans-serif",
@@ -33,7 +44,7 @@ export const DEFAULT_THEME = {
   primary: "#2f5bea",
   background: "#ffffff",
   text: "#1d2330",
-  fonts: "modern",
+  fonts: "athletic",
   nav: "top",
 };
 
@@ -133,7 +144,7 @@ export const STYLE_VARS = [
   ["link_color", "--sb-link-color", "color", "accent"],
   ["link_underline", "--sb-link-decoration", { always: "", hover: "none" }, "always"],
   ["button_color", "--sb-button-color", "color", "accent"],
-  ["button_shape", "--sb-button-radius", { pill: "", rounded: "8px", square: "0" }, "pill"],
+  ["button_shape", "--sb-button-radius", { soft: "", round: "999px", rounded: "8px", square: "0" }, "soft"],
   ["button_case", "--sb-button-case", { normal: "", upper: "uppercase" }, "normal"],
   // A carved line, a raised edge (light top left, dark bottom right, a
   // dark lip under it), or the
@@ -209,6 +220,7 @@ export const FONTS = {
   "dm-sans": { label: "DM Sans", family: "DM Sans", stack: "'DM Sans', system-ui, sans-serif" },
   "rubik": { label: "Rubik", family: "Rubik", stack: "'Rubik', system-ui, sans-serif" },
   "barlow": { label: "Barlow", family: "Barlow", stack: "'Barlow', system-ui, sans-serif" },
+  "barlow-condensed": { label: "Barlow Condensed", family: "Barlow Condensed", stack: "'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif" },
   "archivo": { label: "Archivo", family: "Archivo", stack: "'Archivo', system-ui, sans-serif" },
   "ibm-plex-sans": { label: "IBM Plex Sans", family: "IBM Plex Sans", stack: "'IBM Plex Sans', system-ui, sans-serif" },
   "space-grotesk": { label: "Space Grotesk", family: "Space Grotesk", stack: "'Space Grotesk', system-ui, sans-serif" },
@@ -217,6 +229,50 @@ export const FONTS = {
   "source-serif-4": { label: "Source Serif 4", family: "Source Serif 4", stack: "'Source Serif 4', Georgia, serif" },
   "lora": { label: "Lora", family: "Lora", stack: "'Lora', Georgia, serif" },
 };
+
+// A color's brightness (0 to 255000) and words that read on it. Mirrors
+// _brightness and _words_on.
+function brightness(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 299 + g * 587 + b * 114;
+}
+export const wordsOn = (hex) => (brightness(hex) >= 126000 ? "#141414" : "#ffffff");
+
+// The banner's colors: words on the primary color, and an accent for its
+// button, ball and next game: the secondary color when it stands out from
+// the primary, else the words' own color. Also words on the secondary color,
+// and the headings' --sb-fit.
+function lookVars(theme) {
+  const text = theme.on_primary || wordsOn(theme.primary);
+  const stands = theme.secondary && Math.abs(brightness(theme.secondary) - brightness(theme.primary)) >= 60000;
+  const [accent, accentText] = stands ? [theme.secondary, wordsOn(theme.secondary)] : [text, theme.primary];
+  const narrow = (theme.heading_font || (theme.fonts === "athletic" ? "barlow-condensed" : "")) === "barlow-condensed";
+  const fit = narrow ? "" : ";--sb-fit:0.78";
+  const secondaryText = theme.secondary ? wordsOn(theme.secondary) : text;
+  // Links and other words in the primary color, when it is too close to the
+  // page's own color to read.
+  const ink = Math.abs(brightness(theme.primary) - brightness(theme.background)) < 75000 ? ";--sb-ink:var(--sb-text)" : "";
+  // A Card color makes cards of people and highlights; on a dark page the
+  // footer is the page's color, darker.
+  const cards = theme.surface ? ";--sb-card-pad:20px;--sb-card-ink:var(--sb-text)" : "";
+  const dark = brightness(theme.background) < 90000;
+  const foot =
+    (dark ? ";--sb-foot:color-mix(in srgb, #000 32%, var(--sb-bg))" : "") +
+    // And with no color to accent it, the next game is a deeper shade.
+    (dark && !stands ? ";--sb-next-bg:color-mix(in srgb, #000 58%, var(--sb-primary));--sb-next-text:#ffffff" : "");
+  return `;--sb-band-text:${text};--sb-on-secondary:${secondaryText};--sb-accent:${accent};--sb-accent-text:${accentText}${ink}${cards}${foot}${fit}`;
+}
+
+// The club's sport (Club Info) drawn as its playing surface.
+function sportArt(info) {
+  const sport = str(obj(info).sport);
+  const art = SPORT_ART[own(SPORT_ART, sport) ? sport : ""];
+  const ball = art.ball ? `<circle class="sb-art-ball" cx="${art.ball[0]}" cy="${art.ball[1]}" r="13"></circle>` : "";
+  return (
+    '<svg class="sb-art" viewBox="0 0 1200 520" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">' +
+    `<path class="sb-art-shade" d="${art.shade}"></path><path class="sb-art-line" d="${art.line}"></path>${ball}</svg>`
+  );
+}
 
 // The page's fonts: { families, heading, body } from the chosen fonts, or
 // the FONT_PAIRS pair where none is chosen.
@@ -407,9 +463,14 @@ const SITE_SCRIPT = `(function () {
           carouselStep(box.querySelector(".sb-carousel-track"), 1);
         }
       }
+      carouselStill(box);
       carouselDots(box);
     });
   }, 250);
+  function carouselStill(box) {
+    var track = box.querySelector(".sb-carousel-track");
+    if (track) box.toggleAttribute("data-still", track.scrollWidth <= track.clientWidth + 2);
+  }
   function carouselWidth(track) {
     return track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
   }
@@ -753,7 +814,7 @@ function heading(tag, value) {
 // A block's own heading at its Heading size: small h3, large the page's h1,
 // else (unset) h2. The Content block has its own (with the older xlarge).
 function blockHeading(p) {
-  if (barOn(p)) return "";
+  if (barOn(p) || p.page_head === true) return "";
   return heading(p.heading_size === "small" ? "h3" : p.heading_size === "large" ? "h1" : "h2", p.heading);
 }
 
@@ -858,9 +919,21 @@ function staffPhoto(m, cls) {
   return photo && photo !== "#" ? `<img class="${cls}" src="${esc(photo)}" alt="" loading="lazy">` : "";
 }
 
+// Someone with no photo: the first letters of their first and last names.
+function initials(name) {
+  const words = str(name).split(/[ \t\n\r]+/).filter((w) => w);
+  const letters = (words.length > 1 ? [words[0], words[words.length - 1]] : words).map((w) => Array.from(w)[0]);
+  return letters.join("").replace(/[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+// A staff member's photo, else their initials in its place.
+function staffImage(m, cls) {
+  return staffPhoto(m, cls) || `<div class="${cls} sb-person-initials" aria-hidden="true">${esc(initials(m.name))}</div>`;
+}
+
 function staffCards(people, fields) {
   const cards = people.map((m) => {
-    const image = fields.includes("photo") ? staffPhoto(m, "sb-person-photo") : "";
+    const image = fields.includes("photo") ? staffImage(m, "sb-person-photo") : "";
     const title = fields.includes("title") ? str(m.title) || roleTitle(m) : "";
     const links = staffLinks(m, fields);
     const contact = links.length ? `<p class="sb-person-contact">${links.join("")}</p>` : "";
@@ -1355,6 +1428,7 @@ function currentPosts(posts, schedule, today, locations) {
       end_date: eventEnd(g) ? g.end_date : "",
       time: timeLabel(g),
       location: place(g, places).name,
+      place_html: gameLocation(g, places),
       body: g.details,
       link: g.link,
       image: "",
@@ -1442,14 +1516,31 @@ function numericDate(iso) {
 
 // Each item reads title, then this line (its tag, the date through an
 // event's last day, and the time), then postWhere's location.
-function postWhen(post, withTag = true) {
-  return `<p class="sb-post-meta">${withTag ? postTag(post) : ""}${esc(postWhenText(post))}</p>`;
+function postWhen(post, withTag = true, dated = false) {
+  const text = postWhenText(post, dated);
+  const tag = withTag ? postTag(post) : "";
+  return tag || text ? `<p class="sb-post-meta">${tag}${esc(text)}</p>` : "";
 }
 
-function postWhenText(post) {
-  let when = numericDate(post.date);
-  if (post.kind === "event" && str(post.end_date) && post.end_date !== post.date) when += ` – ${numericDate(post.end_date)}`;
+// What's ahead reads "Sat, Mar 13"; stories and results, "Mar 13, 2027".
+// `dated`: beside a date block (postDate), only the last day and the time.
+function postWhenText(post, dated = false) {
+  const past = str(post.tag_kind) === "news" || str(post.tag_kind) === "result" || post.kind === "news";
+  const day = (iso) => {
+    const date = parseDate(iso);
+    return !date ? "" : past ? formatDate(iso) : dayLabel(date);
+  };
+  const last = post.kind === "event" && str(post.end_date) && post.end_date !== post.date ? day(post.end_date) : "";
+  const when = dated ? (last ? `Through ${last}` : "") : day(post.date) + (last ? ` – ${last}` : "");
   return [when, str(post.time)].filter((part) => part).join(" · ");
+}
+
+// A game's, practice's or event's date as a block: day, number, month.
+function postDate(post) {
+  const date = post.kind === "event" || ["game", "practice", "result"].includes(post.tag_kind) ? parseDate(post.date) : null;
+  return date
+    ? `<div class="sb-date"><span>${WEEKDAYS[date.weekday]}</span><strong>${date.d}</strong><span>${MONTHS[date.mo - 1]}</span></div>`
+    : "";
 }
 
 // Schedule & News posts made from games and practices carry their own tag.
@@ -1463,8 +1554,11 @@ function where(html) {
   return html ? `<p class="sb-post-where">${html}</p>` : "";
 }
 
+// Its place: a link to Google Maps when it has an address (place_html, built
+// by gameLocation, never typed), else the name.
 function postWhere(post) {
-  return where(esc(post.location));
+  const linked = typeof post.place_html === "string" && post.place_html.startsWith("<a ");
+  return where(linked ? post.place_html : esc(post.location));
 }
 
 // A game's tags and score on a Schedule & News post (markup built by the
@@ -1537,22 +1631,25 @@ function postDialog(post, dialog, albums, basePath) {
   );
 }
 
-function postCard(post, moreUrl, photos, cls, dialog = "", page = "") {
+// art: the sport's drawing, for a leading story with no photo.
+function postCard(post, moreUrl, photos, cls, dialog = "", page = "", art = "") {
   const title = str(post.title) ? `<h3>${postTitle(post, moreUrl, dialog)}</h3>` : "";
-  return `<div class="${cls}"${page}>${postImage(post)}<div class="sb-post-text">${title}${postExtra(post)}${postWhen(post)}${postWhere(post)}${excerpt(post)}${photos(post)}</div></div>`;
+  const date = postDate(post);
+  const image = postImage(post) || (art && !date ? `<div class="sb-post-photo sb-post-art">${art}</div>` : "");
+  return `<div class="${cls}"${page}>${image}<div class="sb-post-text">${date}${title}${postExtra(post)}${postWhen(post, true, !!date)}${postWhere(post)}${excerpt(post)}${photos(post)}</div></div>`;
 }
 
 // dialog(post): the id of the post's popup (cards, featured, compact);
 // page(post): its data-page attributes when the list is paged.
-function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
+function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "", art = "") {
   // A list whose items open popups (Schedule & News): the title with its tag,
   // the date and time under it, and the place; the rest is in the popup.
   if (layout === "list" && posts.length && dialog(posts[0])) {
     return posts
       .map(
         (p) =>
-          `<article class="sb-post sb-post-brief" id="${postId(p)}"${page(p)}>${postImage(p)}<div class="sb-post-text">` +
-          `<h3 class="sb-post-head">${postTitle(p, moreUrl, dialog(p))}${postTag(p)}</h3>${postExtra(p)}${postWhen(p, false)}${postWhere(p)}${excerpt(p)}${photos(p)}</div></article>`
+          `<article class="sb-post sb-post-brief" id="${postId(p)}"${page(p)}>${postImage(p) || postDate(p)}<div class="sb-post-text">` +
+          `<h3 class="sb-post-head">${postTitle(p, moreUrl, dialog(p))}${postTag(p)}</h3>${postExtra(p)}${postWhen(p, false, !postImage(p) && !!postDate(p))}${postWhere(p)}${excerpt(p)}${photos(p)}</div></article>`
       )
       .join("");
   }
@@ -1579,7 +1676,7 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "") {
   let rest = posts;
   let lead = "";
   if (layout === "featured") {
-    lead = postCard(posts[0], moreUrl, photos, "sb-post-card sb-post-lead", dialog(posts[0]), page(posts[0]));
+    lead = postCard(posts[0], moreUrl, photos, "sb-post-card sb-post-lead", dialog(posts[0]), page(posts[0]), art);
     rest = posts.slice(1);
   }
   const grid = rest.length ? `<div class="sb-post-grid">${rest.map((p) => postCard(p, moreUrl, photos, "sb-post-card", dialog(p), page(p))).join("")}</div>` : "";
@@ -2003,7 +2100,7 @@ function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
   const message = show.includes("message") ? paragraphs(s.message) : "";
   const text =
     (show.includes("tier") && tier ? `<span class="sb-sponsor-tier">${esc(tier)}</span>` : "") +
-    (show.includes("name") ? `<h3>${name}</h3>` : "") +
+    (show.includes("name") || !image ? `<h3>${name}</h3>` : "") +
     (show.includes("kind") && str(s.kind) ? `<p class="sb-sponsor-kind">${esc(s.kind)}</p>` : "") +
     (message ? `<div class="sb-sponsor-message">${message}</div>` : "");
   return `<div class="${cls}"${hidden ? " hidden" : ""}>${image}${text ? `<div class="sb-sponsor-text">${text}</div>` : ""}</div>`;
@@ -2122,14 +2219,115 @@ function sponsorPackage(level, show) {
   );
 }
 
+
+// Content as a banner: the club's color, its sport drawn at the right, and
+// its next game underneath. `banner` "on", or unset for a block
+// with a heading that opens a page (ctx.opens: "home" or "page", smaller).
+// The plain Background panel gives way to it; any other look of the club's
+// own (another panel color, a photo, a title bar, a Small heading) doesn't.
+export function isBanner(p, ctx) {
+  if (p.banner === "off" || (p.layout_bg_on === true && !plainPanel(p))) return false;
+  const opens = !!ctx.opens;
+  if (p.banner === "on") return opens || !LAYOUT_SPANS.includes(p.layout_span);
+  return opens && p.heading_size !== "small" && !!str(p.heading);
+}
+function plainPanel(p) {
+  return p.layout_bg_kind !== "photo" && !["accent", "secondary", "custom"].includes(p.layout_bg_color) && !barOn(p);
+}
+
+// As round as the block's Border settings (Slightly, Very; else site.css's).
+function bannerRound(p) {
+  return p.layout_bg_on === true && p.layout_rounded === true && ["small", "large"].includes(p.layout_radius) ? [`sb-banner-r-${p.layout_radius}`] : [];
+}
+
+// Its own spacing, and left-aligned unless the block's Text alignment says
+// so. In a column (the row that opens a page), only its words: the row is the
+// banner (openingRow).
+function banner(block, p, classes, inner, ctx) {
+  const align = LAYOUT_ALIGN.includes(p.content_align) && p.content_align !== "left" ? [`sb-lay-${p.content_align}`] : [];
+  const column = LAYOUT_SPANS.includes(p.layout_span);
+  const small = ctx.opens === "page" ? ["sb-banner-page"] : [];
+  const cls = ["sb-block", "sb-content", ...(column ? ["sb-banner-lead"] : ["sb-banner", ...small, ...bannerRound(p)]), ...classes, ...align].join(" ");
+  const words = `<div class="sb-inner"><div class="sb-content-body">${inner}</div></div>`;
+  return (
+    `<section class="${cls}" data-block-id="${esc(block.id)}">` +
+    (column ? words : `<div class="sb-banner-main">${sportArt(ctx.info)}${words}</div>${bannerGame(p, ctx)}`) +
+    "</section>"
+  );
+}
+const bannerGame = (p, ctx) => (p.next_game === "off" || ctx.opens === "page" ? "" : nextGame(ctx));
+
+// Whether the row that opens a page can be its banner: one line of short
+// blocks, not a main column and sidebar with more stacked under them.
+const BANNER_NEIGHBORS = ["content", "image", "photos", "sponsors", "video"];
+function rowCanOpen(blocks) {
+  const run = [];
+  for (const b of blocks) {
+    const span = obj(b.props).layout_span;
+    if (!LAYOUT_SPANS.includes(span)) break;
+    run.push([str(b.type), span]);
+  }
+  let used = 0;
+  const line = [];
+  for (const [type, span] of run) {
+    if (used + SPAN_SIXTHS[span] > 6) break;
+    used += SPAN_SIXTHS[span];
+    line.push([type, span]);
+  }
+  return line.every(([type]) => BANNER_NEIGHBORS.includes(type)) && !run.slice(line.length).some(([, span]) => line.some((l) => l[1] === span));
+}
+
+// [before, after] the row that opens a page with a banner's words in it.
+function openingRow(p, ctx) {
+  const small = [ctx.opens === "page" ? " sb-banner-page" : "", ...bannerRound(p).map((c) => ` ${c}`)].join("");
+  return [`<div class="sb-banner sb-banner-row${small}"><div class="sb-banner-main">${sportArt(ctx.info)}\n`, `\n</div>${bannerGame(p, ctx)}</div>`];
+}
+
+// Another block with a heading that opens a page (not Home): the heading in
+// the small banner, across the top of the block.
+function isHeaded(type, p, ctx) {
+  return (
+    ctx.opens === "page" && !["content", "hero", "html", "legal"].includes(type) && p.banner !== "off" && !LAYOUT_SPANS.includes(p.layout_span) &&
+    p.heading_size !== "small" && !!str(p.heading).replace(TRIM_RE, "") && (p.layout_bg_on !== true || plainPanel(p))
+  );
+}
+function headed(html, p, ctx) {
+  if (!html.startsWith('<section class="sb-block ')) return html;
+  const at = html.indexOf(">") + 1;
+  return (
+    html.slice(0, at).replace("sb-block ", "sb-block sb-headed ") +
+    `<div class="${["sb-banner sb-banner-page", ...bannerRound(p)].join(" ")}"><div class="sb-banner-main">${sportArt(ctx.info)}<div class="sb-inner">${heading(p.heading_size === "large" ? "h1" : "h2", p.heading)}</div></div></div>` +
+    html.slice(at)
+  );
+}
+
+function nextGame(ctx) {
+  const today = str(ctx.today);
+  const next = list(ctx.schedule)
+    .map((g) => ({ g, date: parseDate(g.date) }))
+    .filter(({ g, date }) => date && isGame(g) && !schedulePast(g, today))
+    .sort(byDateTime)[0];
+  if (!next) return "";
+  const { g, date } = next;
+  const team = teamName(list(ctx.teams).find((t) => str(t.team_id) === str(g.team_id)));
+  const when = [dayLabel(date), timeLabel(g)].filter((part) => part).join(" · ");
+  const where = gameLocation(g, placesById(ctx.locations));
+  return (
+    `<div class="sb-next"><div class="sb-inner"><strong>Next game</strong><span class="sb-next-who">${esc((team ? `${team} ` : "") + matchup(g))}</span>` +
+    `<span>${esc(when)}</span>${where ? `<span>${where}</span>` : ""}</div></div>`
+  );
+}
+
 const RENDERERS = {
-  hero(block, p) {
+  // An older club's opening block: the banner too, unless it has a photo.
+  hero(block, p, ctx) {
     const image = cssUrl(p.image);
     const classes = [`sb-align-${p.align === "left" ? "left" : "center"}`];
     if (image) classes.push("sb-has-image");
     let inner = `<h1>${esc(p.heading)}</h1>`;
     if (str(p.subheading)) inner += `<p class="sb-lead">${esc(p.subheading)}</p>`;
     inner += button(p.buttonText, p.buttonUrl);
+    if (!image && isBanner({ ...p, heading_size: "large" }, ctx)) return banner(block, p, ["sb-content-large"], inner, ctx);
     const style = image ? ` style="background-image:url('${esc(image)}')"` : "";
     return section(block, classes, inner, style);
   },
@@ -2165,13 +2363,15 @@ const RENDERERS = {
     }
     const caption = str(p.caption) ? `<figcaption>${esc(p.caption)}</figcaption>` : "";
     const figure = `<figure class="sb-figure"><img src="${esc(src)}" alt="${esc(p.alt)}" loading="lazy">${caption}</figure>`;
-    return section(block, classes, figure);
+    // An upload has a Heading, however many pictures there are.
+    return section(block, classes, (single ? blockHeading(p) : "") + figure);
   },
 
   features(block, p) {
-    // Collapsible unless turned off: a card with a title and text shows its
-    // title and opens to its text (<details>, so no script is needed).
-    const fold = p.collapse !== false;
+    // `fold`: a card with a title and text shows its title and opens to its
+    // text (<details>, so no script is needed). The old `collapse`, on by
+    // default, is ignored.
+    const fold = p.fold === true;
     const card = (item) => {
       const title = heading("h3", item.title);
       const text = markdown(item.text);
@@ -2246,6 +2446,7 @@ const RENDERERS = {
       return empty ? section(block, [], empty) : "";
     }
     const classes = [...(large ? ["sb-content-large"] : []), ...(size === "xlarge" ? ["sb-content-xlarge"] : [])];
+    if (inner && isBanner(p, ctx)) return banner(block, p, classes, inner, ctx);
     return section(block, classes, inner ? `<div class="sb-content-body">${inner}</div>` : "");
   },
   legal(block, p, ctx) {
@@ -2405,7 +2606,7 @@ const RENDERERS = {
     } else if (layout === "list" || layout === "list2") {
       // The compact list, in one column or (list2) two, one on phones.
       const items = people.map((m) => {
-        const image = fields.includes("photo") ? staffPhoto(m, "sb-staff-avatar") : "";
+        const image = fields.includes("photo") ? staffImage(m, "sb-staff-avatar") : "";
         const title = fields.includes("title") ? str(m.title) || roleTitle(m) : "";
         const links = staffLinks(m, fields);
         return (
@@ -2458,14 +2659,14 @@ const RENDERERS = {
       .filter(([, posts]) => posts.length);
     const renderGroup = (label, posts) => {
       if (!(pageSize && label === "News")) {
-        return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog)}</div>`;
+        return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, undefined, sportArt(ctx.info))}</div>`;
       }
       const page = (post) => {
         const n = Math.floor(posts.indexOf(post) / pageSize) + 1;
         return ` data-page="${n}"` + (n > 1 ? " data-page-hidden" : "");
       };
       const pages = Math.ceil(posts.length / pageSize);
-      return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, page)}</div>` + pager(pages, pageSize);
+      return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, page, sportArt(ctx.info))}</div>` + pager(pages, pageSize);
     };
     let body = filled
       .map(([label, posts]) => (filled.length > 1 ? `<h3 class="sb-post-group">${label}</h3>` : "") + renderGroup(label, posts))
@@ -2590,12 +2791,12 @@ const RENDERERS = {
     // Games, practices, and events as posts beside the stories.
     const toPost = ({ g }) => {
       const label = teamLabel(g);
-      const tag = g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : "Game";
+      const tag = g.kind === "event" ? "" : g.kind === "practice" ? "Practice" : schedulePast(g, today) ? "Result" : { home: "Home", away: "Away" }[str(g.home_away)] || "Game";
       return {
         post_id: g.game_id,
         kind: g.kind === "event" ? "event" : "",
         tag,
-        tag_kind: tag.toLowerCase(),
+        tag_kind: ["Home", "Away"].includes(tag) ? "game" : tag.toLowerCase(),
         title: (showTeam && label ? `${label}: ` : "") + matchup(g),
         date: g.date,
         end_date: eventEnd(g) ? g.end_date : "",
@@ -2606,8 +2807,8 @@ const RENDERERS = {
         image: "",
         album_id: g.album_id,
         extra: gameLabel(g) + gameResult(g),
-        // For the popup: the place with its map link (renderer-built markup),
-        // and the team when the title leaves it out (a one-team block).
+        // The place with its map link (renderer-built markup), and for the
+        // popup the team when the title leaves it out (a one-team block).
         place_html: gameLocation(g, places),
         team: showTeam ? "" : label,
         sponsor_html: sponsoredBy(g, sponsors),
@@ -2654,7 +2855,7 @@ const RENDERERS = {
       const dialog = (post) => `sb-dlg-${block.id}-${str(post.post_id)}`;
       const photos = (post) => photosLink(post, albums, ctx.basePath, "sb-post-photos");
       body = posts.length
-        ? `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, attrs)}</div>` +
+        ? `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, attrs, sportArt(ctx.info))}</div>` +
           pager(pages, pageSize, "‹ Previous", "Next ›") +
           posts.map((post) => postDialog(post, dialog(post), albums, ctx.basePath)).join("")
         : empty;
@@ -2761,14 +2962,14 @@ function rosterTeams(p) {
   return out;
 }
 
-// A player's photo (or their number on a tint), number, and details line,
+// A player's photo (or their number, else initials, on a tint), number, and details line,
 // shared by roster cards and the table's popups.
 function playerParts(x, showSize) {
   const photo = smallPhoto(x, "photo");
   const image =
     photo && photo !== "#"
       ? `<img class="sb-player-photo" src="${esc(photo)}" alt="" loading="lazy">`
-      : `<div class="sb-player-photo sb-player-nophoto">${hasNumber(x) ? esc(x.number) : ""}</div>`;
+      : `<div class="sb-player-photo sb-player-nophoto">${esc(hasNumber(x) ? x.number : initials(playerName(x)))}</div>`;
   const sizes = showSize ? [str(x.height), withUnit(x.weight, ["", " lb"])] : [];
   const born = birthDate(x) ? `Born ${birthDate(x)}` : "";
   const meta = [str(x.position), withUnit(x.grade, ["Grade ", ""]), born, ...sizes].filter((part) => part);
@@ -2957,7 +3158,7 @@ function fillTags(value, tags) {
 // [classes, style] for a block's Background panel: a color or photo box,
 // optional border and rounded corners. Only listed values, a hex color, or a
 // safe URL get in.
-function panel(p) {
+function panel(p, theme) {
   if (p.layout_bg_on !== true) return [[], ""];
   const classes = ["sb-lay-panel"];
   let style = "";
@@ -2970,6 +3171,11 @@ function panel(p) {
   } else if (p.layout_bg_color === "custom" && HEX_COLOR.test(str(p.layout_bg_hex))) {
     classes.push("sb-lay-panel-custom");
     style = `--sb-panel-bg:${p.layout_bg_hex}`;
+    // Words that read on it, when the page's own wouldn't.
+    if (theme && Math.abs(brightness(p.layout_bg_hex) - brightness(theme.text)) < 100000) {
+      classes.push("sb-lay-panel-words");
+      style += `;--sb-panel-text:${wordsOn(p.layout_bg_hex)}`;
+    }
   } else {
     const kind = ["accent", "secondary"].includes(p.layout_bg_color) ? p.layout_bg_color : "light";
     classes.push(`sb-lay-panel-${kind}`);
@@ -2980,6 +3186,19 @@ function panel(p) {
     if (["small", "large"].includes(p.layout_radius)) classes.push(`sb-lay-panel-r-${p.layout_radius}`);
   }
   return [classes, style];
+}
+
+// The block's own Card color (`card_color`) as [classes, style]: the cards'
+// fill, and words that read on it (site.css "Words on cards").
+const CARD_COLORS = {
+  page: ["var(--sb-bg)", "var(--sb-text)"],
+  accent: ["var(--sb-primary)", "var(--sb-band-text)"],
+  secondary: ["var(--sb-secondary, var(--sb-primary))", "var(--sb-on-secondary)"],
+};
+function cardColor(p) {
+  const hex = p.card_color === "custom" && HEX_COLOR.test(str(p.card_color_hex)) ? p.card_color_hex : "";
+  const colors = hex ? [hex, wordsOn(hex)] : own(CARD_COLORS, str(p.card_color)) ? CARD_COLORS[p.card_color] : null;
+  return colors ? [["sb-cards-own"], `--sb-card:${colors[0]};--sb-card-text:${colors[1]};--sb-card-pad:20px`] : [[], ""];
 }
 
 // A block's layout classes: its own Layout choice, else the site's.
@@ -3004,13 +3223,15 @@ function layoutClasses(type, p, theme) {
 // its width starts a new row. Mirrors _rows.
 const SPAN_SIXTHS = { "2-3": 4, "1-2": 3, "1-3": 2 };
 
-function rows(rendered) {
+// `opening`: what goes around the first row (openingRow).
+function rows(rendered, opening = ["", ""]) {
   const out = [];
   let cols = null;
   let used = 0;
   let lineDone = false;
   const close = () => {
-    if (cols) out.push(`<div class="sb-row">\n${cols.map((c) => `<div class="sb-col sb-span-${c.span}">\n${c.blocks.join("\n")}\n</div>`).join("\n")}\n</div>`);
+    const [before, after] = out.length ? ["", ""] : opening;
+    if (cols) out.push(`${before}<div class="sb-row">\n${cols.map((c) => `<div class="sb-col sb-span-${c.span}">\n${c.blocks.join("\n")}\n</div>`).join("\n")}\n</div>${after}`);
     cols = null;
   };
   for (const [block, html] of rendered) {
@@ -3056,16 +3277,21 @@ export function renderBlock(block, ctx) {
   block = obj(block);
   const type = str(block.type);
   if (!Object.prototype.hasOwnProperty.call(RENDERERS, type)) return "";
-  const props = boxed(type, ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props), ctx.theme);
+  const own = boxed(type, ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props), ctx.theme);
+  const head = isHeaded(type, own, ctx);
+  const props = { ...own, page_head: head }; // blockHeading leaves it to headed()
   const layout = ctx.theme ? layoutClasses(drawnAs(type, props), props, ctx.theme) : [];
-  const [panelClasses, panelStyle] = panel(props);
+  const [panelClasses, panelOnly] = panel(props, ctx.theme);
+  const [cardClasses, cardStyle] = cardColor(props);
+  const panelStyle = [panelOnly, cardStyle].filter(Boolean).join(";");
   // The Hero (retired) keeps its own heading.
   const size = props.heading_size;
   const bar =
     barOn(props) && type !== "hero" && str(props.heading)
       ? `<div class="sb-bar sb-bar-${props.layout_bar}"${barStyle(props)}>${heading(size === "small" ? "h3" : size === "large" || size === "xlarge" ? "h1" : "h2", props.heading)}</div>`
       : "";
-  return RENDERERS[type]({ id: str(block.id), type, layout: [...layout, ...panelClasses], panelStyle, bar }, props, ctx);
+  const html = RENDERERS[type]({ id: str(block.id), type, layout: [...layout, ...panelClasses, ...cardClasses], panelStyle, bar }, props, ctx);
+  return head ? headed(html, props, ctx) : html;
 }
 
 export function sortPages(pages) {
@@ -3181,6 +3407,7 @@ export function pageHref(basePath, page) {
 export function resolveTheme(theme) {
   theme = obj(theme);
   const color = (key) => (HEX_COLOR.test(str(theme[key])) ? theme[key] : DEFAULT_THEME[key]);
+  // Also "modern", the default until 2026-12 (FONT_PAIRS).
   const fonts = Object.prototype.hasOwnProperty.call(FONT_PAIRS, str(theme.fonts)) ? theme.fonts : DEFAULT_THEME.fonts;
   const nav = Object.prototype.hasOwnProperty.call(NAV_LAYOUTS, str(theme.nav)) ? theme.nav : DEFAULT_THEME.nav;
   const resolved = { primary: color("primary"), background: color("background"), text: color("text"), fonts, nav };
@@ -3234,18 +3461,25 @@ export function styleVars(theme) {
     STYLE_VARS.filter(([key, , , fallback]) => theme[key] !== fallback)
       .map(([key, cssVar, choices]) => `;${cssVar}:${choices === "color" ? STYLE_COLORS[theme[key]] || theme[key] : choices[theme[key]]}`)
       .join("") +
-    // Result and Practice tags are soft (a tint, words in the text color)
-    // until they're given a color; then their words are the tags' own.
-    SOFT_TAGS.filter(([key]) => theme[key] !== "auto")
-      .map(([, cssVar]) => `;${cssVar}:var(--sb-tag-text, var(--sb-on-primary, #fff))`)
+    // Words that read on each color picked for a tag, the buttons and the
+    // team filter, unless their own text color is picked.
+    PICKED_COLORS.filter(([key, , textKey]) => theme[key] !== "auto" && !(textKey && theme[key] === "accent") && (!textKey || theme[textKey] === "auto"))
+      .map(([key, cssVar, textKey]) => `;${cssVar}:${textKey ? wordsFor(theme[key]) : `var(--sb-tag-text, ${wordsFor(theme[key])})`}`)
       .join("")
   );
 }
 
-const SOFT_TAGS = [
+const PICKED_COLORS = [
+  ["tag_game_color", "--sb-tag-game-text"],
   ["tag_result_color", "--sb-tag-result-text"],
   ["tag_practice_color", "--sb-tag-practice-text"],
+  ["tag_event_color", "--sb-tag-event-text"],
+  ["tag_news_color", "--sb-tag-news-text"],
+  ["button_color", "--sb-button-text", "button_text_color"],
+  ["filter_color", "--sb-filter-text", "filter_text_color"],
 ];
+const WORDS_FOR = { text: "var(--sb-bg)", accent: "var(--sb-band-text)", secondary: "var(--sb-on-secondary)", white: "#141414" };
+const wordsFor = (value) => WORDS_FOR[value] || wordsOn(value);
 
 // ctx: { basePath, cssHref | inlineCss, preview, year, today, news, staff, schedule, teams, players, locations, albums }
 function header(theme, siteName, logo, basePath, nav, topSignIn) {
@@ -3259,7 +3493,7 @@ function header(theme, siteName, logo, basePath, nav, topSignIn) {
     const tagline = theme.header_tagline ? `<span class="sb-tagline">${esc(theme.header_tagline)}</span>` : "";
     const filled = theme.header_bg !== "page";
     const bg = own(HEADER_BGS, theme.header_bg) ? HEADER_BGS[theme.header_bg] : theme.header_bg;
-    const auto = filled && theme.header_bg !== "light" ? "var(--sb-on-primary, #fff)" : "";
+    const auto = filled && theme.header_bg !== "light" ? wordsFor(theme.header_bg) : "";
     const text = theme.header_text === "auto" ? auto : own(HEADER_TEXTS, theme.header_text) ? HEADER_TEXTS[theme.header_text] : theme.header_text;
     const vars = [bg && `--sb-hdr-bg:${bg}`, text && `--sb-hdr-text:${text}`].filter(Boolean).join(";");
     const classes = [
@@ -3317,7 +3551,7 @@ function footer(theme, siteName, year, info, basePath) {
   // Primary, Secondary, or a custom fill.
   const filled = theme.footer_bg !== "page";
   const bg = own(HEADER_BGS, theme.footer_bg) ? HEADER_BGS[theme.footer_bg] : theme.footer_bg;
-  const auto = filled && theme.footer_bg !== "light" ? "var(--sb-on-primary, #fff)" : "";
+  const auto = filled && theme.footer_bg !== "light" ? wordsFor(theme.footer_bg) : "";
   const text = theme.footer_text === "auto" ? auto : own(HEADER_TEXTS, theme.footer_text) ? HEADER_TEXTS[theme.footer_text] : theme.footer_text;
   const vars = [bg && `--sb-ftr-bg:${bg}`, text && `--sb-ftr-text:${text}`].filter(Boolean).join(";");
   const open = vars ? `<footer class="sb-footer sb-ftr${filled ? " sb-ftr-filled" : ""}" style="${esc(vars)}">` : '<footer class="sb-footer">';
@@ -3366,13 +3600,20 @@ export function renderPage(site, pages, page, ctx) {
   ctx = { ...ctx, tags: clubTags(site, ctx.info), theme };
   // The table of contents: every block with a heading, once there are
   // TOC_MIN of them; each gets an id to link to.
+  // What the first block opens: a banner's place. Not on pages with a title
+  // band, or legal and album pages.
+  const kind = !str(page.path) ? "home" : theme.page_title || str(page.path).includes("/") ? "" : "page";
+  const opens = rowCanOpen(list(page.blocks).map((b) => obj(b))) ? kind : "";
   const rendered = list(page.blocks)
-    .map((block) => [obj(block), renderBlock(block, ctx)])
+    .map((block, i) => [obj(block), renderBlock(block, { ...ctx, opens: i === 0 ? opens : "" })])
     .filter(([, html]) => html);
+  const first = rendered.length > 0 ? rendered[0][1] : "";
+  const opening = first.startsWith('<section class="sb-block sb-content sb-banner-lead') ? openingRow(obj(rendered[0][0].props), { ...ctx, opens }) : undefined;
   const entries = theme.toc === "off" ? [] : rendered.filter(([block, html]) => html.startsWith("<section ") && tocText(block, ctx.tags));
   const toc = entries.length >= TOC_MIN;
   let main = rows(
-    rendered.map(([block, html]) => [block, toc && entries.some(([b]) => b === block) ? html.replace("<section ", `<section id="${esc(tocId(block))}" `) : html])
+    rendered.map(([block, html]) => [block, toc && entries.some(([b]) => b === block) ? html.replace("<section ", `<section id="${esc(tocId(block))}" `) : html]),
+    opening
   );
   if (!main && ctx.preview) main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>';
 
@@ -3392,7 +3633,7 @@ export function renderPage(site, pages, page, ctx) {
       ? `<style>${ctx.inlineCss}</style>`
       : `<link rel="stylesheet" href="${esc(ctx.cssHref)}">`,
     `<style>:root{--sb-primary:${theme.primary};--sb-bg:${theme.background};--sb-text:${theme.text};` +
-      `--sb-heading-font:${pair.heading};--sb-body-font:${pair.body}${styleVars(theme)}}</style>`,
+      `--sb-heading-font:${pair.heading};--sb-body-font:${pair.body}${lookVars(theme)}${styleVars(theme)}}</style>`,
     `<script>${SITE_SCRIPT}</script>`,
     ctx.preview ? null : analyticsTags(ctx.info) || null,
     "</head>",

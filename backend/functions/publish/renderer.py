@@ -9,8 +9,19 @@ from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import quote
 
+from sport_art import SPORT_ART
+
+# The big heading sizes scale by --sb-fit: 1 suits Athletic's narrow letters;
+# wider fonts are drawn smaller. "modern" is the retired default, which saved
+# themes carry whether or not anyone picked it (resolve_theme).
 FONT_PAIRS = {
-    "modern": {
+    "athletic": {
+        "label": "Athletic",
+        "families": ["Barlow Condensed", "Barlow"],
+        "heading": "'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif",
+        "body": "'Barlow', system-ui, sans-serif",
+    },
+    "clean": {
         "label": "Modern",
         "families": ["Inter"],
         "heading": "'Inter', system-ui, sans-serif",
@@ -51,6 +62,7 @@ FONTS = {
     "dm-sans": {"label": "DM Sans", "family": "DM Sans", "stack": "'DM Sans', system-ui, sans-serif"},
     "rubik": {"label": "Rubik", "family": "Rubik", "stack": "'Rubik', system-ui, sans-serif"},
     "barlow": {"label": "Barlow", "family": "Barlow", "stack": "'Barlow', system-ui, sans-serif"},
+    "barlow-condensed": {"label": "Barlow Condensed", "family": "Barlow Condensed", "stack": "'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif"},
     "archivo": {"label": "Archivo", "family": "Archivo", "stack": "'Archivo', system-ui, sans-serif"},
     "ibm-plex-sans": {"label": "IBM Plex Sans", "family": "IBM Plex Sans", "stack": "'IBM Plex Sans', system-ui, sans-serif"},
     "space-grotesk": {"label": "Space Grotesk", "family": "Space Grotesk", "stack": "'Space Grotesk', system-ui, sans-serif"},
@@ -82,6 +94,50 @@ def page_families(theme, pair):
     return families
 
 
+def _brightness(color):
+    """A color's brightness, 0 to 255000. Mirrors brightness."""
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return r * 299 + g * 587 + b * 114
+
+
+def _words_on(color):
+    return "#141414" if _brightness(color) >= 126000 else "#ffffff"
+
+
+def _look_vars(theme):
+    """The banner's colors: words on the primary color, and an accent for its
+    button, ball and next game: the secondary color when it stands out from
+    the primary, else the words' own color. Also words on the secondary
+    color, and the headings' --sb-fit."""
+    text = theme["on_primary"] or _words_on(theme["primary"])
+    stands = theme["secondary"] and abs(_brightness(theme["secondary"]) - _brightness(theme["primary"])) >= 60000
+    accent, accent_text = (theme["secondary"], _words_on(theme["secondary"])) if stands else (text, theme["primary"])
+    narrow = (theme["heading_font"] or ("barlow-condensed" if theme["fonts"] == "athletic" else "")) == "barlow-condensed"
+    fit = "" if narrow else ";--sb-fit:0.78"
+    secondary_text = _words_on(theme["secondary"]) if theme["secondary"] else text
+    # Links and other words in the primary color, when it is too close to the
+    # page's own color to read.
+    ink = ";--sb-ink:var(--sb-text)" if abs(_brightness(theme["primary"]) - _brightness(theme["background"])) < 75000 else ""
+    # A Card color makes cards of people and highlights; on a dark page the
+    # footer is the page's color, darker.
+    cards = ";--sb-card-pad:20px;--sb-card-ink:var(--sb-text)" if theme["surface"] else ""
+    dark = _brightness(theme["background"]) < 90000
+    foot = ";--sb-foot:color-mix(in srgb, #000 32%, var(--sb-bg))" if dark else ""
+    if dark and not stands:  # no color to accent it: the next game is a deeper shade
+        foot += ";--sb-next-bg:color-mix(in srgb, #000 58%, var(--sb-primary));--sb-next-text:#ffffff"
+    return f";--sb-band-text:{text};--sb-on-secondary:{secondary_text};--sb-accent:{accent};--sb-accent-text:{accent_text}{ink}{cards}{foot}{fit}"
+
+
+def _sport_art(info):
+    """The club's sport (Club Info) drawn as its playing surface."""
+    art = SPORT_ART.get(_str(_obj(info).get("sport"))) or SPORT_ART[""]
+    ball = f'<circle class="sb-art-ball" cx="{art["ball"][0]}" cy="{art["ball"][1]}" r="13"></circle>' if art["ball"] else ""
+    return (
+        '<svg class="sb-art" viewBox="0 0 1200 520" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">'
+        f'<path class="sb-art-shade" d="{art["shade"]}"></path><path class="sb-art-line" d="{art["line"]}"></path>{ball}</svg>'
+    )
+
+
 def font_stacks(theme):
     """The page's fonts: {"families", "heading", "body"} from the chosen
     fonts, or the FONT_PAIRS pair where none is chosen."""
@@ -104,7 +160,7 @@ DEFAULT_THEME = {
     "primary": "#2f5bea",
     "background": "#ffffff",
     "text": "#1d2330",
-    "fonts": "modern",
+    "fonts": "athletic",
     "nav": "top",
 }
 
@@ -196,7 +252,7 @@ STYLE_VARS = [
     ("link_color", "--sb-link-color", "color", "accent"),
     ("link_underline", "--sb-link-decoration", {"always": "", "hover": "none"}, "always"),
     ("button_color", "--sb-button-color", "color", "accent"),
-    ("button_shape", "--sb-button-radius", {"pill": "", "rounded": "8px", "square": "0"}, "pill"),
+    ("button_shape", "--sb-button-radius", {"soft": "", "round": "999px", "rounded": "8px", "square": "0"}, "soft"),
     ("button_case", "--sb-button-case", {"normal": "", "upper": "uppercase"}, "normal"),
     # A carved line, a raised edge (light top left, dark bottom right, a
     # dark lip under it), or the
@@ -228,7 +284,7 @@ STYLE_COLORS = {"text": "var(--sb-text)", "accent": "var(--sb-primary)", "second
 
 # Optional colors: secondary (card details) and surface (cards); unset,
 # site.css uses the accent and a light tint. on_primary: text on
-# primary/secondary things; unset, white.
+# the primary color; unset, white or near-black, whichever reads.
 EXTRA_COLORS = (("secondary", "--sb-secondary"), ("surface", "--sb-surface"), ("on_primary", "--sb-on-primary"))
 
 # Block layout: site defaults and each block's layout_* override ("" =
@@ -409,9 +465,14 @@ SITE_SCRIPT = """(function () {
           carouselStep(box.querySelector(".sb-carousel-track"), 1);
         }
       }
+      carouselStill(box);
       carouselDots(box);
     });
   }, 250);
+  function carouselStill(box) {
+    var track = box.querySelector(".sb-carousel-track");
+    if (track) box.toggleAttribute("data-still", track.scrollWidth <= track.clientWidth + 2);
+  }
   function carouselWidth(track) {
     return track.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(track).columnGap) || 0);
   }
@@ -737,7 +798,7 @@ def _heading(tag, value):
 def _block_heading(p):
     """A block's own heading at its Heading size: small h3, large the page's
     h1, else (unset) h2. The Content block has its own (with the older xlarge)."""
-    if _bar_on(p):
+    if _bar_on(p) or p.get("page_head") is True:
         return ""
     size = p.get("heading_size")
     return _heading("h3" if size == "small" else "h1" if size == "large" else "h2", p.get("heading"))
@@ -779,6 +840,7 @@ def _bar_style(p):
 
 
 def _hero(block, p, ctx):
+    """An older club's opening block: the banner too, unless it has a photo."""
     image = _css_url(p.get("image"))
     classes = ["sb-align-left" if p.get("align") == "left" else "sb-align-center"]
     if image:
@@ -787,6 +849,8 @@ def _hero(block, p, ctx):
     if _str(p.get("subheading")):
         inner += f'<p class="sb-lead">{esc(p.get("subheading"))}</p>'
     inner += _button(p.get("buttonText"), p.get("buttonUrl"))
+    if not image and _is_banner({**p, "heading_size": "large"}, ctx):
+        return _banner(block, p, ["sb-content-large"], inner, ctx)
     style = f" style=\"background-image:url('{esc(image)}')\"" if image else ""
     return _section(block, classes, inner, style)
 
@@ -818,13 +882,15 @@ def _image(block, p, ctx):
         return _section(block, classes, empty) if empty else ""
     caption = f"<figcaption>{esc(p.get('caption'))}</figcaption>" if _str(p.get("caption")) else ""
     figure = f'<figure class="sb-figure"><img src="{esc(src)}" alt="{esc(p.get("alt"))}" loading="lazy">{caption}</figure>'
-    return _section(block, classes, figure)
+    # An upload has a Heading, however many pictures there are.
+    return _section(block, classes, (_block_heading(p) if single else "") + figure)
 
 
 def _features(block, p, ctx):
-    # Collapsible unless turned off: a card with a title and text shows its
-    # title and opens to its text (<details>, so no script is needed).
-    fold = p.get("collapse") is not False
+    # `fold`: a card with a title and text shows its title and opens to its
+    # text (<details>, so no script is needed). The old `collapse`, on by
+    # default, is ignored.
+    fold = p.get("fold") is True
 
     def card(item):
         title, text = _heading("h3", item.get("title")), _markdown(item.get("text"))
@@ -969,10 +1035,24 @@ def _staff_photo(m, cls):
     return f'<img class="{cls}" src="{esc(photo)}" alt="" loading="lazy">' if photo and photo != "#" else ""
 
 
+def _initials(name):
+    """Someone with no photo: the first letters of their first and last names."""
+    words = [w for w in re.split(r"[ \t\n\r]+", _str(name)) if w]
+    letters = "".join(w[0] for w in ([words[0], words[-1]] if len(words) > 1 else words))
+    return re.sub(r"[a-z]", lambda m: m.group(0).upper(), letters)
+
+
+def _staff_image(m, cls):
+    """A staff member's photo, else their initials in its place."""
+    return _staff_photo(m, cls) or f'<div class="{cls} sb-person-initials" aria-hidden="true">{esc(_initials(m.get("name")))}</div>'
+
+
 def _staff_cards(people, fields):
     cards = []
     for m in people:
-        image = _staff_photo(m, "sb-person-photo") if "photo" in fields else ""
+        image = ""
+        if "photo" in fields:
+            image = _staff_image(m, "sb-person-photo")
         title = (_str(m.get("title")) or _role_title(m)) if "title" in fields else ""
         links = _staff_links(m, fields)
         contact = f'<p class="sb-person-contact">{"".join(links)}</p>' if links else ""
@@ -998,7 +1078,7 @@ def _staff(block, p, ctx):
         # The compact list, in one column or (list2) two, one on phones.
         items = []
         for m in people:
-            image = _staff_photo(m, "sb-staff-avatar") if "photo" in fields else ""
+            image = _staff_image(m, "sb-staff-avatar") if "photo" in fields else ""
             title = (_str(m.get("title")) or _role_title(m)) if "title" in fields else ""
             links = _staff_links(m, fields)
             items.append(
@@ -1058,7 +1138,8 @@ def _current_posts(posts, schedule, today, locations=None):
                 "end_date": g.get("end_date") if _event_end(g) else "",
                 "time": _time_label(g),
                 "location": _place(g, places)[0],
-                "body": g.get("details"),
+                "place_html": _game_location(g, places),
+            "body": g.get("details"),
                 "link": g.get("link"),
                 "image": "",
                 "album_id": g.get("album_id"),
@@ -1121,17 +1202,39 @@ def _numeric_date(iso):
     return f"{m.group(2)}/{m.group(3)}/{m.group(1)}" if m and 1 <= int(m.group(2)) <= 12 else ""
 
 
-def _post_when(post, with_tag=True):
+def _post_when(post, with_tag=True, dated=False):
     """Each item reads title, then this line (its tag, the date through an
     event's last day, and the time), then _post_where's location."""
-    return f'<p class="sb-post-meta">{_post_tag(post) if with_tag else ""}{esc(_post_when_text(post))}</p>'
+    text = _post_when_text(post, dated)
+    tag = _post_tag(post) if with_tag else ""
+    return f'<p class="sb-post-meta">{tag}{esc(text)}</p>' if tag or text else ""
 
 
-def _post_when_text(post):
-    when = _numeric_date(post.get("date"))
-    if post.get("kind") == "event" and _str(post.get("end_date")) and post.get("end_date") != post.get("date"):
-        when += f" – {_numeric_date(post.get('end_date'))}"
+def _post_when_text(post, dated=False):
+    """What's ahead reads "Sat, Mar 13"; stories and results, "Mar 13, 2027".
+    `dated`: beside a date block (_post_date), only the last day and the time."""
+    past = _str(post.get("tag_kind")) in ("news", "result") or post.get("kind") == "news"
+
+    def day(iso):
+        date = _parse_date(iso)
+        return "" if not date else _format_date(iso) if past else _day_label(date)
+
+    last = day(post.get("end_date")) if post.get("kind") == "event" and _str(post.get("end_date")) and post.get("end_date") != post.get("date") else ""
+    if dated:
+        when = f"Through {last}" if last else ""
+    else:
+        when = day(post.get("date")) + (f" – {last}" if last else "")
     return " · ".join(part for part in (when, _str(post.get("time"))) if part)
+
+
+def _post_date(post):
+    """A game's, practice's or event's date as a block: day, number, month."""
+    if post.get("kind") != "event" and post.get("tag_kind") not in ("game", "practice", "result"):
+        return ""
+    date = _parse_date(post.get("date"))
+    if not date:
+        return ""
+    return f'<div class="sb-date"><span>{WEEKDAYS[date["weekday"]]}</span><strong>{date["d"]}</strong><span>{MONTHS[date["mo"] - 1]}</span></div>'
 
 
 def _post_tag(post):
@@ -1147,7 +1250,10 @@ def _where(html):
 
 
 def _post_where(post):
-    return _where(esc(post.get("location")))
+    """Its place: a link to Google Maps when it has an address (place_html,
+    built by _game_location, never typed), else the name."""
+    html = post.get("place_html")
+    return _where(html if isinstance(html, str) and html.startswith("<a ") else esc(post.get("location")))
 
 
 def _post_extra(post):
@@ -1219,23 +1325,26 @@ def _post_dialog(post, dialog, albums, base_path):
     )
 
 
-def _post_card(post, more_url, photos, cls, dialog="", page=""):
+def _post_card(post, more_url, photos, cls, dialog="", page="", art=""):
+    """art: the sport's drawing, for a leading story with no photo."""
     title = f"<h3>{_post_title(post, more_url, dialog)}</h3>" if _str(post.get("title")) else ""
+    date = _post_date(post)
+    image = _post_image(post) or (f'<div class="sb-post-photo sb-post-art">{art}</div>' if art and not date else "")
     return (
-        f'<div class="{cls}"{page}>{_post_image(post)}<div class="sb-post-text">'
-        f"{title}{_post_extra(post)}{_post_when(post)}{_post_where(post)}{_excerpt(post)}{photos(post)}</div></div>"
+        f'<div class="{cls}"{page}>{image}<div class="sb-post-text">'
+        f"{date}{title}{_post_extra(post)}{_post_when(post, True, bool(date))}{_post_where(post)}{_excerpt(post)}{photos(post)}</div></div>"
     )
 
 
-def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: ""):
+def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "", art=""):
     """dialog(post): the id of the post's popup (cards, featured, compact);
     page(post): its data-page attributes when the list is paged."""
     # A list whose items open popups (Schedule & News): the title with its
     # tag, the date and time under it, and the place; the rest is in the popup.
     if layout == "list" and posts and dialog(posts[0]):
         return "".join(
-            f'<article class="sb-post sb-post-brief" id="{_post_id(p)}"{page(p)}>{_post_image(p)}<div class="sb-post-text">'
-            f'<h3 class="sb-post-head">{_post_title(p, more_url, dialog(p))}{_post_tag(p)}</h3>{_post_extra(p)}{_post_when(p, False)}{_post_where(p)}{_excerpt(p)}{photos(p)}</div></article>'
+            f'<article class="sb-post sb-post-brief" id="{_post_id(p)}"{page(p)}>{_post_image(p) or _post_date(p)}<div class="sb-post-text">'
+            f'<h3 class="sb-post-head">{_post_title(p, more_url, dialog(p))}{_post_tag(p)}</h3>{_post_extra(p)}{_post_when(p, False, not _post_image(p) and bool(_post_date(p)))}{_post_where(p)}{_excerpt(p)}{photos(p)}</div></article>'
             for p in posts
         )
     if layout == "list":
@@ -1256,7 +1365,7 @@ def _render_posts(posts, layout, more_url, photos, dialog, page=lambda post: "")
         return f'<ul class="sb-post-compact">{rows}</ul>'
     rest, lead = posts, ""
     if layout == "featured":
-        lead = _post_card(posts[0], more_url, photos, "sb-post-card sb-post-lead", dialog(posts[0]), page(posts[0]))
+        lead = _post_card(posts[0], more_url, photos, "sb-post-card sb-post-lead", dialog(posts[0]), page(posts[0]), art)
         rest = posts[1:]
     grid = (
         '<div class="sb-post-grid">' + "".join(_post_card(p, more_url, photos, "sb-post-card", dialog(p), page(p)) for p in rest) + "</div>"
@@ -1293,7 +1402,7 @@ def _news(block, p, ctx):
 
     def render_group(label, posts):
         if not (page_size and label == "News"):
-            return f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog)}</div>'
+            return f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, art=_sport_art(ctx.get("info")))}</div>'
         index = {id(post): i for i, post in enumerate(posts)}
 
         def page(post):
@@ -1302,7 +1411,7 @@ def _news(block, p, ctx):
 
         pages = (len(posts) + page_size - 1) // page_size
         return (
-            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, page)}</div>'
+            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, page, _sport_art(ctx.get("info")))}</div>'
             + _pager(pages, page_size)
         )
 
@@ -1902,13 +2011,13 @@ def _roster_teams(p):
 
 
 def _player_parts(x, show_size):
-    """A player's photo (or their number on a tint), number, and details
-    line, shared by roster cards and the table's popups."""
+    """A player's photo (or their number, else initials, on a tint), number,
+    and details line, shared by roster cards and the table's popups."""
     photo = _small_photo(x, "photo")
     if photo and photo != "#":
         image = f'<img class="sb-player-photo" src="{esc(photo)}" alt="" loading="lazy">'
     else:
-        image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"]) if _has_number(x) else ""}</div>'
+        image = f'<div class="sb-player-photo sb-player-nophoto">{esc(x["number"] if _has_number(x) else _initials(_player_name(x)))}</div>'
     sizes = [_str(x.get("height")), _with_unit(x.get("weight"), ("", " lb"))] if show_size else []
     born = f"Born {_birth_date(x)}" if _birth_date(x) else ""
     meta = [part for part in [_str(x.get("position")), _with_unit(x.get("grade"), ("Grade ", "")), born, *sizes] if part]
@@ -2176,6 +2285,115 @@ def _video(block, p, ctx):
 CONTENT_HEADING_SIZES = ("small", "large", "xlarge")
 
 
+def _is_banner(p, ctx):
+    """Content as a banner: the club's color, its sport drawn at the right,
+    and its next game underneath. `banner` "on", or unset for a
+    block with a heading that opens a page (ctx["opens"]: "home" or "page",
+    smaller). The plain Background panel gives way to it; any other look of
+    the club's own (another panel color, a photo, a title bar, a Small
+    heading) doesn't. Mirrors isBanner."""
+    if p.get("banner") == "off" or (p.get("layout_bg_on") is True and not _plain_panel(p)):
+        return False
+    opens = bool(ctx.get("opens"))
+    if p.get("banner") == "on":
+        return opens or p.get("layout_span") not in LAYOUT_SPANS
+    return opens and p.get("heading_size") != "small" and bool(_str(p.get("heading")))
+
+
+def _plain_panel(p):
+    return p.get("layout_bg_kind") != "photo" and p.get("layout_bg_color") not in ("accent", "secondary", "custom") and not _bar_on(p)
+
+
+def _banner_round(p):
+    """As round as the block's Border settings (Slightly, Very; else
+    site.css's). Mirrors bannerRound."""
+    if p.get("layout_bg_on") is True and p.get("layout_rounded") is True and p.get("layout_radius") in ("small", "large"):
+        return [f"sb-banner-r-{p['layout_radius']}"]
+    return []
+
+
+def _banner(block, p, classes, inner, ctx):
+    """Its own spacing, and left-aligned unless the block's Text alignment
+    says so. In a column (the row that opens a page), only its words: the
+    row is the banner (_opening_row)."""
+    align = [f'sb-lay-{p["content_align"]}'] if p.get("content_align") in ("center", "right") else []
+    column = p.get("layout_span") in LAYOUT_SPANS
+    small = ["sb-banner-page"] if ctx.get("opens") == "page" else []
+    cls = " ".join(["sb-block", "sb-content"] + (["sb-banner-lead"] if column else ["sb-banner"] + small + _banner_round(p)) + classes + align)
+    words = f'<div class="sb-inner"><div class="sb-content-body">{inner}</div></div>'
+    body = words if column else f'<div class="sb-banner-main">{_sport_art(ctx.get("info"))}{words}</div>{_banner_game(p, ctx)}'
+    return f'<section class="{cls}" data-block-id="{esc(block["id"])}">{body}</section>'
+
+
+def _banner_game(p, ctx):
+    return "" if p.get("next_game") == "off" or ctx.get("opens") == "page" else _next_game(ctx)
+
+
+# Whether the row that opens a page can be its banner: one line of short
+# blocks, not a main column and sidebar with more stacked under them.
+BANNER_NEIGHBORS = ("content", "image", "photos", "sponsors", "video")
+
+
+def _row_can_open(blocks):
+    run = []
+    for b in blocks:
+        span = _obj(b.get("props")).get("layout_span")
+        if span not in LAYOUT_SPANS:
+            break
+        run.append((_str(b.get("type")), span))
+    used, line = 0, []
+    for block_type, span in run:
+        if used + SPAN_SIXTHS[span] > 6:
+            break
+        used += SPAN_SIXTHS[span]
+        line.append((block_type, span))
+    return all(t in BANNER_NEIGHBORS for t, _ in line) and not any(span == s for _, span in run[len(line):] for _, s in line)
+
+
+def _opening_row(p, ctx):
+    """(before, after) the row that opens a page with a banner's words in
+    it. Mirrors openingRow."""
+    small = (" sb-banner-page" if ctx.get("opens") == "page" else "") + "".join(f" {c}" for c in _banner_round(p))
+    return (f'<div class="sb-banner sb-banner-row{small}"><div class="sb-banner-main">{_sport_art(ctx.get("info"))}\n',
+            f"\n</div>{_banner_game(p, ctx)}</div>")
+
+
+def _is_headed(block_type, p, ctx):
+    """Another block with a heading that opens a page (not Home): the heading
+    in the small banner, across the top of the block. Mirrors isHeaded."""
+    return (ctx.get("opens") == "page" and block_type not in ("content", "hero", "html", "legal") and p.get("banner") != "off"
+            and p.get("layout_span") not in LAYOUT_SPANS and p.get("heading_size") != "small"
+            and bool(TRIM.sub("", _str(p.get("heading")))) and (p.get("layout_bg_on") is not True or _plain_panel(p)))
+
+
+def _headed(html, p, ctx):
+    if not html.startswith('<section class="sb-block '):
+        return html
+    at = html.index(">") + 1
+    return (
+        html[:at].replace("sb-block ", "sb-block sb-headed ", 1)
+        + f'<div class="{" ".join(["sb-banner sb-banner-page"] + _banner_round(p))}"><div class="sb-banner-main">{_sport_art(ctx.get("info"))}<div class="sb-inner">'
+        + _heading("h1" if p.get("heading_size") == "large" else "h2", p.get("heading")) + "</div></div></div>"
+        + html[at:]
+    )
+
+
+def _next_game(ctx):
+    today = _str(ctx.get("today"))
+    rows = [(g, _parse_date(g.get("date"))) for g in _list(ctx.get("schedule"))]
+    rows = sorted(((g, date) for g, date in rows if date and _is_game(g) and not schedule_past(g, today)), key=_by_date_time)
+    if not rows:
+        return ""
+    g, date = rows[0]
+    team = _team_name(next((t for t in _list(ctx.get("teams")) if _str(t.get("team_id")) == _str(g.get("team_id"))), None))
+    when = " · ".join(part for part in (_day_label(date), _time_label(g)) if part)
+    where = _game_location(g, _places_by_id(ctx.get("locations")))
+    return (
+        f'<div class="sb-next"><div class="sb-inner"><strong>Next game</strong><span class="sb-next-who">{esc((f"{team} " if team else "") + _matchup(g))}</span>'
+        f'<span>{esc(when)}</span>{f"<span>{where}</span>" if where else ""}</div></div>'
+    )
+
+
 def _content(block, p, ctx):
     size = p.get("heading_size") if p.get("heading_size") in CONTENT_HEADING_SIZES else ""
     large = size in ("large", "xlarge")
@@ -2191,6 +2409,8 @@ def _content(block, p, ctx):
         empty = _placeholder(ctx, "Add a heading or some text.")
         return _section(block, [], empty) if empty else ""
     classes = (["sb-content-large"] if large else []) + (["sb-content-xlarge"] if size == "xlarge" else [])
+    if inner and _is_banner(p, ctx):
+        return _banner(block, p, classes, inner, ctx)
     return _section(block, classes, f'<div class="sb-content-body">{inner}</div>' if inner else "")
 
 
@@ -2432,7 +2652,7 @@ def _sponsor_card(s, cls, tier="", hidden=False, show=SPONSOR_SHOW):
     message = _paragraphs(s.get("message")) if "message" in show else ""
     text = (
         (f'<span class="sb-sponsor-tier">{esc(tier)}</span>' if "tier" in show and tier else "")
-        + (f"<h3>{name}</h3>" if "name" in show else "")
+        + (f"<h3>{name}</h3>" if "name" in show or not image else "")
         + (f'<p class="sb-sponsor-kind">{esc(s.get("kind"))}</p>' if "kind" in show and _str(s.get("kind")) else "")
         + (f'<div class="sb-sponsor-message">{message}</div>' if message else "")
     )
@@ -2895,9 +3115,9 @@ def _feed(block, p, ctx):
         elif g.get("kind") == "practice":
             tag = "Practice"
         else:
-            tag = "Result" if schedule_past(g, today) else "Game"
+            tag = "Result" if schedule_past(g, today) else {"home": "Home", "away": "Away"}.get(_str(g.get("home_away")), "Game")
         return {
-            "tag_kind": tag.lower(),
+            "tag_kind": "game" if tag in ("Home", "Away") else tag.lower(),
             "post_id": g.get("game_id"),
             "kind": "event" if g.get("kind") == "event" else "",
             "tag": tag,
@@ -2980,7 +3200,7 @@ def _feed(block, p, ctx):
             return _photos_link(post, albums, ctx.get("base_path"), "sb-post-photos")
 
         body = (
-            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, attrs)}</div>'
+            f'<div class="sb-posts sb-posts-{layout}">{_render_posts(posts, layout, p.get("moreUrl"), photos, dialog, attrs, _sport_art(ctx.get("info")))}</div>'
             + _pager(pages, page_size, "‹ Previous", "Next ›")
             + "".join(_post_dialog(post, dialog(post), albums, ctx.get("base_path")) for post in posts)
             if posts
@@ -3192,17 +3412,19 @@ def _layout_classes(block_type, p, theme):
 SPAN_SIXTHS = {"2-3": 4, "1-2": 3, "1-3": 2}
 
 
-def _rows(rendered):
+def _rows(rendered, opening=("", "")):
     """Blocks with a Block width share a row (`sb-row`) of columns
     (`sb-col`): the first that fit start the columns; each later one stacks
     under the column of its width with the fewest blocks (leftmost on a
-    tie); none of its width starts a new row. Mirrors rows."""
+    tie); none of its width starts a new row. `opening`: what goes around the
+    first row (_opening_row). Mirrors rows."""
     out, cols, used, line_done = [], None, 0, False
 
     def close():
         if cols:
-            out.append('<div class="sb-row">\n' + "\n".join(
-                f'<div class="sb-col sb-span-{c["span"]}">\n' + "\n".join(c["blocks"]) + "\n</div>" for c in cols) + "\n</div>")
+            before, after = ("", "") if out else opening
+            out.append(before + '<div class="sb-row">\n' + "\n".join(
+                f'<div class="sb-col sb-span-{c["span"]}">\n' + "\n".join(c["blocks"]) + "\n</div>" for c in cols) + "\n</div>" + after)
 
     for b, html in rendered:
         span = _obj(b.get("props")).get("layout_span")
@@ -3230,7 +3452,29 @@ def _rows(rendered):
     return "\n".join(out)
 
 
-def _panel(p):
+# The block's own Card color (`card_color`): the cards' fill, and words that
+# read on it (site.css "Words on cards").
+CARD_COLORS = {
+    "page": ("var(--sb-bg)", "var(--sb-text)"),
+    "accent": ("var(--sb-primary)", "var(--sb-band-text)"),
+    "secondary": ("var(--sb-secondary, var(--sb-primary))", "var(--sb-on-secondary)"),
+}
+
+
+def _card_color(p):
+    """(classes, style) for the Card color. Mirrors cardColor."""
+    color = _str(p.get("card_color"))
+    hex_color = _str(p.get("card_color_hex"))
+    if color == "custom" and HEX_COLOR.fullmatch(hex_color):
+        fill, words = hex_color, _words_on(hex_color)
+    elif color in CARD_COLORS:
+        fill, words = CARD_COLORS[color]
+    else:
+        return [], ""
+    return ["sb-cards-own"], f"--sb-card:{fill};--sb-card-text:{words};--sb-card-pad:20px"
+
+
+def _panel(p, theme):
     """(classes, style) for a block's Background panel: a color or photo box,
     optional border and rounded corners. Only listed values, a hex color,
     or a safe URL get in."""
@@ -3245,6 +3489,10 @@ def _panel(p):
     elif p.get("layout_bg_color") == "custom" and HEX_COLOR.fullmatch(_str(p.get("layout_bg_hex"))):
         classes.append("sb-lay-panel-custom")
         style = f"--sb-panel-bg:{p['layout_bg_hex']}"
+        # Words that read on it, when the page's own wouldn't.
+        if theme and abs(_brightness(p["layout_bg_hex"]) - _brightness(theme["text"])) < 100000:
+            classes.append("sb-lay-panel-words")
+            style += f";--sb-panel-text:{_words_on(p['layout_bg_hex'])}"
     else:
         kind = p["layout_bg_color"] if p.get("layout_bg_color") in ("accent", "secondary") else "light"
         classes.append(f"sb-lay-panel-{kind}")
@@ -3276,16 +3524,21 @@ def render_block(block, ctx):
     if ctx.get("tags"):
         props = _fill_tags(props, ctx["tags"])
     props = _boxed(block_type, props, ctx.get("theme"))
+    head = _is_headed(block_type, props, ctx)
+    props = {**props, "page_head": head}  # _block_heading leaves it to _headed
     layout = _layout_classes(_drawn_as(block_type, props), props, ctx["theme"]) if ctx.get("theme") else []
-    panel, panel_style = _panel(props)
+    panel, panel_style = _panel(props, ctx.get("theme"))
+    card_classes, card_style = _card_color(props)
+    panel_style = ";".join(s for s in (panel_style, card_style) if s)
     # The Hero (retired) keeps its own heading.
     size = props.get("heading_size")
     bar = ""
     if _bar_on(props) and block_type != "hero" and _str(props.get("heading")):
         tag = "h3" if size == "small" else "h1" if size in ("large", "xlarge") else "h2"
         bar = f'<div class="sb-bar sb-bar-{props["layout_bar"]}"{_bar_style(props)}>{_heading(tag, props.get("heading"))}</div>'
-    info = {"id": _str(block.get("id")), "type": block_type, "layout": layout + panel, "panel_style": panel_style, "bar": bar}
-    return RENDERERS[block_type](info, props, ctx)
+    info = {"id": _str(block.get("id")), "type": block_type, "layout": layout + panel + card_classes, "panel_style": panel_style, "bar": bar}
+    html = RENDERERS[block_type](info, props, ctx)
+    return _headed(html, props, ctx) if head else html
 
 
 def sort_pages(pages):
@@ -3411,6 +3664,7 @@ def resolve_theme(theme):
     def color(key):
         return theme[key] if HEX_COLOR.fullmatch(_str(theme.get(key))) else DEFAULT_THEME[key]
 
+    # Also "modern", the default until 2026-12 (FONT_PAIRS).
     fonts = theme["fonts"] if _str(theme.get("fonts")) in FONT_PAIRS else DEFAULT_THEME["fonts"]
     nav = theme["nav"] if _str(theme.get("nav")) in NAV_LAYOUTS else DEFAULT_THEME["nav"]
     resolved = {"primary": color("primary"), "background": color("background"), "text": color("text"), "fonts": fonts, "nav": nav}
@@ -3447,6 +3701,18 @@ def resolve_theme(theme):
     return resolved
 
 
+PICKED_COLORS = (
+    ("tag_game_color", "--sb-tag-game-text", ""),
+    ("tag_result_color", "--sb-tag-result-text", ""),
+    ("tag_practice_color", "--sb-tag-practice-text", ""),
+    ("tag_event_color", "--sb-tag-event-text", ""),
+    ("tag_news_color", "--sb-tag-news-text", ""),
+    ("button_color", "--sb-button-text", "button_text_color"),
+    ("filter_color", "--sb-filter-text", "filter_text_color"),
+)
+WORDS_FOR = {"text": "var(--sb-bg)", "accent": "var(--sb-band-text)", "secondary": "var(--sb-on-secondary)", "white": "#141414"}
+
+
 def style_vars(theme):
     """The text-style CSS variables a resolved theme sets (only changed ones),
     after the optional extra colors that are set."""
@@ -3457,11 +3723,14 @@ def style_vars(theme):
             continue
         css = (STYLE_COLORS.get(value) or value) if choices == "color" else choices[value]
         out.append(f";{var}:{css}")
-    # Result and Practice tags are soft (a tint, words in the text color)
-    # until they're given a color; then their words are the tags' own.
-    for key, var in (("tag_result_color", "--sb-tag-result-text"), ("tag_practice_color", "--sb-tag-practice-text")):
-        if theme[key] != "auto":
-            out.append(f";{var}:var(--sb-tag-text, var(--sb-on-primary, #fff))")
+    # Words that read on each color picked for a tag, the buttons and the
+    # team filter, unless their own text color is picked.
+    for key, var, text_key in PICKED_COLORS:
+        value = theme[key]
+        if value == "auto" or (text_key and (value == "accent" or theme[text_key] != "auto")):
+            continue
+        words = WORDS_FOR.get(value) or _words_on(value)
+        out.append(f";{var}:{words}" if text_key else f";{var}:var(--sb-tag-text, {words})")
     return "".join(out)
 
 
@@ -3476,7 +3745,7 @@ def _header(theme, site_name, logo, base_path, nav, top_sign_in=""):
         tagline = f'<span class="sb-tagline">{esc(theme["header_tagline"])}</span>' if theme["header_tagline"] else ""
         filled = theme["header_bg"] != "page"
         bg = HEADER_BGS.get(theme["header_bg"], theme["header_bg"])
-        auto = "var(--sb-on-primary, #fff)" if filled and theme["header_bg"] != "light" else ""
+        auto = (WORDS_FOR.get(theme["header_bg"]) or _words_on(theme["header_bg"])) if filled and theme["header_bg"] != "light" else ""
         text = auto if theme["header_text"] == "auto" else HEADER_TEXTS.get(theme["header_text"], theme["header_text"])
         css_vars = ";".join(v for v in (bg and f"--sb-hdr-bg:{bg}", text and f"--sb-hdr-text:{text}") if v)
         style = f' style="{esc(css_vars)}"' if css_vars else ""
@@ -3527,7 +3796,7 @@ def _footer(theme, site_name, year, info, base_path):
     # Its colors (footer_bg/footer_text, as the header's). Mirrors footer.
     filled = theme["footer_bg"] != "page"
     bg = HEADER_BGS.get(theme["footer_bg"], theme["footer_bg"])
-    auto = "var(--sb-on-primary, #fff)" if filled and theme["footer_bg"] != "light" else ""
+    auto = (WORDS_FOR.get(theme["footer_bg"]) or _words_on(theme["footer_bg"])) if filled and theme["footer_bg"] != "light" else ""
     text = auto if theme["footer_text"] == "auto" else HEADER_TEXTS.get(theme["footer_text"], theme["footer_text"])
     style_vars = ";".join(v for v in (bg and f"--sb-ftr-bg:{bg}", text and f"--sb-ftr-text:{text}") if v)
     open_tag = (f'<footer class="sb-footer sb-ftr{" sb-ftr-filled" if filled else ""}" style="{esc(style_vars)}">'
@@ -3585,12 +3854,23 @@ def render_page(site, pages, page, ctx):
     ctx = dict(ctx, tags=club_tags(site, ctx.get("info")), theme=theme)
     # The table of contents: every block with a heading, once there are
     # TOC_MIN of them; each gets an id to link to.
-    rendered = [(_obj(b), html) for b, html in ((b, render_block(b, ctx)) for b in _list(page.get("blocks"))) if html]
+    # What the first block opens: a banner's place. Not on pages with a title
+    # band, or legal and album pages.
+    path = _str(page.get("path"))
+    opens = "home" if not path else "" if theme["page_title"] or "/" in path else "page"
+    if not _row_can_open([_obj(b) for b in _list(page.get("blocks"))]):
+        opens = ""
+    rendered = [(_obj(b), html) for b, html in ((b, render_block(b, dict(ctx, opens="" if i else opens))) for i, b in enumerate(_list(page.get("blocks")))) if html]
+    first = rendered[0][1] if rendered else ""
+    opening = ("", "")
+    if first.startswith('<section class="sb-block sb-content sb-banner-lead'):
+        opening = _opening_row(_obj(rendered[0][0].get("props")), dict(ctx, opens=opens))
     entries = [] if theme["toc"] == "off" else [b for b, html in rendered if html.startswith("<section ") and _toc_text(b, ctx["tags"])]
     toc = len(entries) >= TOC_MIN
     main = _rows(
-        (b, html.replace("<section ", f'<section id="{esc(_toc_id(b))}" ', 1) if toc and any(e is b for e in entries) else html)
-        for b, html in rendered
+        ((b, html.replace("<section ", f'<section id="{esc(_toc_id(b))}" ', 1) if toc and any(e is b for e in entries) else html)
+        for b, html in rendered),
+        opening,
     )
     if not main and ctx.get("preview"):
         main = '<div class="sb-inner"><div class="sb-empty">This page has no blocks yet.</div></div>'
@@ -3610,7 +3890,7 @@ def render_page(site, pages, page, ctx):
         f'<link rel="stylesheet" href="{esc(fonts_url)}">',
         f"<style>{inline_css}</style>" if isinstance(inline_css, str) else f'<link rel="stylesheet" href="{esc(ctx.get("css_href"))}">',
         f"<style>:root{{--sb-primary:{theme['primary']};--sb-bg:{theme['background']};--sb-text:{theme['text']};"
-        f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{style_vars(theme)}}}</style>",
+        f"--sb-heading-font:{pair['heading']};--sb-body-font:{pair['body']}{_look_vars(theme)}{style_vars(theme)}}}</style>",
         f"<script>{SITE_SCRIPT}</script>",
         None if ctx.get("preview") else _analytics_tags(ctx.get("info")) or None,
         "</head>",

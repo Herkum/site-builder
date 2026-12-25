@@ -22,7 +22,7 @@ function previewScript(scrollY, selectedId, order) {
   // The page's blocks in the page's order, those in a row's columns
   // (.sb-row > .sb-col) included.
   function pageBlocks() {
-    var found = Array.prototype.slice.call(document.querySelectorAll("main > [data-block-id], main > .sb-row > .sb-col > [data-block-id]"));
+    var found = Array.prototype.slice.call(document.querySelectorAll("main > [data-block-id], main > .sb-row > .sb-col > [data-block-id], main > .sb-banner-row .sb-col > [data-block-id]"));
     return found.sort(function (a, b) { return order.indexOf(a.getAttribute("data-block-id")) - order.indexOf(b.getAttribute("data-block-id")); });
   }
   function inRow(block) { return block.parentNode.classList.contains("sb-col"); }
@@ -127,7 +127,7 @@ function previewScript(scrollY, selectedId, order) {
       var id = blocks[i].getAttribute("data-block-id");
       var row = blocks[i].closest(".sb-row");
       if (!row) blocks[i].after(gap(id));
-      else if (!blocks[i + 1] || blocks[i + 1].closest(".sb-row") !== row) row.after(gap(id));
+      else if (!blocks[i + 1] || blocks[i + 1].closest(".sb-row") !== row) (row.closest(".sb-banner-row") || row).after(gap(id));
     }
   }
   addEventListener("DOMContentLoaded", function () { shown = null; addInserts(); tools(); restore(); parent.postMessage({ sb: "ready" }, "*"); });
@@ -138,13 +138,25 @@ function previewScript(scrollY, selectedId, order) {
   // the start, edit-refused); new content waits until typing ends so the text
   // isn't replaced under the cursor.
   var shown = null, pending = null, editing = null, lastClick = null;
+  // A block picked in the side panel (not here, by a click) comes into view.
+  var picked = null;
+  function showSelected() {
+    var block = selected && selected !== picked && pageBlocks().filter(function (b) { return b.getAttribute("data-block-id") === selected; })[0];
+    if (!block) return;
+    var box = block.getBoundingClientRect();
+    var seen = Math.min(box.bottom, innerHeight) - Math.max(box.top, 0);
+    if (seen < Math.min(box.height, innerHeight * 0.5)) window.scrollTo({ top: scrollY + box.top - 60, behavior: "smooth" });
+  }
   function applyUpdate(data) {
+    var was = selected;
     var top = window.scrollY;
     if (Array.isArray(data.order)) order = data.order;
     if (typeof data.body === "string" && data.body !== shown) { document.body.innerHTML = data.body; shown = data.body; addInserts(); }
     if (typeof data.selected === "string") selected = data.selected;
     tools();
     window.scrollTo(0, top);
+    if (selected !== was) showSelected();
+    picked = null;
   }
   function editTarget(el) {
     var block = el.closest("[data-block-id]");
@@ -226,6 +238,7 @@ function previewScript(scrollY, selectedId, order) {
     var at = href.indexOf("/photos/");
     if (at >= 0) { parent.postMessage({ sb: "album", id: href.slice(at + 8).split("/")[0] }, "*"); return; }
     var block = e.target.closest("[data-block-id]");
+    if (block) picked = block.getAttribute("data-block-id");
     if (block) parent.postMessage({ sb: "block", id: block.getAttribute("data-block-id") }, "*");
   });
 })();

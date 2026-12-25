@@ -22,9 +22,29 @@ import RecordSection from "./RecordSection.jsx";
 
 const fullName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
+// Where a game, practice or event is: a link to Google Maps when it has an
+// address, as on the website.
+function Place({ row, places }) {
+  const saved = places[row.location_id];
+  const name = saved?.name || row.location;
+  const address = saved ? saved.address : row.address;
+  if (!name && !address) return null;
+  return (
+    <div className="muted small">
+      {address ? (
+        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
+          {name || address}
+        </a>
+      ) : (
+        name
+      )}
+    </div>
+  );
+}
+
 function ScheduleList({ schedule, teamId, locations, limit = 12 }) {
   const today = todayIso();
-  const places = Object.fromEntries((locations || []).map((l) => [l.location_id, l.name]));
+  const places = Object.fromEntries((locations || []).map((l) => [l.location_id, l]));
   const rows = schedule
     .filter((g) => g.team_id === teamId || (g.kind === "event" && !g.team_id))
     .filter((g) => (g.end_date || g.date) >= today)
@@ -43,7 +63,7 @@ function ScheduleList({ schedule, teamId, locations, limit = 12 }) {
             {gameMatchup(g)}
             {g.kind === "event" && !g.team_id && <span className="muted small"> · every team</span>}
             {gameResult(g) !== "—" && <span className="pill">{gameResult(g)}</span>}
-            {(places[g.location_id] || g.location) && <div className="muted small">{places[g.location_id] || g.location}</div>}
+            <Place row={g} places={places} />
           </span>
         </li>
       ))}
