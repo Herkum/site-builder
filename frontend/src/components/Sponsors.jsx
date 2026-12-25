@@ -2,25 +2,28 @@ import { useState } from "react";
 import { api } from "../api.js";
 import { money, toCents, toDollars } from "../registration.js";
 import { sponsorActive } from "../render/render.js";
-import { MAX_BENEFITS, MAX_LEVELS, MESSAGE_MAX, clubLevels, eventUsage, levelOf, levelStatus } from "../sponsors.js";
+import { MAX_BENEFITS, MAX_LEVELS, MESSAGE_MAX, clubLevels, eventUsage, levelLabel, levelOf, levelStatus, withLevelDates } from "../sponsors.js";
 import { dateRange, formatDate, replaceIn, todayIso } from "./ClubSections.jsx";
-import { Modal } from "./Modal.jsx";
+import { BandTabs, some } from "./HomeLook.jsx";
+import { IconButton, IconTile } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
 
-// The Sponsors action: the club's levels (what each offers, at what price,
-// and the limits the site enforces), then the sponsors by level.
+// The Sponsors action, two tabs: the sponsors by level, and the levels (what
+// each offers, at what price, and the limits the site enforces).
 
-// "Up to 3 events · message 300 characters", from a level's limits.
-function limitsText(level) {
-  const parts = [];
-  if (Number.isInteger(level.event_limit)) parts.push(level.event_limit ? `${level.event_limit} event${level.event_limit === 1 ? "" : "s"}` : "No events");
-  if (Number.isInteger(level.message_limit)) parts.push(level.message_limit ? `message up to ${level.message_limit} characters` : "no message");
-  return parts.join(" · ");
-}
+// A level's limit in its column: "3", "None", or "No limit".
+const limitText = (limit) => (Number.isInteger(limit) ? limit || "None" : "No limit");
+
+// Benefits for the Levels table: without the ones its Events and Message
+// columns say already ("2 sponsored events", "Your message (up to 500
+// characters)"). The website and the form have them all.
+const IN_COLUMNS = /\bsponsor(ed)? events?\b|\byour message\b|\bcharacters\b/i;
+const tableBenefits = (level) => (level.benefits || []).filter((b) => !IN_COLUMNS.test(b));
 
 // A level as the editor's draft: text boxes hold strings.
 const toDraft = (level) => ({
   name: level.name || "",
+  period: level.period || "",
   price: level.price_cents === undefined || level.price_cents === null ? "" : toDollars(level.price_cents) || "0",
   description: level.description || "",
   benefits: (level.benefits || []).join("\n"),
@@ -42,6 +45,7 @@ function whenText(start, end) {
 function fromDraft(draft) {
   const name = draft.name.trim();
   const level = { name };
+  if (draft.period.trim()) level.period = draft.period.trim();
   if (draft.price.trim()) level.price_cents = toCents(draft.price, `${name || "A level"}'s price`);
   if (draft.description.trim()) level.description = draft.description.trim();
   const benefits = draft.benefits.split("\n").map((b) => b.trim()).filter(Boolean);
@@ -62,185 +66,196 @@ function fromDraft(draft) {
   return level;
 }
 
-function LevelsEditor({ club, setClub, initial, onClose }) {
-  const [drafts, setDrafts] = useState(initial.map(toDraft));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const inUse = (name) => (club.sponsors || []).filter((s) => s.tier === name).length;
-  const update = (i, fields) => setDrafts(drafts.map((d, j) => (j === i ? { ...d, ...fields } : d)));
-  const move = (i, d) => {
-    const next = [...drafts];
-    [next[i], next[i + d]] = [next[i + d], next[i]];
-    setDrafts(next);
-  };
+// The same day a year on, for next season's copy of a level ("" stays "").
+function nextYear(iso) {
+  if (!iso) return "";
+  const day = iso.slice(5) === "02-29" ? "02-28" : iso.slice(5);
+  return `${Number(iso.slice(0, 4)) + 1}-${day}`;
+}
 
-  async function save() {
-    setBusy(true);
-    setError("");
-    try {
-      const levels = drafts.filter((d) => d.name.trim()).map(fromDraft);
-      const { sponsor_tiers, sponsor_levels } = await api.setSponsorLevels(club.site.site_id, levels);
-      setClub((c) => ({ ...c, sponsor_tiers, sponsor_levels }));
-      onClose();
-    } catch (e) {
-      setError(e.message);
-      setBusy(false);
-    }
+const DATE_COLUMNS = (startsLater, today) => [
+  {
+    label: "Starts",
+    named: true,
+    render: (x) => (
+      <>
+        <span className="one-line">{x.start_date ? formatDate(x.start_date) : "—"}</span> {x.start_date > today && <span className="pill pill-warn">{startsLater}</span>}
+      </>
+    ),
+  },
+  {
+    label: "Ends",
+    named: true,
+    render: (x) => (
+      <>
+        <span className="one-line">{x.end_date ? formatDate(x.end_date) : "—"}</span> {x.end_date && x.end_date < today && <span className="pill">Ended</span>}
+      </>
+    ),
+  },
+];
+
+// The Levels tab: top level first; drag to reorder. The API takes the whole
+// list each time.
+function LevelsList({ club, setClub, tabs }) {
+  const levels = clubLevels(club);
+  const [moveError, setMoveError] = useState("");
+  const items = levels.map((level) => ({ ...toDraft(level), level }));
+  const inUse = (level) => (club.sponsors || []).filter((s) => levelOf(club, s)?.level_id === level.level_id).length;
+  // `sponsors`: the ones that followed their level's new name or dates.
+  async function save(next) {
+    const { sponsor_tiers, sponsor_levels, sponsors: moved = [] } = await api.setSponsorLevels(club.site.site_id, next);
+    // A backend from before timeframes drops a second level of the same name.
+    const dropped = sponsor_levels.length < next.length;
+    setClub((c) => ({ ...c, sponsor_tiers, sponsor_levels, sponsors: moved.reduce((all, s) => replaceIn(all, "sponsor_id", s), c.sponsors || []) }));
+    if (dropped) throw new Error("The backend needs the latest deploy before a level name can be used twice, so this one wasn't saved.");
   }
-
   return (
-    <Modal
-      title="Sponsor levels"
-      wide
-      onClose={onClose}
-      footer={
-        <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" onClick={save} disabled={busy}>
-            {busy ? "Saving…" : "Save levels"}
-          </button>
-        </>
+    <RecordSection
+      title="Levels"
+      intro="What each level offers and costs, and the dates it covers. A sponsor stops showing after its end date. To sell next season ahead of time, copy a level and give the copy its own dates. Sponsors blocks list sponsors in this order, top level first; drag ☰ to reorder. Price, description, and benefits are your club's record. The website enforces the two limits."
+      band={{ site: club.site, note: `${some(levels.length, "level")}, top level first.`, below: tabs }}
+      listTitle="Sponsor levels"
+      items={items}
+      rowKey={(d) => d.level.level_id}
+      rowOpens
+      canMove={() => true}
+      onMove={(dragged, target) => {
+        const next = levels.filter((l) => l !== dragged.level);
+        next.splice(levels.indexOf(target.level), 0, dragged.level);
+        return save(next);
+      }}
+      columns={[
+        {
+          label: "Level",
+          lead: true,
+          render: (d) => (
+            <>
+              <strong>{d.name}</strong>
+              {d.period && <span className="level-period">{d.period}</span>}
+              {d.description && <span className="game-notes level-description">{d.description}</span>}
+              {tableBenefits(d.level).length > 0 && (
+                <ul className="game-notes level-benefits">
+                  {tableBenefits(d.level).map((b, i) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ),
+        },
+        { label: "Price", named: true, render: ({ level }) => (level.price_cents === undefined ? "—" : money(level.price_cents)) },
+        ...DATE_COLUMNS("Upcoming", todayIso()),
+        { label: "Events", named: true, render: ({ level }) => <span className="one-line">{limitText(level.event_limit)}</span> },
+        {
+          label: "Message",
+          named: "Message (characters)",
+          hint: "The longest message a sponsor at this level may have, in characters.",
+          render: ({ level }) => <span className="one-line">{limitText(level.message_limit)}</span>,
+        },
+        { label: "Sponsors", named: true, render: (d) => inUse(d.level) },
+      ]}
+      fields={() => [
+        {
+          name: "name",
+          label: "Level name",
+          type: "text",
+          placeholder: "e.g. Gold",
+          half: true,
+          hint: "Its sponsors move to a new name with it. A block set to show only some levels needs the new one ticked in the Web Builder.",
+        },
+        {
+          name: "period",
+          label: "Timeframe",
+          type: "text",
+          placeholder: "e.g. 2026–27 season",
+          half: true,
+          hint: "Tells customers which dates they're buying. Use the same level name twice, each with its own timeframe, to sell the next one ahead.",
+        },
+        { name: "start_date", label: "Starts", type: "date", half: true, hint: "Its sponsors show on the website from this day. Empty: right away." },
+        { name: "end_date", label: "Ends", type: "date", half: true, hint: "The last day. After it, its sponsors stop showing and it's no longer offered on the website. Empty: no end." },
+        { name: "price", label: "Price ($)", type: "text", placeholder: "e.g. 750" },
+        { name: "event_limit", label: "Sponsor events", type: "number", min: 0, placeholder: "No limit", half: true, hint: "How many sponsor events a sponsor at this level gets during its sponsorship." },
+        { name: "message_limit", label: "Message length", type: "number", min: 0, placeholder: "No limit", half: true, hint: "How many characters a sponsor's message may be." },
+        { name: "description", label: "What's offered", type: "textarea", rows: 2, placeholder: "A sentence about this level" },
+        { name: "benefits", label: "Benefits (one per line)", type: "textarea", rows: 4, placeholder: "Logo on the gym banner\n2 social media posts" },
+      ]}
+      newRecord={toDraft({})}
+      addLabel="Level"
+      duplicate={{
+        label: "Copy for another timeframe",
+        values: (d) => ({ ...toDraft(d.level), period: "", start_date: nextYear(d.start_date), end_date: nextYear(d.end_date), after: d.level.level_id }),
+      }}
+      emptyText="No levels yet."
+      canAdd={levels.length < MAX_LEVELS}
+      rowActions={({ level }) => {
+        const at = levels.indexOf(level);
+        const to = (place) => {
+          const next = levels.filter((l) => l !== level);
+          next.splice(place, 0, level);
+          setMoveError("");
+          save(next).catch((e) => setMoveError(e.message));
+        };
+        // Phones only, where rows can't be dragged.
+        return (
+          <>
+            <IconButton icon="chevron" className="touch-move up" label="Move up" disabled={at === 0} onClick={() => to(at - 1)} />
+            <IconButton icon="chevron" className="touch-move" label="Move down" disabled={at === levels.length - 1} onClick={() => to(at + 1)} />
+          </>
+        );
+      }}
+      footer={moveError && <p className="error-text">{moveError}</p>}
+      deleteMessage={(d) =>
+        inUse(d.level)
+          ? `“${levelLabel(d.level)}” has ${some(inUse(d.level), "sponsor")}. They keep its dates until you give them another level.`
+          : `“${levelLabel(d.level)}” will be removed.`
       }
-    >
-      <p className="muted small">
-        Top level first: Sponsors blocks list sponsors in this order. Price, description, and benefits are your club&apos;s record of what each level offers.
-        The website enforces the two limits: how many sponsor events a sponsor at this level gets during its sponsorship, and how long its message may be.
-        Leave a limit empty for none. Start and end dates say when the level is offered; sponsors put at a level take its dates, which you can still change
-        per sponsor.
-      </p>
-      <ol className="level-editor">
-        {drafts.map((d, i) => (
-          <li key={i} className="level-editor-item">
-            <div className="level-editor-head">
-              <label className="level-editor-name">
-                <span>Level name</span>
-                <input value={d.name} maxLength={60} onChange={(e) => update(i, { name: e.target.value })} placeholder="e.g. Gold" />
-              </label>
-              <label>
-                <span>Price per season ($)</span>
-                <input value={d.price} inputMode="decimal" onChange={(e) => update(i, { price: e.target.value })} placeholder="e.g. 750" />
-              </label>
-              <label>
-                <span>Sponsor events</span>
-                <input value={d.event_limit} inputMode="numeric" onChange={(e) => update(i, { event_limit: e.target.value })} placeholder="No limit" />
-              </label>
-              <label>
-                <span>Message length</span>
-                <input value={d.message_limit} inputMode="numeric" onChange={(e) => update(i, { message_limit: e.target.value })} placeholder="No limit" />
-              </label>
-              <div className="level-editor-tools">
-                <button className="icon-btn" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
-                  ↑
-                </button>
-                <button className="icon-btn" title="Move down" disabled={i === drafts.length - 1} onClick={() => move(i, 1)}>
-                  ↓
-                </button>
-                <button
-                  className="icon-btn"
-                  title={inUse(initial[i]?.name) ? "Sponsors at this level will show under Other sponsors" : "Remove"}
-                  onClick={() => setDrafts(drafts.filter((_, j) => j !== i))}
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-            <div className="level-editor-dates">
-              <label>
-                <span>Starts</span>
-                <input type="date" value={d.start_date} onChange={(e) => update(i, { start_date: e.target.value })} />
-              </label>
-              <label>
-                <span>Ends</span>
-                <input type="date" value={d.end_date} onChange={(e) => update(i, { end_date: e.target.value })} />
-              </label>
-              <span className="muted small">When this level is offered, e.g. a season. Sponsors added at this level get these dates. Empty: no limit.</span>
-            </div>
-            <div className="level-editor-body">
-              <label>
-                <span>What&apos;s offered</span>
-                <textarea rows={2} maxLength={1000} value={d.description} onChange={(e) => update(i, { description: e.target.value })} placeholder="A sentence about this level" />
-              </label>
-              <label>
-                <span>Benefits (one per line)</span>
-                <textarea rows={3} value={d.benefits} onChange={(e) => update(i, { benefits: e.target.value })} placeholder={"Logo on the gym banner\n2 social media posts"} />
-              </label>
-            </div>
-          </li>
-        ))}
-      </ol>
-      <button
-        className="btn btn-sm"
-        disabled={drafts.length >= MAX_LEVELS}
-        onClick={() => setDrafts([...drafts, toDraft({ name: "" })])}
-      >
-        + Level
-      </button>
-      <p className="muted small">Renaming a level doesn&apos;t move its sponsors: change their level after saving.</p>
-    </Modal>
+      onSave={(values, record) => {
+        const level = fromDraft(values);
+        if (!level.name) throw new Error("Give the level a name.");
+        const key = (l) => JSON.stringify([l.name.toLowerCase(), (l.period || "").toLowerCase(), l.start_date || "", l.end_date || ""]);
+        if (levels.some((l) => l.level_id !== record?.level.level_id && key(l) === key(level)))
+          throw new Error(`There's already a ${level.name} level for this timeframe. Give this one other dates or another timeframe.`);
+        if (record) return save(levels.map((l) => (l.level_id === record.level.level_id ? { ...level, level_id: l.level_id } : l)));
+        const at = levels.findIndex((l) => l.level_id === values.after);
+        return save(at < 0 ? [...levels, level] : [...levels.slice(0, at + 1), level, ...levels.slice(at + 1)]);
+      }}
+      onDelete={(record) => save(levels.filter((l) => l.level_id !== record.level.level_id))}
+    />
   );
 }
 
-function SponsorLevels({ club, setClub }) {
-  const levels = clubLevels(club);
-  // null = closed; else the levels the editor starts from.
-  const [editing, setEditing] = useState(null);
-  const count = (name) => (club.sponsors || []).filter((s) => s.tier === name).length;
-  return (
-    <div className="sponsor-levels">
-      <div className="sponsor-levels-head">
-        <div>
-          <h3>Levels</h3>
-          <p className="muted small">What each level offers and costs. Sponsors blocks list sponsors by level, top first.</p>
-        </div>
-        <div className="sponsor-levels-actions">
-          <button className="btn btn-sm btn-primary" onClick={() => setEditing(levels)}>
-            Edit levels
-          </button>
-        </div>
-      </div>
-      <div className="level-cards">
-        {levels.map((level) => (
-          <div key={level.name} className={levelStatus(level, todayIso()) ? "level-card level-card-off" : "level-card"}>
-            <span className="level-card-head">
-              <strong>{level.name}</strong>
-              {level.price_cents !== undefined && <span className="level-price">{money(level.price_cents)}</span>}
-            </span>
-            {(level.start_date || level.end_date) && (
-              <span className="small">
-                {whenText(level.start_date, level.end_date)}
-                {levelStatus(level, todayIso()) && <span className="tag tag-stale"> {levelStatus(level, todayIso())}</span>}
-              </span>
-            )}
-            {level.description && <span className="small">{level.description}</span>}
-            {level.benefits?.length > 0 && (
-              <ul>
-                {level.benefits.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            )}
-            <span className="muted small">
-              {[limitsText(level), `${count(level.name)} sponsor${count(level.name) === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
-            </span>
-          </div>
-        ))}
-        {!levels.length && <p className="muted small">No levels yet. Use Edit levels to add some.</p>}
-      </div>
-      {editing && <LevelsEditor club={club} setClub={setClub} initial={editing} onClose={() => setEditing(null)} />}
-    </div>
+// Sponsors and their levels, a tab each.
+export function SponsorsSection(props) {
+  const { club } = props;
+  const [view, setView] = useState("sponsors");
+  const tabs = (
+    <BandTabs
+      label="Sponsors and levels"
+      tabs={[["sponsors", "Sponsors", "star", (club.sponsors || []).length], ["levels", "Levels", "shield", clubLevels(club).length]]}
+      value={view}
+      onChange={setView}
+    />
   );
+  return view === "levels" ? <LevelsList {...props} tabs={tabs} /> : <SponsorsList {...props} tabs={tabs} />;
 }
 
 // Searchable table by level then order; click to edit, drag ☰ to reorder
 // within a level.
-export function SponsorsSection({ club, setClub }) {
-  const tiers = clubLevels(club).map((l) => l.name);
+function SponsorsList({ club, setClub, tabs }) {
+  const levels = clubLevels(club);
+  const today = todayIso();
+  // Where a new sponsor starts: a level that's on now, else the next one.
+  const first = levels.find((l) => !levelStatus(l, today)) || levels.find((l) => levelStatus(l, today) === "Upcoming") || levels[0];
   const [query, setQuery] = useState("");
-  const rank = (s) => (tiers.includes(s.tier) ? tiers.indexOf(s.tier) : tiers.length);
-  const sorted = [...(club.sponsors || [])].sort(
+  const levelId = (s) => levelOf(club, s)?.level_id || "";
+  const rank = (s) => (levelId(s) ? levels.findIndex((l) => l.level_id === levelId(s)) : levels.length);
+  // With the dates it shows (its level's) and, for the form, `level`: its
+  // level's id, or "" for a level that's gone. `own_dates`: it still has dates
+  // of its own from before, that shorten its level's.
+  const sorted = withLevelDates(club, club.sponsors).map((s) => {
+    const level = levelOf(club, s);
+    return { ...s, level: level?.level_id || "", own_dates: s.start_date !== (level?.start_date || "") || s.end_date !== (level?.end_date || "") };
+  }).sort(
     (a, b) => rank(a) - rank(b) || (a.order || 0) - (b.order || 0) || (a.name || "").localeCompare(b.name || "")
   );
   const q = query.trim().toLowerCase();
@@ -271,34 +286,30 @@ export function SponsorsSection({ club, setClub }) {
     }
   }
 
-  // " Level dates: Jan 1 – Jun 30, 2027." for the date fields' hints.
-  const levelHint = (tier) => {
-    const level = levelOf(club, tier);
-    const when = level ? whenText(level.start_date, level.end_date) : "";
-    return when ? ` ${level.name} level dates: ${when}.` : "";
-  };
-
+  const byId = (id) => levels.find((l) => l.level_id === id);
   // The message box's limit and hint follow the level picked in the form.
-  const messageLimit = (tier) => {
-    const limit = levelOf(club, tier)?.message_limit;
+  const messageLimit = (id) => {
+    const limit = byId(id)?.message_limit;
     return Number.isInteger(limit) ? limit : MESSAGE_MAX;
   };
 
   return (
-    <>
-      <SponsorLevels club={club} setClub={setClub} />
       <RecordSection
         title="Sponsors"
-        intro="Businesses and families supporting the club, listed by level. Add a Sponsors block to a page to show them by level, or one at a time as a Spotlight; changes go live on their own. Sponsor events are added under Edit Content › Events."
+        intro="Businesses and families supporting the club, listed by level. Each shows on the website for its level's dates. Add a Sponsors block to a page to show them by level, or one at a time as a Spotlight; changes go live on their own. Sponsor events are added under Edit Content › Events. Drag ☰ to reorder within a level; click a row to edit."
         toolbar={
           <>
-            <input type="search" className="access-search" placeholder="Search sponsors" aria-label="Search sponsors" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <span className="muted small">
-              {q ? `${shown.length} of ${sorted.length}` : sorted.length} sponsor{sorted.length === 1 ? "" : "s"}
-              {!q && sorted.length > 1 ? " · Drag ☰ to reorder within a level · click a row to edit" : ""}
-            </span>
+            <input type="search" placeholder="Search sponsors" aria-label="Search sponsors" value={query} onChange={(e) => setQuery(e.target.value)} />
+            {q && <span className="muted small">{shown.length} of {some(sorted.length, "sponsor")}</span>}
           </>
         }
+        band={{
+          site: club.site,
+          note: `${some(sorted.length, "sponsor")}, ${sorted.filter((s) => sponsorActive(s, todayIso())).length} showing on the website now.`,
+          below: tabs,
+        }}
+        listTitle="Sponsors by level"
+        groupBy={(s) => (levelId(s) ? levelLabel(levelOf(club, s)) : `${s.tier || "No level"} (not a level)`)}
         items={shown}
         rowKey={(s) => s.sponsor_id}
         rowOpens
@@ -308,56 +319,38 @@ export function SponsorsSection({ club, setClub }) {
         columns={[
           {
             label: "Sponsor",
+            lead: true,
             render: (s) => (
               <span className="sponsor-cell">
-                {s.logo && <img src={s.logo} alt="" />}
+                {s.logo ? <img className="home-list-media home-list-logo" src={s.logo} alt="" /> : <IconTile icon="star" />}
                 <span>
                   <strong>{s.name}</strong>
-                  {s.message && <span className="sponsor-cell-message muted small">{s.message}</span>}
+                  {s.message && <span className="home-list-clip">{s.message}</span>}
                 </span>
               </span>
             ),
           },
-          {
-            label: "Level",
-            render: (s) => (tiers.includes(s.tier) ? <span className="tag">{s.tier}</span> : <span className="muted">{s.tier || "—"} (not a level)</span>),
-          },
-          { label: "Events", render: (s) => eventUsage(club, s) || <span className="muted">—</span> },
-          {
-            // When it shows on the website (start and end dates, either optional).
-            label: "Dates",
-            render: (s) => {
-              const today = todayIso();
-              const when = whenText(s.start_date, s.end_date) || "Always";
-              const status = sponsorActive(s, today) ? "" : s.end_date && s.end_date < today ? "Ended" : "Not started";
-              return (
-                <span>
-                  {when}
-                  {status && <span className="tag tag-stale"> {status}</span>}
-                </span>
-              );
-            },
-          },
+          ...DATE_COLUMNS("Not started", todayIso()),
+          { label: "Events", named: true, render: (s) => eventUsage(club, s) || "—" },
           { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(/^https?:\/\//, "")}</a> : "—") },
         ]}
         fields={(sponsor, values) => {
-          const limit = messageLimit(values?.tier ?? sponsor?.tier);
+          const limit = messageLimit(values?.level);
           const length = (values?.message || "").trim().length;
           return [
-            { name: "name", label: "Sponsor name", type: "text", half: true },
+            { name: "name", label: "Sponsor name", type: "text" },
             {
-              name: "tier",
+              name: "level",
               label: "Level",
               type: "select",
               options: [
-                ...clubLevels(club).map((l) => {
-                  const status = levelStatus(l, todayIso());
-                  return [l.name, status ? `${l.name} (${status.toLowerCase()})` : l.name];
+                ...levels.map((l) => {
+                  const status = levelStatus(l, today);
+                  return [l.level_id, status ? `${levelLabel(l)} (${status.toLowerCase()})` : levelLabel(l)];
                 }),
-                ...(sponsor?.tier && !tiers.includes(sponsor.tier) ? [[sponsor.tier, `${sponsor.tier} (not a level)`]] : []),
+                ...((sponsor && !sponsor.level) || !levels.length ? [["", sponsor?.tier ? `${sponsor.tier} (not a level)` : "No level"]] : []),
               ],
-              half: true,
-              hint: "Picking a level fills in its start and end dates, unless this sponsor's dates were changed by hand.",
+              hint: `The sponsor shows on the website for its level's dates${byId(values?.level) && whenText(byId(values.level).start_date, byId(values.level).end_date) ? `: ${whenText(byId(values.level).start_date, byId(values.level).end_date)}` : ""}.`,
             },
             { name: "kind", label: "Business", type: "text", placeholder: "e.g. Orthodontics · Thousand Oaks" },
             { name: "website", label: "Website", type: "url", placeholder: "https://…" },
@@ -369,37 +362,39 @@ export function SponsorsSection({ club, setClub }) {
               placeholder: limit ? "e.g. Proud to support our players. Show your team shirt for 10% off!" : "This level doesn't include a message.",
               hint: "Shown on the sponsor's card in Sponsors blocks (plain text; a blank line starts a new paragraph). The limit comes from the level.",
             },
-            { name: "start_date", label: "Start date", type: "date", half: true, hint: `Shows on the website from this day. Empty: right away.${levelHint(values?.tier ?? sponsor?.tier)}` },
-            { name: "end_date", label: "End date", type: "date", half: true, hint: `Last day it shows. Empty: until removed.${levelHint(values?.tier ?? sponsor?.tier)}` },
+            ...(sponsor?.own_dates && values?.level === sponsor.level
+              ? [{ name: "own_dates", type: "checkbox", text: `Keep the dates it had before: ${whenText(sponsor.start_date, sponsor.end_date)}`, hint: "From before dates moved to the levels. Without them it shows for as long as its level does." }]
+              : []),
             { name: "logo", label: "Logo", type: "image" },
           ];
         }}
         newRecord={{
           name: "",
-          tier: tiers[0] || "",
+          level: first?.level_id || "",
           kind: "",
           website: "",
           message: "",
-          start_date: levelOf(club, tiers[0])?.start_date || "",
-          end_date: levelOf(club, tiers[0])?.end_date || "",
           logo: "",
         }}
-        // A new level brings its dates, unless the sponsor's were set by
-        // hand (anything but empty or the old level's dates).
-        adjustValues={(next, previous) => {
-          if (next.tier === previous.tier) return next;
-          const from = levelOf(club, previous.tier) || {};
-          const to = levelOf(club, next.tier) || {};
-          const untouched = (field) => !previous[field] || previous[field] === (from[field] || "");
-          if (!untouched("start_date") || !untouched("end_date")) return next;
-          return { ...next, start_date: to.start_date || "", end_date: to.end_date || "" };
-        }}
         addLabel="Sponsor"
+        duplicate={{
+          label: "Copy for another timeframe",
+          // At the next timeframe of its level, when there is one.
+          values: (s) => {
+            const now = levelOf(club, s);
+            const next =
+              levels
+                .filter((l) => now && l.name === now.name && (l.start_date || "") > (now.start_date || ""))
+                .sort((a, b) => a.start_date.localeCompare(b.start_date))[0] || now;
+            const { name, kind = "", website = "", message = "", logo = "" } = s;
+            return { name, level: next?.level_id || "", kind, website, message, logo };
+          },
+        }}
         emptyText="No sponsors yet. Add a sponsor and Sponsors blocks on the website show them."
         deleteMessage={(s) => `“${s.name}” will be removed from the website.`}
         onSave={async (values, sponsor) => {
-          const { name, tier, kind, website, logo, message = "", start_date, end_date } = values;
-          const body = { name, tier, kind, website, logo, message, start_date: start_date || "", end_date: end_date || "" };
+          const { name, level, kind, website, logo, message = "", own_dates } = values;
+          const body = { name, ...(level ? { level_id: level, tier: byId(level)?.name || "" } : {}), kind, website, logo, message, ...(sponsor?.own_dates && !own_dates ? { start_date: "", end_date: "" } : {}) };
           const saved = sponsor ? await api.updateSponsor(siteId, sponsor.sponsor_id, body) : await api.createSponsor(siteId, body);
           setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
         }}
@@ -408,6 +403,5 @@ export function SponsorsSection({ club, setClub }) {
           setClub((c) => ({ ...c, sponsors: c.sponsors.filter((s) => s.sponsor_id !== sponsor.sponsor_id) }));
         }}
       />
-    </>
   );
 }

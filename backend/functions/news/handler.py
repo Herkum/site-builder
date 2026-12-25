@@ -3,14 +3,14 @@ import uuid
 
 import boto3
 
-from common import (keep_preview, audited, club_for_role, json_body, json_response, refresh_site, valid_date)
+from common import (keep_preview, audited, clean_tags, club_for_role, json_body, json_response, refresh_site, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 
 # News stories (events are schedule rows). A story can link an album
-# (album_id).
+# (album_id). `tags`: its labels.
 TEXT_LIMITS = {"title": 150, "image": 500, "image_preview": 500, "body": 5000}
 
 
@@ -28,6 +28,10 @@ def _apply_fields(post, body):
             if value and not valid_date(value):
                 return "Dates must be YYYY-MM-DD."
             post[field] = value
+    if "tags" in body:
+        post["tags"], error = clean_tags(body.get("tags"))
+        if error:
+            return error
     if "album_id" in body:
         album_id = str(body.get("album_id") or "")
         if album_id and not albums_table.get_item(Key={"site_id": post["site_id"], "album_id": album_id}).get("Item"):
@@ -54,7 +58,7 @@ def handler(event, context):
         return error
 
     if method == "POST" and not post_id:
-        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "end_date": "", "album_id": ""}
+        post = {"site_id": site_id, "post_id": str(uuid.uuid4()), "end_date": "", "album_id": "", "tags": []}
         post.update({field: "" for field in TEXT_LIMITS})
         error = _apply_fields(post, json_body(event))
         if error:

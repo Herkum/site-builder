@@ -1261,12 +1261,12 @@ function gameLocation(g, places) {
   return esc(name);
 }
 
-// A game's tags as pills (or the single `title` label games had before
-// tags). Practices and events have none.
-function gameLabel(g) {
-  if (!isGame(g)) return "";
+// A game's, event's, story's or album's labels (`tags`) as pills; for a game
+// without any, the single `title` label games had before. Practices have none.
+function labelPills(g) {
+  if (g.kind === "practice") return "";
   const tags = Array.isArray(g.tags) ? g.tags.filter((t) => typeof t === "string" && t) : [];
-  const labels = tags.length ? tags : str(g.title) ? [g.title] : [];
+  const labels = tags.length ? tags : isGame(g) && str(g.title) ? [g.title] : [];
   return labels.map((t) => ` <span class="sb-game-label">${esc(t)}</span>`).join("");
 }
 
@@ -1303,7 +1303,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
         `<div class="sb-game-date"><span>${WEEKDAYS[date.weekday]}</span><strong>${date.d}</strong><span>${MONTHS[date.mo - 1]}</span></div>` +
         `<div class="sb-game-text">` +
         (showTeam && teamLabel(g) ? `<p class="sb-game-team">${esc(teamLabel(g))}</p>` : "") +
-        `<p class="sb-game-matchup">${esc(matchup(g))}${gameLabel(g)}</p>` +
+        `<p class="sb-game-matchup">${esc(matchup(g))}${labelPills(g)}</p>` +
         (meta ? `<p class="sb-game-meta">${meta}</p>` : "") +
         eventDetails(g, false) +
         gameResult(g) +
@@ -1320,7 +1320,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
       const who = (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g);
       return (
         `<li class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}><span class="sb-game-when">${esc(when)}</span>` +
-        `<span class="sb-game-matchup">${esc(who)}${gameLabel(g)}</span>${gameResult(g)}${eventLink(g)}${photos(g)}</li>`
+        `<span class="sb-game-matchup">${esc(who)}${labelPills(g)}</span>${gameResult(g)}${eventLink(g)}${photos(g)}</li>`
       );
     });
     return `<ul class="sb-game-list">${items.join("")}</ul>`;
@@ -1345,7 +1345,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
         .map(
           ({ g, i }) =>
             `<tr class="${kindClass(g).trim()}"${teamAttr(g)}${pageAttrAt(i)}>` +
-            `<td class="sb-col-event"><span class="sb-game-matchup">${esc(matchup(g))}</span>${gameLabel(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
+            `<td class="sb-col-event"><span class="sb-game-matchup">${esc(matchup(g))}</span>${labelPills(g)}${gameNotes(g)}${eventDetails(g, true)}${eventLink(g)}${photos(g)}</td>` +
             `<td class="sb-col-date">${esc(numericWhen(g))}</td><td class="sb-col-time">${esc(timeLabel(g))}</td>` +
             (showTeam ? `<td class="sb-col-team">${esc(teamLabel(g))}</td>` : "") +
             `<td class="sb-col-place">${gameLocation(g, places)}</td>` +
@@ -1433,13 +1433,14 @@ function currentPosts(posts, schedule, today, locations) {
       link: g.link,
       image: "",
       album_id: g.album_id,
+      extra: labelPills(g),
     }))
     .sort((a, b) => (str(a.date) < str(b.date) ? -1 : str(a.date) > str(b.date) ? 1 : 0));
-  // Stories are never events, and never carry the renderer-built markup game
-  // posts have (`extra`, `place_html`), whatever a row holds.
+  // Stories are never events, and the renderer-built markup posts have
+  // (`extra`, `place_html`) is never a row's own.
   const news = list(posts)
     .filter((p) => str(p.date) && str(p.date) <= today && (!str(p.end_date) || str(p.end_date) >= today))
-    .map((p) => ({ ...p, kind: "news", extra: "", place_html: undefined }))
+    .map((p) => ({ ...p, kind: "news", extra: labelPills({ ...p, kind: "news" }), place_html: undefined }))
     .sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
   return { events, news };
 }
@@ -1561,8 +1562,8 @@ function postWhere(post) {
   return where(linked ? post.place_html : esc(post.location));
 }
 
-// A game's tags and score on a Schedule & News post (markup built by the
-// renderer, never typed); stories have none.
+// A post's labels, and a game's score (markup built by the renderer, never
+// typed).
 function postExtra(post) {
   return str(post.extra) ? `<span class="sb-post-extra">${post.extra}</span>` : "";
 }
@@ -1845,6 +1846,10 @@ function albumItem(photo) {
   return `<figure class="sb-album-photo"><a href="${src}" target="_blank" rel="noopener" data-lightbox><img src="${thumb}" alt="${esc(photo.caption)}" loading="lazy"></a>${caption}</figure>`;
 }
 
+function albumLabels(album) {
+  return postExtra({ extra: labelPills({ kind: "album", tags: album.tags }) });
+}
+
 // Every album with photos (newest first, `limit` of them), as cards that
 // link to each album's page.
 function albumCards(p, ctx) {
@@ -1858,7 +1863,7 @@ function albumCards(p, ctx) {
     return (
       `<a class="sb-album-card" href="${esc(albumHref(ctx.basePath, a.album_id))}">` +
       (cover ? `<img class="sb-album-cover" src="${esc(cover)}" alt="" loading="lazy">` : '<div class="sb-album-cover sb-album-nocover"></div>') +
-      `<div class="sb-album-text"><h3>${esc(str(a.title) || "Photos")}</h3><p class="sb-post-meta">${esc(meta)}</p></div></a>`
+      `<div class="sb-album-text"><h3>${esc(str(a.title) || "Photos")}</h3>${albumLabels(a)}<p class="sb-post-meta">${esc(meta)}</p></div></a>`
     );
   });
 }
@@ -1873,13 +1878,13 @@ function photoItems(kind, p, ctx) {
   return album ? albumPhotos(album).map(albumItem) : [];
 }
 
-// Above the pictures: the album's title, date, and description, else the
+// Above the pictures: the album's title, labels, date, and description, else the
 // block's heading.
 function photoHead(kind, p, ctx) {
   if (kind !== "album") return blockHeading(p);
   const album = albumsById(ctx.albums).get(str(p.album));
   const date = formatDate(album.date);
-  return `<h2>${esc(str(album.title) || "Photos")}</h2>` + (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") + paragraphs(album.description);
+  return `<h2>${esc(str(album.title) || "Photos")}</h2>` + albumLabels(album) + (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") + paragraphs(album.description);
 }
 
 // The pictures as a `fit` grid (columns for wide screens and phones) or a
@@ -2107,14 +2112,17 @@ function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
 }
 
 // Sponsor packages ("Become a sponsor"): the club's levels with details
-// (ctx.sponsor_levels) offered on `today` (their start_date/end_date; every
-// level without a today), as cards or a list. `levels` limits which; `show`
-// picks price, description, benefits (unset = all); a button per package
+// (ctx.sponsor_levels) that haven't ended on `today`: next season's are there
+// to buy ahead (every level without a today), as cards or a list. `levels`
+// limits which; `show` picks dates (the level's `period` and its
+// start_date/end_date), price, description, benefits (unset = all). The dates
+// show whatever `show` says on a level that hasn't started, or whose name is
+// there twice: customers need to know which one they're buying. A button per package
 // (`buttonText`/`buttonUrl`, tags filled, so mailto:{{club.email}} works);
 // `note` Markdown under them. Nothing to show: the preview says so;
 // published pages skip the block.
 const PACKAGE_LAYOUTS = ["cards", "list"];
-const PACKAGE_SHOW = ["price", "description", "benefits"];
+const PACKAGE_SHOW = ["dates", "price", "description", "benefits"];
 
 // Whole cents as "$1,500" or "$1,500.50"; "" unless a whole number 0 or more.
 export function packagePrice(value) {
@@ -2124,26 +2132,40 @@ export function packagePrice(value) {
   return cents ? `$${dollars}.${String(cents).padStart(2, "0")}` : `$${dollars}`;
 }
 
-// Named levels offered on `today` (all when today is empty), in order.
 // The club's levels in tier order (`sponsor_tiers`, else the defaults), each
-// with its `sponsor_levels` details, or just its name.
+// with its `sponsor_levels` details (every one of that name, for different
+// dates), or just its name.
 export function clubLevels(tiers, levels) {
   const names = Array.isArray(tiers) ? tiers.filter((t) => typeof t === "string" && t) : SPONSOR_TIERS;
   const details = new Map();
   for (const lv of list(levels)) {
     const name = str(lv.name);
-    if (name && !details.has(name)) details.set(name, lv);
+    if (name) details.set(name, [...(details.get(name) || []), lv]);
   }
-  return names.map((name) => details.get(name) || { name });
+  return [...new Set(names)].flatMap((name) => details.get(name) || [{ name }]);
 }
+
+// Named levels that haven't ended on `today` (all when today is empty), in
+// order. One that hasn't started is there to buy ahead.
 
 export function offeredLevels(levels, today) {
   const offered = (lv) => {
-    const start = parseDate(lv.start_date) ? str(lv.start_date) : "";
     const end = parseDate(lv.end_date) ? str(lv.end_date) : "";
-    return !today || ((!start || start <= today) && (!end || today <= end));
+    return !today || !end || today <= end;
   };
   return list(levels).filter((lv) => str(lv.name) && offered(lv));
+}
+
+function levelUpcoming(level, today) {
+  const start = parseDate(level.start_date) ? str(level.start_date) : "";
+  return !!(today && start && today < start);
+}
+
+// "2026-27 season · Sep 1, 2026 – Jun 30, 2027", from what it has.
+function packageWhen(level) {
+  const [start, end] = [formatDate(level.start_date), formatDate(level.end_date)];
+  const dates = start && end ? `${start} – ${end}` : start ? `From ${start}` : end ? `Until ${end}` : "";
+  return [str(level.period), dates].filter(Boolean).join(" · ");
 }
 
 // Registration (`registration`): the club's programs (ctx.programs,
@@ -2207,11 +2229,13 @@ function programCard(program, state, show, register) {
 }
 
 function sponsorPackage(level, show) {
+  const when = show.includes("dates") ? packageWhen(level) : "";
   const price = show.includes("price") ? packagePrice(level.price_cents) : "";
   const benefits = Array.isArray(level.benefits) ? level.benefits.filter((b) => typeof b === "string" && b) : [];
   const description = show.includes("description") ? paragraphs(level.description) : "";
   return (
     `<div class="sb-package"><h3>${esc(level.name)}</h3>` +
+    (when ? `<p class="sb-package-when">${esc(when)}</p>` : "") +
     (price ? `<p class="sb-package-price">${esc(price)}</p>` : "") +
     (description ? `<div class="sb-package-desc">${description}</div>` : "") +
     (show.includes("benefits") && benefits.length ? `<ul class="sb-package-benefits">${benefits.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : "") +
@@ -2531,11 +2555,12 @@ const RENDERERS = {
     const show = Array.isArray(p.show) ? p.show.filter((x) => PACKAGE_SHOW.includes(x)) : PACKAGE_SHOW;
     if (!levels.length) {
       if (!ctx.preview) return "";
-      return section(block, [], blockHeading(p) + placeholder(ctx, "No sponsor levels offered today. Check the levels and their dates in the Sponsors action."));
+      return section(block, [], blockHeading(p) + placeholder(ctx, "No sponsor levels to offer. Check the levels and their dates under Sponsors."));
     }
     const noteHtml = markdown(str(p.note));
     const note = noteHtml ? `<div class="sb-package-note">${noteHtml}</div>` : "";
-    const cards = levels.map((lv) => sponsorPackage(lv, show)).join("");
+    const twice = (lv) => levels.filter((other) => str(other.name) === str(lv.name)).length > 1;
+    const cards = levels.map((lv) => sponsorPackage(lv, levelUpcoming(lv, str(ctx.today)) || twice(lv) ? ["dates", ...show] : show)).join("");
     // One button for the whole block, under the packages.
     const ctaHtml = button(p.buttonText, p.buttonUrl);
     const cta = ctaHtml ? `<div class="sb-packages-cta">${ctaHtml}</div>` : "";
@@ -2784,7 +2809,7 @@ const RENDERERS = {
     const dated = [
       ...rows,
       ...stories
-        .map((post) => ({ g: { kind: "news", game_id: post.post_id, title: post.title, date: post.date, details: post.body, album_id: post.album_id }, date: parseDate(post.date) }))
+        .map((post) => ({ g: { kind: "news", game_id: post.post_id, title: post.title, date: post.date, details: post.body, album_id: post.album_id, tags: post.tags }, date: parseDate(post.date) }))
         .filter(({ date }) => date),
     ].sort(byDateTime);
     if (!upcomingTypes) dated.reverse();
@@ -2806,7 +2831,7 @@ const RENDERERS = {
         link: g.kind === "event" ? g.link : "",
         image: "",
         album_id: g.album_id,
-        extra: gameLabel(g) + gameResult(g),
+        extra: labelPills(g) + gameResult(g),
         // The place with its map link (renderer-built markup), and for the
         // popup the team when the title leaves it out (a one-team block).
         place_html: gameLocation(g, places),

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 
-from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, publish_blocked, query_all)
+from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, publish_blocked, query_all, with_level_dates)
 import renderer
 
 dynamodb = boto3.resource("dynamodb")
@@ -88,7 +88,7 @@ def _club_data(site):
         "locations": query_all(locations_table, site_id),
         "albums": query_all(albums_table, site_id),
         # Sponsors and the club's tier names (live, like the rest).
-        "sponsors": query_all(sponsors_table, site_id),
+        "sponsors": with_level_dates(site, query_all(sponsors_table, site_id)),
         "sponsor_tiers": site.get("sponsor_tiers"),
         # Levels with details, for Sponsor packages blocks.
         "sponsor_levels": site.get("sponsor_levels"),
@@ -154,7 +154,7 @@ def _fingerprint(data, today):
     )
     # Every album with photos has its own page, linked or not.
     albums = sorted(
-        [album_id, a.get("title"), a.get("date"), a.get("description"), renderer._album_photos(a)]
+        [album_id, a.get("title"), a.get("date"), a.get("description"), renderer._album_photos(a)] + ([a["tags"]] if a.get("tags") else [])
         for album_id, a in renderer._albums_by_id(data["albums"]).items()
     )
     shown = {
@@ -191,9 +191,10 @@ def _fingerprint(data, today):
             key=lambda row: str(row[0]),
         ),
         "sponsor_tiers": data["sponsor_tiers"] if isinstance(data["sponsor_tiers"], list) else None,
-        # Levels offered today (their dates), so one starting or ending
-        # republishes on the scheduled check.
-        "sponsor_levels": renderer.offered_levels(data["sponsor_levels"], today),
+        # Levels that haven't ended, and which are still to start, so one
+        # starting or ending republishes on the scheduled check.
+        "sponsor_levels": renderer.offered_levels(data["sponsor_levels"], today)
+        + [["upcoming", lv.get("start_date")] for lv in renderer.offered_levels(data["sponsor_levels"], today) if renderer.level_upcoming(lv, today)],
         # Programs and each one's state today (open / upcoming / closed), so
         # registration opening or closing republishes on the scheduled check.
         "programs": [[p, renderer.program_state(p, today)] for p in data.get("programs") or []],

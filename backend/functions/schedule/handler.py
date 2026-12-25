@@ -4,7 +4,7 @@ import uuid
 
 import boto3
 
-from common import (audited, caller_email, caller_families, family_player_ids, json_body, json_response, query_all, refresh_site, staff_member, staff_roles, team_parent_ids, valid_date)
+from common import (audited, caller_email, caller_families, clean_tags, family_player_ids, json_body, json_response, query_all, refresh_site, sponsor_level, sponsor_levels, staff_member, staff_roles, team_parent_ids, valid_date, with_level_dates)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -42,11 +42,10 @@ KIND_FIELDS = {
     # start and end; games a start.
     "practice": COMMON_FIELDS | {"end_time", "notes"},
     # Events may be a sponsor's (`sponsor_id`, admins and content editors).
-    "event": COMMON_FIELDS | {"title", "end_date", "end_time", "details", "link", "album_id", "sponsor_id"},
+    "event": COMMON_FIELDS | {"title", "tags", "end_date", "end_time", "details", "link", "album_id", "sponsor_id"},
 }
 BLANKS = {**{field: "" for field in TEXT_LIMITS}, "tags": [], "location_id": "", "album_id": "", "sponsor_id": "", "end_date": "", "our_score": "", "opponent_score": "", "home_away": "home"}
 LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-MAX_TAGS, TAG_LIMIT = 6, 30
 SCORE_RE = re.compile(r"[0-9]{1,3}")
 TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -78,18 +77,11 @@ def _apply_fields(game, body):
         if field in body and game.get(field) and not TIME_RE.fullmatch(game[field]):
             return "Times must be HH:MM (24-hour)."
     if "tags" in body:
-        tags = body.get("tags") or []
-        if not isinstance(tags, list):
-            return "Invalid tags."
-        cleaned = []
-        for tag in tags:
-            tag = str(tag).strip()[:TAG_LIMIT]
-            if tag and tag.lower() not in {t.lower() for t in cleaned}:
-                cleaned.append(tag)
-        if len(cleaned) > MAX_TAGS:
-            return f"Up to {MAX_TAGS} tags."
+        cleaned, error = clean_tags(body.get("tags"))
+        if error:
+            return error
         game["tags"] = cleaned
-        if cleaned:
+        if cleaned and game["kind"] == "game":
             game["title"] = ""  # tags replace the old single label
     if "location_id" in body:
         location_id = str(body.get("location_id") or "")
@@ -135,8 +127,8 @@ def _apply_fields(game, body):
 
 def _sponsor_limit_error(site, game, before=None):
     """A sponsor's events are capped by its level's `event_limit` (unset =
-    no cap), counting its events dated within its sponsorship (start_date to
-    end_date, either open). Checked when an event becomes a sponsor's or
+    no cap), counting its events dated within its level's dates (start_date
+    to end_date, either open). Checked when an event becomes a sponsor's or
     moves; events already over a lowered cap stay."""
     sponsor_id = game.get("sponsor_id")
     if game.get("kind") != "event" or not sponsor_id:
@@ -144,12 +136,12 @@ def _sponsor_limit_error(site, game, before=None):
     if before and before.get("sponsor_id") == sponsor_id and before.get("date") == game.get("date"):
         return None
     sponsor = sponsors_table.get_item(Key={"site_id": site["site_id"], "sponsor_id": sponsor_id}).get("Item") or {}
-    levels = site.get("sponsor_levels") if isinstance(site.get("sponsor_levels"), list) else []
-    level = next((lv for lv in levels if isinstance(lv, dict) and lv.get("name") == sponsor.get("tier")), {})
+    level = sponsor_level(sponsor_levels(site), sponsor) or {}
     limit = level.get("event_limit")
     if limit is None:
         return None
-    start, end = sponsor.get("start_date") or "", sponsor.get("end_date") or ""
+    dated = with_level_dates(site, [sponsor])[0]
+    start, end = dated["start_date"], dated["end_date"]
 
     def in_window(row):
         date = str(row.get("date") or "")

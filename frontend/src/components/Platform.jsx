@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { Modal } from "./Modal.jsx";
+import { ScreenBar } from "./TopBar.jsx";
 
 const day = (ms) => (ms ? new Date(Number(ms)).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—");
 
@@ -42,15 +43,7 @@ export default function Platform() {
 
   return (
     <div className="dashboard">
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo-mark small" aria-hidden="true" />
-          Site Builder · Platform
-        </div>
-        <div className="topbar-right">
-          <a className="btn btn-ghost" href="#/">Home</a>
-        </div>
-      </header>
+      <ScreenBar name="Platform" />
       <main className="dashboard-main">
         <div className="dashboard-heading">
           <div>

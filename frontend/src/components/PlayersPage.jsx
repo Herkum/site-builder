@@ -7,6 +7,7 @@ import { familyGuardians, familyPlayers, PlayersSection, replaceIn } from "./Clu
 import { FieldList, ImageField } from "./Fields.jsx";
 import { Modal } from "./Modal.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
+import { IconButton } from "./Icons.jsx";
 
 const nameOf = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 export const roster = [
@@ -244,7 +245,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                   </div>
                 )}
               </div>
-              {admin || head ? <button className="btn btn-primary" onClick={() => setEditing({})}>Edit player</button> : <span className="pill">Read only</span>}
+              {admin || head ? <IconButton icon="edit" label="Edit player" className="outline" onClick={() => setEditing({})} /> : <span className="pill">Read only</span>}
             </div>
             <dl className="player-stats">
               {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{player[key] || "—"}</dd></div>)}
@@ -276,7 +277,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                 <div className="players-heading">
                   <h3>Family contacts</h3>
                   {admin ? (
-                    <button className="btn btn-sm" onClick={() => setEditing({ family })}>Edit contacts</button>
+                    <IconButton icon="edit" label="Edit contacts" className="outline" onClick={() => setEditing({ family })} />
                   ) : (
                     <a className="btn btn-sm" href={workspaceHref(site.site_id, "parent", "family")}>Edit in My Family</a>
                   )}

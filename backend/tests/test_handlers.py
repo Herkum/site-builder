@@ -2094,10 +2094,17 @@ class HandlerTest(unittest.TestCase):
     def test_sponsor_dates(self):
         sid = self.published_club()  # today: 2026-12-10
         post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
-        for bad in ({"start_date": "2026-13-01"}, {"end_date": "12/31/2026"}, {"start_date": "2027-02-01", "end_date": "2027-01-01"}):
-            self.assertEqual(post(dict(bad, name="X"))[0], 400, bad)
-        status, later = post({"name": "Starts in January", "tier": "Banner", "start_date": "2027-01-01", "end_date": "2027-06-30"})
-        self.assertEqual((status, later["start_date"], later["end_date"]), (201, "2027-01-01", "2027-06-30"))
+        self.set_levels(sid, [{"name": "Banner", "start_date": "2027-01-01", "end_date": "2027-06-30"}, {"name": "Court"}])
+        # A sponsor shows for its level's dates; it has none of its own.
+        status, later = post({"name": "Starts in January", "tier": "Banner", "start_date": "2026-01-01", "end_date": "2029-06-30"})
+        self.assertEqual((status, "start_date" in later, "end_date" in later), (201, False, False))
+        # Ones from before still shorten it: ended stays ended, until cleared
+        # or put at another level.
+        ended = post({"name": "Ended before", "tier": "Court"})[1]
+        key = (sid, ended["sponsor_id"])
+        self.tables["Sponsors"].items[key]["end_date"] = "2026-03-01"
+        put = lambda body: call(self.sponsors, "PUT", site_id=sid, sponsor_id=ended["sponsor_id"], body=body)[1]
+        self.assertEqual(put({"kind": "Cafe", "end_date": "2030-01-01"})["end_date"], "2026-03-01")
         call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
              body={"blocks": [{"id": "s", "type": "sponsors", "props": {"layout": "cards"}}]})
         call(self.publish, "POST", site_id=sid)
@@ -2106,9 +2113,20 @@ class HandlerTest(unittest.TestCase):
         self.at("2027-01-01")
         self.assertEqual(self.refresh(sid), "republished")
         self.assertIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("Ended before", self.s3.objects["my-club/index.html"].decode())
         self.at("2027-07-01")
         self.assertEqual(self.refresh(sid), "republished")
         self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        # Removing an ended level doesn't bring its sponsors back.
+        moved = self.set_levels(sid, [{"name": "Court"}])[1]["sponsors"]
+        self.assertEqual([(s["name"], s["end_date"]) for s in moved], [("Starts in January", "2027-06-30")])
+        self.refresh(sid)
+        self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("end_date", put({"end_date": ""}))
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Ended before", self.s3.objects["my-club/index.html"].decode())
+        self.tables["Sponsors"].items[key]["end_date"] = "2026-03-01"
+        self.assertNotIn("end_date", put({"tier": "Elsewhere"}))
 
     def test_sponsors(self):
         sid = self.published_club()
@@ -2126,7 +2144,9 @@ class HandlerTest(unittest.TestCase):
         e = event("PUT", body={"tiers": [" Gold ", "Silver", "Gold", ""]}, site_id=sid)
         e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
         result = self.sponsors.handler(e, None)
-        self.assertEqual(json.loads(result["body"]), {"sponsor_tiers": ["Gold", "Silver"], "sponsor_levels": [{"name": "Gold"}, {"name": "Silver"}]})
+        saved = json.loads(result["body"])
+        self.assertEqual((saved["sponsor_tiers"], [lv["name"] for lv in saved["sponsor_levels"]], saved["sponsors"]), (["Gold", "Silver"], ["Gold", "Silver"], []))
+        self.assertEqual(len({lv["level_id"] for lv in saved["sponsor_levels"]}), 2)
         self.assertEqual(call(self.sponsors, "POST", body={"name": "Cafe"}, site_id=sid)[1]["tier"], "Gold")
         call(self.sponsors, "PUT", body={"tier": "Silver"}, site_id=sid, sponsor_id=s1["sponsor_id"])
         club = call(self.sites, "GET", site_id=sid)[1]
@@ -2157,7 +2177,7 @@ class HandlerTest(unittest.TestCase):
             sys.path.pop(0)
         status, saved = self.set_levels(sid, sample.SAMPLE_SPONSOR_LEVELS)
         self.assertEqual(status, 200, saved)
-        self.assertEqual(saved["sponsor_levels"], sample.SAMPLE_SPONSOR_LEVELS)
+        self.assertEqual([{k: v for k, v in lv.items() if k != "level_id"} for lv in saved["sponsor_levels"]], sample.SAMPLE_SPONSOR_LEVELS)
 
     def msg(self, method, user, sid, team_id=None, channel=None, message_id=None, body=None, query=None):
         path = {k: v for k, v in (("site_id", sid), ("team_id", team_id), ("channel", channel), ("message_id", message_id)) if v}
@@ -2970,24 +2990,25 @@ class HandlerTest(unittest.TestCase):
 
     def test_sponsor_levels_and_messages(self):
         sid = self.published_club()
-        gold = {"name": " Gold ", "price_cents": 100000, "start_date": "2027-01-01", "end_date": " 2027-06-30 ", "description": "Our top level", "benefits": ["Large logo", " ", "3 events"],
+        gold = {"name": " Gold ", "price_cents": 100000, "start_date": "2026-12-01", "end_date": " 2027-06-30 ", "description": "Our top level", "benefits": ["Large logo", " ", "3 events"],
                 "event_limit": 2, "message_limit": 20, "junk": "x"}
         for bad in ([{"name": "A", "price_cents": -1}], [{"name": "A", "event_limit": "3"}], [{"name": "A", "message_limit": True}],
-                    [{"name": "A", "benefits": "x"}], [{"name": "A", "benefits": ["b"] * 13}], [{"name": str(i)} for i in range(11)],
+                    [{"name": "A", "benefits": "x"}], [{"name": "A", "benefits": ["b"] * 13}], [{"name": str(i)} for i in range(31)],
                     [{"name": "A", "start_date": "2027-02-30"}], [{"name": "A", "end_date": "1/1/2027"}],
                     [{"name": "A", "start_date": "2027-06-01", "end_date": "2027-01-01"}]):
             self.assertEqual(self.set_levels(sid, bad)[0], 400, bad)
-        status, saved = self.set_levels(sid, [gold, "Friend", {"name": "Gold"}, {"name": ""}])
+        status, saved = self.set_levels(sid, [gold, "Friend", {"name": ""}])
         self.assertEqual(status, 200)
         self.assertEqual(saved["sponsor_tiers"], ["Gold", "Friend"])
+        self.assertTrue(saved["sponsor_levels"][0].pop("level_id"))
         self.assertEqual(saved["sponsor_levels"][0], {"name": "Gold", "price_cents": 100000, "description": "Our top level",
                                                        "benefits": ["Large logo", "3 events"], "event_limit": 2, "message_limit": 20,
-                                                       "start_date": "2027-01-01", "end_date": "2027-06-30"})
+                                                       "start_date": "2026-12-01", "end_date": "2027-06-30"})
         # The older names-only save keeps the details of levels it keeps.
         e = event("PUT", body={"tiers": ["Friend", "Gold"]}, site_id=sid)
         e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
         levels = json.loads(self.sponsors.handler(e, None)["body"])["sponsor_levels"]
-        self.assertEqual((levels[0], levels[1]["event_limit"]), ({"name": "Friend"}, 2))
+        self.assertEqual((levels[0]["name"], levels[1]["event_limit"]), ("Friend", 2))
         # Messages: up to the level's limit (none for Friend).
         post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
         self.assertEqual(post({"name": "Long", "tier": "Gold", "message": "x" * 21})[0], 400)
@@ -3019,9 +3040,8 @@ class HandlerTest(unittest.TestCase):
         status, game = call(self.schedule, "PUT", site_id=sid, game_id=first["game_id"], body={"kind": "game", "opponent": "X", "team_id": team_id})
         self.assertEqual((status, game["sponsor_id"]), (200, ""))
         self.assertEqual(ev()[0], 201)  # a slot opened
-        # Outside the sponsorship's dates: not counted.
-        call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"end_date": "2027-03-31"})
-        self.assertEqual(ev(date="2027-05-01")[0], 201)
+        # Outside its level's dates: not counted.
+        self.assertEqual(ev(date="2027-07-01")[0], 201)
         # Friend has no limit set.
         for _ in range(3):
             self.assertEqual(ev(sponsor_id=friend["sponsor_id"])[0], 201)
@@ -3037,23 +3057,74 @@ class HandlerTest(unittest.TestCase):
         call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"message": "New"})
         self.assertEqual(self.refresh(sid), "republished")
 
-        # Sponsor packages: levels offered today, live like the sponsors.
+        # Sponsor packages: levels that haven't ended, live like the sponsors.
         call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
              body={"blocks": [{"id": "k", "type": "packages", "props": {"buttonText": "Join", "buttonUrl": "mailto:{{club.email}}"}}]})
         call(self.publish, "POST", site_id=sid)
         html = self.s3.objects["my-club/index.html"].decode()
         self.assertIn('<h3>Friend</h3>', html)
-        self.assertNotIn('<h3>Gold</h3>', html)  # offered from 2027-01-01; today is 2026-12-10
+        self.assertIn('<h3>Gold</h3><p class="sb-package-when">Dec 1, 2026 – Jun 30, 2027</p>', html)
         self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}])
         self.assertEqual(self.refresh(sid), "republished")
         self.assertIn("$150", self.s3.objects["my-club/index.html"].decode())
-        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}, {"name": "Spring", "start_date": "2027-01-01"}])
-        self.refresh(sid)  # the level names changed (Sponsors blocks list by them)
-        self.assertNotIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())  # not offered yet
+        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}, {"name": "Spring", "end_date": "2026-12-31"}])
+        self.refresh(sid)
+        self.assertIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())
         self.assertEqual(self.refresh(sid), "unchanged")
         self.at("2027-01-01")
         self.assertEqual(self.refresh(sid), "republished")
-        self.assertIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())  # ended
+
+    def test_sponsor_levels_with_timeframes(self):
+        sid = self.published_club()  # today: 2026-12-10
+        post = lambda **body: call(self.sponsors, "POST", site_id=sid, body=body)[1]
+        rows = lambda: {s["name"]: s for s in call(self.sites, "GET", site_id=sid)[1]["sponsors"]}
+        # A club from before level ids: names only on the sponsors and levels.
+        self.tables["Sites"].items[(sid,)].update(sponsor_tiers=["Banner", "Court"], sponsor_levels=[{"name": "Banner", "event_limit": 1}, {"name": "Court"}])
+        for name, extra in (("Old", {}), ("Older", {}), ("Courtside", {"tier": "Court"})):
+            row = post(name=name, **dict({"tier": "Banner"}, **extra))
+            self.assertNotIn("level_id", row)
+        # New dates and a new name: its sponsors follow. One whose own dates,
+        # from before, end sooner keeps them.
+        self.tables["Sponsors"].items[(sid, rows()["Older"]["sponsor_id"])].update(start_date="", end_date="2026-10-01")
+        now = {"level_id": "Banner", "name": "Gym Banner", "period": "2026-27 season", "start_date": "2026-09-01", "end_date": "2027-06-30", "event_limit": 1}
+        status, saved = self.set_levels(sid, [now, {"level_id": "Court", "name": "Court"}])
+        self.assertEqual((status, {s["name"] for s in saved["sponsors"]}), (200, {"Old", "Older"}))
+        self.assertEqual((rows()["Old"]["tier"], rows()["Old"]["level_id"], "end_date" in rows()["Old"]), ("Gym Banner", "Banner", False))
+        self.assertEqual((rows()["Older"]["tier"], rows()["Older"]["end_date"]), ("Gym Banner", "2026-10-01"))
+        self.assertEqual(rows()["Courtside"]["tier"], "Court")
+        # The same name again needs another timeframe.
+        self.assertIn("same timeframe", self.set_levels(sid, [now, dict(now, level_id="x", name="gym banner")])[1]["error"])
+        self.assertEqual(self.set_levels(sid, [now, dict(now, name="Other")])[0], 400)  # one id twice
+        later = {"name": "Gym Banner", "period": "2027-28 season", "start_date": "2027-09-01", "end_date": "2028-06-30", "event_limit": 5, "message_limit": 3}
+        saved = self.set_levels(sid, [now, later, {"level_id": "Court", "name": "Court"}])[1]
+        self.assertEqual(saved["sponsor_tiers"], ["Gym Banner", "Court"])
+        later_id = saved["sponsor_levels"][1]["level_id"]
+        self.assertNotIn(later_id, ("Banner", "Gym Banner"))
+        # Bought ahead: that level's limits, not its namesake's.
+        self.assertEqual(call(self.sponsors, "POST", site_id=sid, body={"name": "X", "level_id": later_id, "message": "Hello"})[0], 400)
+        self.assertEqual(call(self.sponsors, "POST", site_id=sid, body={"name": "X", "level_id": "gone"})[0], 400)
+        ahead = post(name="Ahead", level_id=later_id)
+        self.assertEqual((ahead["tier"], ahead["level_id"]), ("Gym Banner", later_id))
+        ev = lambda sponsor, date: call(self.schedule, "POST", site_id=sid, body={"kind": "event", "title": "E", "date": date, "sponsor_id": sponsor["sponsor_id"]})[0]
+        self.assertEqual([ev(ahead, "2027-10-01"), ev(ahead, "2027-10-02")], [201, 201])
+        self.assertEqual([ev(rows()["Old"], "2027-01-05"), ev(rows()["Old"], "2027-01-06")], [201, 400])
+        self.set_levels(sid, [now, dict(later, level_id=later_id, end_date="2028-05-31"), {"level_id": "Court", "name": "Court"}])
+        # On the website: both to buy, the sponsor bought ahead not shown yet.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
+             body={"blocks": [{"id": "s", "type": "sponsors", "props": {}}, {"id": "k", "type": "packages", "props": {"show": ["price"]}}]})
+        call(self.publish, "POST", site_id=sid)
+        page = lambda: self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("2026-27 season · Sep 1, 2026 – Jun 30, 2027", page())
+        self.assertIn("2027-28 season · Sep 1, 2027 – May 31, 2028", page())
+        self.assertIn(">Old<", page())
+        self.assertNotIn(">Ahead<", page())
+        self.at("2027-09-01")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn(">Ahead<", page())
+        self.assertNotIn(">Old<", page())  # expired
+        self.assertNotIn("2026-27 season", page())
+        self.assertEqual(page().count('<h3 class="sb-sponsor-group">Gym Banner</h3>'), 1)
 
     # Club Info
 
@@ -3785,6 +3856,45 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.refresh(sid), "not published")
 
     # News
+
+    def test_location_address_parts(self):
+        sid = self.published_club()
+        status, gym = call(self.locations, "POST", site_id=sid, body={"name": "Gym", "street": " 200 Arena Dr ", "city": "Springfield", "state": "IL", "zip": "62701", "address": "ignored"})
+        self.assertEqual((status, gym["address"], gym["street"]), (201, "200 Arena Dr, Springfield, IL 62701", "200 Arena Dr"))
+        put = lambda body: call(self.locations, "PUT", site_id=sid, location_id=gym["location_id"], body=body)[1]
+        self.assertEqual(put({"zip": ""})["address"], "200 Arena Dr, Springfield, IL")
+        self.assertEqual(put({"name": "Big Gym"})["city"], "Springfield")
+        # An editor from before the parts sends one line: they go.
+        old = put({"name": "Big Gym", "address": "5 Main St, Waco, TX"})
+        self.assertEqual((old["address"], "city" in old), ("5 Main St, Waco, TX", False))
+        self.assertEqual(put({"street": "", "city": "", "state": "", "zip": ""})["address"], "")
+
+    def test_labels_on_events_stories_and_albums(self):
+        sid = self.published_club()
+        rows = (
+            (self.schedule, "game_id", {"kind": "event", "title": "Car wash", "date": "2026-12-20"}),
+            (self.news, "post_id", {"title": "Big win", "date": "2026-12-01"}),
+            (self.albums, "album_id", {"title": "Opening night", "photos": [{"src": "https://sites.example/uploads/u/a.jpg"}]}),
+        )
+        for lam, key, body in rows:
+            status, row = call(lam, "POST", site_id=sid, body=dict(body, tags=[" Fundraiser ", "fundraiser", ""]))
+            self.assertEqual((status, row["tags"], row["title"]), (201, ["Fundraiser"], body["title"]))  # its name stays
+            at = {"site_id": sid, key: row[key]}
+            for bad in ("Fundraiser", list("abcdefg")):
+                self.assertEqual(call(lam, "PUT", body={"tags": bad}, **at)[0], 400)
+            self.assertEqual(call(lam, "PUT", body={"title": "New name"}, **at)[1]["tags"], ["Fundraiser"])
+            self.assertEqual(call(lam, "PUT", body={"tags": []}, **at)[1]["tags"], [])
+            self.assertEqual(call(lam, "POST", site_id=sid, body=body)[1]["tags"], [])
+            call(lam, "PUT", body={"tags": ["Zebra label"]}, **at)
+        # On the website: the event, the story and the album.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"], body={"blocks": [{"id": "f", "type": "feed", "props": {}}, {"id": "a", "type": "albums", "props": {}}]})
+        call(self.publish, "POST", site_id=sid)
+        html = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("New name", html)
+        self.assertEqual(html.count('<span class="sb-game-label">Zebra label</span>'), 5)  # the event's and story's popups too
+        album = [a for a in call(self.sites, "GET", site_id=sid)[1]["albums"] if a["tags"]][0]
+        call(self.albums, "PUT", site_id=sid, album_id=album["album_id"], body={"tags": ["Other"]})
+        self.assertEqual(self.refresh(sid), "republished")
 
     def test_news_validation_and_access(self):
         sid, _ = self.create_club()

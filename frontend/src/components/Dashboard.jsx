@@ -1,12 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { CLUB_TIME_ZONES, PACIFIC } from "../clubTimeZones.js";
-import { logout } from "../auth.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import ClubHome from "./ClubHome.jsx";
-import { Icon } from "./Icons.jsx";
 import { Modal } from "./Modal.jsx";
-import { WORKSPACES, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
+import { TopBar, lastClub, rememberClub } from "./TopBar.jsx";
+import { workspaceHref } from "../workspaces.js";
 
 function slugify(name) {
   return name
@@ -88,71 +87,6 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
-// A button that opens a short list of links; a click outside, Escape or
-// choosing something closes it.
-function Menu({ label, className = "", align = "left", children }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e) => !ref.current.contains(e.target) && setOpen(false);
-    const escape = (e) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      ref.current.querySelector("button").focus();
-    };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  return (
-    <div className={`home-menu ${className}`} ref={ref}>
-      <button type="button" className="home-menu-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        {label}
-        <Icon name="chevron" />
-      </button>
-      <div id={id} className={`home-menu-list ${align}`} hidden={!open} onClick={() => setOpen(false)}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-// The club last open on this browser. Storage can be blocked; Home then
-// opens the first club.
-const LAST_CLUB = "home_club";
-function lastClub() {
-  try {
-    return window.localStorage.getItem(LAST_CLUB);
-  } catch {
-    return null;
-  }
-}
-
-function ClubSwitcher({ sites, site, canRegister, onChoose }) {
-  if (sites.length === 1 && !canRegister) return <strong className="home-club-name">{site.name}</strong>;
-  return (
-    <Menu label={<span className="home-club-name">{site.name}</span>}>
-      {sites.map((s) => (
-        <button key={s.site_id} type="button" aria-current={s === site ? "true" : undefined} onClick={() => onChoose(s.site_id)}>
-          {s.logo ? <img src={s.logo} alt="" /> : <span className="home-swatch" style={{ background: s.theme?.primary || "#2f5bea" }} />}
-          <span>
-            <strong>{s.name}</strong>
-            <span className="muted small">{clubRoles(s).map((r) => WORKSPACES[r].label).join(", ")}</span>
-          </span>
-        </button>
-      ))}
-      {canRegister && <a href="#/register">Register a new club</a>}
-    </Menu>
-  );
-}
-
 export default function Dashboard({ email, registering }) {
   const [sites, setSites] = useState(null);
   const [error, setError] = useState("");
@@ -165,45 +99,15 @@ export default function Dashboard({ email, registering }) {
   }, []);
 
   const site = sites?.find((s) => s.site_id === siteId) || sites?.[0];
-  const staffRole = site && rolesOf(site)[0];
 
   function choose(id) {
     setSiteId(id);
-    try {
-      window.localStorage.setItem(LAST_CLUB, id);
-    } catch {
-      // Not remembered; the switch still works.
-    }
+    rememberClub(id);
   }
 
   return (
     <div className="dashboard">
-      <header className="home-topbar">
-        <div className="home-inner">
-          <div className="home-topbar-club">
-            <div className="logo-mark small" role="img" aria-label="Site Builder" />
-            {site ? (
-              <ClubSwitcher sites={sites} site={site} canRegister={sites.some((s) => rolesOf(s).includes("admin"))} onChoose={choose} />
-            ) : (
-              <strong>Site Builder</strong>
-            )}
-          </div>
-          <Menu
-            align="right"
-            className="home-account"
-            label={
-              <>
-                <span className="home-avatar" aria-hidden="true">{(email || "?").slice(0, 1).toUpperCase()}</span>
-                <span className="home-email">{email}</span>
-              </>
-            }
-          >
-            {staffRole && <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a>}
-            {platform && <a href="#/platform">Platform</a>}
-            <button type="button" onClick={logout}>Sign out</button>
-          </Menu>
-        </div>
-      </header>
+      <TopBar site={site} sites={sites} platform={platform} email={email} onChoose={choose} />
 
       <main>
         {site && <ClubHome key={site.site_id} site={site} email={email} />}

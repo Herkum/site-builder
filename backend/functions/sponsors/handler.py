@@ -7,26 +7,31 @@ from decimal import Decimal
 
 import boto3
 
-from common import (DEFAULT_SPONSOR_TIERS, audited, club_for_role, json_body, json_response, refresh_site)
+from common import (DEFAULT_SPONSOR_TIERS, audited, club_for_role, json_body, json_response, query_all, refresh_site,
+                    sponsor_level, sponsor_levels, with_level_dates)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
 sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
 
 # Sponsors: name, kind (a category line), website, tier, logo, message. Tiers
-# are the club's own: `sponsor_tiers` (names, in order, what renderers read)
-# and `sponsor_levels` (the same names with what each level offers; written
-# together). Saves update the live site.
-TEXT_LIMITS = {"name": 100, "kind": 100, "tier": 60}
+# are the club's own: `sponsor_tiers` (names, in order, once each, what
+# renderers group by) and `sponsor_levels` (what each level offers, written
+# together). A name can be there more than once for different dates ("Banner"
+# this season and next), so a sponsor has its level's `level_id` beside
+# `tier`, the name. Saves update the live site.
+TEXT_LIMITS = {"name": 100, "kind": 100}
+TIER_LIMIT = 60
 # A sponsor's message (plain text on its card): up to its level's
 # `message_limit`, never past MESSAGE_MAX.
 MESSAGE_MAX = 1000
 URL_LIMIT = 500
 DEFAULT_TIERS = DEFAULT_SPONSOR_TIERS
-MAX_TIERS = 10
+MAX_TIERS = 30
 LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-# When a sponsor shows on the website: from start_date through end_date
-# (ISO YYYY-MM-DD, either may be empty).
+# When a level's sponsors show on the website: from start_date through
+# end_date (ISO YYYY-MM-DD, either may be empty). Sponsors have no dates of
+# their own; ones from before can only be cleared (common.with_level_dates).
 DATE_FIELDS = ("start_date", "end_date")
 
 
@@ -54,13 +59,8 @@ def _apply_fields(sponsor, body):
     if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
         sponsor["order"] = body["order"]
     for field in DATE_FIELDS:
-        if field in body:
-            value = str(body.get(field) or "").strip()
-            if value and not _iso_date(value):
-                return "Dates look like 2026-09-01."
-            sponsor[field] = value
-    if sponsor.get("start_date") and sponsor.get("end_date") and sponsor["end_date"] < sponsor["start_date"]:
-        return "The end date can't be before the start date."
+        if field in body and not body.get(field):
+            sponsor.pop(field, None)
     if "message" in body:
         sponsor["message"] = str(body.get("message") or "").strip()[:MESSAGE_MAX]
     if not sponsor.get("name"):
@@ -68,27 +68,52 @@ def _apply_fields(sponsor, body):
     return None
 
 
-def level_details(site):
-    """The club's levels with their details ({name: level}). Levels saved
-    as names only (or the defaults) have no details: no limits."""
-    levels = site.get("sponsor_levels")
-    return {lv["name"]: lv for lv in levels if isinstance(lv, dict) and lv.get("name")} if isinstance(levels, list) else {}
+def club_levels(site):
+    """sponsor_levels(), with the names saved without details (or the
+    defaults) as levels too: no limits."""
+    levels = sponsor_levels(site)
+    names = site.get("sponsor_tiers") if isinstance(site.get("sponsor_tiers"), list) else DEFAULT_TIERS
+    known = {lv["name"] for lv in levels}
+    return levels + [{"level_id": name, "name": name} for name in names if name not in known]
+
+
+def _apply_level(sponsor, body, site):
+    """The level in `body`: its `level_id`, or its name alone (`tier`). At
+    another level, dates of the sponsor's own from before are gone."""
+    levels = club_levels(site)
+    before = sponsor_level(levels, sponsor)
+    if "level_id" in body:
+        level_id = str(body.get("level_id") or "").strip()
+        level = next((lv for lv in levels if lv["level_id"] == level_id), None)
+        if level:
+            sponsor.update(level_id=level_id, tier=level["name"])
+        elif level_id and level_id != sponsor.get("level_id"):
+            return "That level isn't there anymore. Pick another."
+    elif "tier" in body:
+        sponsor.pop("level_id", None)
+        sponsor["tier"] = str(body.get("tier") or "").strip()[:TIER_LIMIT]
+    if sponsor_level(levels, sponsor) != before:
+        for field in DATE_FIELDS:
+            sponsor.pop(field, None)
+    return None
 
 
 def _message_error(sponsor, site):
-    limit = level_details(site).get(sponsor.get("tier"), {}).get("message_limit")
+    limit = (sponsor_level(sponsor_levels(site), sponsor) or {}).get("message_limit")
     message = sponsor.get("message") or ""
     if isinstance(limit, (int, Decimal)) and len(message) > int(limit):
         return f"The {sponsor.get('tier')} level allows a message of up to {int(limit)} characters."
     return None
 
 
-# What a level may record: a price (whole dollars as cents), a description,
-# benefits (one line each), when it's offered (`start_date`/`end_date`, e.g. a
-# season; the editor copies them onto sponsors at the level), and the limits
+# What a level may record: its timeframe's name (`period`, e.g. "2026-27
+# season", so customers know which dates they're buying), a price (whole dollars as cents), a description,
+# benefits (one line each), the dates it covers (`start_date`/`end_date`;
+# sponsors at the level get them and stop showing after the end), and the limits
 # the site enforces: sponsor events (`event_limit`) and message length
 # (`message_limit`). An unset limit = none.
-LEVEL_TEXT = {"description": 1000}
+LEVEL_TEXT = {"period": 60, "description": 1000}
+LEVEL_ID_LIMIT = 60
 MAX_BENEFITS, BENEFIT_LIMIT = 12, 120
 LEVEL_NUMBERS = {"price_cents": 100_000_000, "event_limit": 100, "message_limit": MESSAGE_MAX}
 
@@ -99,7 +124,10 @@ def _clean_level(raw):
         raw = {"name": raw}
     if not isinstance(raw, dict):
         return None, "Invalid level."
-    level = {"name": str(raw.get("name") or "").strip()[: TEXT_LIMITS["tier"]]}
+    level = {"name": str(raw.get("name") or "").strip()[: TIER_LIMIT]}
+    level_id = str(raw.get("level_id") or "").strip()[:LEVEL_ID_LIMIT]
+    if level_id:
+        level["level_id"] = level_id
     for field, limit in LEVEL_TEXT.items():
         value = str(raw.get(field) or "").strip()[:limit]
         if value:
@@ -130,8 +158,10 @@ def _clean_level(raw):
     return level, None
 
 
-def _clean_levels(raw):
-    """The club's levels, in order, unique by name: (levels, error)."""
+def _clean_levels(raw, before):
+    """The club's levels, in order: (levels, error). Each gets a `level_id`;
+    one sent without takes the level it's named after in `before`, the
+    club's levels now. The same name twice needs another timeframe."""
     if not isinstance(raw, list) or len(raw) > MAX_TIERS:
         return None, f"Up to {MAX_TIERS} levels."
     levels = []
@@ -139,9 +169,59 @@ def _clean_levels(raw):
         level, error = _clean_level(item)
         if error:
             return None, error
-        if level["name"] and level["name"] not in {lv["name"] for lv in levels}:
+        if level["name"]:
             levels.append(level)
+    shown = set()
+    for level in levels:
+        key = (level["name"].lower(), level.get("period", "").lower(), level.get("start_date"), level.get("end_date"))
+        if key in shown:
+            return None, f"There are two {level['name']} levels for the same timeframe. Give one other dates or another timeframe name."
+        shown.add(key)
+    taken = {level["level_id"] for level in levels if "level_id" in level}
+    if len(taken) != sum("level_id" in level for level in levels):
+        return None, "Invalid levels."
+    for level in levels:
+        if "level_id" not in level:
+            same = next((lv["level_id"] for lv in before if lv["name"] == level["name"] and lv["level_id"] not in taken), None)
+            level["level_id"] = same or str(uuid.uuid4())
+            taken.add(level["level_id"])
     return levels, None
+
+
+def _move_sponsors(site_id, before, levels):
+    """Sponsors follow their level to its new name. Dates of their own from
+    before that were copies of the level's go, so its new ones count. When
+    their level is removed they keep its dates, so none that had ended comes
+    back. Returns the sponsors changed. Runs before
+    the levels are saved, so a save that fails halfway can be tried again."""
+    old, new = {lv["level_id"]: lv for lv in before}, {lv["level_id"]: lv for lv in levels}
+    dates = lambda row: tuple(row.get(f) or "" for f in DATE_FIELDS)
+    changed_ids = {i for i in old.keys() & new.keys() if old[i]["name"] != new[i]["name"] or dates(old[i]) != dates(new[i])}
+    # Names that will be on more than one level: their sponsors need the id.
+    names = [lv["name"] for lv in levels]
+    changed_ids |= {i for i in old.keys() & new.keys() if names.count(new[i]["name"]) > 1}
+    removed_ids = old.keys() - new.keys()
+    if not changed_ids and not removed_ids:
+        return []
+    moved = []
+    for sponsor in query_all(sponsors_table, site_id):
+        level_id = (sponsor_level(before, sponsor) or {}).get("level_id")
+        if level_id in removed_ids:
+            dated = with_level_dates({"sponsor_levels": before}, [sponsor])[0]
+            after = dict(sponsor, level_id=level_id, **{f: dated[f] for f in DATE_FIELDS if dated[f]})
+            if after != sponsor:
+                sponsors_table.put_item(Item=after)
+                moved.append(after)
+        if level_id not in changed_ids:
+            continue
+        after = dict(sponsor, level_id=level_id, tier=new[level_id]["name"])
+        for field in DATE_FIELDS:
+            if field in after and (after[field] or "") == (old[level_id].get(field) or ""):
+                del after[field]
+        if after != sponsor:
+            sponsors_table.put_item(Item=after)
+            moved.append(after)
+    return moved
 
 
 def _clean_tiers(tiers):
@@ -150,10 +230,14 @@ def _clean_tiers(tiers):
         return None, f"Up to {MAX_TIERS} tiers."
     cleaned = []
     for tier in tiers:
-        name = str(tier or "").strip()[: TEXT_LIMITS["tier"]]
+        name = str(tier or "").strip()[: TIER_LIMIT]
         if name and name not in cleaned:
             cleaned.append(name)
     return cleaned, None
+
+
+def _apply(sponsor, body, site):
+    return _apply_level(sponsor, body, site) or _apply_fields(sponsor, body) or _message_error(sponsor, site)
 
 
 @audited
@@ -171,35 +255,37 @@ def handler(event, context):
     if method == "PUT" and event.get("routeKey", "").endswith("/sponsor-tiers"):
         body = json_body(event)
         if "levels" in body:
-            levels, error = _clean_levels(body.get("levels"))
+            levels, error = _clean_levels(body.get("levels"), club_levels(site))
         else:
             tiers, error = _clean_tiers(body.get("tiers"))
-            details = level_details(site)
-            levels = [details.get(t, {"name": t}) for t in tiers or []]
+            before = club_levels(site)
+            levels = [lv for t in tiers or [] for lv in [b for b in before if b["name"] == t] or [{"level_id": str(uuid.uuid4()), "name": t}]]
         if error:
             return json_response(400, {"error": error})
-        tiers = [lv["name"] for lv in levels]
+        moved = _move_sponsors(site_id, club_levels(site), levels)
+        tiers = list(dict.fromkeys(lv["name"] for lv in levels))
         sites_table.update_item(
             Key={"site_id": site_id},
             UpdateExpression="SET sponsor_tiers = :t, sponsor_levels = :l",
             ExpressionAttributeValues={":t": tiers, ":l": levels},
         )
         refresh_site(site_id)
-        return json_response(200, {"sponsor_tiers": tiers, "sponsor_levels": levels})
+        return json_response(200, {"sponsor_tiers": tiers, "sponsor_levels": levels, "sponsors": moved})
 
     if method == "POST" and not sponsor_id:
-        tiers = site.get("sponsor_tiers") if isinstance(site.get("sponsor_tiers"), list) else DEFAULT_TIERS
+        first = next(iter(club_levels(site)), {})
         sponsor = {
             "site_id": site_id,
             "sponsor_id": str(uuid.uuid4()),
             "kind": "",
             "website": "",
             "logo": "",
-            "tier": tiers[0] if tiers else "",
+            "tier": first.get("name", ""),
+            "level_id": first.get("level_id", ""),
             # New sponsors go to the end of their tier.
             "order": int(time.time() * 1000),
         }
-        error = _apply_fields(sponsor, json_body(event)) or _message_error(sponsor, site)
+        error = _apply(sponsor, json_body(event), site)
         if error:
             return json_response(400, {"error": error})
         sponsors_table.put_item(Item=sponsor)
@@ -211,7 +297,7 @@ def handler(event, context):
         return json_response(404, {"error": "not found"})
 
     if method == "PUT":
-        error = _apply_fields(sponsor, json_body(event)) or _message_error(sponsor, site)
+        error = _apply(sponsor, json_body(event), site)
         if error:
             return json_response(400, {"error": error})
         sponsors_table.put_item(Item=sponsor)

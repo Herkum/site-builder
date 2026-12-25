@@ -4,6 +4,7 @@ import { toCents } from "../registration.js";
 import { teamLabel } from "../teams.js";
 import { formatDate, todayIso } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // Billing (the billing Lambda). Admins and Accounting bill families (one,
 // a team's, or every family), record payments the club received, give
@@ -948,7 +949,7 @@ function RecurringPanel({ siteId, data, onChanged }) {
                 <td>{s.all ? "Every family" : s.team_id ? `${teamName(s.team_id)} (each player)` : familyName(s.family_id)}</td>
                 <td className="num">{dollars(s.amount_cents)}</td>
                 <td className="muted small">Day {s.day} from {s.start_month}{s.end_month ? ` to ${s.end_month}` : ""}{s.due_days ? `, due ${s.due_days} days later` : ""}</td>
-                <td className="row-actions"><button className="btn btn-sm btn-ghost" onClick={() => setEditing(s)}>Edit</button></td>
+                <td className="row-actions"><IconButton icon="edit" label="Edit" onClick={() => setEditing(s)} /></td>
               </tr>
             ))}
           </tbody>
@@ -1017,7 +1018,7 @@ function ScheduleModal({ siteId, data, schedule, onDone, onClose }) {
       footer={
         <>
           {error && <span className="error-text">{error}</span>}
-          {existing && <button className="btn btn-ghost danger-text" disabled={busy} onClick={remove}>Delete</button>}
+          {existing && <IconButton icon="trash" label="Delete recurring bill" className="danger outline" disabled={busy} onClick={remove} />}
           <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
         </>

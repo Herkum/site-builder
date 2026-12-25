@@ -219,6 +219,40 @@ def player_may_sign_in(player, today):
 DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
 
 
+def sponsor_levels(site):
+    """The club's levels with details, each with its `level_id` (levels
+    saved before ids go by their name). Two may share a name: the same level
+    for different dates."""
+    levels = site.get("sponsor_levels")
+    rows = [lv for lv in levels if isinstance(lv, dict) and lv.get("name")] if isinstance(levels, list) else []
+    return [dict(lv, level_id=lv.get("level_id") or lv["name"]) for lv in rows]
+
+
+def sponsor_level(levels, sponsor):
+    """A sponsor's level among sponsor_levels(), or None: by its `level_id`,
+    or by name for sponsors saved before ids."""
+    wanted = sponsor.get("level_id")
+    if wanted:
+        return next((lv for lv in levels if lv["level_id"] == wanted), None)
+    tier = sponsor.get("tier")
+    return next((lv for lv in levels if lv["level_id"] == tier), None) or next((lv for lv in levels if lv["name"] == tier), None)
+
+
+def with_level_dates(site, sponsors):
+    """Sponsors with the dates they show on the website: their level's.
+    Dates of a sponsor's own, from before levels had them all, can only
+    shorten that (the later start, the earlier end), so one that had ended
+    stays ended."""
+    levels = sponsor_levels(site)
+    rows = []
+    for s in sponsors:
+        level = sponsor_level(levels, s) or {}
+        starts = [d for d in (level.get("start_date"), s.get("start_date")) if d]
+        ends = [d for d in (level.get("end_date"), s.get("end_date")) if d]
+        rows.append(dict(s, start_date=max(starts, default=""), end_date=min(ends, default="")))
+    return rows
+
+
 MAX_TEAM_PARENTS = 6
 
 # No Players + Coaches group (messages Lambda) for Under-14 teams: a
@@ -330,6 +364,24 @@ def keep_preview(row, field):
     photo, preview = str(row.get(field) or ""), str(row.get(f"{field}_preview") or "")
     stem = photo.rsplit(".", 1)[0] if "." in photo.rsplit("/", 1)[-1] else ""
     row[f"{field}_preview"] = preview if stem and preview == f"{stem}.preview.jpg" else ""
+
+
+MAX_TAGS, TAG_LIMIT = 6, 30
+
+
+def clean_tags(value):
+    """The labels on a game, event, story or album, each once whatever its
+    case: (tags, error)."""
+    if not isinstance(value or [], list):
+        return None, "Invalid labels."
+    cleaned = []
+    for tag in value or []:
+        tag = str(tag).strip()[:TAG_LIMIT]
+        if tag and tag.lower() not in {t.lower() for t in cleaned}:
+            cleaned.append(tag)
+    if len(cleaned) > MAX_TAGS:
+        return None, f"Up to {MAX_TAGS} labels."
+    return cleaned, None
 
 
 def query_all(table, site_id, **extra):

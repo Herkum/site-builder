@@ -3,6 +3,7 @@ import { api, tooLarge } from "../api.js";
 import { imagePreview, videoStill } from "../media.js";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // A typed color (hex with or without #, or a CSS name) as #rrggbb, via the
 // browser's parser; "" if it isn't one.
@@ -87,6 +88,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cropping, setCropping] = useState(null); // the picked file, while it's cropped
+  const [linking, setLinking] = useState(false); // typing an image's URL
 
   function pick(file) {
     if (!file) return;
@@ -140,9 +142,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
           {busy ? "Uploading…" : value ? "Replace" : "Upload"}
         </button>
         {value && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange("", "")}>
-            Remove
-          </button>
+          <IconButton icon="trash" label="Remove picture" className="danger" onClick={() => onChange("", "")} />
         )}
       </div>
       <input
@@ -152,8 +152,11 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
         hidden
         onChange={(e) => pick(e.target.files[0])}
       />
-      {!field.uploadOnly && <input
+      {/* Only until there's a picture: an uploaded one's URL is no use to anyone. */}
+      {!field.uploadOnly && (!value || linking) && <input
         className="image-url"
+        onFocus={() => setLinking(true)}
+        onBlur={() => setLinking(false)}
         placeholder="…or paste an image URL"
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
@@ -937,6 +940,8 @@ function Field({ field, value, onChange, visual }) {
   if (kind === "chips") return <ToggleChips field={field} value={value} onChange={onChange} />;
   if (kind === "stepper") return <Stepper field={field} value={value} onChange={onChange} />;
   if (kind) return <Choices field={field} value={value} onChange={onChange} kind={kind} />;
+  // A control of the screen's own (the schedule's tags).
+  if (field.control) return field.control(value, onChange);
   switch (field.type) {
     case "textarea":
       return (

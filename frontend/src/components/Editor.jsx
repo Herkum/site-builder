@@ -18,6 +18,7 @@ import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from 
 import { SponsorsSection } from "./Sponsors.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
+import { ScreenBar } from "./TopBar.jsx";
 import Preview from "./Preview.jsx";
 import PublishReview from "./PublishReview.jsx";
 import BlockMenu from "./BlockMenu.jsx";
@@ -604,32 +605,16 @@ export default function Editor({ siteId, workspace, action }) {
 
   return (
     <div className="editor">
-      <header className="topbar">
-        {/* Only the current task: Home, where you are, and (Web Builder only)
-            its tools. Other tasks are reached from the home screen. */}
-        <div className="topbar-left">
-          {section === "pages" ? (
-            <>
-              <a className="icon-button home-icon" href="#/" aria-label="Home" title="Home">
-                <Icon name="home" size={20} />
-              </a>
-              <strong className="builder-title">{site.name} website</strong>
-            </>
-          ) : (
-            <>
-              <a className="btn home-button" href="#/">
-                <Icon name="home" />
-                Home
-              </a>
-              <div className="task-title">
-                <strong>
-                  {site.name} · {ACTIONS[section]?.label || ""}
-                </strong>
-                {role && <span className="muted small">{WORKSPACES[role].label}</span>}
-              </div>
-            </>
-          )}
-          {section === "pages" && (
+      {section !== "pages" ? (
+        <ScreenBar site={site} name={ACTIONS[section]?.label || ""} role={role && WORKSPACES[role].label} />
+      ) : (
+        <header className="topbar">
+          {/* Web Builder: Home, and its tools. */}
+          <div className="topbar-left">
+            <a className="icon-button home-icon" href="#/" aria-label="Home" title="Home">
+              <Icon name="home" size={20} />
+            </a>
+            <strong className="builder-title">{site.name} website</strong>
             <div className="segmented builder-mode" role="tablist" aria-label="Web Builder">
               {[
                 ["build", "Pages"],
@@ -640,35 +625,29 @@ export default function Editor({ siteId, workspace, action }) {
                 </button>
               ))}
             </div>
-          )}
-        </div>
-        <div className="topbar-right">
-          {section === "pages" && (
+          </div>
+          <div className="topbar-right">
             <span className="undo-buttons">
               <IconButton icon="undo" label="Undo (⌘Z)" disabled={!history.canUndo} onClick={history.undo} />
               <IconButton icon="undo" label="Redo (⇧⌘Z)" className="redo-button" disabled={!history.canRedo} onClick={history.redo} />
             </span>
-          )}
-          {section === "pages" && (
             <span className={`publish-status status-${statusKind}`} role="status" title={autosave.error || SAVE_LABELS[autosave.state]}>
               {statusLabel}
             </span>
-          )}
-          {section === "pages" && site.published_at && (
-            <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
-              View live site
-            </a>
-          )}
-          {ws.publish && section === "pages" && (
-            <button className="btn btn-primary" onClick={openReview} disabled={publishing}>
-              {publishing ? "Publishing…" : publishLabel({ site, changes })}
-            </button>
-          )}
-          {section === "pages" && (
+            {site.published_at && (
+              <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
+                View live site
+              </a>
+            )}
+            {ws.publish && (
+              <button className="btn btn-primary" onClick={openReview} disabled={publishing}>
+                {publishing ? "Publishing…" : publishLabel({ site, changes })}
+              </button>
+            )}
             <PublishMenu site={site} canPublish={!!ws.publish} onHelp={() => openModal("help")} onUnpublish={() => openModal("unpublish")} />
-          )}
-        </div>
-      </header>
+          </div>
+        </header>
+      )}
       {(publishError || autosave.error) && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
       {section === "pages" && conflict && (
         <div className="banner-conflict" role="alert">

@@ -3621,6 +3621,12 @@ table.sb-roster {
   margin: 0;
 }
 
+.sb-package-when {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
 .sb-package-price {
   margin: 0;
   color: var(--sb-ink, var(--sb-primary));

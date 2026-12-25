@@ -2,6 +2,7 @@ import { clubTimeZone } from "../clubTimeZones.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { albumPages, renderPage } from "../render/render.js";
 import siteCss from "../../../shared/site.css?raw";
+import { withLevelDates } from "../sponsors.js";
 
 // The generic player picture for development (frontend/public/dev/player.svg),
 // as a full URL since the preview frame has no address of its own.
@@ -390,7 +391,7 @@ export default function Preview({
             players: previewPlayers,
             locations,
             albums,
-            sponsors,
+            sponsors: withLevelDates({ sponsor_tiers: sponsorTiers, sponsor_levels: sponsorLevels }, sponsors),
             sponsor_tiers: sponsorTiers,
             sponsor_levels: sponsorLevels,
             programs,

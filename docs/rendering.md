@@ -169,10 +169,13 @@ default); classes only for non-default choices.
   "Thank you for supporting <club>.").
 - **Sponsor packages** (`packages`): the club's levels in tier order
   (`sponsor_tiers` with `sponsor_levels` details, `clubLevels`/
-  `club_levels`; a level with only a name shows just its name)
-  offered on `today` (level `start_date`/`end_date`, `offeredLevels`/
-  `offered_levels`; in the fingerprint) as `cards`/`list`; `levels`
-  limits which; `show` price/description/benefits (unset = all); price
+  `club_levels`; a level with only a name shows just its name; one name
+  can be several levels, for different dates) that haven't ended on
+  `today` (`offeredLevels`/`offered_levels`; in the fingerprint): ones
+  still to start are there to buy ahead. `cards`/`list`; `levels` limits
+  which, by name; `show` dates/price/description/benefits (unset = all).
+  Dates (`period` and start/end, `sb-package-when`) show anyway on a level
+  still to start or a name that's there twice. Price
   from whole cents (`packagePrice`/`package_price`: "$1,500",
   "$750.50"); one button under the packages (`buttonText`/`buttonUrl`,
   `sb-packages-cta`, default

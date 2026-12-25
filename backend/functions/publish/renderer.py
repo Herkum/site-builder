@@ -1143,17 +1143,18 @@ def _current_posts(posts, schedule, today, locations=None):
                 "link": g.get("link"),
                 "image": "",
                 "album_id": g.get("album_id"),
+                "extra": _label_pills(g),
             }
             for g in _list(schedule)
             if g.get("kind") == "event" and _parse_date(g.get("date")) and not schedule_past(g, today)
         ),
         key=lambda p: _str(p.get("date")),
     )
-    # Stories are never events, and never carry the renderer-built markup game
-    # posts have (`extra`, `place_html`), whatever a row holds.
+    # Stories are never events, and the renderer-built markup posts have
+    # (`extra`, `place_html`) is never a row's own.
     news = sorted(
         (
-            dict(p, kind="news", extra="", place_html=None)
+            dict(p, kind="news", extra=_label_pills(dict(p, kind="news")), place_html=None)
             for p in _list(posts)
             if _str(p.get("date"))
             and _str(p.get("date")) <= today
@@ -1257,8 +1258,8 @@ def _post_where(post):
 
 
 def _post_extra(post):
-    """A game's tags and score on a Schedule & News post (markup built by
-    the renderer, never typed); stories have none."""
+    """A post's labels, and a game's score (markup built by the renderer,
+    never typed)."""
     return f'<span class="sb-post-extra">{post["extra"]}</span>' if _str(post.get("extra")) else ""
 
 
@@ -1655,13 +1656,14 @@ def _game_location(g, places):
     return esc(name)
 
 
-def _game_label(g):
-    """A game's tags as pills (or the single `title` label games had before
-    tags). Practices and events have none."""
-    if not _is_game(g):
+def _label_pills(g):
+    """A game's, event's, story's or album's labels (`tags`) as pills; for a
+    game without any, the single `title` label games had before. Practices
+    have none."""
+    if g.get("kind") == "practice":
         return ""
     tags = [t for t in g["tags"] if isinstance(t, str) and t] if isinstance(g.get("tags"), list) else []
-    labels = tags or ([g["title"]] if _str(g.get("title")) else [])
+    labels = tags or ([g["title"]] if _is_game(g) and _str(g.get("title")) else [])
     return "".join(f' <span class="sb-game-label">{esc(t)}</span>' for t in labels)
 
 
@@ -1713,7 +1715,7 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
                 f'<span>{MONTHS[date["mo"] - 1]}</span></div>'
                 '<div class="sb-game-text">'
                 + (f'<p class="sb-game-team">{esc(team_label(g))}</p>' if show_team and team_label(g) else "")
-                + f'<p class="sb-game-matchup">{esc(_matchup(g))}{_game_label(g)}</p>'
+                + f'<p class="sb-game-matchup">{esc(_matchup(g))}{_label_pills(g)}</p>'
                 + (f'<p class="sb-game-meta">{meta}</p>' if meta else "")
                 + _event_details(g, False)
                 + _game_result(g)
@@ -1729,7 +1731,7 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
             who = (f"{team_label(g)}: " if show_team and team_label(g) else "") + _matchup(g)
             items.append(
                 f'<li class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}><span class="sb-game-when">{esc(when)}</span>'
-                f'<span class="sb-game-matchup">{esc(who)}{_game_label(g)}</span>{_game_result(g)}{_event_link(g)}{photos(g)}</li>'
+                f'<span class="sb-game-matchup">{esc(who)}{_label_pills(g)}</span>{_game_result(g)}{_event_link(g)}{photos(g)}</li>'
             )
         return f'<ul class="sb-game-list">{"".join(items)}</ul>'
     # Table: one per month (by first day), like basketball-website's list.
@@ -1751,7 +1753,7 @@ def _render_schedule(rows, layout, team_label, show_team, places, photos, page_n
     for month in months:
         body = "".join(
             f'<tr class="{_kind_class(g).strip()}"{team_attr(g)}{page_attr(i)}>'
-            f'<td class="sb-col-event"><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_game_label(g)}{_game_notes(g)}'
+            f'<td class="sb-col-event"><span class="sb-game-matchup">{esc(_matchup(g))}</span>{_label_pills(g)}{_game_notes(g)}'
             f"{_event_details(g, True)}{_event_link(g)}{photos(g)}</td>"
             f'<td class="sb-col-date">{esc(_numeric_when(g))}</td><td class="sb-col-time">{esc(_time_label(g))}</td>'
             + (f'<td class="sb-col-team">{esc(team_label(g))}</td>' if show_team else "")
@@ -2483,6 +2485,10 @@ def _album_item(photo):
     )
 
 
+def _album_labels(album):
+    return _post_extra({"extra": _label_pills({"kind": "album", "tags": album.get("tags")})})
+
+
 def _album_cards(p, ctx):
     """Every album with photos (newest first, `limit` of them) as cards
     linking to each album's page. Mirrors albumCards."""
@@ -2502,7 +2508,7 @@ def _album_cards(p, ctx):
                 if cover
                 else '<div class="sb-album-cover sb-album-nocover"></div>'
             )
-            + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3><p class="sb-post-meta">{esc(meta)}</p></div></a>'
+            + f'<div class="sb-album-text"><h3>{esc(_str(a.get("title")) or "Photos")}</h3>{_album_labels(a)}<p class="sb-post-meta">{esc(meta)}</p></div></a>'
         )
     return cards
 
@@ -2518,13 +2524,14 @@ def _photo_items(kind, p, ctx):
 
 
 def _photo_head(kind, p, ctx):
-    """The album's title, date, and description, else the block's heading."""
+    """The album's title, labels, date, and description, else the block's heading."""
     if kind != "album":
         return _block_heading(p)
     album = _albums_by_id(ctx.get("albums")).get(_str(p.get("album")))
     date = _format_date(album.get("date"))
     return (
         f'<h2>{esc(_str(album.get("title")) or "Photos")}</h2>'
+        + _album_labels(album)
         + (f'<p class="sb-post-meta">{esc(date)}</p>' if date else "")
         + _paragraphs(album.get("description"))
     )
@@ -2785,14 +2792,17 @@ def _store(block, p, ctx):
 
 
 # Sponsor packages ("Become a sponsor"): the club's levels with details
-# (ctx["sponsor_levels"]) offered on `today` (their start_date/end_date;
-# every level without a today), as cards or a list. `levels` limits which;
-# `show` picks price, description, benefits (unset = all); a button per
+# (ctx["sponsor_levels"]) that haven't ended on `today`: next season's are
+# there to buy ahead (every level without a today), as cards or a list.
+# `levels` limits which; `show` picks dates (the level's `period` and its
+# start_date/end_date), price, description, benefits (unset = all). The dates
+# show whatever `show` says on a level that hasn't started, or whose name is
+# there twice: customers need to know which one they're buying. A button per
 # package (`buttonText`/`buttonUrl`, tags filled, so mailto:{{club.email}}
 # works); `note` Markdown under them. Nothing to show: the preview says so;
 # published pages skip the block.
 PACKAGE_LAYOUTS = ("cards", "list")
-PACKAGE_SHOW = ("price", "description", "benefits")
+PACKAGE_SHOW = ("dates", "price", "description", "benefits")
 
 
 def package_price(value):
@@ -2807,32 +2817,47 @@ def package_price(value):
 
 def club_levels(tiers, levels):
     """The club's levels in tier order (`sponsor_tiers`, else the defaults),
-    each with its `sponsor_levels` details, or just its name."""
+    each with its `sponsor_levels` details (every one of that name, for
+    different dates), or just its name."""
     names = [t for t in tiers if isinstance(t, str) and t] if isinstance(tiers, list) else SPONSOR_TIERS
     details = {}
     for lv in _list(levels):
         name = _str(lv.get("name"))
-        if name and name not in details:
-            details[name] = lv
-    return [details.get(name) or {"name": name} for name in names]
+        if name:
+            details.setdefault(name, []).append(lv)
+    return [lv for name in dict.fromkeys(names) for lv in details.get(name) or [{"name": name}]]
 
 
 def offered_levels(levels, today):
-    """Named levels offered on `today` (all when today is empty), in order."""
+    """Named levels that haven't ended on `today` (all when today is empty),
+    in order. One that hasn't started is there to buy ahead."""
     def offered(lv):
-        start = _str(lv.get("start_date")) if _parse_date(lv.get("start_date")) else ""
         end = _str(lv.get("end_date")) if _parse_date(lv.get("end_date")) else ""
-        return not today or ((not start or start <= today) and (not end or today <= end))
+        return not today or not end or today <= end
 
     return [lv for lv in _list(levels) if _str(lv.get("name")) and offered(lv)]
 
 
+def level_upcoming(level, today):
+    start = _str(level.get("start_date")) if _parse_date(level.get("start_date")) else ""
+    return bool(today and start and today < start)
+
+
+def _package_when(level):
+    """"2026-27 season · Sep 1, 2026 – Jun 30, 2027", from what it has."""
+    start, end = _format_date(level.get("start_date")), _format_date(level.get("end_date"))
+    dates = f"{start} – {end}" if start and end else f"From {start}" if start else f"Until {end}" if end else ""
+    return " · ".join(x for x in (_str(level.get("period")), dates) if x)
+
+
 def _package(level, show):
+    when = _package_when(level) if "dates" in show else ""
     price = package_price(level.get("price_cents")) if "price" in show else ""
     benefits = [b for b in level.get("benefits") if isinstance(b, str) and b] if isinstance(level.get("benefits"), list) else []
     description = _paragraphs(level.get("description")) if "description" in show else ""
     return (
         f'<div class="sb-package"><h3>{esc(level.get("name"))}</h3>'
+        + (f'<p class="sb-package-when">{esc(when)}</p>' if when else "")
         + (f'<p class="sb-package-price">{esc(price)}</p>' if price else "")
         + (f'<div class="sb-package-desc">{description}</div>' if description else "")
         + ('<ul class="sb-package-benefits">' + "".join(f"<li>{esc(b)}</li>" for b in benefits) + "</ul>" if "benefits" in show and benefits else "")
@@ -2850,10 +2875,12 @@ def _packages(block, p, ctx):
     if not levels:
         if not ctx.get("preview"):
             return ""
-        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No sponsor levels offered today. Check the levels and their dates in the Sponsors action."))
+        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No sponsor levels to offer. Check the levels and their dates under Sponsors."))
     note_html = _markdown(_str(p.get("note")))
     note = f'<div class="sb-package-note">{note_html}</div>' if note_html else ""
-    cards = "".join(_package(lv, show) for lv in levels)
+    names = [_str(lv.get("name")) for lv in levels]
+    today = _str(ctx.get("today"))
+    cards = "".join(_package(lv, ["dates", *show] if level_upcoming(lv, today) or names.count(_str(lv.get("name"))) > 1 else show) for lv in levels)
     # One button for the whole block, under the packages.
     cta = _button(p.get("buttonText"), p.get("buttonUrl"))
     cta = f'<div class="sb-packages-cta">{cta}</div>' if cta else ""
@@ -3101,7 +3128,7 @@ def _feed(block, p, ctx):
     # Table and Calendar: stories as rows of their own kind.
     story_rows = [
         ({"kind": "news", "game_id": post.get("post_id"), "title": post.get("title"), "date": post.get("date"), "details": post.get("body"),
-          "album_id": post.get("album_id")}, _parse_date(post.get("date")))
+          "album_id": post.get("album_id"), "tags": post.get("tags")}, _parse_date(post.get("date")))
         for post in stories
     ]
     dated = sorted(rows + [row for row in story_rows if row[1]], key=_by_date_time)
@@ -3130,7 +3157,7 @@ def _feed(block, p, ctx):
             "link": g.get("link") if g.get("kind") == "event" else "",
             "image": "",
             "album_id": g.get("album_id"),
-            "extra": _game_label(g) + _game_result(g),
+            "extra": _label_pills(g) + _game_result(g),
             # For the popup: the place with its map link, and the team when
             # the title omits it (one-team block).
             "place_html": _game_location(g, places),

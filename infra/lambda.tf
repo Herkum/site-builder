@@ -437,7 +437,8 @@ locals {
         },
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          # Query: sponsors follow their level's new name.
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.sponsors.arn
         },
       ]

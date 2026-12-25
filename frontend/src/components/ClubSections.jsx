@@ -1,14 +1,16 @@
 import { useRef, useState } from "react";
 import { clubTimeZone } from "../clubTimeZones.js";
 import { guardianExtraFields, playersGroupAllowed, teamLabel } from "../teams.js";
-import { CSV_TEMPLATE, gamesFromCsv } from "../csvGames.js";
+import { STATES, addressParts, joinAddress } from "../address.js";
+import { CSV_COLUMNS, gamesFromCsv, sampleCsv } from "../csvGames.js";
 import { api, familyFiles } from "../api.js";
 import { FieldList } from "./Fields.jsx";
+import { BandTabs, some } from "./HomeLook.jsx";
 import { FileLog, FilesPanel, PlayerFilesModal } from "./PlayerFiles.jsx";
-import { IconButton, IconLabel } from "./Icons.jsx";
+import { Icon, IconButton, IconLabel, WithTooltip } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
-import { clubLevels, eventUsage } from "../sponsors.js";
+import { clubLevels, eventUsage, levelLabel, levelOf } from "../sponsors.js";
 import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
 
 // Club data screens. Each gets the club's state from the Editor and
@@ -824,7 +826,6 @@ export function ParentsSection({ club, setClub }) {
           setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }));
           setPage(0);
         }}
-        buttonClass="btn btn-sm"
         compact
         rowClass={(f) => (f.access.off ? "row-disabled" : "")}
         footer={
@@ -939,9 +940,7 @@ export function ParentsSection({ club, setClub }) {
         ]}
         rowActions={(f) => (
           <>
-            <button className="btn btn-sm" onClick={() => setEditing({ family: f })}>
-              Edit
-            </button>
+            <IconButton icon="edit" label="Edit family" onClick={() => setEditing({ family: f })} />
             <IconButton
               icon="trash"
               label="Delete family"
@@ -1206,7 +1205,6 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           )
         }
         rowKey={(r) => r.email}
-        buttonClass="btn btn-sm"
         rowClass={(r) => (r.accessDisabled ? "row-disabled" : "")}
         columns={[
           {
@@ -1349,22 +1347,63 @@ function postStatus(post, today) {
   return post.end_date && post.end_date < today ? "Ended" : "Showing";
 }
 
-function NewsList({ club, setClub }) {
+// A date in a table, as a tile: "28 Dec". Its tooltip is the whole date.
+function DateCell({ date }) {
+  if (!date) return "—";
+  const d = new Date(`${date}T12:00:00`);
+  return (
+    <WithTooltip className="home-list-date date-cell" label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}>
+      <strong>{d.getDate()}</strong>
+      {d.toLocaleDateString(undefined, { month: "short" })}
+    </WithTooltip>
+  );
+}
+
+// Longer text behind an icon in a table's row, and the album it links to.
+function NoteIcon({ text }) {
+  return <IconLabel className="grid-icon" icon="note" label={text.length > 300 ? `${text.slice(0, 300)}…` : text} />;
+}
+function AlbumIcon({ club, id }) {
+  return <IconLabel className="grid-icon" icon="image" label={`Photo album: ${(club.albums || []).find((a) => a.album_id === id)?.title || "?"}`} />;
+}
+
+const STATUS_PILLS = { Showing: "pill pill-live", Scheduled: "pill pill-warn" };
+
+function NewsList({ club, setClub, tabs }) {
   const { site, news } = club;
   const today = todayIso();
   const sorted = [...news].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const when = (p) => (p.end_date ? dateRange(p.date, p.end_date) : formatDate(p.date));
 
   return (
     <RecordSection
       title="News"
       intro="Stories for the club's site, shown by News & Events blocks (with upcoming events from Events). They appear and expire on their dates, and the live site updates automatically."
+      band={{ site, note: `${some(news.filter((p) => postStatus(p, today) === "Showing").length, "story", "stories")} showing on the website.`, below: tabs }}
+      listTitle="Stories"
       items={sorted}
       rowKey={(p) => p.post_id}
+      compact
+      rowClass={(p) => (postStatus(p, today) === "Ended" ? "past" : "")}
       columns={[
-        { label: "Title", render: (p) => <strong>{p.title}</strong> },
-        { label: "Dates", render: when },
-        { label: "On the site", render: (p) => postStatus(p, today) },
+        { label: "Goes up", render: (p) => <DateCell date={p.date} /> },
+        { label: "Comes down", render: (p) => <DateCell date={p.end_date} /> },
+        {
+          label: "Headline",
+          lead: true,
+          render: (p) => (
+            <span className="game-name">
+              {(p.image_preview || p.image) && <img className="news-thumb" src={p.image_preview || p.image} alt="" />}
+              <strong title={p.title}>{p.title}</strong>
+              {p.body && <NoteIcon text={p.body} />}
+              {p.album_id && <AlbumIcon club={club} id={p.album_id} />}
+            </span>
+          ),
+        },
+        LABELS_COLUMN,
+        {
+          label: "On the site",
+          render: (p) => (postStatus(p, today) === "Ended" ? "" : <span className={STATUS_PILLS[postStatus(p, today)]}>{postStatus(p, today)}</span>),
+        },
       ]}
       fields={() => [
         { name: "title", label: "Headline", type: "text" },
@@ -1378,17 +1417,20 @@ function NewsList({ club, setClub }) {
           type: "select",
           options: albumOptions(club.albums),
           hint: "Adds a Photos link to the story on the site. Make albums under Photos.",
+          half: true,
         },
+        labelsField(club, "Fundraiser"),
       ]}
-      newRecord={{ title: "", date: today, end_date: "", image: "", body: "", album_id: "" }}
+      newRecord={{ title: "", date: today, end_date: "", image: "", body: "", album_id: "", tags: [] }}
       addLabel="Story"
       emptyText="No news yet."
       deleteMessage={(p) => `“${p.title}” will be deleted and removed from the live site.`}
       onSave={async (values, post) => {
-        const { title, date, end_date, image, image_preview = "", body, album_id = "" } = values;
-        const fields = { title, date, end_date, image, image_preview, body, album_id };
+        const { title, date, end_date, image, image_preview = "", body, album_id = "", tags = [] } = values;
+        const fields = { title, date, end_date, image, image_preview, body, album_id, tags };
         const saved = post ? await api.updatePost(site.site_id, post.post_id, fields) : await api.createPost(site.site_id, fields);
         setClub((c) => ({ ...c, news: replaceIn(c.news, "post_id", saved) }));
+        return labelsNotice(tags, saved);
       }}
       onDelete={async (post) => {
         await api.deletePost(site.site_id, post.post_id);
@@ -1450,8 +1492,8 @@ function TeamFilter({ teams, value, onChange }) {
   if (teams.length < 2) return null;
   return (
     <label className="inline-field">
-      Team
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <span>Team</span>
+      <select aria-label="Team" value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">All teams</option>
         {teams.map((t) => (
           <option key={t.team_id} value={t.team_id}>
@@ -1463,25 +1505,27 @@ function TeamFilter({ teams, value, onChange }) {
   );
 }
 
-// Click-to-cycle toggles in the games grid.
-const KIND_TOGGLE = {
-  game: { icon: "trophy", label: "Game (click for practice)", next: "practice" },
-  practice: { icon: "timer", label: "Practice (click for game)", next: "game" },
-};
-const HOME_AWAY_TOGGLE = {
-  home: { icon: "home", label: "Home: vs (click for away)", next: "away" },
-  away: { icon: "car", label: "Away: at (click for neutral site)", next: "neutral" },
-  neutral: { icon: "pin", label: "Neutral site: vs (click for home)", next: "home" },
-};
+const GAME_KINDS = [["game", "Game", "trophy"], ["practice", "Practice", "timer"]];
+const HOME_AWAY = [["home", "Home", "home"], ["away", "Away", "car"], ["neutral", "Neutral", "pin"]];
+
+// Two or three choices as buttons, each with its icon.
+function IconChoice({ label, options, value, onChange }) {
+  return (
+    <div className="segmented icon-choice" role="group" aria-label={label}>
+      {options.map(([key, name, icon]) => (
+        <button key={key} type="button" aria-pressed={value === key} className={value === key ? "active" : ""} onClick={() => onChange(key)}>
+          <Icon name={icon} />
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const GAME_FIELDS = ["kind", "team_id", "date", "time", "end_time", "location_id", "opponent", "tags", "home_away", "title", "location", "address", "our_score", "opponent_score", "notes", "album_id"];
 
 function pickGame(values) {
   return Object.fromEntries(GAME_FIELDS.map((f) => [f, values[f] ?? (f === "tags" ? [] : "")]));
-}
-
-function sameGame(a, b) {
-  return JSON.stringify(pickGame(a)) === JSON.stringify(pickGame(b));
 }
 
 // Only fields that differ from `original`, so a stale copy can't overwrite
@@ -1507,9 +1551,9 @@ export function timeRange(g) {
   return start && end ? `${start} – ${end}` : start;
 }
 
-// Game tags: chips with ×; Enter or comma adds; suggestions are the club's
-// tags. Enter in an empty box falls through to `onKeyDown` (saves the row).
-function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
+// Labels (`tags`): chips with ×; Enter or comma adds; suggestions are the
+// club's labels.
+function TagInput({ value, onChange, suggestions, listId }) {
   const [text, setText] = useState("");
   const tags = Array.isArray(value) ? value : [];
   function add(raw) {
@@ -1530,8 +1574,8 @@ function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
       <input
         value={text}
         list={listId}
-        placeholder={tags.length ? "" : "Add tag"}
-        aria-label="Add a tag"
+        placeholder={tags.length ? "" : "Add label"}
+        aria-label="Add a label"
         onChange={(e) => (e.target.value.endsWith(",") ? add(e.target.value.slice(0, -1)) : setText(e.target.value))}
         onBlur={() => text.trim() && add(text)}
         onKeyDown={(e) => {
@@ -1540,8 +1584,6 @@ function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
             add(text);
           } else if (e.key === "Backspace" && !text && tags.length) {
             onChange(tags.slice(0, -1));
-          } else {
-            onKeyDown?.(e);
           }
         }}
       />
@@ -1556,432 +1598,293 @@ function TagInput({ value, onChange, suggestions, onKeyDown, listId }) {
   );
 }
 
-// Games and practices as an editable grid (Save, Enter, or Save all). Teams a
-// coach doesn't coach are read-only (the Lambda enforces it).
-function GamesGrid(props) {
-  const { club, isAdmin, gamesAll } = props;
+// An old game's one label is its `title`.
+const labelsOf = (x) => (x.tags?.length ? x.tags : x.kind === "game" && x.title ? [x.title] : []);
+
+// Every label in the club, for suggestions.
+const allLabels = (club) => [...new Set([...club.schedule, ...club.news, ...(club.albums || [])].flatMap((x) => x.tags || []))].sort();
+
+const LABELS_COLUMN = {
+  label: "Labels",
+  render: (x) =>
+    labelsOf(x).map((t) => (
+      <span key={t} className="pill game-tag">
+        {t}
+      </span>
+    )),
+};
+
+// The Labels field of the edit forms.
+const labelsField = (club, example) => ({
+  name: "tags",
+  label: "Labels",
+  half: true,
+  hint: `Shown beside the name on the website, e.g. ${example}.`,
+  control: (value, onChange) => <TagInput value={value || []} onChange={onChange} suggestions={allLabels(club)} listId="labels" />,
+});
+
+// A backend from before labels on events, stories and albums drops them.
+const NO_LABELS = "Saved, but without its labels: they need the latest backend deploy.";
+const labelsNotice = (tags, saved) => (tags.length && !saved.tags?.length ? NO_LABELS : "");
+
+// Games and practices: a table, edited in a dialog. Teams a coach doesn't
+// coach are read-only (the Lambda enforces it).
+function GamesList(props) {
+  const { club, isAdmin, gamesAll, tabs } = props;
   const { sortedTeams, myTeams, myTeamIds, gameTeams, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
   const [teamFilter, setTeamFilter] = useState("");
-  const [drafts, setDrafts] = useState({}); // game_id -> edited values
-  const [newRows, setNewRows] = useState([]); // [{ key, values }]
-  const [errors, setErrors] = useState({}); // row key -> message
-  const [saving, setSaving] = useState({}); // row key -> true
-  const [deleting, setDeleting] = useState(null);
-  const [deleteError, setDeleteError] = useState("");
-  const [albumRow, setAlbumRow] = useState(null); // row key whose album is being picked
+  // Rows from a CSV, unsaved: { ...values, game_id: its key, draft: true, error }.
+  const [drafts, setDrafts] = useState([]);
+  const [savingAll, setSavingAll] = useState(false);
+  const [last, setLast] = useState(null); // the last game added
   const [imported, setImported] = useState(null); // { count, problems } after a CSV import
+  const [importing, setImporting] = useState(false); // the Import CSV dialog
   const csvRef = useRef(null);
   const today = todayIso();
-  const albumTitle = (id) => (club.albums || []).find((a) => a.album_id === id)?.title;
-
-  // Every tag used in the club, for suggestions.
-  const allTags = [...new Set(club.schedule.flatMap((g) => g.tags || []))].sort();
   const games = club.schedule
     .filter((g) => g.kind !== "event" && (!teamFilter || g.team_id === teamFilter))
-    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  const rows = [
-    ...games.map((g) => ({ key: g.game_id, game: g, values: drafts[g.game_id] || g })),
-    ...newRows.map((r) => ({ key: r.key, game: null, values: r.values })),
-  ];
-  const dirty = (row) => !row.game || (drafts[row.key] && !sameGame(drafts[row.key], row.game));
-  const dirtyRows = rows.filter(dirty);
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.time || "").localeCompare(b.time || ""));
+  const coming = (practice) => games.filter((g) => g.date >= today && (g.kind === "practice") === practice).length;
   // Practices need a team you coach (or admin); Scorekeepers edit any game.
   const allKinds = (teamId) => isAdmin || myTeamIds.has(teamId);
-  const editable = (row) => !row.game || allKinds(row.game.team_id) || (gamesAll && row.game.kind === "game");
+  const mayChange = (g) => g.draft || allKinds(g.team_id) || (gamesAll && g.kind === "game");
 
-  function setValues(row, patch) {
-    const values = { ...row.values, ...patch };
-    if (row.game) setDrafts((d) => ({ ...d, [row.key]: values }));
-    else setNewRows((all) => all.map((r) => (r.key === row.key ? { ...r, values } : r)));
-  }
-
-  function undo(row) {
-    if (row.game) setDrafts(({ [row.key]: _, ...rest }) => rest);
-    else setNewRows((all) => all.filter((r) => r.key !== row.key));
-    setErrors(({ [row.key]: _, ...rest }) => rest);
-  }
-
-  // CSV: each line becomes a new, unsaved row to review, then Save all.
+  // CSV: each line becomes an unsaved row to review, then Save all.
   async function importCsv(file) {
-    const { rows: found, problems } = gamesFromCsv(await file.text(), { teams: gameTeams, locations: sortedLocations, teamLabel });
-    setNewRows((all) => [...all, ...found.map((values) => ({ key: `new-${crypto.randomUUID()}`, values }))]);
-    setImported({ count: found.length, problems });
+    const { rows, problems } = gamesFromCsv(await file.text(), { teams: gameTeams, locations: sortedLocations, teamLabel });
+    setDrafts((all) => [...all, ...rows.map((values) => ({ ...values, game_id: `new-${crypto.randomUUID()}`, draft: true }))]);
+    setImported({ count: rows.length, problems });
   }
 
-  function addRow() {
-    // Repeat the last new row's team, type, time, and place: entering a
-    // season usually means several similar rows in a row.
-    const last = newRows[newRows.length - 1]?.values;
-    const values = {
-      kind: last?.kind || "game",
-      team_id: last?.team_id || (teamFilter && gameTeams.some((t) => t.team_id === teamFilter) ? teamFilter : gameTeams[0]?.team_id || ""),
-      date: last?.date || today,
-      time: last?.time || "",
-      end_time: last?.end_time || "",
-      opponent: "",
-      home_away: last?.home_away || "home",
-      title: "",
-      tags: [],
-      location_id: last?.location_id || "",
-      location: "",
-      address: "",
-      our_score: "",
-      opponent_score: "",
-      notes: "",
-      album_id: "",
-    };
-    setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
-  }
-
-  async function saveRow(row) {
-    setSaving((s) => ({ ...s, [row.key]: true }));
-    setErrors(({ [row.key]: _, ...rest }) => rest);
-    try {
-      await save(changedFields(row.values, row.game, pickGame), row.game);
-      undo(row);
-      return true;
-    } catch (e) {
-      setErrors((all) => ({ ...all, [row.key]: e.message }));
-      return false;
-    } finally {
-      setSaving(({ [row.key]: _, ...rest }) => rest);
-    }
-  }
+  const dropDraft = (draft) => setDrafts((all) => all.filter((d) => d.game_id !== draft.game_id));
 
   async function saveAll() {
-    for (const row of dirtyRows) await saveRow(row);
-  }
-
-  function cell(row, field, input) {
-    return editable(row) ? input : <span>{field}</span>;
-  }
-
-  function rowView(row) {
-    const v = row.values;
-    const isPractice = v.kind === "practice";
-    const onKeyDown = (e) => {
-      if (e.key === "Enter" && dirty(row)) {
-        e.preventDefault();
-        saveRow(row);
+    setSavingAll(true);
+    for (const draft of drafts) {
+      try {
+        await save(pickGame(draft), null);
+        dropDraft(draft);
+      } catch (e) {
+        setDrafts((all) => all.map((d) => (d.game_id === draft.game_id ? { ...d, error: e.message } : d)));
       }
-    };
-    const text = (field, placeholder, extra = {}) => (
-      <input
-        className="grid-input"
-        value={v[field] || ""}
-        placeholder={placeholder}
-        onChange={(e) => setValues(row, { [field]: e.target.value })}
-        onKeyDown={onKeyDown}
-        {...extra}
-      />
-    );
-    const choices = v.kind === "game" ? gameTeams : myTeams;
-    const teamOptions = choices.some((t) => t.team_id === v.team_id) ? choices : [...choices, { team_id: v.team_id, name: teamName(v.team_id) }];
-    return (
-      <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
-        <td>
-          {cell(
-            row,
-            formatDate(v.date),
-            <input className="grid-input" type="date" value={v.date || ""} onChange={(e) => setValues(row, { date: e.target.value })} onKeyDown={onKeyDown} />
-          )}
-          {row.game && v.date < today && !dirty(row) && <span className="pill">Past</span>}
-        </td>
-        <td className="grid-time">
-          {isPractice
-            ? cell(
-                row,
-                timeRange(v),
-                <>
-                  {text("time", "", { type: "time", "aria-label": "Start time" })}
-                  <span>–</span>
-                  {text("end_time", "", { type: "time", "aria-label": "End time" })}
-                </>
-              )
-            : cell(row, clockLabel(v.time), text("time", "", { type: "time", "aria-label": "Start time" }))}
-        </td>
-        <td>
-          {cell(
-            row,
-            teamName(v.team_id),
-            <select className="grid-input" value={v.team_id} onChange={(e) => setValues(row, { team_id: e.target.value })}>
-              {!v.team_id && <option value="">Team…</option>}
-              {teamOptions.map((t) => (
-                <option key={t.team_id} value={t.team_id}>
-                  {teamLabel(t)}
-                </option>
-              ))}
-            </select>
-          )}
-        </td>
-        <td className="grid-icon-cell">
-          {(() => {
-            const toggle = KIND_TOGGLE[v.kind] || KIND_TOGGLE.game;
-            return editable(row) && allKinds(v.team_id) ? (
-              <IconButton icon={toggle.icon} label={toggle.label} className="toggle" onClick={() => setValues(row, { kind: toggle.next })} />
-            ) : (
-              <IconLabel className="grid-icon" icon={toggle.icon} label={isPractice ? "Practice" : "Game"} />
-            );
-          })()}
-        </td>
-        <td className="grid-matchup">
-          {isPractice ? (
-            <span className="muted">Practice</span>
-          ) : (
-            cell(
-              row,
-              gameMatchup(v),
-              <>
-                {(() => {
-                  const toggle = HOME_AWAY_TOGGLE[v.home_away] || HOME_AWAY_TOGGLE.home;
-                  return (
-                    <IconButton
-                      icon={toggle.icon}
-                      label={toggle.label}
-                      className="toggle"
-                      onClick={() => setValues(row, { home_away: toggle.next })}
-                    />
-                  );
-                })()}
-                {text("opponent", "Opponent")}
-              </>
-            )
-          )}
-        </td>
-        <td>
-          {cell(
-            row,
-            venueLabel(v),
-            <select
-              className="grid-input"
-              value={v.location_id || ""}
-              aria-label="Location"
-              onChange={(e) => setValues(row, { location_id: e.target.value })}
-            >
-              {/* Rows from before saved locations keep their old text until a
-                  venue is picked. */}
-              <option value="">{v.location || (!isPractice && v.home_away !== "away" && v.home_away !== "neutral" ? "Home" : "—")}</option>
-              {sortedLocations.map((l) => (
-                <option key={l.location_id} value={l.location_id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </td>
-        <td>
-          {isPractice ? (
-            <span className="muted">—</span>
-          ) : (
-            cell(
-              row,
-              (v.tags?.length ? v.tags : v.title ? [v.title] : []).join(", "),
-              <TagInput
-                value={v.tags?.length ? v.tags : v.title ? [v.title] : []}
-                onChange={(tags) => setValues(row, { tags, title: "" })}
-                suggestions={allTags}
-                onKeyDown={onKeyDown}
-                listId="game-tags"
-              />
-            )
-          )}
-        </td>
-        <td>{cell(row, v.notes, text("notes", isPractice ? "e.g. Bring both jerseys" : "e.g. Wear white"))}</td>
-        <td className="grid-score">
-          {isPractice ? (
-            <span className="muted">—</span>
-          ) : (
-            cell(
-              row,
-              gameResult(v),
-              <>
-                {text("our_score", "Us", { inputMode: "numeric", "aria-label": "Our score" })}
-                <span>–</span>
-                {text("opponent_score", "Them", { inputMode: "numeric", "aria-label": "Their score" })}
-              </>
-            )
-          )}
-        </td>
-        <td className="row-actions">
-          {editable(row) && (
-            <>
-              {!isPractice && (
-                <IconButton
-                  icon="image"
-                  label={v.album_id ? `Photo album: ${albumTitle(v.album_id) || "?"}` : "Link a photo album"}
-                  className={v.album_id ? "album-link linked" : "album-link"}
-                  onClick={() => setAlbumRow(row.key)}
-                />
-              )}
-              {dirty(row) ? (
-                <>
-                  <IconButton
-                    icon="check"
-                    label={saving[row.key] ? "Saving…" : "Save"}
-                    className="primary"
-                    disabled={saving[row.key]}
-                    onClick={() => saveRow(row)}
-                  />
-                  <IconButton
-                    icon={row.game ? "undo" : "x"}
-                    label={row.game ? "Undo changes" : "Remove row"}
-                    disabled={saving[row.key]}
-                    onClick={() => undo(row)}
-                  />
-                </>
-              ) : (
-                <IconButton
-                  icon="trash"
-                  label="Delete"
-                  className="danger"
-                  onClick={() => {
-                    setDeleteError("");
-                    setDeleting(row.game);
-                  }}
-                />
-              )}
-            </>
-          )}
-          {errors[row.key] && <div className="error-text small grid-error">{errors[row.key]}</div>}
-        </td>
-      </tr>
-    );
+    }
+    setSavingAll(false);
+  }
+
+  // Repeats the last game's team, type, date, time, and place: entering a
+  // season usually means several similar ones in a row.
+  const nextGame = (from) => ({
+    ...pickGame({}),
+    kind: from?.kind || "game",
+    team_id: from?.team_id || (gameTeams.some((t) => t.team_id === teamFilter) ? teamFilter : gameTeams[0]?.team_id || ""),
+    date: from?.date || today,
+    time: from?.time || "",
+    end_time: from?.end_time || "",
+    home_away: from?.home_away || "home",
+    location_id: from?.location_id || "",
+  });
+
+  const sample = `data:text/csv;charset=utf-8,${encodeURIComponent(sampleCsv({ teams: gameTeams, locations: sortedLocations, teamLabel, today }))}`;
+
+  const isGame = (v) => v.kind !== "practice";
+  const place = (g) => HOME_AWAY.find(([key]) => key === g.home_away) || HOME_AWAY[0];
+
+  function fields(game, v) {
+    const choices = isGame(v) ? gameTeams : myTeams;
+    const teams = choices.some((t) => t.team_id === v.team_id) ? choices : [...choices, { team_id: v.team_id, name: v.team_id ? teamName(v.team_id) : "Team…" }];
+    return [
+      ...(allKinds(v.team_id)
+        ? [{ name: "kind", label: "Type", half: true, control: (value, onChange) => <IconChoice label="Type" options={GAME_KINDS} value={value} onChange={onChange} /> }]
+        : []),
+      { name: "team_id", label: "Team", type: "select", options: teams.map((t) => [t.team_id, teamLabel(t)]), half: true },
+      { name: "opponent", label: "Opponent", type: "text", half: true, showIf: isGame },
+      {
+        name: "home_away",
+        label: "Where",
+        half: true,
+        showIf: isGame,
+        control: (value, onChange) => <IconChoice label="Where" options={HOME_AWAY} value={value || "home"} onChange={onChange} />,
+      },
+      { name: "date", label: "Date", type: "date", half: true },
+      { name: "time", label: isGame(v) ? "Time" : "Starts at", type: "time", half: true },
+      { name: "end_time", label: "Ends at", type: "time", half: true, showIf: (x) => !isGame(x) },
+      {
+        name: "location_id",
+        label: "Location",
+        type: "select",
+        // A game from before saved locations keeps its old text until a venue
+        // is picked.
+        options: [["", v.location || (isGame(v) && place(v)[0] === "home" ? "Home" : "—")], ...sortedLocations.map((l) => [l.location_id, l.name])],
+        half: true,
+      },
+      {
+        ...labelsField(club, "Playoff"),
+        showIf: isGame,
+        control: (_, onChange) => <TagInput value={labelsOf(v)} onChange={onChange} suggestions={allLabels(club)} listId="labels" />,
+      },
+      { name: "our_score", label: "Our score", type: "number", min: 0, half: true, showIf: isGame },
+      { name: "opponent_score", label: "Their score", type: "number", min: 0, half: true, showIf: isGame },
+      {
+        name: "album_id",
+        label: "Photo album",
+        type: "select",
+        options: albumOptions(club.albums),
+        half: true,
+        showIf: isGame,
+        hint: "Adds a Photos link to the game on the site. Make albums under Photos.",
+      },
+      { name: "notes", label: "Notes", type: "text", half: true, placeholder: isGame(v) ? "e.g. Wear white" : "e.g. Bring both jerseys" },
+    ];
   }
 
   return (
-    <div className="record-section">
-      <div className="dashboard-heading">
-        <div>
-          <h1>Schedule</h1>
-          <p className="muted">
-            {isAdmin
-              ? "Games and practices for every team. Edit right in the table, then Save (or press Enter). Coaches can add and score their own teams' games."
-              : gamesAll
-                ? "Games and scores for every team" + (myTeams.length ? ", and practices for the teams you coach" : "") + ". Edit right in the table, then Save (or press Enter)."
-                : "Games and practices for the teams you coach. Edit right in the table, then Save (or press Enter)."}
-          </p>
-        </div>
-        <div className="heading-actions">
-          {dirtyRows.length > 1 && (
-            <button className="btn btn-primary" onClick={saveAll}>
-              Save all ({dirtyRows.length})
-            </button>
-          )}
-          {gameTeams.length > 0 && (
+    <>
+      <RecordSection
+        title="Schedule"
+        intro={
+          isAdmin
+            ? "Games and practices for every team. Coaches can add and score their own teams' games."
+            : gamesAll
+              ? `Games and scores for every team${myTeams.length ? ", and practices for the teams you coach" : ""}.`
+              : "Games and practices for the teams you coach."
+        }
+        band={{
+          site: club.site,
+          note: `${some(coming(false), "game")} and ${some(coming(true), "practice")} coming up.`,
+          below: tabs,
+          actions: gameTeams.length > 0 && (
             <>
-              <input ref={csvRef} type="file" accept=".csv,text/csv" hidden
-                onChange={(e) => { if (e.target.files[0]) importCsv(e.target.files[0]); e.target.value = ""; }} />
-              <button className="btn" onClick={() => csvRef.current?.click()}>Import CSV</button>
-              <button className="btn" onClick={addRow}>
-                + Add row
+              {drafts.length > 0 && (
+                <button className="home-band-button solid" disabled={savingAll} onClick={saveAll}>
+                  {savingAll ? "Saving…" : `Save all (${drafts.length})`}
+                </button>
+              )}
+              <input
+                ref={csvRef}
+                type="file"
+                accept=".csv,text/csv"
+                hidden
+                onChange={(e) => {
+                  if (e.target.files[0]) importCsv(e.target.files[0]);
+                  setImporting(false);
+                  e.target.value = "";
+                }}
+              />
+              <button className="home-band-button" onClick={() => setImporting(true)}>
+                Import CSV
               </button>
             </>
-          )}
-        </div>
-      </div>
-
-      {imported && (
-        <div className="csv-import-note">
-          <p>
-            {imported.count ? `${imported.count} row${imported.count === 1 ? "" : "s"} added below, not saved yet: check them, then Save all.` : "No rows were added."}{" "}
-            <a href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`} download="schedule-template.csv">Download the template</a>
-            {" · "}
-            <button className="btn btn-ghost btn-sm" onClick={() => setImported(null)}>Dismiss</button>
-          </p>
-          {imported.problems.length > 0 && (
-            <ul className="error-text small">{imported.problems.slice(0, 20).map((m) => <li key={m}>{m}</li>)}</ul>
-          )}
-          {imported.problems.length > 20 && <p className="muted small">…and {imported.problems.length - 20} more.</p>}
-        </div>
-      )}
-
-      <div className="record-toolbar">
-        <TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />
-      </div>
-
-      {rows.length === 0 ? (
-        <div className="empty-state">
-          <p>{gameTeams.length ? "No games yet. Add a row to start." : isAdmin || gamesAll ? "Add a team on the Teams tab first." : "You aren't coaching any teams yet."}</p>
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="record-table games-grid">
-            {/* Fixed widths for everything but Notes, which takes the rest. */}
-            <colgroup>
-              <col className="col-date" />
-              <col className="col-time" />
-              <col className="col-team" />
-              <col className="col-type" />
-              <col className="col-opponent" />
-              <col className="col-location" />
-              <col className="col-label" />
-              <col />
-              <col className="col-score" />
-              <col className="col-actions" />
-            </colgroup>
+          ),
+          notice: imported && (
+            <div className="csv-import-note">
+              <p>
+                {imported.count ? `${some(imported.count, "row")} added below, not saved yet: check them, then Save all.` : "No rows were added."}{" "}
+                <a href={sample} download="schedule-sample.csv">Download a sample</a>
+                {" · "}
+                <button className="btn btn-ghost btn-sm" onClick={() => setImported(null)}>Dismiss</button>
+              </p>
+              {imported.problems.length > 0 && (
+                <ul className="error-text small">{imported.problems.slice(0, 20).map((m) => <li key={m}>{m}</li>)}</ul>
+              )}
+              {imported.problems.length > 20 && <p className="muted small">…and {imported.problems.length - 20} more.</p>}
+            </div>
+          ),
+        }}
+        listTitle="Games and practices"
+        toolbar={<TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />}
+        items={[...drafts, ...games]}
+        rowKey={(g) => g.game_id}
+        compact
+        rowClass={(g) => (g.draft ? "draft" : g.date < today ? "past" : "")}
+        columns={[
+          {
+            label: "Date",
+            render: (g) => (
+              <>
+                <DateCell date={g.date} /> {g.draft && <span className="pill pill-warn">Not saved</span>}
+              </>
+            ),
+          },
+          { label: "Time", render: (g) => <span className="one-line">{timeRange(g) || "—"}</span> },
+          { label: "Team", render: (g) => teamName(g.team_id) },
+          {
+            label: "Opponent",
+            lead: true,
+            render: (g) => (
+              <>
+                <span className="game-name">
+                  {isGame(g) ? <IconLabel className="grid-icon" icon={place(g)[2]} label={place(g)[1]} /> : <IconLabel className="grid-icon" icon="timer" label="Practice" />}
+                  <strong title={gameMatchup(g)}>{gameMatchup(g)}</strong>
+                  {g.notes && <NoteIcon text={g.notes} />}
+                  {isGame(g) && g.album_id && <AlbumIcon club={club} id={g.album_id} />}
+                </span>
+                {g.error && <span className="game-notes error-text">{g.error}</span>}
+              </>
+            ),
+          },
+          LABELS_COLUMN,
+          { label: "Location", render: venueLabel },
+          { label: "Score", named: true, render: (g) => <span className="one-line">{gameResult(g)}</span> },
+        ]}
+        fields={fields}
+        newRecord={nextGame(last)}
+        addAnother={nextGame}
+        addLabel="Game or practice"
+        emptyText={gameTeams.length ? "No games yet." : isAdmin || gamesAll ? "Add a team under Teams first." : "You aren't coaching any teams yet."}
+        canAdd={gameTeams.length > 0}
+        canEdit={mayChange}
+        canDelete={mayChange}
+        deleteMessage={(g) => `${gameMatchup(g)} on ${formatDate(g.date)} will be removed.`}
+        // An old game's title shows as a tag; changing the labels replaces it.
+        adjustValues={(next, previous) => (next.tags !== previous.tags ? { ...next, title: "" } : next)}
+        onSave={async (values, game) => {
+          const saved = game && !game.draft ? game : null;
+          await save(changedFields(values, saved, pickGame), saved);
+          if (game?.draft) dropDraft(game);
+          else if (!game) setLast(values);
+        }}
+        onDelete={async (game) => (game.draft ? dropDraft(game) : remove(game))}
+      />
+      {importing && (
+        <Modal
+          title="Import a schedule"
+          onClose={() => setImporting(false)}
+          wide
+          footer={
+            <>
+              <a className="btn" href={sample} download="schedule-sample.csv">
+                Download a sample
+              </a>
+              <button className="btn btn-primary" onClick={() => csvRef.current?.click()}>
+                Choose your file
+              </button>
+            </>
+          }
+        >
+          <p className="muted">A CSV file with one game or practice a line, and these names in its first line. You check the rows before anything is saved.</p>
+          <table className="home-table csv-columns">
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Time</th>
-                <th>Team</th>
-                <th aria-label="Type" />
-                <th>Opponent</th>
-                <th>Location</th>
-                <th>Tags</th>
-                <th>Notes</th>
-                <th>Score</th>
-                <th aria-label="Actions" />
+                <th>Column</th>
+                <th>Needed</th>
+                <th>What to put</th>
               </tr>
             </thead>
-            <tbody>{rows.map(rowView)}</tbody>
+            <tbody>
+              {CSV_COLUMNS.map(([name, needed, what]) => (
+                <tr key={name}>
+                  <td>
+                    <strong>{name}</strong>
+                  </td>
+                  <td>{needed}</td>
+                  <td>{name === "Team" && gameTeams.length ? gameTeams.map(teamLabel).join(", ") : what}</td>
+                </tr>
+              ))}
+            </tbody>
           </table>
-        </div>
+        </Modal>
       )}
-
-      {albumRow &&
-        (() => {
-          const row = rows.find((r) => r.key === albumRow);
-          if (!row) return null;
-          return (
-            <Modal title="Photo album" onClose={() => setAlbumRow(null)}>
-              <p className="muted">
-                The game shows a Photos link to this album on the site. Choose, then save the row. Make albums under Photos.
-              </p>
-              <select
-                autoFocus
-                value={row.values.album_id || ""}
-                onChange={(e) => {
-                  setValues(row, { album_id: e.target.value });
-                  setAlbumRow(null);
-                }}
-              >
-                {albumOptions(club.albums).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Modal>
-          );
-        })()}
-
-      {deleting && (
-        <ConfirmModal
-          title="Delete from the schedule?"
-          message={`${gameMatchup(deleting)} on ${formatDate(deleting.date)} will be removed.`}
-          error={deleteError}
-          onConfirm={async () => {
-            try {
-              await remove(deleting);
-              setDeleting(null);
-            } catch (e) {
-              setDeleteError(e.message);
-            }
-          }}
-          onClose={() => setDeleting(null)}
-        />
-      )}
-    </div>
+    </>
   );
 }
 
@@ -1990,19 +1893,21 @@ const sponsorName = (club, id) => (club.sponsors || []).find((s) => s.sponsor_id
 // Sponsors by level for an event's Sponsor field, with the events each has
 // used ("Bright Smiles · Gold (1 of 3 events)").
 function sponsorOptions(club, event) {
-  const levels = clubLevels(club).map((l) => l.name);
-  const rank = (s) => (levels.includes(s.tier) ? levels.indexOf(s.tier) : levels.length);
+  const levels = clubLevels(club).map((l) => l.level_id);
+  const rank = (s) => (levels.indexOf(levelOf(club, s)?.level_id) + levels.length + 1) % (levels.length + 1);
   const sponsors = [...(club.sponsors || [])].sort((a, b) => rank(a) - rank(b) || (a.name || "").localeCompare(b.name || ""));
   const options = sponsors.map((s) => {
     const usage = eventUsage(club, s);
-    return [s.sponsor_id, `${s.name}${s.tier ? ` · ${s.tier}` : ""}${usage ? ` (${usage} events)` : ""}`];
+    const level = levelOf(club, s);
+    const name = level ? levelLabel(level) : s.tier;
+    return [s.sponsor_id, `${s.name}${name ? ` · ${name}` : ""}${usage ? ` (${usage} events)` : ""}`];
   });
   if (event?.sponsor_id && !sponsors.some((s) => s.sponsor_id === event.sponsor_id)) options.push([event.sponsor_id, "A removed sponsor"]);
   return [["", "None"], ...options];
 }
 
 function EventsList(props) {
-  const { club, isAdmin } = props;
+  const { club, isAdmin, tabs } = props;
   const { sortedTeams, myTeams, myTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
   const [teamFilter, setTeamFilter] = useState("");
   const today = todayIso();
@@ -2011,38 +1916,40 @@ function EventsList(props) {
     .filter((g) => g.kind === "event" && (!teamFilter || g.team_id === teamFilter || !g.team_id))
     .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   const teamOptions = [...(isAdmin ? [["", "All teams"]] : []), ...myTeams.map((t) => [t.team_id, teamLabel(t)])];
+  const past = (g) => (g.end_date || g.date) < today;
   const mayChange = (g) => isAdmin || (g.team_id && myTeamIds.has(g.team_id));
 
   return (
     <RecordSection
       title="Events"
       intro="Tryouts, clinics, picture day, fundraisers: anything that isn't a game. An event can be for every team or just one, and shows on Schedule blocks and in the upcoming events of News & Events blocks."
+      band={{ site: club.site, note: `${some(sorted.filter((g) => !past(g)).length, "event")} coming up.`, below: tabs }}
+      listTitle="All events"
       toolbar={<TeamFilter teams={sortedTeams} value={teamFilter} onChange={setTeamFilter} />}
       items={sorted}
-      rowKey={(g) => g.game_id}
+      compact
+      rowClass={(g) => (past(g) ? "past" : "")}
       columns={[
-        {
-          label: "Date",
-          render: (g) => (
-            <>
-              <strong>{g.end_date && g.end_date !== g.date ? dateRange(g.date, g.end_date) : formatDate(g.date)}</strong>
-              {g.time && <div className="muted small">{timeRange(g)}</div>}
-              {(g.end_date || g.date) < today && <span className="pill">Past</span>}
-            </>
-          ),
-        },
+        { label: "Starts", render: (g) => <DateCell date={g.date} /> },
+        { label: "Ends", render: (g) => <DateCell date={g.end_date !== g.date && g.end_date} /> },
+        { label: "Time", render: (g) => <span className="one-line">{timeRange(g) || "—"}</span> },
         {
           label: "Event",
+          lead: true,
           render: (g) => (
-            <>
-              <strong>{g.title}</strong>
-              {g.sponsor_id && <div className="muted small">Sponsored by {sponsorName(club, g.sponsor_id)}</div>}
-            </>
+            <span className="game-name">
+              <strong title={g.title}>{g.title}</strong>
+              {g.details && <NoteIcon text={g.details} />}
+              {g.sponsor_id && <IconLabel className="grid-icon" icon="star" label={`Sponsored by ${sponsorName(club, g.sponsor_id)}`} />}
+              {g.album_id && <AlbumIcon club={club} id={g.album_id} />}
+            </span>
           ),
         },
         { label: "For", render: (g) => teamName(g.team_id) },
+        LABELS_COLUMN,
         { label: "Location", render: venueLabel },
       ]}
+      rowKey={(g) => g.game_id}
       fields={(event) => [
         { name: "title", label: "Event name", type: "text", placeholder: "e.g. Fall tryouts, Picture day, Car wash", half: true },
         { name: "team_id", label: "For", type: "select", options: teamOptions, half: true },
@@ -2074,6 +1981,7 @@ function EventsList(props) {
               },
             ]
           : []),
+        labelsField(club, "Fundraiser"),
         { name: "details", label: "Details", type: "textarea", rows: 4, placeholder: "What families need to know" },
         { name: "link", label: "More info link", type: "url", placeholder: "Optional, e.g. https://… sign-up form" },
       ]}
@@ -2088,6 +1996,7 @@ function EventsList(props) {
         location_id: "",
         album_id: "",
         sponsor_id: "",
+        tags: [],
         details: "",
         link: "",
       }}
@@ -2098,10 +2007,19 @@ function EventsList(props) {
       canDelete={mayChange}
       deleteMessage={(g) => `“${g.title}” will be removed from the schedule.`}
       onSave={async (values, game) => {
-        const { team_id, title, date, end_date, time, end_time, location_id, album_id = "", sponsor_id = "", details, link } = values;
+        const { team_id, title, date, end_date, time, end_time, location_id, album_id = "", sponsor_id = "", tags = [], details, link } = values;
         // Only admins and content editors may change the sponsor.
         const sponsor = isAdmin ? { sponsor_id } : {};
-        await save({ kind: "event", team_id, title, date, end_date, time, end_time, location_id, album_id, ...sponsor, details, link }, game);
+        const fields = { kind: "event", team_id, title, date, end_date, time, end_time, location_id, album_id, ...sponsor, details, link };
+        try {
+          await save({ ...fields, tags }, game);
+          return "";
+        } catch (e) {
+          // What a backend from before event labels says to one with any.
+          if (!tags.length || !title.trim() || e.message !== "Give the event a name.") throw e;
+          await save(fields, game);
+          return NO_LABELS;
+        }
       }}
       onDelete={remove}
     />
@@ -2110,26 +2028,43 @@ function EventsList(props) {
 
 // Schedule, Events, News, Photos, and Locations, a button each. Coaches get
 // Schedule and Events for their teams.
-function LocationsList({ club, setClub }) {
+function LocationsList({ club, setClub, tabs }) {
   const { site, locations, schedule } = club;
-  const sorted = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  // With the address in its parts, for the columns and the form.
+  const sorted = locations.map((l) => ({ ...l, ...addressParts(l) })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   const uses = (id) => schedule.filter((g) => g.location_id === id).length;
+  const noMap = locations.filter((l) => !l.address).length;
   return (
     <RecordSection
       title="Locations"
       intro="Your gyms, fields, and other venues. Games, practices, and events pick one instead of retyping it, and renaming a venue updates everything that uses it."
+      band={{ site, note: noMap ? `${some(noMap, "location has", "locations have")} no address, so no map link.` : "Every location has a map link.", below: tabs }}
+      listTitle="Gyms, fields and other venues"
       items={sorted}
       rowKey={(l) => l.location_id}
+      compact
       columns={[
-        { label: "Name", render: (l) => <strong>{l.name}</strong> },
-        { label: "Address", render: (l) => l.address || "—" },
-        { label: "Used by", render: (l) => uses(l.location_id) || "—" },
+        { label: "Name", lead: true, render: (l) => <strong>{l.name}</strong> },
+        { label: "Street", render: (l) => l.street || "—" },
+        { label: "City", named: true, render: (l) => l.city || "—" },
+        { label: "State", named: true, render: (l) => l.state || "—" },
+        { label: "Zip code", named: true, render: (l) => <span className="one-line">{l.zip || "—"}</span> },
+        { label: "Used by", named: true, hint: "How many games, practices and events are there.", render: (l) => uses(l.location_id) },
       ]}
-      fields={() => [
-        { name: "name", label: "Name", type: "text", placeholder: "e.g. Main Gym", half: true },
-        { name: "address", label: "Address", type: "text", placeholder: "Adds a map link on the site", half: true },
+      fields={(location) => [
+        { name: "name", label: "Name", type: "text", placeholder: "e.g. Main Gym" },
+        { name: "street", label: "Street", type: "text", hint: "An address adds a map link on the website." },
+        { name: "city", label: "City", type: "text", half: true },
+        {
+          name: "state",
+          label: "State",
+          type: "select",
+          options: [["", "—"], ...STATES, ...(location?.state && !STATES.some(([code]) => code === location.state) ? [[location.state, location.state]] : [])],
+          half: true,
+        },
+        { name: "zip", label: "Zip code", type: "text", half: true },
       ]}
-      newRecord={{ name: "", address: "" }}
+      newRecord={{ name: "", street: "", city: "", state: "", zip: "" }}
       addLabel="Location"
       emptyText="No locations yet. Add your home gym first."
       deleteMessage={(l) =>
@@ -2138,7 +2073,9 @@ function LocationsList({ club, setClub }) {
           : `“${l.name}” will be deleted.`
       }
       onSave={async (values, location) => {
-        const fields = { name: values.name, address: values.address };
+        const { name, street, city, state, zip } = values;
+        // `address` is for a backend from before the parts.
+        const fields = { name, street, city, state, zip, address: joinAddress(values) };
         const saved = location
           ? await api.updateLocation(site.site_id, location.location_id, fields)
           : await api.createLocation(site.site_id, fields);
@@ -2152,7 +2089,7 @@ function LocationsList({ club, setClub }) {
   );
 }
 
-function AlbumsList({ club, setClub }) {
+function AlbumsList({ club, setClub, tabs }) {
   const { site, albums = [], news, schedule } = club;
   const sorted = [...albums].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   const links = (id) => [...news, ...schedule].filter((row) => row.album_id === id).length;
@@ -2160,32 +2097,39 @@ function AlbumsList({ club, setClub }) {
     <RecordSection
       title="Photos"
       intro="Photo and video albums. Each album gets its own page on the site, a Photo albums block lists them, and news stories, games, and events can link to one. The live site updates automatically."
+      band={{ site, note: `${some(albums.length, "album")}, ${some(albums.reduce((n, a) => n + (a.photos?.length || 0), 0), "photo or video", "photos and videos")}.`, below: tabs }}
+      listTitle="Albums"
       items={sorted}
       rowKey={(a) => a.album_id}
+      compact
       columns={[
+        { label: "Date", render: (a) => <DateCell date={a.date} /> },
         {
           label: "Album",
-          render: (a) => (
-            <span className="album-cell">
-              {(() => {
-                const cover = (a.photos || []).map((p) => p.preview || (p.type !== "video" ? p.src : "")).find(Boolean);
-                return cover ? <img src={cover} alt="" className="album-thumb" /> : <span className="album-thumb empty" />;
-              })()}
-              <strong>{a.title}</strong>
-            </span>
-          ),
+          lead: true,
+          render: (a) => {
+            const cover = (a.photos || []).map((p) => p.preview || (p.type !== "video" ? p.src : "")).find(Boolean);
+            return (
+              <span className="game-name">
+                {cover && <img className="news-thumb" src={cover} alt="" />}
+                <strong title={a.title}>{a.title}</strong>
+                {a.description && <NoteIcon text={a.description} />}
+              </span>
+            );
+          },
         },
-        { label: "Date", render: (a) => (a.date ? formatDate(a.date) : "—") },
-        { label: "Photos", render: (a) => a.photos?.length || "—" },
-        { label: "Linked from", render: (a) => links(a.album_id) || "—" },
+        LABELS_COLUMN,
+        { label: "Photos", named: true, render: (a) => a.photos?.length || 0 },
+        { label: "Linked from", named: true, hint: "How many stories, games and events link to the album.", render: (a) => links(a.album_id) },
       ]}
       fields={() => [
         { name: "title", label: "Title", type: "text", placeholder: "e.g. Opening Night vs Valley Hawks", half: true },
         { name: "date", label: "Date", type: "date", half: true },
+        labelsField(club, "Tournament"),
         { name: "description", label: "Description", type: "textarea", rows: 2, placeholder: "Optional" },
         { name: "photos", label: "Photos", type: "photos", max: 200 },
       ]}
-      newRecord={{ title: "", date: todayIso(), description: "", photos: [] }}
+      newRecord={{ title: "", date: todayIso(), tags: [], description: "", photos: [] }}
       addLabel="Album"
       emptyText="No photo albums yet."
       deleteMessage={(a) =>
@@ -2197,6 +2141,7 @@ function AlbumsList({ club, setClub }) {
         const fields = {
           title: values.title,
           date: values.date,
+          tags: values.tags || [],
           description: values.description,
           photos: (values.photos || []).map(({ src, caption, type, preview }) => ({
             src,
@@ -2207,6 +2152,7 @@ function AlbumsList({ club, setClub }) {
         };
         const saved = album ? await api.updateAlbum(site.site_id, album.album_id, fields) : await api.createAlbum(site.site_id, fields);
         setClub((c) => ({ ...c, albums: replaceIn(c.albums || [], "album_id", saved) }));
+        return labelsNotice(fields.tags, saved);
       }}
       onDelete={async (album) => {
         await api.deleteAlbum(site.site_id, album.album_id);
@@ -2217,43 +2163,41 @@ function AlbumsList({ club, setClub }) {
 }
 
 export function ScheduleNewsSection(props) {
-  const views = props.isAdmin
-    ? [["games", "Schedule"], ["events", "Events"], ["news", "News"], ["photos", "Photos"], ["locations", "Locations"]]
-    : props.gamesAll && !props.club.teams.some((t) => (t.coach_emails || []).includes(props.myEmail))
-      ? [["games", "Schedule"]]
-      : [["games", "Schedule"], ["events", "Events"]];
+  const { club } = props;
+  const events = club.schedule.filter((g) => g.kind === "event").length;
+  const all = [
+    ["games", "Schedule", "calendar", club.schedule.length - events],
+    ["events", "Events", "star", events],
+    ["news", "News", "file", club.news.length],
+    ["photos", "Photos", "image", (club.albums || []).length],
+    ["locations", "Locations", "pin", club.locations.length],
+  ];
+  const coaches = club.teams.some((t) => (t.coach_emails || []).includes(props.myEmail));
   const [view, setView] = useState("games");
+  const views = props.isAdmin ? all : all.slice(0, props.gamesAll && !coaches ? 1 : 2);
+  const tabs = <BandTabs label="Schedule and news" tabs={views} value={view} onChange={setView} />;
   return (
     <>
-      <div className="section-switcher">
-        <div className="segmented" role="tablist" aria-label="Schedule and news">
-          {views.map(([key, label]) => (
-            <button key={key} role="tab" aria-selected={view === key} className={view === key ? "active" : ""} onClick={() => setView(key)}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {/* Kept mounted (hidden) so unsaved grid edits survive switching. */}
+      {/* Kept mounted (hidden) so unsaved CSV rows survive switching. */}
       <div hidden={view !== "games"}>
-        <GamesGrid {...props} />
+        <GamesList {...props} tabs={tabs} />
       </div>
       <div hidden={view !== "events"}>
-        <EventsList {...props} />
+        <EventsList {...props} tabs={tabs} />
       </div>
       {props.isAdmin && (
         <div hidden={view !== "news"}>
-          <NewsList club={props.club} setClub={props.setClub} />
+          <NewsList club={club} setClub={props.setClub} tabs={tabs} />
         </div>
       )}
       {props.isAdmin && (
         <div hidden={view !== "photos"}>
-          <AlbumsList club={props.club} setClub={props.setClub} />
+          <AlbumsList club={club} setClub={props.setClub} tabs={tabs} />
         </div>
       )}
       {props.isAdmin && (
         <div hidden={view !== "locations"}>
-          <LocationsList club={props.club} setClub={props.setClub} />
+          <LocationsList club={club} setClub={props.setClub} tabs={tabs} />
         </div>
       )}
     </>

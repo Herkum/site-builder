@@ -6,6 +6,7 @@ import { CLUB_INFO_KEYS } from "../render/render.js";
 import { toCents, toDollars } from "../registration.js";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // Club Info: identity (name, description, icon) and contacts, used on the
 // site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
@@ -282,7 +283,7 @@ function PaymentMethods({ methods, mailingAddress, onChange }) {
           <span>Website order {selected + 1} of {methods.length}</span>
           <button className="icon-btn" aria-label="Move earlier" title="Move earlier" disabled={!selected} onClick={() => move(-1)}>←</button>
           <button className="icon-btn" aria-label="Move later" title="Move later" disabled={selected === methods.length - 1} onClick={() => move(1)}>→</button>
-          <button className="btn btn-sm btn-ghost danger-text" onClick={remove}>Remove method</button>
+          <IconButton icon="trash" label="Remove method" className="danger outline" onClick={remove} />
         </div>
       )}
     </div>
@@ -338,7 +339,7 @@ function StoreItems({ items, onChange }) {
         return (
           <div key={key} className="store-item-edit">
             <FieldList fields={STORE_FIELDS} values={values} onChange={(next) => update(key, values, next)} />
-            <button className="btn btn-sm btn-ghost danger-text" onClick={() => remove(i)}>Remove item</button>
+            <IconButton icon="trash" label="Remove item" className="danger outline" onClick={() => remove(i)} />
           </div>
         );
       })}

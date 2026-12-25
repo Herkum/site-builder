@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { ConfirmModal, Modal } from "./Modal.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // Send email/text (messages Lambda, outbox.py): admins and Club Managers to
 // the whole club or any team; a team's coaches and Team Parent to that team.
@@ -240,7 +241,7 @@ function ListsModal({ siteId, data, onSaved, onClose }) {
                 onClick={() => toggle(open, "staff_emails", s.email)}>{s.name}</button>
             ))}
           </div>
-          <button className="btn btn-sm btn-ghost danger-text" onClick={() => { setLists((ls) => ls.filter((_, j) => j !== open)); setOpen(0); }}>Delete list</button>
+          <IconButton icon="trash" label="Delete list" className="danger outline" onClick={() => { setLists((ls) => ls.filter((_, j) => j !== open)); setOpen(0); }} />
         </div>
       )}
     </Modal>
@@ -299,7 +300,7 @@ export default function SendMessage({ siteId }) {
       {row.warning && <p className="warn-text small">{row.warning}</p>}
       {row.status === "scheduled" && (
         <div className="heading-actions">
-          <button className="btn btn-sm" onClick={() => setEditing({ row })}>Edit</button>
+          <IconButton icon="edit" label="Edit message" className="outline" onClick={() => setEditing({ row })} />
           <button className="btn btn-sm btn-ghost" onClick={() => { setCancelError(""); setCanceling(row); }}>Cancel sending</button>
         </div>
       )}

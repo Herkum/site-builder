@@ -1073,9 +1073,10 @@ class RendererParityTest(unittest.TestCase):
         levels = [
             {"name": "Gold", "price_cents": 150000, "description": "Top partners.\n\nSeen everywhere.", "benefits": ["Large logo", "", 5, "3 events"],
              "start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"name": "Gold", "price_cents": 160000, "period": NASTY, "start_date": "2027-01-01", "end_date": "2027-12-31"},
             {"name": "Silver", "price_cents": 75050, "benefits": "not a list"},
             {"name": "Later", "price_cents": 100, "start_date": "2027-01-01"},
-            {"name": "Ended", "end_date": "2026-03-01"},
+            {"name": "Ended", "end_date": "2026-03-01"}, {"name": "Open end", "start_date": "2026-01-01", "period": 5}, {"name": "Until", "end_date": "2026-11-30"},
             {"name": NASTY, "description": NASTY, "benefits": [NASTY], "price_cents": -5},
             {"name": "Odd", "price_cents": "900", "start_date": "nope", "end_date": "2026-02-30"},
             {"name": "Free", "price_cents": 0}, {"name": "Big", "price_cents": 123456789}, {"name": "Flag", "price_cents": True},
@@ -1083,7 +1084,7 @@ class RendererParityTest(unittest.TestCase):
         ]
         names = [lv["name"] for lv in levels if isinstance(lv, dict) and lv["name"]] + ["Name only"]
         blocks = [{"id": f"k{i}", "type": "packages", "props": props} for i, props in enumerate([
-            {"heading": "Become a sponsor"}, {"layout": "list", "levels": ["Gold", "Ended", 5]}, {"layout": "bogus", "show": ["price"]},
+            {"heading": "Become a sponsor"}, {"layout": "list", "levels": ["Gold", "Ended", 5]}, {"layout": "bogus", "show": ["price"]}, {"show": ["dates"]},
             {"show": [], "buttonText": "Join", "buttonUrl": "mailto:{{club.email}}"}, {"show": "price", "buttonText": "Go", "buttonUrl": "javascript:x"},
             {"note": "**Questions?** Email {{club.email}}"}, {"note": " \n "}, {"levels": ["Nobody"]},
         ])]
@@ -1101,19 +1102,25 @@ class RendererParityTest(unittest.TestCase):
                         self.assert_same(site, [page], ctx)
         html = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
                                                          "sponsor_levels": levels, "sponsor_tiers": names, "info": site["info"]})
-        self.assertIn('<div class="sb-package"><h3>Gold</h3><p class="sb-package-price">$1,500</p>'
+        self.assertIn('<div class="sb-package"><h3>Gold</h3><p class="sb-package-when">Jan 1, 2026 – Dec 31, 2026</p><p class="sb-package-price">$1,500</p>'
                       '<div class="sb-package-desc"><p>Top partners.</p><p>Seen everywhere.</p></div>'
                       '<ul class="sb-package-benefits"><li>Large logo</li><li>3 events</li></ul></div>', html)
         self.assertIn("$750.50", html)
         self.assertIn("$1,234,567.89", html)
         self.assertIn('<p class="sb-package-price">$0</p>', html)
-        self.assertNotIn(">Later<", html)  # not offered yet
+        self.assertIn('<h3>Later</h3><p class="sb-package-when">From Jan 1, 2027</p>', html)  # to buy ahead
+        self.assertIn('Jan 1, 2027 – Dec 31, 2027</p><p class="sb-package-price">$1,600</p>', html)  # Gold again, next year
+        self.assertIn('<h3>Until</h3><p class="sb-package-when">Until Nov 30, 2026</p>', html)
+        prices = html.split('data-block-id="k2"')[1].split('data-block-id="k3"')[0]  # show: price alone
+        self.assertNotIn("Until Nov", prices)
+        self.assertIn("From Jan 1, 2027", prices)  # but not without the dates it needs
+        self.assertIn("Jan 1, 2026 – Dec 31, 2026", prices)
         self.assertNotIn(">Ended<", html)
         self.assertIn(">Odd<", html)  # dates that don't parse are ignored
         self.assertNotIn("$9", html)  # a price that isn't a number
         self.assertIn('</div></div><div class="sb-packages-cta"><a class="sb-button" href="mailto:hi@club.example">Join</a></div>', html)
         self.assertEqual(html.count(">Join</a>"), 1)  # one button for the block, not one per package
-        self.assertNotIn('data-block-id="k7"', html)  # no level left: published pages skip it
+        self.assertNotIn('data-block-id="k8"', html)  # no level left: published pages skip it
         self.assertNotIn("javascript:", html)
         self.assertIn('<div class="sb-package"><h3>Name only</h3></div>', html)  # a level without details still shows
         self.assertEqual(html.count("<script"), 1)
@@ -1796,6 +1803,25 @@ class RendererParityTest(unittest.TestCase):
         self.assertEqual(len(pages), 7)  # A1-A3 and A5 get pages; the empty and bad-id albums don't
         self.assert_same(SITE, pages, ctx)
         self.assert_same(SITE, pages, dict(ctx, preview=True, albums=[]))
+
+    def test_labels_on_events_stories_and_albums(self):
+        tags = [["Fundraiser", NASTY], "not a list", ["", None, 7], None, ["Senior night"]]
+        label = lambda rows: [dict(r, tags=tags[i % 5], extra="<b>raw</b>") if isinstance(r, dict) else r for i, r in enumerate(rows)]
+        feed = [{"id": f"l{i}", "type": "feed", "props": {"layout": layout, "types": ["games", "results", "practices", "events", "news"], "limit": "50"}}
+                for i, layout in enumerate(["list", "cards", "featured", "compact", "table", "calendar"])]
+        old = [dict(b, id=f"o{i}") for page in (NEWS_PAGE, SCHEDULE_PAGE, ALBUMS_PAGE) for i, b in enumerate(page["blocks"])]
+        pages = [{"page_id": "l", "title": "L", "path": "", "blocks": feed}, {"page_id": "o", "title": "O", "path": "o", "blocks": old}]
+        event = {"game_id": "lab", "kind": "event", "team_id": "", "title": "Car wash", "date": TODAY, "tags": ["Fundraiser"]}
+        story = {"post_id": "labs", "title": "Big win", "date": TODAY, "body": "x", "tags": ["Senior night"]}
+        ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": TODAY, "albums": label(ALBUMS), "news": label(NEWS) + [story],
+               "schedule": label(SCHEDULE + NEWS_EVENTS) + [event], "teams": TEAMS, "locations": LOCATIONS}
+        pages += renderer.album_pages(label(ALBUMS))
+        for preview in (False, True):
+            self.assert_same(SITE, pages, dict(ctx, preview=preview))
+        html = _render_py(SITE, pages, ctx)
+        text = html if isinstance(html, str) else str(html)
+        self.assertIn('<span class="sb-post-extra"> <span class="sb-game-label">Fundraiser</span></span>', text)
+        self.assertNotIn("<b>raw</b>", text)
 
     def test_staff_people(self):
         pages = [STAFF_PAGE]

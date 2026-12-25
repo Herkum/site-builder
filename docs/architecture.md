@@ -690,12 +690,14 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `players_group` (Players + Coaches messaging; admins; not Under-14 divisions), `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
   with a child on the team when assigned), `photo`, `description`, `order`.
 - **News** - `site_id` + `post_id`. `title`, `date`, `end_date`, `image` (+ `image_preview`),
-  `body` (plain text), `album_id`. Shown `date`..`end_date` by `ctx.today`
+  `body` (plain text), `album_id`, `tags` (labels, up to 6, `clean_tags`). Shown `date`..`end_date` by `ctx.today`
   (published pages: the last publish day). Events are Schedule rows.
-- **Locations** - `site_id` + `location_id`. `name`, `address` (map link).
+- **Locations** - `site_id` + `location_id`. `name`, `address` (one line, map link)
+  and its parts `street`, `city`, `state`, `zip`, which make it (rows from
+  before them are split on screen, `src/address.js`).
   Schedule rows reference one (`place()`/`_place()`); in-use ones stay.
 - **Albums** - `site_id` + `album_id`. `title`, `date`, `description`,
-  `photos` (up to 200 `{src, caption, type image/video, preview}`).
+  `tags` (labels), `photos` (up to 200 `{src, caption, type image/video, preview}`).
   - `preview`: an 800px JPEG made by the editor (`media.js`),
     `<uuid>.preview.jpg`; grids show it, else the original.
   - **Videos are converted** to H.264 MP4 (MediaConvert): saving starts a
@@ -712,18 +714,22 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `tier`, `logo`, `message` (plain text, up to the level's
   `message_limit`), `order`, `start_date`/`end_date` (shown only between,
   `sponsor_active`; the fingerprint counts active ones). Tiers: the site's
-  `sponsor_tiers` (names, what renderers read; default Banner / Court /
-  Friend of the Program) and `sponsor_levels` (`{name, price_cents,
-  description, benefits, event_limit, message_limit, start_date,
-  end_date}`, written together by
+  `sponsor_tiers` (names once each, what renderers group by; default
+  Banner / Court / Friend of the Program) and `sponsor_levels`
+  (`{level_id, name, period, price_cents, description, benefits,
+  event_limit, message_limit, start_date, end_date}`, written together by
   `PUT .../sponsor-tiers`; names-only saves keep kept levels' details).
-  Unset limits = none. Price and benefits are a record only.
-  New clubs start with the default names only;
+  A name can be there more than once for different dates (`period` names
+  the timeframe), so a sponsor has its level's `level_id` beside `tier`;
+  rows from before ids go by name (common.py `sponsor_level`). Renaming a
+  level moves its sponsors. Unset limits = none. Price and benefits are a
+  record only. New clubs start with the default names only;
   `backend/scripts/sample_sponsor_levels.py` gives clubs without details
-  sample ones. `Sponsors.jsx` edits levels. A
-  level's dates (when it's offered) are copied onto a sponsor when it's
-  put at that level unless its dates were set by hand (`adjustValues`);
-  only the sponsor's own dates decide what shows. Drag
+  sample ones. `Sponsors.jsx`: a tab each for sponsors and levels. A
+  sponsor shows for its level's dates (`with_level_dates`); it has none of
+  its own. Ones stored from before can only shorten that, until cleared in
+  the form or by another level; removing a level leaves its dates on its
+  sponsors the same way, so none that ended comes back. Drag
   ☰ to reorder within a tier.
 - **Schedule** - `site_id` + `game_id`. `kind` game/practice/event,
   `team_id`, `date`, `time` (`HH:MM`, `clock()`/`_clock()`; old text
@@ -732,7 +738,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   - game: `opponent`, `home_away` (vs/at/vs), `tags` (up to 6; old `title`
     when none), `our_score`/`opponent_score` (digits), `notes`, `album_id`.
   - practice: `end_time`, `notes`.
-  - event: `title`, `end_time`, `end_date`, `details`, `link`, `album_id`,
+  - event: `title`, `tags`, `end_time`, `end_date`, `details`, `link`, `album_id`,
     `sponsor_id` (admins and content editors; others' saves ignore it);
     `team_id` `""` = club-wide (admins and content editors). Past after its last day.
     A sponsor's events dated within its sponsorship count against its

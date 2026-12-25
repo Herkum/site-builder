@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { teamLabel } from "../teams.js";
 import { clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // Volunteer sign-ups (the signups Lambda decides who may do what). A sheet
 // may be club-wide (team_id "": admins post, any parent volunteers) and may
@@ -185,15 +186,14 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
                 onChange={(e) => setSlot(i, { needed: e.target.value })}
               />
               <span className="muted small">{slot.filled ? `${slot.filled} signed up` : "people"}</span>
-              <button
-                type="button"
-                className="btn btn-sm"
+              <IconButton
+                icon="trash"
+                label="Remove"
+                className="danger outline"
                 disabled={values.slots.length === 1 || slot.filled > 0}
-                title={slot.filled > 0 ? "Remove its volunteers first" : "Remove"}
+                title={slot.filled > 0 ? "Remove its volunteers first" : undefined}
                 onClick={() => set({ slots: values.slots.filter((_, j) => j !== i) })}
-              >
-                Remove
-              </button>
+              />
             </div>
           ))}
         </div>
@@ -310,10 +310,10 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete,
         </div>
         {sheet.can_manage && (
           <div className="heading-actions">
-            <button className="btn btn-sm" onClick={onEdit}>Edit</button>
+            <IconButton icon="edit" label="Edit sign-up" className="outline" onClick={onEdit} />
             <a className="btn btn-sm" href={csvHref(sheet)} download={`${sheet.title || "sign-up"} volunteers.csv`}>CSV</a>
             {sheet.slots.some((s) => s.filled) && <button className="btn btn-sm" onClick={onMessage}>Message volunteers</button>}
-            <button className="btn btn-sm" onClick={onDelete}>Delete</button>
+            <IconButton icon="trash" label="Delete sign-up" className="danger outline" onClick={onDelete} />
           </div>
         )}
       </header>

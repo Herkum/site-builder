@@ -107,6 +107,20 @@ const PATHS = {
   info: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 11v5M12 8h.01" />,
   lock: <path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4" />,
   clock: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2" />,
+  edit: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  note: (
+    <>
+      <path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9Z" />
+      <path d="M15 3v6h6" />
+      <path d="M8 13h8M8 17h5" />
+    </>
+  ),
+  copy: <path d="M9 9h11v11H9zM5 15H4V4h11v1" />,
   plus: <path d="M12 5v14M5 12h14" />,
   sliders: <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" />,
   chevron: <path d="m7 10 5 5 5-5" />,
@@ -178,6 +192,19 @@ export function IconButton({ icon, label, className = "", onClick, ...props }) {
   );
 }
 
+// Anything else with the same tooltip (a date tile's full date).
+export function WithTooltip({ label, className = "", children }) {
+  const { tip, handlers } = useTooltip();
+  return (
+    <>
+      <span className={className} aria-label={label} role="img" tabIndex={0} {...handlers}>
+        {children}
+      </span>
+      <TooltipBubble tip={tip} label={label} />
+    </>
+  );
+}
+
 // A non-interactive icon with the same tooltip (e.g. a read-only row's type).
 export function IconLabel({ icon, label, className = "" }) {
   const { tip, handlers } = useTooltip();
@@ -188,5 +215,14 @@ export function IconLabel({ icon, label, className = "" }) {
       </span>
       <TooltipBubble tip={tip} label={label} />
     </>
+  );
+}
+
+// An icon in a tile, where a row has no picture (Edit Content, Sponsors).
+export function IconTile({ icon }) {
+  return (
+    <span className="home-list-media home-list-icon" aria-hidden="true">
+      <Icon name={icon} size={20} />
+    </span>
   );
 }

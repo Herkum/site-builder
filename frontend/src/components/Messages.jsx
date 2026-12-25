@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import { formatDate } from "./ClubSections.jsx";
 import { SendTime, sendAt, whenLabel } from "./SendMessage.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // Team messages (the messages Lambda decides who reads and posts what):
 // each team's group channels and one-to-one conversations between adults,
@@ -211,9 +212,7 @@ function Thread({ siteId, team, channel, onPosted, admin, timezone }) {
               {m.author_role && <span className="pill">{m.author_role}</span>}
               <span className="muted small">{when(m.at)}</span>
               {!m.removed && (m.mine || admin) && (
-                <button className="btn btn-ghost btn-sm message-remove" onClick={() => setRemoving(m)} aria-label="Remove message">
-                  Remove
-                </button>
+                <IconButton icon="trash" label="Remove message" className="danger message-remove" onClick={() => setRemoving(m)} />
               )}
             </div>
             {m.removed ? (

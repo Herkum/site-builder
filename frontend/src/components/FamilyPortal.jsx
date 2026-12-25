@@ -14,8 +14,9 @@ import { FilesModal } from "./PlayerFiles.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import { guardianExtraFields, prefersLabel, teamLabel } from "../teams.js";
-import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
+import { ScreenBar } from "./TopBar.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // The family portal (Parents and Players), served by the family
 // Lambda, in the Editor's shell.
@@ -161,8 +162,8 @@ function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFi
           </span>
         </div>
         <span className="players-actions">
-          {index > 0 && onRemove && <button className="btn btn-ghost" onClick={onRemove}>Remove</button>}
-          {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit contact</button> : <span className="pill">They manage their own details</span>}
+          {index > 0 && onRemove && <IconButton icon="trash" label="Remove contact" className="danger outline" onClick={onRemove} />}
+          {onEdit ? <IconButton icon="edit" label="Edit contact" className="outline" onClick={onEdit} /> : <span className="pill">They manage their own details</span>}
         </span>
       </div>
       <dl className="player-stats">
@@ -211,7 +212,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
           <h2>{fullName(child)}</h2>
           <span className="muted">{team ? teamLabel(team) : "No team yet"}</span>
         </div>
-        {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit player</button> : <span className="pill">The main parent manages this</span>}
+        {onEdit ? <IconButton icon="edit" label="Edit player" className="outline" onClick={onEdit} /> : <span className="pill">The main parent manages this</span>}
       </div>
       <dl className="player-stats">
         {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{child[key] || "—"}</dd></div>)}
@@ -232,7 +233,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
             </label>
           ) : (
             <p className="muted small">
-              {first} is under 13 (or has no birth date on file). To let them sign in, add their sign-in email with Edit player, then allow it here.
+              {first} is under 13 (or has no birth date on file). To let them sign in, add their sign-in email with the pencil above, then allow it here.
             </p>
           )}
           {message && <p className="muted small">{message}</p>}
@@ -396,7 +397,7 @@ function PlayerSection({ data, setData }) {
           <div className="players-heading">
             {p.photo && <img className="image-thumb" src={p.photo} alt="" />}
             <h2>{fullName(p)}</h2>
-            <button className="btn btn-primary" onClick={() => setEditing(p)}>Edit player</button>
+            <IconButton icon="edit" label="Edit player" className="outline" onClick={() => setEditing(p)} />
           </div>
           <PlayerFacts player={p} team={teamById[p.team_id]} />
           <p>{[p.height, p.weight && p.weight + " lb", p.contact_email || p.email, p.phone].filter(Boolean).join(" · ")}</p>
@@ -572,20 +573,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
 
   return (
     <div className="editor">
-      <header className="topbar">
-        <div className="topbar-left">
-          <a className="btn home-button" href="#/">
-            <Icon name="home" />
-            Home
-          </a>
-          <div className="task-title">
-            <strong>
-              {data.site.name} · {ACTIONS[section]?.label || ""}
-            </strong>
-            {role && <span className="muted small">{WORKSPACES[role].label}</span>}
-          </div>
-        </div>
-      </header>
+      <ScreenBar site={data.site} name={ACTIONS[section]?.label || ""} role={WORKSPACES[role].label} />
       <main className="club-section">
         {role === "parent" && (
           <nav className="parent-sections" aria-label="Parent sections">

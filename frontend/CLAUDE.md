@@ -18,7 +18,8 @@ waiting for approval (`family_pending` / portal `pending`) gets only
 Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
 Approve it in Parents.
 
-**Home** (`Dashboard.jsx`: top bar, club menu, account menu; `ClubHome.jsx`:
+**Home** (`Dashboard.jsx`; `TopBar.jsx`: club menu and account menu, also on
+every screen but Web Builder, with a Home button; `ClubHome.jsx`:
 one club; rules in `src/home.js`, tests `node --test scripts/home.test.js`)
 shows one club at a time (the last one chosen, `home_club` in
 localStorage), combining all the person's roles, no role picker:
@@ -115,8 +116,10 @@ state, edit actions and layout; parts in `components/builder/`.
 ## Club data screens
 
 `ClubSections.jsx`, mostly `RecordSection.jsx` (table + modal form).
-Schedule (`GamesGrid`) is an inline grid (per-row drafts, Save / Enter /
-Save all, details behind "More").
+Schedule (`GamesList`) is a table too; CSV rows wait in it, unsaved, for Save all.
+Edit Content and Sponsors have Home's look (`HomeLook.jsx`: the club-color
+band with tabs; `RecordSection` with `band` puts its table in a `.home-needs` box;
+`compact`: a line a row, longer text behind icons with tooltips).
 
 - **Players** (`PlayersPage.jsx`; admins, coaches, parents): directory
   (search, team filter) beside the selected profile (stats, contact,
