@@ -44,10 +44,11 @@ email. Someone can be given access before they have an account.
 
 ## What each role can do
 
-### Home tiles
+### Home tools
 
 What each workspace shows (`WORKSPACES`). A person with several roles sees
-each tile once.
+each once (a parent who is also staff keeps their family's Players,
+Registration and Billing as "My …").
 
 | Role | Tiles |
 | --- | --- |

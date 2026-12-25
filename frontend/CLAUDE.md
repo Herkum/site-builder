@@ -6,7 +6,7 @@ must match `renderer.py` byte for byte (docs/rendering.md). Lint:
 
 ## Routes and workspaces
 
-Hash routes (`App.jsx`): `#/` (Home: clubs and action tiles),
+Hash routes (`App.jsx`): `#/` (Home),
 `#/sites/<site_id>/<admin|manager|site-builder|content|coach|scorekeeper|accounting|parent|player>/<action>`
 (one screen per action; `parent`/`player` open `FamilyPortal`, the rest
 `Editor`), `#/club/<site_id>` (a site's Sign-in link; `/register` from a
@@ -18,16 +18,32 @@ waiting for approval (`family_pending` / portal `pending`) gets only
 Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
 Approve it in Parents.
 
-Home shows each club's tiles from all the person's roles, once each, no
-role picker: Tasks (open count on the tile), Club Info, Web Builder, Edit Content, Sponsors, Players,
-Parents, Edit Teams, Registration, Messages (unread count on the tile), Send email/text (also coaches, and Team Parents in the family portal),
-Volunteer Sign-up, Billing, Edit Access, My Staff Profile (every staff
-workspace, `StaffProfile.jsx`); family: My Family, Players, My
-Team, Messages, Registration, Volunteer Sign-up, Billing, My Profile. A shared action opens through
-the first role in `clubRoles` order, except Players and Registration,
-which a parent also gets as "My players"/"My registrations"
-(`PARENT_COPIES`, Dashboard.jsx). `soon: true` tiles (none now) show
-"Coming soon". `WORKSPACES`/`ACTIONS` in `src/workspaces.js`.
+**Home** (`Dashboard.jsx`: top bar, club menu, account menu; `ClubHome.jsx`:
+one club; rules in `src/home.js`, tests `node --test scripts/home.test.js`)
+shows one club at a time (the last one chosen, `home_club` in
+localStorage), combining all the person's roles, no role picker:
+
+- **Band** in the club's `theme.primary` (`bandColors` picks readable
+  words). Club-wide roles (Admin, Club Manager, Content Editor,
+  Scorekeeper) get Monday-Sunday for every team; coaches, parents and
+  players get their own next 7 days in one list, each event saying who it's
+  for. From `getSite` (staff) and/or `getFamily` (family), so opening Home
+  counts as the family's "Last signed in". Web Builder and Accounting: no
+  schedule.
+- **Needs you**: open tasks (Approve a family right there; the rest link to
+  their screen) and unread messages. Hidden when empty, except for roles
+  with Tasks.
+- **Tools**, each once, grouped (`toolGroups`): Your family, Coaching,
+  Family and team, Website, Teams and families, Registration and money,
+  Communication, Club settings; one group alone has no heading. A shared
+  action opens through the first role in `clubRoles` order, except Players,
+  Registration and Billing, which a parent also gets as "My players" / "My
+  registrations" / "My billing" (`PARENT_COPIES`). Short lines: `HINTS`.
+  My Staff Profile is in the account menu. `soon: true` actions (none now)
+  show "Coming soon". `WORKSPACES`/`ACTIONS` in `src/workspaces.js`.
+
+Delete club is in Club Info › Overview (admins).
+
 The header shows Home, "Club · Action" over the role, and the task's tools.
 
 ## Web Builder

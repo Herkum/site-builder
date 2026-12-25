@@ -724,6 +724,7 @@ export default function Editor({ siteId, workspace, action }) {
             <ClubInfoSection
               site={site}
               canEditPayments={roles.includes("admin")}
+              canDelete={roles.includes("admin")}
               onSaved={(saved) => {
                 const { name, description, logo, info, info_updated_at } = saved;
                 setSite((s) => ({ ...s, name, description, logo, info, info_updated_at }));

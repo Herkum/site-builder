@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { contrastRatio, luminance } from "../home.js";
 import { FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
 import { ChoiceIcon, ColorInput, ColorSelect, FieldList } from "./Fields.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
@@ -699,21 +700,6 @@ export function FontPickers({ theme, setTheme }) {
       </div>
     </div>
   );
-}
-
-// Contrast between two #rrggbb colors, as WCAG measures it (1 to 21).
-function luminance(hex) {
-  const n = parseInt(String(hex).slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
-    v /= 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrastRatio(a, b) {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (light + 0.05) / (dark + 0.05);
 }
 
 // The contrast "Your club colors" aims for (WCAG large text). Colors a club

@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { toCents, toDollars } from "../registration.js";
 import { FieldList } from "./Fields.jsx";
+import { ConfirmModal } from "./Modal.jsx";
 
 // Club Info: identity (name, description, icon) and contacts, used on the
 // site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
@@ -416,8 +417,47 @@ function clubIdentity(site) {
   return Object.fromEntries(IDENTITY_KEYS.map((k) => [k, site[k] || ""]));
 }
 
+// Overview, admins only: deletes the whole club, then goes Home.
+function DeleteClub({ site }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function confirmDelete() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteSite(site.site_id);
+      window.location.replace("#/");
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="delete-club">
+      <h2>Delete this club</h2>
+      <p className="muted">Removes its website, teams, families and records for everyone. It can't be undone.</p>
+      <button type="button" className="btn btn-danger-outline" onClick={() => setAsking(true)}>Delete club</button>
+      {asking && (
+        <ConfirmModal
+          title={`Delete “${site.name}”?`}
+          message="This removes the club for everyone on its staff: its pages, teams, seasons, and published website. It can't be undone."
+          confirmLabel="Delete club"
+          busy={busy}
+          error={error}
+          onConfirm={confirmDelete}
+          onClose={() => {
+            setAsking(false);
+            setError("");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 // canEditPayments: admins only (where families send money).
-export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
+export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = true }) {
   const id = useId();
   const header = useRef(null);
   const [tab, setTab] = useState("overview");
@@ -562,6 +602,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments = true }) {
               </div>
               <h2>Organization</h2>
               <FieldList fields={ORGANIZATION_FIELDS} values={values} onChange={editInfo} />
+              {canDelete && <DeleteClub site={site} />}
             </>
           )}
           {key === "links" && (

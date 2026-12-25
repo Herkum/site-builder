@@ -37,6 +37,9 @@
   --fs-base: 14px;
   --fs-lg: 16px;
   --fs-xl: 18px;
+  --fs-heading: 20px;
+  --fs-title-sm: 24px;
+  --fs-title: 32px;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-lg: 12px;
@@ -575,22 +578,11 @@ textarea {
 
 /* Dashboard */
 
-.dashboard-main {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 32px 16px;
-}
-
 .dashboard-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 24px;
-}
-
-.site-card-swatch {
-  height: 6px;
-  margin: 0 -18px 16px;
 }
 
 .pill {
@@ -1445,107 +1437,619 @@ textarea {
   white-space: pre-line;
 }
 
-/* Home: clubs and their role tiles */
-.club-list {
-  display: grid;
-  gap: 20px;
+/* Home (Dashboard.jsx, ClubHome.jsx). The band takes the club's color:
+   --band, --band-text and --band-cell come from home.js bandColors. */
+.home-inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 20px;
 }
 
-.club-card {
+.home-topbar {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+  border-bottom: 1px solid var(--border);
 }
 
-.club-card-head {
+.home-topbar > .home-inner,
+.home-topbar-club {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 18px 20px 6px;
-}
-
-.club-card-head h2 {
-  margin: 0;
-  font-size: var(--fs-xl);
-}
-
-.club-card-head p {
-  margin: 2px 0 0;
-}
-
-.club-card-logo {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-lg);
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.club-roles {
-  padding: 10px 20px 18px;
-}
-
-.role-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 12px;
+  min-width: 0;
 }
 
-.role-tile {
+.home-topbar > .home-inner {
+  justify-content: space-between;
+  min-height: 60px;
+}
+
+.home-topbar .logo-mark {
+  flex: none;
+}
+
+.home-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.home-menu-button {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: inherit;
-  text-decoration: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
 }
 
-.role-tile:hover {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.role-tile strong {
-  color: var(--accent);
-}
-
-.role-tile span {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.role-tile.soon {
-  cursor: default;
-  border-style: dashed;
+.home-menu-button:hover {
   background: var(--bg);
 }
 
-.role-tile.soon:hover {
-  border-color: var(--border);
-  box-shadow: none;
+.home-menu-button svg {
+  flex: none;
 }
 
-.role-tile.soon strong {
-  color: var(--muted);
+.home-account .home-menu-button {
+  padding: 0 8px;
+  border-color: transparent;
 }
 
-.role-tile.soon .pill {
-  margin-left: 6px;
-  font-size: var(--fs-xs);
+.home-club-name,
+.home-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-club-name {
   font-weight: 600;
 }
 
-.club-card > footer {
+.home-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.home-menu-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 40px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16);
+}
+
+.home-menu-list.right {
+  right: 0;
+  left: auto;
+}
+
+.home-menu-list > a,
+.home-menu-list > button {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 10px 20px;
-  border-top: 1px solid var(--border);
-  background: var(--bg);
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.home-menu-list > a:hover,
+.home-menu-list > button:hover,
+.home-menu-list > [aria-current] {
+  background: var(--accent-soft);
+}
+
+.home-menu-list strong,
+.home-menu-list .small {
+  display: block;
+}
+
+.home-menu-list img,
+.home-swatch {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  object-fit: contain;
+}
+
+.home-band {
+  background: var(--band);
+  color: var(--band-text);
+}
+
+.home-band > .home-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-top: 32px;
+  padding-bottom: 28px;
+}
+
+.home-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+
+.home-logo {
+  flex: none;
+  width: 68px;
+  height: 68px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  object-fit: contain;
+}
+
+.home-title {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.home-title h1 {
+  font-size: var(--fs-title);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.home-title p {
+  max-width: 70ch;
+  margin: 6px 0 0;
+}
+
+.home-band-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.home-band-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius);
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.home-band-button:hover {
+  background: var(--band-cell);
+}
+
+.home-band-button.solid {
+  border-color: var(--surface);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.home-band-button.solid:hover {
+  background: var(--subtle);
+}
+
+.home-band a:focus-visible {
+  outline-color: currentcolor;
+}
+
+.home-schedule p {
+  margin: 0;
+}
+
+.home-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.home-schedule-head h2 {
+  font-size: var(--fs-lg);
+}
+
+.home-schedule-head a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 500;
+}
+
+.home-week,
+.home-events,
+.home-needs ul,
+.home-tools ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.home-week li {
+  min-width: 0;
+  min-height: 124px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--band-cell);
+  font-size: var(--fs-sm);
+  overflow-wrap: break-word;
+}
+
+.home-day {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.home-day strong {
+  font-size: var(--fs-heading);
+  line-height: 1.2;
+}
+
+.home-day-event {
+  margin-top: 8px;
+  line-height: 1.35;
+}
+
+.home-day-event strong,
+.home-day-event span {
+  display: block;
+}
+
+.home-events {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.home-events li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--band-cell);
+}
+
+.home-events strong {
+  font-size: var(--fs-heading);
+  line-height: 1.25;
+}
+
+.home-event-when {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.home-events .home-events-more {
+  justify-content: center;
+}
+
+.home-week .today,
+.home-events .today {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.home-schedule .phone-only {
+  display: none;
+}
+
+.home-body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  padding-top: 28px;
+  padding-bottom: 48px;
+}
+
+.home-body h2 {
+  font-size: var(--fs-xl);
+}
+
+.home-needs {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.home-needs > header,
+.home-needs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px;
+}
+
+.home-needs > header {
+  min-height: 64px;
+}
+
+.home-needs > header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 500;
+}
+
+.home-needs > p {
+  margin: 0;
+  padding: 0 20px 20px;
+}
+
+.home-needs li {
+  border-top: 1px solid var(--subtle);
+}
+
+.home-needs li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-needs li strong,
+.home-needs li div > span {
+  display: block;
+}
+
+.home-needs li strong {
+  font-weight: 600;
+}
+
+.home-needs li div > span {
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.home-needs .btn {
+  flex: none;
+  min-width: 96px;
+  min-height: 44px;
+}
+
+.home-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(208px, 1fr));
+  gap: 24px 16px;
+  margin-top: 14px;
+}
+
+/* An admin who is also a parent: two rows of three. */
+.home-tools.many .home-groups {
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.home-groups h3 {
+  padding: 0 10px 8px;
+  border-bottom: 1px solid var(--border-strong);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.home-tool {
+  display: flex;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 10px;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+
+a.home-tool:hover {
+  background: var(--accent-soft);
+}
+
+.home-tool svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.home-tool strong,
+.home-tool-hint {
+  display: block;
+}
+
+.home-tool strong {
+  font-weight: 600;
+}
+
+.home-tool-hint {
+  color: var(--muted);
+  font-size: var(--fs-md);
+  line-height: 1.35;
+}
+
+/* One group (most parents, players and coaches): cards, no headings. */
+.home-tools.single .home-groups {
+  display: block;
+}
+
+.home-tools.single ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.home-tools.single .home-tool {
+  height: 100%;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.home-tools.single a.home-tool:hover {
+  border-color: var(--accent);
+}
+
+/* Phones: upcoming events as a list instead of the week, and tools without
+   their descriptions. */
+@media (max-width: 767px) {
+  .home-inner {
+    padding: 0 16px;
+  }
+
+  .home-email {
+    display: none;
+  }
+
+  .home-band > .home-inner {
+    gap: 14px;
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+
+  .home-logo {
+    width: 48px;
+    height: 48px;
+  }
+
+  .home-title {
+    flex-basis: 200px;
+  }
+
+  .home-title h1 {
+    font-size: var(--fs-title-sm);
+  }
+
+  .home-week {
+    display: none;
+  }
+
+  .home-schedule .phone-only {
+    display: grid;
+  }
+
+  .home-events {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .home-events li {
+    gap: 2px;
+    padding: 12px 16px;
+  }
+
+  .home-events li:not(.today) strong {
+    font-size: var(--fs-lg);
+  }
+
+  .home-body {
+    gap: 24px;
+    padding-top: 20px;
+    padding-bottom: 32px;
+  }
+
+  .home-needs > header,
+  .home-needs li {
+    gap: 12px;
+    padding: 10px 16px;
+  }
+
+  .home-needs .btn {
+    min-width: 88px;
+  }
+
+  .home-groups,
+  .home-tools.many .home-groups {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .home-groups h3 {
+    padding: 0 0 6px;
+    border: 0;
+  }
+
+  .home-groups ul,
+  .home-tools.single ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .home-tool,
+  .home-tools.single .home-tool {
+    align-items: center;
+    height: 100%;
+    min-height: 52px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .home-tool > span {
+    min-width: 0;
+  }
+
+  /* Under headings there's no room for icons: three across when they fill
+     the row. */
+  .home-tools:not(.single) .home-tool svg {
+    display: none;
+  }
+
+  .home-tools:not(.single) .thirds {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .home-tools:not(.single) .home-tool {
+    padding: 8px 9px;
+    line-height: 1.25;
+  }
+
+  .home-band-button {
+    padding: 0 12px;
+  }
+
+  .home-tool-hint {
+    display: none;
+  }
 }
 
 /* Editor header: Home, then the current task */
@@ -4975,8 +5479,7 @@ button.publish-status:disabled {
   font-size: var(--fs-base);
 }
 
-.message-unread,
-.role-tile .message-unread {
+.message-unread {
   display: inline-block;
   min-width: 20px;
   margin-left: 6px;
