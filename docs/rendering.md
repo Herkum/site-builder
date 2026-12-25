@@ -48,7 +48,8 @@ values as `--sb-*` variables (`STYLE_VARS`, `style_vars`/`styleVars`);
   `footer_bg`/`footer_text` (same choices; `sb-ftr`, `sb-ftr-filled`,
   `--sb-ftr-*`; unset = page colors, softened). Drop-downs use the Card
   color. `footer_contact`/`footer_socials` (`"on"`) add Club Info contacts
-  and socials; Privacy and Terms links show whenever Club Info has them.
+  and socials; Privacy policy and Cookie policy links always show, Terms
+  when Club Info has them.
 - **Header kept in place** (`header_fixed`: "" = on for Header + side menu
   (`split`), off for the top header; never with `side`; `sb-header-fixed`
   on `<body>`): the top header is sticky; `split` wraps `<main>` and footer in `<div class="sb-page">` so only

@@ -19,7 +19,7 @@ const MAX_NEEDED = 50;
 function timeRange(sheet) {
   const start = clockLabel(sheet.start_time);
   const end = clockLabel(sheet.end_time);
-  return start && end ? `${start} – ${end}` : start || "";
+  return start && end ? `${start} – ${end}` : start || (end ? `Until ${end}` : "");
 }
 
 function place(sheet, locations) {
@@ -27,7 +27,7 @@ function place(sheet, locations) {
   return saved ? { name: saved.name, address: saved.address } : { name: sheet.location, address: "" };
 }
 
-function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
+function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
   const managed = data.teams.filter((t) => t.can_manage);
   const [values, setValues] = useState(() =>
     sheet
@@ -78,8 +78,15 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
       };
       onSaved(await api.saveSignup(siteId, sheet?.sheet_id, body));
     } catch (e) {
-      setError(e.message);
       setBusy(false);
+      if (e.status === 409 && sheet) {
+        // Someone changed it meanwhile (a parent took a spot): reload the
+        // list, so reopening Edit starts from the current sign-up.
+        onConflict();
+        setError("Someone changed this sign-up meanwhile. It has been reloaded: close and open Edit again.");
+      } else {
+        setError(e.message);
+      }
     }
   }
 
@@ -87,6 +94,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
     <Modal
       title={sheet ? "Edit sign-up" : "New sign-up"}
       onClose={onClose}
+      busy={busy}
       wide
       footer={
         <>
@@ -101,7 +109,14 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
       <div className="field-grid">
         <label className="field half">
           <span>Team</span>
-          <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
+          <select value={values.team_id} disabled={!!sheet?.slots?.some((s) => s.volunteers?.length)}
+            title={sheet?.slots?.some((s) => s.volunteers?.length) ? "People have signed up, so the team can't change." : undefined}
+            onChange={(e) => {
+              const team_id = e.target.value;
+              // A game of the old team can't stay linked.
+              const keeps = (data.games || []).some((g) => g.game_id === values.game_id && (g.team_id === team_id || g.team_id === ""));
+              set({ team_id, ...(keeps ? {} : { game_id: "" }) });
+            }}>
             {managed.map((t) => (
               <option key={t.team_id || "club"} value={t.team_id}>{teamLabel(t)}</option>
             ))}
@@ -203,7 +218,12 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose }) {
 
 // Who's helping, as a spreadsheet (names only: emails stay private).
 function csvHref(sheet) {
-  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // A cell starting with = + - @ (or tab / CR) would run as a formula in a
+  // spreadsheet; family names are typed by parents, so prefix those with '.
+  const cell = (v) => {
+    const text = String(v ?? "");
+    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
+  };
   const rows = [["Sign-up", "Date", "Time", "Task", "Volunteer"]];
   for (const slot of sheet.slots) {
     const names = slot.volunteers.length ? slot.volunteers.map((v) => v.name) : ["(open)"];
@@ -447,6 +467,7 @@ export default function Signups({ siteId }) {
           data={data}
           sheet={editing.sheet}
           onClose={() => setEditing(null)}
+          onConflict={load}
           onSaved={(sheet) => {
             replace(sheet);
             setEditing(null);

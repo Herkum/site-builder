@@ -77,6 +77,9 @@ state, edit actions and layout; parts in `components/builder/`.
   or `ColorInput typed={false}`.
 - **Add a block** (`BlockMenu.jsx`): grouped, searchable. **New page**
   offers templates (`pageTemplates.js`).
+- **Help** (top bar, `builder/HelpModal.jsx`): topics as tabs; Website
+  tags (each `{{club.*}}` tag with its current value, click to copy) and
+  Policies. New topics go in `TOPICS`.
 
 ## Club data screens
 

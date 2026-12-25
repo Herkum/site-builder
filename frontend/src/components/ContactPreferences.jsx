@@ -83,9 +83,11 @@ export default function ContactPreferences({ siteId }) {
                       )}
                       {p.sms_consent?.at && <div className="muted small">Agreed {new Date(p.sms_consent.at).toLocaleDateString()}</div>}
                     </>
+                  ) : p.sms_stopped ? (
+                    <span className="muted small">This phone replied STOP. Text START to the club's number to get texts again.</span>
                   ) : p.may_agree ? (
                     <button className="btn btn-sm" onClick={() => setAgreeing(p)}>
-                      {p.sms_stopped ? "Turn back on" : "Get texts"}
+                      Get texts
                     </button>
                   ) : (
                     <span className="muted small">Off · {p.may_manage ? "the club can record written consent" : `${p.name} manages their own`}</span>

@@ -382,8 +382,12 @@ class RegistrationTest(unittest.TestCase):
         self.assertTrue(next(r for r in view["registrations"] if r["registration_id"] == rid)["pay_now"])
         status, checkout = pay({"registration_id": rid, "donation_cents": 2500})
         self.assertEqual((status, checkout["amount_cents"], checkout["fee_cents"], checkout["donation_cents"]), (201, 16000, 13500, 2500))
+        second = pay({"registration_id": rid, "donation_cents": 2500})[1]  # a second tab, before the first is paid
         status, paid = th.HandlerTest.pay(self, "POST", th.DAN, sid, checkout["payment_id"], {"card_number": "4242424242424242"}, "/pay")
         self.assertEqual(paid["status"], "paid", paid)
+        # The second checkout can't record a second payment for the registration.
+        row = self.tables["Payments"].items[(sid, second["payment_id"])]
+        self.assertEqual(self.billing.record_payment(site, row, "4242", th.DAN)["status"], "canceled")
         entries = sorted(((e["kind"], e["amount_cents"]) for e in self.tables["Ledger"].items.values()))
         self.assertEqual(entries, [("donation", 2500), ("payment", 13500)])
         # Once: no second Pay now; accepting bills the fee, which the payment covers.
@@ -625,8 +629,15 @@ class RegistrationTest(unittest.TestCase):
         self.assertIn("unsubscribed", reply["reply"])
         self.assertEqual(common.send_sms(site, "555-123-4567", "Hi", now=noon), "replied STOP")
         self.assertIn("Reply STOP", contacts.handler({"inbound_sms": {"from": "5551234567", "text": "HELP"}}, None)["reply"])
+        # Agreeing again in the portal doesn't undo a STOP: only START from the phone does.
+        self.assertEqual(prefs("PUT", body={"key": f"{fid}:0", "sms_opt_in": True, "agree": True})[0], 200)
+        self.assertEqual(common.send_sms(site, "555-123-4567", "Hi", now=noon), "replied STOP")
         contacts.handler({"inbound_sms": {"from": "5551234567", "text": "START"}}, None)
         self.assertEqual(common.send_sms(site, "555-123-4567", "Hi", now=noon), "")
+        for reply in ("Stop.", "STOP!", "stop\nthanks", "  Quit please"):  # punctuation and line breaks count
+            contacts.handler({"inbound_sms": {"from": "5551234567", "text": reply}}, None)
+            self.assertEqual(common.send_sms(site, "555-123-4567", "Hi", now=noon), "replied STOP", reply)
+            contacts.handler({"inbound_sms": {"from": "5551234567", "text": "start"}}, None)
         # Email: account emails always go (with the club's address); optional
         # ones skip opted-out people and carry a working unsubscribe link.
         th.SNS.sent.clear()

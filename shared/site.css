@@ -771,16 +771,13 @@ pre.sb-md code {
   gap: 4px 18px;
 }
 
-.sb-footer-contact a {
-  color: inherit;
-}
-
 .sb-footer-legal {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
 }
 
+.sb-footer-contact a,
 .sb-footer-legal a {
   color: inherit;
 }
@@ -927,10 +924,6 @@ pre.sb-md code {
     display: flex;
   }
 
-  .sb-nav-side .sb-nav-group > a::after,
-  .sb-nav-split .sb-nav-group > a::after {
-    content: none;
-  }
 
   .sb-nav-side .sb-nav-sub,
   .sb-nav-split .sb-nav-sub {
@@ -944,6 +937,8 @@ pre.sb-md code {
     box-shadow: none;
   }
 
+  .sb-nav-side .sb-nav-group > a::after,
+  .sb-nav-split .sb-nav-group > a::after,
   .sb-nav-side .sb-nav-sub::before,
   .sb-nav-split .sb-nav-sub::before {
     content: none;
@@ -1726,7 +1721,7 @@ ul.sb-contact-inline li {
   gap: 18px 32px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 719px) {
   .sb-staff-list-2 {
     grid-template-columns: 1fr;
   }
@@ -2164,6 +2159,8 @@ table.sb-roster {
   margin: 0 0 6px;
 }
 
+/* The one exception to the 719px phone breakpoint: the photo stays beside
+   the details down to 561px, where both still fit. */
 @media (max-width: 560px) {
   .sb-player-detail {
     grid-template-columns: 1fr;
@@ -2450,7 +2447,7 @@ table.sb-roster {
   margin-top: 24px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 719px) {
   .sb-block {
     padding: 48px 0;
   }
@@ -2646,25 +2643,32 @@ table.sb-roster {
   }
 }
 
-/* Background panel. --sb-secondary and --sb-surface are optional; every use
+/* Site-color fills shared by background panels, panel title bars and the
+   page title band. --sb-secondary and --sb-surface are optional; every use
    falls back to the accent or a light tint. */
-.sb-lay-panel > .sb-inner {
-  padding-top: 32px;
-  padding-bottom: 32px;
-}
-
-.sb-lay-panel-light > .sb-inner {
+.sb-lay-panel-light > .sb-inner,
+.sb-page-title-light {
   background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
 }
 
-.sb-lay-panel-accent > .sb-inner {
+.sb-lay-panel-accent > .sb-inner,
+.sb-bar-accent,
+.sb-page-title-accent {
   background: var(--sb-primary);
   color: var(--sb-on-primary, #fff);
 }
 
-.sb-lay-panel-secondary > .sb-inner {
+.sb-lay-panel-secondary > .sb-inner,
+.sb-bar-secondary,
+.sb-page-title-secondary {
   background: var(--sb-secondary, var(--sb-primary));
   color: var(--sb-on-primary, #fff);
+}
+
+/* Background panel. */
+.sb-lay-panel > .sb-inner {
+  padding-top: 32px;
+  padding-bottom: 32px;
 }
 
 .sb-lay-panel-custom > .sb-inner {
@@ -2745,16 +2749,6 @@ table.sb-roster {
   color: #fff;
 }
 
-.sb-bar-accent {
-  background: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
-}
-
-.sb-bar-secondary {
-  background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-on-primary, #fff);
-}
-
 .sb-bar-custom {
   background: var(--sb-bar-bg);
   color: var(--sb-bar-text);
@@ -2787,12 +2781,8 @@ table.sb-roster {
   letter-spacing: 0.04em;
 }
 
-/* The band in one of the six site colors, with words that read on it. */
-.sb-page-title-accent {
-  background: var(--sb-primary);
-  color: var(--sb-on-primary, #fff);
-}
-
+/* The band in one of the six site colors, with words that read on it
+   (accent, secondary and light: the shared fills above). */
 .sb-page-title-page {
   background: var(--sb-bg);
 }
@@ -2800,15 +2790,6 @@ table.sb-roster {
 .sb-page-title-text {
   background: var(--sb-text);
   color: var(--sb-bg);
-}
-
-.sb-page-title-secondary {
-  background: var(--sb-secondary, var(--sb-primary));
-  color: var(--sb-on-primary, #fff);
-}
-
-.sb-page-title-light {
-  background: var(--sb-surface, color-mix(in srgb, var(--sb-text) 5%, var(--sb-bg)));
 }
 
 .sb-page-title-on_primary {
@@ -3205,20 +3186,37 @@ table.sb-roster {
   font-size: var(--sb-fs-md);
 }
 
-/* Sponsor packages: the club's levels as cards (a grid) or a list. */
+/* Sponsor packages, Registration programs and Store items: one card look,
+   as cards (a grid, each its own column width) or a list. */
 .sb-packages-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
 }
 
-.sb-packages-list {
+.sb-programs-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.sb-store-items.sb-store-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.sb-packages-list,
+.sb-programs-list,
+.sb-store-items.sb-store-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.sb-package {
+.sb-package,
+.sb-program,
+.sb-store-item {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3228,7 +3226,16 @@ table.sb-roster {
   background: var(--sb-surface, #fff);
 }
 
-.sb-package h3 {
+.sb-store-item {
+  gap: 6px;
+  padding: 16px;
+}
+
+.sb-package h3,
+.sb-program h3,
+.sb-program p,
+.sb-store-item h3,
+.sb-store-item p {
   margin: 0;
 }
 
@@ -3239,11 +3246,18 @@ table.sb-roster {
   font-weight: 700;
 }
 
-.sb-package-desc p {
+.sb-program-price,
+.sb-store-price {
+  font-weight: 700;
+}
+
+.sb-package-desc p,
+.sb-program-summary p {
   margin: 0 0 6px;
 }
 
-.sb-package-benefits {
+.sb-package-benefits,
+.sb-program-divisions {
   margin: 0;
   padding-left: 20px;
 }
@@ -3252,44 +3266,9 @@ table.sb-roster {
   margin-bottom: 4px;
 }
 
-.sb-packages-cta {
-  margin-top: 24px;
-}
-
-.sb-package-note {
-  margin-top: 16px;
-}
-
-/* Registration: the club's programs as cards (a grid) or a list. */
-.sb-programs-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 16px;
-}
-
-.sb-programs-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sb-program {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 20px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: var(--sb-radius-md);
-  background: var(--sb-surface, #fff);
-}
-
-.sb-program h3,
-.sb-program p {
-  margin: 0;
-}
-
 .sb-program-meta,
-.sb-program-when {
+.sb-program-when,
+.sb-store-desc {
   font-size: var(--sb-fs-md);
   opacity: 0.8;
 }
@@ -3304,61 +3283,6 @@ table.sb-roster {
   opacity: 0.7;
 }
 
-.sb-program-price {
-  font-weight: 700;
-}
-
-.sb-program-summary p {
-  margin: 0 0 6px;
-}
-
-.sb-program-divisions {
-  margin: 0;
-  padding-left: 20px;
-}
-
-.sb-program-cta {
-  margin-top: auto;
-  padding-top: 8px;
-}
-
-.sb-program-note {
-  margin-top: 16px;
-}
-
-/* Payments block: the Give online button (signed-in giving). */
-.sb-pay-online {
-  margin: 20px 0 0;
-}
-
-/* Store: Club Info's items for sale, each with a Buy button. */
-.sb-store-items.sb-store-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 16px;
-}
-
-.sb-store-items.sb-store-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sb-store-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
-  border-radius: var(--sb-radius-md);
-  background: var(--sb-surface, #fff);
-}
-
-.sb-store-item h3,
-.sb-store-item p {
-  margin: 0;
-}
-
 .sb-store-img {
   width: 100%;
   aspect-ratio: 1;
@@ -3370,22 +3294,26 @@ table.sb-roster {
   width: 96px;
 }
 
-.sb-store-price {
-  font-weight: 700;
-}
-
-.sb-store-desc {
-  font-size: var(--sb-fs-md);
-  opacity: 0.8;
-}
-
+/* The block's button, pushed to the card's foot. */
+.sb-program-cta,
 .sb-store-buy {
   margin-top: auto;
   padding-top: 8px;
 }
 
+.sb-packages-cta {
+  margin-top: 24px;
+}
+
+.sb-package-note,
+.sb-program-note,
 .sb-store-note {
   margin-top: 16px;
+}
+
+/* Payments block: the Give online button (signed-in giving). */
+.sb-pay-online {
+  margin: 20px 0 0;
 }
 
 /* A sponsor's own message (Sponsors action), under its name. */
@@ -3715,16 +3643,13 @@ body.sb-nav-top.sb-header-fixed .sb-header:not(.sb-hdr-filled):not(.sb-header-ba
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 719px) {
   .sb-post-row {
     flex-wrap: wrap;
     gap: 4px 12px;
   }
 
-  .sb-post-head {
-    flex-basis: 100%;
-  }
-
+  .sb-post-head,
   .sb-post-snippet {
     flex-basis: 100%;
   }

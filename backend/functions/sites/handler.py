@@ -80,9 +80,11 @@ THEME_KEYS = (
 THEME_TEXT_LIMITS = {"header_tagline": 120, "bg_image": 1000}
 
 # Club Info (admins): contacts for members and {{club.*}} tags. Live: saving
-# refreshes the site. Socials must be on the network's own domain. privacy and
-# terms are Markdown, each published as a page.
-INFO_TEXT = {"phone": 40, "street_address": 300, "mailing_address": 300, "privacy": 30000, "terms": 30000}
+# refreshes the site. Socials must be on the network's own domain. terms is
+# Markdown, published as a page. No privacy text: every site gets Site
+# Builder's privacy policy (the renderers' PRIVACY_POLICY), and an old
+# club's text is dropped on its next save.
+INFO_TEXT = {"phone": 40, "street_address": 300, "mailing_address": 300, "terms": 30000}
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 INFO_LINKS = {
     "website": None,

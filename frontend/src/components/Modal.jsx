@@ -3,8 +3,12 @@ import { useEffect, useRef } from "react";
 // Native <dialog> rather than alert()/confirm(): those block the whole tab,
 // including for browser automation.
 // `className` adds to the dialog's own (e.g. a fixed size for tabbed forms).
-export function Modal({ title, children, onClose, footer, wide = false, className = "" }) {
+// `busy`: while saving, Escape and backdrop clicks don't close it.
+export function Modal({ title, children, onClose, footer, wide = false, className = "", busy = false }) {
   const ref = useRef(null);
+  // A backdrop click closes it only if the press started there too: dragging
+  // out of a text box (selecting text) ends on the backdrop but isn't one.
+  const pressedOnBackdrop = useRef(false);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -18,9 +22,15 @@ export function Modal({ title, children, onClose, footer, wide = false, classNam
       className={["modal", wide && "modal-wide", className].filter(Boolean).join(" ")}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (!busy) onClose();
       }}
-      onClick={(e) => e.target === ref.current && onClose()}
+      onMouseDown={(e) => {
+        pressedOnBackdrop.current = e.target === ref.current;
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current && pressedOnBackdrop.current && !busy) onClose();
+        pressedOnBackdrop.current = false;
+      }}
     >
       <div className="modal-body">
         <h2>{title}</h2>
@@ -36,6 +46,7 @@ export function ConfirmModal({ title, message, confirmLabel = "Delete", busy, er
     <Modal
       title={title}
       onClose={onClose}
+      busy={busy}
       footer={
         <>
           <button className="btn" onClick={onClose} disabled={busy}>

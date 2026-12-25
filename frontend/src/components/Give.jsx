@@ -50,6 +50,8 @@ function Gift({ siteId, info, purpose }) {
     setError("");
     try {
       const amount = other.trim() ? toCents(other, "Amount") : preset;
+      // A typed "$" alone (or 0) is no amount, not a $0 gift.
+      if (!amount) throw new Error("Pick or enter an amount, $1 or more.");
       const { checkout_url: url } = await api.startGive(siteId, { gift, amount_cents: amount, name });
       window.location.hash = url;
     } catch (err) {
@@ -162,6 +164,20 @@ function Paid({ siteId, paymentId }) {
   }, [siteId, paymentId]);
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!payment) return <p className="muted">Loading…</p>;
+  // Landing here doesn't mean it went through: thank only for a paid one.
+  if (payment.status !== "paid") {
+    return (
+      <div className="record-section give-card">
+        <h1>Payment not completed</h1>
+        <p>Nothing was charged{payment.error ? `: ${payment.error}` : "."}</p>
+        {payment.status === "open" ? (
+          <a className="btn btn-primary" href={`#/club/${siteId}/give/pay/${paymentId}`}>Finish paying</a>
+        ) : (
+          <a className="btn" href={`#/club/${siteId}/${payment.gift === "store" ? "store" : "give"}`}>Start again</a>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="record-section give-card">
       <h1>Thank you!</h1>

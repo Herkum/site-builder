@@ -12,11 +12,17 @@ docs/architecture.md. None of this is legal advice: have counsel review.
       consent. Have counsel check it; consider sign-in for 13+ only until
       then (`SIGN_IN_AGE` in common.py and the family Lambda).
 - [ ] **Minors' data**: collected from parents, visibility limited (done in
-      code: docs/architecture.md, Player and family permissions); needs a
-      platform privacy policy saying so.
-- [ ] **Platform terms of service and privacy policy** (between Site
-      Builder and the clubs). Clubs' own privacy and terms pages exist
-      (Club Info), as does Site Builder's cookie policy (`COOKIE_POLICY`).
+      code: docs/architecture.md, Player and family permissions); the
+      platform privacy policy says so.
+- [ ] **Counsel review of the platform privacy policy** (`PRIVACY_POLICY`
+      in both renderers, every site's `legal/privacy/`, drafted 2026-12-25
+      from what the code does; clubs no longer write their own). Check
+      COPPA wording, the controller/processor split with clubs, and
+      retention claims; update both copies together (the parity test
+      checks them).
+- [ ] **Platform terms of service** (between Site Builder and the clubs).
+      Clubs' own terms pages exist (Club Info), as do Site Builder's
+      privacy and cookie policies.
 - [ ] **Photo consent for minors**: player photos are public on published
       sites; no record of a parent's consent. Decide on a consent checkbox
       (and who may upload) with counsel.

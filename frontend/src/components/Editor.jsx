@@ -29,6 +29,7 @@ import { publishStatus } from "./builder/publishStatus.js";
 import { applyInlineEdit, startInlineEdit } from "./builder/inlineEdit.js";
 import BlockSettings from "./builder/BlockSettings.jsx";
 import NewPageModal from "./builder/NewPageModal.jsx";
+import HelpModal from "./builder/HelpModal.jsx";
 import PageOutline from "./builder/PageOutline.jsx";
 import PageSettings from "./builder/PageSettings.jsx";
 import PublishMenu from "./builder/PublishMenu.jsx";
@@ -630,6 +631,11 @@ export default function Editor({ siteId, workspace, action }) {
         </div>
         <div className="topbar-right">
           {section === "pages" && (
+            <button type="button" className="btn btn-ghost" onClick={() => openModal("help")}>
+              Help
+            </button>
+          )}
+          {section === "pages" && (
             <span className="undo-buttons">
               <IconButton icon="undo" label="Undo (⌘Z)" disabled={!history.canUndo} onClick={history.undo} />
               <IconButton icon="undo" label="Redo (⇧⌘Z)" className="redo-button" disabled={!history.canRedo} onClick={history.redo} />
@@ -876,6 +882,7 @@ export default function Editor({ siteId, workspace, action }) {
         />
       )}
       {modal === "addBlock" && <BlockMenu where={where} onAdd={addBlock} onClose={() => setModal(null)} />}
+      {modal === "help" && <HelpModal site={site} onClose={() => setModal(null)} />}
       {modal === "deletePage" && (
         <ConfirmModal
           title={`Delete “${pages.find((p) => p.page_id === deleteId)?.title || "Untitled"}”?`}

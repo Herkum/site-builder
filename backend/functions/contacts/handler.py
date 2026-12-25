@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime, timezone
 
 import boto3
@@ -45,7 +46,9 @@ def _put(site_id, address, **changes):
 def _inbound(message):
     """STOP / START / HELP from a phone (carrier rules: these must work)."""
     phone = normalize_phone(message.get("from"))
-    word = str(message.get("text") or "").strip().upper().split(" ")[0] if message.get("text") else ""
+    # The first word, letters only: "Stop.", "STOP!" and "stop\nthanks" all count.
+    first = re.match(r"[A-Za-z]+", str(message.get("text") or "").strip())
+    word = first.group(0).upper() if first else ""
     if not phone:
         return {"reply": ""}
     if word in STOP_WORDS:
@@ -149,8 +152,8 @@ def _family_prefs(site, email, method, body):
             _put(site_id, phone, sms_opt_in=True, sms_consent={
                 "at": _now(), "by": email, "source": "family portal" + (" (parent for child)" if key.startswith("child:") else ""),
                 "text": SMS_CONSENT_TEXT.format(club=site.get("name") or "the club")})
-            if contact_pref(PLATFORM, phone).get("sms_stopped"):
-                _put(PLATFORM, phone, sms_stopped=False, sms_started_at=_now())  # agreeing again undoes an old STOP
+            # A STOP is undone only by START from that phone: a typed number
+            # proves nothing about who owns it (the STOP covers every club).
         else:
             _put(site_id, phone, sms_opt_in=False, sms_opt_out_at=_now(), sms_opt_out_by=email)
     return json_response(200, _view(site_id, key, person, manage, agree, me))
