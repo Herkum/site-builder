@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { api, publishedUrl } from "../api.js";
+import { useEffect, useId, useRef, useState } from "react";
+import { api } from "../api.js";
 import { CLUB_TIME_ZONES, PACIFIC } from "../clubTimeZones.js";
 import { logout } from "../auth.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { actionsFor, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
+import ClubHome from "./ClubHome.jsx";
+import { Icon } from "./Icons.jsx";
+import { Modal } from "./Modal.jsx";
+import { WORKSPACES, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
 
 function slugify(name) {
   return name
@@ -13,10 +15,6 @@ function slugify(name) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/, "");
-}
-
-function formatDate(ms) {
-  return ms ? new Date(Number(ms)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 }
 
 function NewSiteModal({ onClose, onCreated }) {
@@ -90,77 +88,75 @@ function NewSiteModal({ onClose, onCreated }) {
   );
 }
 
-// Actions a staff role shares with the parent role but that open different
-// screens (a coach's team directory vs. the household editor; an admin's
-// programs vs. registering their own children): such a person gets both.
-const PARENT_COPIES = { players: "My players", registration: "My registrations" };
-
-// Unread team messages, on the Messages tile (0 shows nothing).
-function UnreadBadge({ siteId }) {
-  const [unread, setUnread] = useState(0);
+// A button that opens a short list of links; a click outside, Escape or
+// choosing something closes it.
+function Menu({ label, className = "", align = "left", children }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const id = useId();
   useEffect(() => {
-    api.unreadMessages(siteId).then((r) => setUnread(r.unread || 0), () => {});
-  }, [siteId]);
-  return unread > 0 ? <span className="message-unread" aria-label={`${unread} unread`}>{unread}</span> : null;
-}
-
-// Open tasks, on the Tasks tile (0 shows nothing).
-function TaskBadge({ siteId }) {
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    api.taskCount(siteId).then((r) => setCount(r.count || 0), () => {});
-  }, [siteId]);
-  return count > 0 ? <span className="message-unread" aria-label={`${count} open`}>{count}</span> : null;
-}
-
-// Every action from the person's roles in the club, once, through the first
-// role in clubRoles order (staff first, Admin first).
-function ClubActions({ site }) {
-  const seen = new Set();
-  const tiles = [];
-  for (const role of clubRoles(site)) {
-    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true)) {
-      const copy = role === "parent" && PARENT_COPIES[action];
-      if (seen.has(action) && !copy) continue;
-      seen.add(action);
-      tiles.push({ role, action, label: copy && tiles.some((t) => t.action === action) ? copy : label, description, soon });
-    }
-  }
-  if (!tiles.length) return null;
+    if (!open) return;
+    const outside = (e) => !ref.current.contains(e.target) && setOpen(false);
+    const escape = (e) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      ref.current.querySelector("button").focus();
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   return (
-    <div className="club-roles">
-      <div className="role-tiles">
-        {tiles.map(({ role, action, label, description, soon }) =>
-          soon ? (
-            <div key={role + action} className="role-tile soon" aria-disabled="true">
-              <strong>
-                {label} <span className="pill">Coming soon</span>
-              </strong>
-              <span>{description}</span>
-            </div>
-          ) : (
-            <a key={role + action} className="role-tile" href={workspaceHref(site.site_id, role, action)}>
-              <strong>
-                {label}
-                {action === "messages" && <UnreadBadge siteId={site.site_id} />}
-                {action === "tasks" && <TaskBadge siteId={site.site_id} />}
-              </strong>
-              <span>{description}</span>
-            </a>
-          )
-        )}
+    <div className={`home-menu ${className}`} ref={ref}>
+      <button type="button" className="home-menu-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        {label}
+        <Icon name="chevron" />
+      </button>
+      <div id={id} className={`home-menu-list ${align}`} hidden={!open} onClick={() => setOpen(false)}>
+        {children}
       </div>
     </div>
+  );
+}
+
+// The club last open on this browser. Storage can be blocked; Home then
+// opens the first club.
+const LAST_CLUB = "home_club";
+function lastClub() {
+  try {
+    return window.localStorage.getItem(LAST_CLUB);
+  } catch {
+    return null;
+  }
+}
+
+function ClubSwitcher({ sites, site, canRegister, onChoose }) {
+  if (sites.length === 1 && !canRegister) return <strong className="home-club-name">{site.name}</strong>;
+  return (
+    <Menu label={<span className="home-club-name">{site.name}</span>}>
+      {sites.map((s) => (
+        <button key={s.site_id} type="button" aria-current={s === site ? "true" : undefined} onClick={() => onChoose(s.site_id)}>
+          {s.logo ? <img src={s.logo} alt="" /> : <span className="home-swatch" style={{ background: s.theme?.primary || "#2f5bea" }} />}
+          <span>
+            <strong>{s.name}</strong>
+            <span className="muted small">{clubRoles(s).map((r) => WORKSPACES[r].label).join(", ")}</span>
+          </span>
+        </button>
+      ))}
+      {canRegister && <a href="#/register">Register a new club</a>}
+    </Menu>
   );
 }
 
 export default function Dashboard({ email, registering }) {
   const [sites, setSites] = useState(null);
   const [error, setError] = useState("");
-  const [deleting, setDeleting] = useState(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
-
+  const [siteId, setSiteId] = useState(lastClub);
   const [platform, setPlatform] = useState(false);
   useEffect(() => {
     api.listSites().then(setSites, (e) => setError(e.message));
@@ -168,96 +164,64 @@ export default function Dashboard({ email, registering }) {
     api.getPlatformClubs().then(() => setPlatform(true), () => {});
   }, []);
 
-  async function confirmDelete() {
-    setDeleteBusy(true);
-    setDeleteError("");
+  const site = sites?.find((s) => s.site_id === siteId) || sites?.[0];
+  const staffRole = site && rolesOf(site)[0];
+
+  function choose(id) {
+    setSiteId(id);
     try {
-      await api.deleteSite(deleting.site_id);
-      setSites((all) => all.filter((s) => s.site_id !== deleting.site_id));
-      setDeleting(null);
-    } catch (e) {
-      setDeleteError(e.message);
-    } finally {
-      setDeleteBusy(false);
+      window.localStorage.setItem(LAST_CLUB, id);
+    } catch {
+      // Not remembered; the switch still works.
     }
   }
 
   return (
     <div className="dashboard">
-      <header className="topbar">
-        <div className="brand">
-          <div className="logo-mark small" aria-hidden="true" />
-          Site Builder
-        </div>
-        <div className="topbar-right">
-          <span className="muted">{email}</span>
-          {platform && <a className="btn btn-ghost" href="#/platform">Platform</a>}
-          <button className="btn btn-ghost" onClick={logout}>
-            Sign out
-          </button>
+      <header className="home-topbar">
+        <div className="home-inner">
+          <div className="home-topbar-club">
+            <div className="logo-mark small" role="img" aria-label="Site Builder" />
+            {site ? (
+              <ClubSwitcher sites={sites} site={site} canRegister={sites.some((s) => rolesOf(s).includes("admin"))} onChoose={choose} />
+            ) : (
+              <strong>Site Builder</strong>
+            )}
+          </div>
+          <Menu
+            align="right"
+            className="home-account"
+            label={
+              <>
+                <span className="home-avatar" aria-hidden="true">{(email || "?").slice(0, 1).toUpperCase()}</span>
+                <span className="home-email">{email}</span>
+              </>
+            }
+          >
+            {staffRole && <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a>}
+            {platform && <a href="#/platform">Platform</a>}
+            <button type="button" onClick={logout}>Sign out</button>
+          </Menu>
         </div>
       </header>
 
-      <main className="dashboard-main">
-        <div className="dashboard-heading">
-          <div>
-            <h1>Your clubs</h1>
-            <p className="muted">Choose what you want to do in each club.</p>
-          </div>
-          {sites?.some((site) => rolesOf(site).includes("admin")) && (
-            <a className="btn btn-primary" href="#/register">+ New club</a>
-          )}
-        </div>
+      <main>
+        {site && <ClubHome key={site.site_id} site={site} email={email} />}
 
-        {import.meta.env.DEV && <ImpersonationPanel />}
-
-        {error && <p className="error-text">{error}</p>}
-        {!sites && !error && <p className="muted">Loading…</p>}
-
-        {sites && sites.length === 0 && (
-          <div className="empty-state">
-            <h2>No clubs linked yet</h2>
-            <p>
-              Ask your club to add <strong>{email}</strong> to its records, or sign out and use the email your club has on file.
-            </p>
-            <a href="#/register">Register a new club</a>
-          </div>
-        )}
-
-        {sites && sites.length > 0 && (
-          <div className="club-list">
-            {sites.map((site) => (
-              <article key={site.site_id} className="club-card">
-                <header className="club-card-head">
-                  {site.logo ? (
-                    <img className="club-card-logo" src={site.logo} alt="" />
-                  ) : (
-                    <div className="site-card-swatch club-card-logo" style={{ background: site.theme?.primary || "#2f5bea" }} />
-                  )}
-                  <div>
-                    <h2>{site.name}</h2>
-                    <p className="muted small">/{site.slug}/</p>
-                  </div>
-                </header>
-                <ClubActions site={site} />
-                <footer>
-                  {site.published_at ? (
-                    <a href={publishedUrl(site)} target="_blank" rel="noreferrer" className="pill pill-live">
-                      Live · {formatDate(site.published_at)}
-                    </a>
-                  ) : (
-                    <span className="pill">Draft</span>
-                  )}
-                  {site.approval === "pending" && <span className="pill pill-warn" title="You can build it now and publish once Site Builder approves it.">Waiting for approval</span>}
-                  {site.takedown && <span className="pill pill-danger" title={site.takedown.reason}>Taken down</span>}
-                  {rolesOf(site).includes("admin") && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => setDeleting(site)}>
-                      Delete
-                    </button>
-                  )}
-                </footer>
-              </article>
-            ))}
+        {(error || !sites || !sites.length || import.meta.env.DEV) && (
+          <div className="home-inner home-body">
+            {error && <p className="error-text" role="alert">{error}</p>}
+            {!sites && !error && <p className="muted">Loading…</p>}
+            {sites && sites.length === 0 && (
+              <div className="empty-state">
+                <h1>No clubs linked yet</h1>
+                <p>
+                  Ask your club to add <strong>{email}</strong> to its records, or sign out and use the email your club has on file.
+                </p>
+                <a href="#/register">Register a new club</a>
+              </div>
+            )}
+            {import.meta.env.DEV && <ImpersonationPanel />}
           </div>
         )}
       </main>
@@ -265,20 +229,9 @@ export default function Dashboard({ email, registering }) {
       {registering && sites && (
         <NewSiteModal
           onClose={() => window.location.replace("#/members")}
-          onCreated={(site) => window.location.replace(workspaceHref(site.site_id, "admin"))}
-        />
-      )}
-      {deleting && (
-        <ConfirmModal
-          title={`Delete “${deleting.name}”?`}
-          message="This removes the club for everyone on its staff: its pages, teams, seasons, and published website. It can't be undone."
-          confirmLabel="Delete club"
-          busy={deleteBusy}
-          error={deleteError}
-          onConfirm={confirmDelete}
-          onClose={() => {
-            setDeleting(null);
-            setDeleteError("");
+          onCreated={(created) => {
+            choose(created.site_id);
+            window.location.replace(workspaceHref(created.site_id, "admin"));
           }}
         />
       )}

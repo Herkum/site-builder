@@ -92,6 +92,22 @@ const PATHS = {
       <line x1="12" x2="12" y1="15" y2="3" />
     </>
   ),
+  // Home's tools and menus.
+  layout: <path d="M3 4h18v16H3zM3 9h18M9 9v11" />,
+  calendar: <path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />,
+  star: <path d="m12 3 2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.1L6.4 20l1.3-6.2L3 9.5l6.3-.7z" />,
+  shirt: <path d="M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z" />,
+  users: <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M19 15a7 7 0 0 1 3 6" />,
+  shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
+  clipboard: <path d="M6 4h12v17H6zM9 2h6v4H9zM9 14l2 2 4-4" />,
+  card: <path d="M3 5h18v14H3zM3 10h18M7 15h4" />,
+  message: <path d="M4 4h16v12H9l-5 4z" />,
+  send: <path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />,
+  hand: <path d="M8 13V5a2 2 0 0 1 4 0v6M12 11V4a2 2 0 0 1 4 0v8M16 12V7a2 2 0 0 1 4 0v8a7 7 0 0 1-13 3l-3-5a2 2 0 0 1 4-1" />,
+  info: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 11v5M12 8h.01" />,
+  lock: <path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4" />,
+  clock: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2" />,
+  chevron: <path d="m7 10 5 5 5-5" />,
 };
 
 export function Icon({ name, size = 16 }) {

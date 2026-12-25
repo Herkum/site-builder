@@ -70,8 +70,8 @@ their own website profile (**My Staff Profile**, `StaffProfile.jsx`: name,
 title, photo, bio, phone, show on site / show email; Scorekeeper-only staff
 just a name), never their roles (staff Lambda, PUT on their own email).
 
-**Workspaces** (`frontend/src/workspaces.js`): Home shows each club's
-action tiles from all the person's roles. Presentation only: **the Lambdas
+**Workspaces** (`frontend/src/workspaces.js`): Home shows one club at a
+time: its tools from all the person's roles, grouped. Presentation only: **the Lambdas
 decide what each role may do**.
 
 ### Family roles
@@ -300,7 +300,7 @@ approved). Disabled people (Edit Access) are in no team.
   (EventBridge, `{"cleanup": true}`), with teams that no longer exist,
   their files included.
 - Unread counts come from read markers (the last message id seen; your own
-  posts count as read); Home's tile shows the club total
+  posts count as read); Home's "Needs you" shows the club total
   (`?summary=1`). The screen refreshes every 30-60s while visible.
 
 ### Send email/text (now or scheduled)
@@ -535,7 +535,7 @@ none = off) open **Platform** (`#/platform`, `Platform.jsx`; `GET
 
 ### Tasks
 
-**Tasks** tile (first on Home, with an open count; `Tasks.jsx`, the
+**Tasks** (summed up in Home's "Needs you"; `Tasks.jsx`, the
 read-only **tasks** Lambda, `GET .../tasks`, `?summary=1` = count) for
 admins, Club Managers and Accounting. Worked out from club data on every
 read, never stored: a task goes away when the thing is done, nothing to

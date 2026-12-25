@@ -37,6 +37,27 @@ republishing; dev impersonation.
 
 ## Members and portal
 
+- [ ] **Sign in with Google, Microsoft and Amazon** (decided 2026-12-25:
+      buttons for everyone beside email and password, not per-organization
+      single sign-on). Cognito Hosted UI identity providers:
+  - Google: built (`infra/cognito.tf`), off until `google_client_id`/
+    `google_client_secret` are in terraform.tfvars.
+  - Microsoft (Azure): OIDC provider from an Entra ID app registration.
+    Cognito needs one fixed issuer, so personal accounts (the `consumers`
+    tenant) plus any named organizations, not every work/school tenant.
+  - Amazon: Login with Amazon (built-in `LoginWithAmazon` provider) from a
+    security profile.
+  - **Verified email**: club access needs `email_verified`; Microsoft and
+    Amazon don't send it reliably, so a pre-sign-up trigger marks trusted
+    providers' email verified (else every club 404s; docs/gotchas.md).
+  - **One person, one account**: the same trigger links a provider
+    sign-in to an existing account with that email
+    (`AdminLinkProviderForUser`).
+  - Buttons on the editor's sign-in screen (`SignIn`, `auth.js`
+    `identity_provider`) and the Hosted UI.
+  - Needs from you: a Google OAuth client, an Azure app registration, a
+    Login with Amazon security profile (client IDs and secrets go in
+    terraform.tfvars).
 - [x] Parent portal: My Family and Registration use the Players directory
       layout; a child may register for several divisions of a program.
 - [x] Portal tiles: none "Coming soon" now (Billing shipped as records
