@@ -1,0 +1,32 @@
+// Club Info's Sport: what the club plays, from the sports widely played at
+// U.S. high schools (NFHS-sanctioned), plus Multi-sport and Other. Keys
+// match CLUB_SPORTS in backend/common/common.py (test_club_sports checks).
+export const CLUB_SPORTS = [
+  ["", "Not set"],
+  ["baseball", "Baseball"],
+  ["basketball", "Basketball"],
+  ["bowling", "Bowling"],
+  ["cheer", "Cheer"],
+  ["cross_country", "Cross country"],
+  ["dance", "Dance"],
+  ["field_hockey", "Field hockey"],
+  ["flag_football", "Flag football"],
+  ["football", "Football"],
+  ["golf", "Golf"],
+  ["gymnastics", "Gymnastics"],
+  ["ice_hockey", "Ice hockey"],
+  ["lacrosse", "Lacrosse"],
+  ["rugby", "Rugby"],
+  ["skiing", "Skiing"],
+  ["soccer", "Soccer"],
+  ["softball", "Softball"],
+  ["swimming", "Swimming & diving"],
+  ["tennis", "Tennis"],
+  ["track", "Track & field"],
+  ["volleyball", "Volleyball"],
+  ["beach_volleyball", "Beach volleyball"],
+  ["water_polo", "Water polo"],
+  ["wrestling", "Wrestling"],
+  ["multi", "Multi-sport"],
+  ["other", "Other"],
+];

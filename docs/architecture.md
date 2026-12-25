@@ -152,7 +152,9 @@ workspace; the coach workspace stays read-only.
 
 **Club Info** (admins): `name`, `description`, `logo` (header, favicon),
 `info`: `email`, `phone`, `street_address`, `mailing_address`, `website`,
-`timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), social
+`timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), `sport`
+(`CLUB_SPORTS` in common.py = `clubSports.js`: high-school sports, `multi`,
+`other`; "" = not set; stored only for now), social
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
 checked against its domain), `terms` (Markdown, 30,000 chars; published
 at `legal/terms/` by `legal_pages()`, linked from every footer),

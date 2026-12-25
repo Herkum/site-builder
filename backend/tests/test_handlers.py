@@ -3096,13 +3096,15 @@ class HandlerTest(unittest.TestCase):
         info = {"email": "hello@club.example", "phone": "555-0100", "address": "1 Court St", "website": "https://club.example",
                 "instagram": "https://www.instagram.com/rowdy", "x": "https://twitter.com/rowdy", "evil": "x"}
         bad = [dict(info, email="nope"), dict(info, instagram="https://evil.example/rowdy"), dict(info, website="javascript:alert(1)"),
-               dict(info, youtube="https://notyoutube.com/x"), "junk"]
+               dict(info, youtube="https://notyoutube.com/x"), dict(info, sport="quidditch"), dict(info, sport=["soccer"]), "junk"]
         for body in bad:
             self.assertEqual(call(self.sites, "PUT", body={"info": body}, site_id=sid)[0], 400, body)
         self.assertEqual(call(self.sites, "PUT", user=CAROL, body={"info": info}, site_id=sid)[0], 403)  # admins only
         self.lambda_client.invocations.clear()
         status, site = call(self.sites, "PUT", body={"info": info}, site_id=sid)
         self.assertEqual(status, 200)
+        self.assertEqual(site["info"]["sport"], "")  # not set
+        self.assertEqual(call(self.sites, "PUT", body={"info": dict(info, sport="volleyball")}, site_id=sid)[1]["info"]["sport"], "volleyball")
         self.assertNotIn("evil", site["info"])
         self.assertEqual(site["info"]["instagram"], "https://www.instagram.com/rowdy")
         self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # live data: refresh the site

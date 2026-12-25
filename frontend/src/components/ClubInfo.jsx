@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
+import { CLUB_SPORTS } from "../clubSports.js";
 import { api } from "../api.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { toCents, toDollars } from "../registration.js";
@@ -382,8 +383,10 @@ const PROFILE_FIELDS = [
     hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
   },
 ];
-// Non-profit status: Registration can then ask families for a donation.
+// The club's sport; non-profit status (Registration can then ask families
+// for a donation); how long deleted files are kept.
 const ORGANIZATION_FIELDS = [
+  { name: "sport", label: "Sport", type: "select", half: true, options: CLUB_SPORTS, hint: "What the club plays. Multi-sport for clubs with several." },
   {
     name: "nonprofit",
     label: "Non-profit",
@@ -410,7 +413,7 @@ const ANALYTICS_FIELDS = [
   { name: "analytics_pixel", label: "Meta Pixel ID", type: "text", half: true, placeholder: "123456789012345",
     hint: "From Meta Events Manager. Blank = off." },
 ];
-const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "nonprofit", "ein", "file_retention_days", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
+const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "sport", "nonprofit", "ein", "file_retention_days", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
 function clubIdentity(site) {

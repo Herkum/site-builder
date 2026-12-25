@@ -10,7 +10,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
+from common import (platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_SPORTS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -279,6 +279,11 @@ def _clean_info(body):
     if pixel and not re.fullmatch(r"[0-9]{6,20}", pixel):
         return None, "The Meta Pixel ID is a number, like 123456789012345."
     info["analytics_ga"], info["analytics_pixel"] = ga, pixel
+    # What the club plays (one of CLUB_SPORTS; "" = not set).
+    sport = str(body.get("sport") or "")
+    if sport not in CLUB_SPORTS:
+        return None, "Pick the club's sport from the list."
+    info["sport"] = sport
     retention = str(body.get("file_retention_days") or "")
     if retention and retention not in FILE_RETENTION_DAYS:
         return None, "Pick how long deleted files are kept."

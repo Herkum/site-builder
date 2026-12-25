@@ -22,6 +22,9 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 PACIFIC = "America/Los_Angeles"
+# Club Info's sport (Sport in Club Info; labels in frontend/src/clubSports.js).
+CLUB_SPORTS = ("", "baseball", "basketball", "bowling", "cheer", "cross_country", "dance", "field_hockey", "flag_football", "football", "golf", "gymnastics", "ice_hockey", "lacrosse", "rugby", "skiing", "soccer", "softball", "swimming", "tennis", "track", "volleyball", "beach_volleyball", "water_polo", "wrestling", "multi", "other")
+
 CLUB_TIME_ZONES = (
     "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
     PACIFIC, "America/Anchorage", "America/Adak", "Pacific/Honolulu",
