@@ -3,7 +3,7 @@ boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
 import copy
 import gzip
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 import importlib.util
@@ -327,6 +327,7 @@ TABLE_KEYS = {
     "Outbox": ("site_id", "outbox_id"),
     "People": ("site_id", "person_id"),
     "BillSchedules": ("site_id", "schedule_id"),
+    "Carts": ("site_id", "email"),
     "Signups": ("site_id", "sheet_id"),
     "Ledger": ("site_id", "entry_id"),
     "Payments": ("site_id", "payment_id"),
@@ -420,6 +421,7 @@ def install_fakes():
             "OUTBOX_TABLE_NAME": "Outbox",
             "PEOPLE_TABLE_NAME": "People",
             "BILL_SCHEDULES_TABLE_NAME": "BillSchedules",
+            "CARTS_TABLE_NAME": "Carts",
             "SIGNUPS_TABLE_NAME": "Signups",
             "LEDGER_TABLE_NAME": "Ledger",
             "PAYMENTS_TABLE_NAME": "Payments",
@@ -3068,6 +3070,35 @@ class HandlerTest(unittest.TestCase):
         self.give("POST", stranger, sid, order["payment_id"], {"card_number": "4242424242424242"}, "/pay")
         [sale] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == order["payment_id"]]
         self.assertEqual((sale["kind"], sale["description"], sale["note"]), ("sale", "Store: 2 × Team shirt", "Size M"))
+        # Sizes and colors: kept once each, picked per line, on the sale and the receipt.
+        kit = {"name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", " ym ", "AL", "", 3], "colors": ["Navy", "White"]}
+        call(self.sites, "PUT", body={"info": {"store": [{**shirt, "item_id": shirt_id}, kit], "nonprofit": "on"}}, site_id=sid)
+        jersey = self.give("GET", stranger, sid)[1]["store"][1]
+        self.assertEqual((jersey["sizes"], jersey["colors"]), (["YM", "AL"], ["Navy", "White"]))
+        line = {"item_id": jersey["item_id"], "quantity": 1}
+        for bad in ({}, {"size": "YM"}, {"size": "XXL", "color": "Navy"}, {"color": "Navy"}):
+            status, refused = self.give("POST", stranger, sid, body={"gift": "store", "items": [{**line, **bad}]})
+            self.assertEqual(status, 400, bad)
+            self.assertIn("Jersey: pick a", refused["error"])
+        status, order = self.give("POST", stranger, sid, body={"gift": "store", "items": [
+            {**line, "size": "YM", "color": "Navy"}, {**line, "quantity": 2, "size": "AL", "color": "White"}, {"item_id": shirt_id, "quantity": 1, "size": "x"}]})
+        self.assertEqual((status, order["amount_cents"]), (201, 14500), order)
+        self.give("POST", stranger, sid, order["payment_id"], {"card_number": "4242424242424242"}, "/pay")
+        [sale] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == order["payment_id"]]
+        self.assertEqual(sale["description"], "Store: 1 × Jersey (YM, Navy), 2 × Jersey (AL, White), 1 × Team shirt")
+        self.assertIn("Jersey (AL, White)", SNS.sent[-1]["message"])
+        # Dates: on sale from the first day through the last, refused outside them.
+        day = lambda n: (datetime.now(ZoneInfo("America/Los_Angeles")).date() + timedelta(days=n)).isoformat()  # noqa: E731
+        for start, end, there in ((day(0), day(0), True), (day(1), "", False), ("", day(-1), False), (day(-3), day(3), True), ("", "", True)):
+            dated = {**shirt, "item_id": shirt_id, "start_date": start, "end_date": end}
+            self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [dated, {**kit, "item_id": jersey["item_id"]}], "nonprofit": "on"}}, site_id=sid)[0], 200)
+            self.assertEqual("Team shirt" in [i["name"] for i in self.give("GET", stranger, sid)[1]["store"]], there, (start, end))
+            status = self.give("POST", stranger, sid, body={"gift": "store", "items": [{"item_id": shirt_id, "quantity": 1}]})[0]
+            self.assertEqual(status, 201 if there else 400, (start, end))
+        for start, end in ((day(2), day(1)), ("soon", ""), ("", "2026-02-30"), ("2026-1-5", "")):
+            self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [{**shirt, "start_date": start, "end_date": end}]}}, site_id=sid)[0], 400)
+        many = {**kit, "sizes": [str(n) for n in range(25)]}
+        self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [many]}}, site_id=sid)[0], 400)
         # Staff see both; no family's balance changes.
         view = self.bill("GET", ALICE, sid)[1]
         self.assertEqual({e["kind"] for e in view["entries"] if e.get("donor_email")}, {"donation", "sale"})

@@ -11,6 +11,7 @@ import { FileLog, FilesPanel } from "./PlayerFiles.jsx";
 import { Icon, IconButton, IconLabel, IconTile, WithTooltip } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
+import { usePages } from "./Pager.jsx";
 import { clubLevels, eventUsage, levelLabel, levelOf } from "../sponsors.js";
 import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
 
@@ -1007,8 +1008,6 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   const [accessError, setAccessError] = useState("");
   const [sort, setSort] = useState({ key: "name", dir: "asc" });
   const [viewing, setViewing] = useState(null); // { kind: "player", row }
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
 
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const teamName = (id) => teams.find((t) => t.team_id === id)?.name || "";
@@ -1085,7 +1084,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   // Sorted by the chosen header (empty values last either way), then by
   // name, then paged.
   const sortValue = {
-    name: (r) => (r.name || r.email).toLowerCase(),
+    name: (r) => (lastFirst(r) || r.email).toLowerCase(),
     roles: (r) =>
       r.allRoles
         .map((role) => WORKSPACES[role].label)
@@ -1094,38 +1093,30 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
     teams: (r) => r.teamIds.map(teamName).filter(Boolean).sort().join(", ").toLowerCase(),
     details: (r) => [r.accessDisabled ? "access disabled" : "", ...r.notes].join(" ").trim().toLowerCase(),
   }[sort.key];
-  const byName = (a, b) => (a.name || a.email).localeCompare(b.name || b.email);
+  const byName = (a, b) => (lastFirst(a) || a.email).localeCompare(lastFirst(b) || b.email);
   shown.sort((a, b) => {
     const [x, y] = [sortValue(a), sortValue(b)];
     if (!x !== !y) return x ? -1 : 1;
     return (sort.dir === "asc" ? x.localeCompare(y) : y.localeCompare(x)) || byName(a, b);
   });
-  const pages = Math.max(1, Math.ceil(shown.length / pageSize));
-  const current = Math.min(page, pages - 1);
-  const pageRows = shown.slice(current * pageSize, (current + 1) * pageSize);
-  // A new search, filter, or sort starts again at the first page.
-  const refilter = (set) => (value) => {
-    set(value);
-    setPage(0);
-  };
+  const [pageRows, pager] = usePages(shown, [words, roleFilter, teamFilter, sort.key, sort.dir].join("|"), 25);
 
   // Everyone but yourself can be disabled, and re-enabled.
   const protectedRow = (r) => !isAdmin && rolesOf(r.member || {}).some((role) => PROTECTED.includes(role));
+  const givable = ROLE_ORDER.filter((r) => isAdmin || !PROTECTED.includes(r));
   const accessButton = (r) =>
     r.email === myEmail || protectedRow(r) ? null : r.accessDisabled ? (
-      <button className="btn btn-sm" disabled={busy} onClick={() => setAccess(r, false)}>
-        Enable access
-      </button>
+      <IconButton icon="check" label="Enable access" disabled={busy} onClick={() => setAccess(r, false)} />
     ) : (
-      <button
-        className="btn btn-sm"
+      <IconButton
+        icon="lock"
+        label="Disable access"
+        className="danger"
         onClick={() => {
           setAccessError("");
           setDisabling(r);
         }}
-      >
-        Disable access
-      </button>
+      />
     );
 
   async function setAccess(row, disabled) {
@@ -1149,130 +1140,75 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   return (
     <>
       <RecordSection
-        title="Access"
-        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything, including the account and money; Club Managers run the club; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parent flags from Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        title="Edit Access"
+        intro="Everyone who can sign in to this club. Give staff their roles here. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parents from Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        band={{ site, note: `${some(rows.filter((r) => !r.accessDisabled).length, "person", "people")} can sign in.`, notice: accessError && !disabling && <p className="error-text" role="alert">{accessError}</p> }}
+        listTitle="People"
+        compact
+        rowOpens
         toolbar={
-          <>
-            <input
-              className="access-search"
-              type="search"
-              value={search}
-              placeholder="Search by name or email"
-              aria-label="Search by name or email"
-              onChange={(e) => refilter(setSearch)(e.target.value)}
-            />
-            <label className="inline-field">
-              Role
-              <select value={roleFilter} onChange={(e) => refilter(setRoleFilter)(e.target.value)}>
-                <option value="">All roles</option>
-                {ALL_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {WORKSPACES[r].label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="inline-field">
-              Team
-              <select value={teamFilter} onChange={(e) => refilter(setTeamFilter)(e.target.value)}>
-                <option value="">All teams</option>
-                {sortedTeams.map((t) => (
-                  <option key={t.team_id} value={t.team_id}>
-                    {teamLabel(t)}
-                  </option>
-                ))}
-                <option value="none">No team</option>
-              </select>
-            </label>
-            <span className="muted small">{shown.length === rows.length ? `${rows.length} people` : `${shown.length} of ${rows.length} people`}</span>
-          </>
+          <div className="list-filters">
+            <select aria-label="Role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+              <option value="">All roles</option>
+              {ALL_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {WORKSPACES[r].label}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
+              <option value="">All teams</option>
+              {sortedTeams.map((t) => (
+                <option key={t.team_id} value={t.team_id}>
+                  {teamLabel(t)}
+                </option>
+              ))}
+              <option value="none">No team</option>
+            </select>
+            <input type="search" value={search} placeholder="Name or email" aria-label="Search by name or email" onChange={(e) => setSearch(e.target.value)} />
+          </div>
         }
         items={pageRows}
         sort={sort}
-        onSort={(key) => {
-          setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }));
-          setPage(0);
-        }}
-        footer={
-          shown.length > 0 && (
-            <div className="pager">
-              <span className="muted small">
-                {current * pageSize + 1}–{Math.min(shown.length, (current + 1) * pageSize)} of {shown.length}
-              </span>
-              <label className="inline-field">
-                Rows
-                <select value={pageSize} onChange={(e) => refilter(setPageSize)(Number(e.target.value))}>
-                  {[10, 25, 50].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="btn btn-sm" disabled={current === 0} onClick={() => setPage(current - 1)}>
-                ‹ Previous
-              </button>
-              <span className="small">
-                Page {current + 1} of {pages}
-              </span>
-              <button className="btn btn-sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
-                Next ›
-              </button>
-            </div>
-          )
-        }
+        onSort={(key) => setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }))}
+        footer={pager}
         rowKey={(r) => r.email}
-        rowClass={(r) => (r.accessDisabled ? "row-disabled" : "")}
+        rowClass={(r) => (r.accessDisabled ? "past" : "")}
         columns={[
           {
             label: "Person",
+            lead: true,
             sortKey: "name",
             render: (r) => (
-              <>
-                <strong>{r.name || r.email}</strong>
-                {r.name && <div className="muted small">{r.email}</div>}
+              <span className="game-name">
+                <strong>{lastFirst(r) || r.email}</strong>
                 {r.email === myEmail && <span className="pill">You</span>}
-                {r.accessDisabled && <span className="pill pill-danger">Access disabled</span>}
-              </>
+                {r.accessDisabled && <span className="pill pill-danger">Access off</span>}
+              </span>
             ),
           },
-          {
-            label: "Roles",
-            sortKey: "roles",
-            render: (r) => (
-              <>
-                {r.allRoles.map((role) => WORKSPACES[role].label).join(", ") || "—"}
-                {r.title && <div className="muted small">{r.title}</div>}
-              </>
-            ),
-          },
-          { label: "Teams", sortKey: "teams", render: (r) => r.teamIds.map(teamName).filter(Boolean).join(", ") || "—" },
+          { label: "Email", render: (r) => <span className="clip">{r.email}</span> },
+          { label: "Roles", sortKey: "roles", render: (r) => <span className="clip">{r.allRoles.map((role) => WORKSPACES[role].label).join(", ") || "—"}</span> },
+          { label: "Teams", sortKey: "teams", render: (r) => <span className="clip">{r.teamIds.map(teamName).filter(Boolean).join(", ") || "—"}</span> },
           {
             label: "Details",
             sortKey: "details",
             render: (r) => (
-              <>
-                {r.notes.map((n) => (
-                  <div key={n} className="small">
-                    {n}
-                  </div>
-                ))}
-                {r.isStaff && <div className="muted small">{r.show_on_site && onSite(r.member || {}) ? "Shown on the website" : "Not on the website"}</div>}
-              </>
+              <span className="game-name">
+                {(r.title || r.notes.length > 0) && <span className="clip">{[r.title, ...r.notes].filter(Boolean).join(" · ")}</span>}
+                {r.isStaff && r.show_on_site && onSite(r.member || {}) && <IconLabel className="grid-icon" icon="layout" label="Shown on the website" />}
+                {!r.title && !r.notes.length && !(r.isStaff && r.show_on_site) && "—"}
+              </span>
             ),
           },
         ]}
         rowActions={(r) => (
           <>
             {r.allRoles.includes("parent") && (
-              <a className="btn btn-sm" href={workspaceHref(site.site_id, "admin", "parents")}>
-                Family
-              </a>
+              <IconButton icon="users" label="Open Parents" onClick={() => (window.location.hash = workspaceHref(site.site_id, "admin", "parents"))} />
             )}
             {r.allRoles.includes("player") && !r.allRoles.includes("parent") && !r.isStaff && (
-              <button className="btn btn-sm" onClick={() => setViewing({ kind: "player", row: r })}>
-                View
-              </button>
+              <IconButton icon="info" label="View player" onClick={() => setViewing({ kind: "player", row: r })} />
             )}
             {accessButton(r)}
           </>
@@ -1287,8 +1223,9 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
             name: "roles",
             label: "Roles",
             type: "checklist",
-            options: ROLE_ORDER.filter((r) => isAdmin || !PROTECTED.includes(r)).map((r) => [r, `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`]),
-            ...(isAdmin ? {} : { hint: "Only admins give the Admin and Accounting roles." }),
+            chips: true,
+            options: givable.map((r) => [r, WORKSPACES[r].label]),
+            hint: givable.map((r) => `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`).join("\n") + (isAdmin ? "" : "\nOnly Admins give the Admin and Accounting roles."),
           },
           { name: "title", label: "Title on the website", showIf: onSite, type: "text", placeholder: "e.g. Head Coach, 14U" },
           { name: "show_on_site", label: "Website", showIf: onSite, type: "checkbox", text: "Show on the website (Contact blocks)", half: true },
@@ -1324,7 +1261,6 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           if (member?.email === myEmail && !rolesOf(saved).some((r) => r === "admin" || r === "club_manager")) window.location.hash = "#/";
         }}
       />
-      {accessError && !disabling && <p className="error-text">{accessError}</p>}
       {viewing?.kind === "player" && <PlayerInfoModal club={club} email={viewing.row.email} onClose={() => setViewing(null)} />}
       {disabling && (
         <ConfirmModal

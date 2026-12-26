@@ -137,6 +137,14 @@ def club_today(site):
     return datetime.now(timezone.utc).astimezone(ZoneInfo(club_timezone(site))).date().isoformat()
 
 
+def store_for_sale(site, today):
+    """The store's items on sale: switched on, and between their start and
+    end dates (both days included; either may be empty). Mirrors `_store` in
+    renderer.py and `forSale` in home.js."""
+    return [i for i in (site.get("info") or {}).get("store") or []
+            if i.get("on") == "on" and (i.get("start_date") or "") <= today <= (i.get("end_date") or "9999")]
+
+
 def family_sign_in_emails(family):
     emails = {_lower((family.get("parent") or {}).get("email"))}
     emails |= {_lower(c.get("email")) for c in family.get("contacts") or [] if c.get("can_sign_in") is True}
@@ -672,6 +680,19 @@ def statement(entries, today):
             "charges": status}
 
 
+def billed_and_paid_into(entries, registration, today):
+    """Whether an accepted registration's fee is on the family's statement
+    and other payments have gone toward it (a check, say). The rest is paid
+    from Billing: its whole fee again would be too much."""
+    mine = [e for e in entries if e.get("family_id") == registration.get("family_id")]
+    # Another registration paid ahead, not billed yet: that money is for it.
+    billed = {e.get("registration_id") for e in mine if e.get("kind") == "charge" and not e.get("voided_at")}
+    mine = [e for e in mine if e.get("kind") == "charge" or not e.get("registration_id") or e["registration_id"] in billed]
+    charge = next((e for e in mine if e.get("kind") == "charge" and not e.get("voided_at")
+                   and e.get("registration_id") == registration["registration_id"]), None)
+    return bool(charge) and statement(mine, today)["charges"][charge["entry_id"]]["paid_cents"] > 0
+
+
 # Email (test mode). No SES yet: every email goes to one SNS topic
 # (EMAIL_TOPIC_ARN, Terraform `email_test_to`) whose only subscriber is the
 # test inbox, whoever it was meant for; the body says who that was. Unset =
@@ -922,6 +943,8 @@ def _audit(event, response, module, note=None):
     status = (response or {}).get("statusCode", 0)
     if http.get("method") not in AUDIT_METHODS or not site_id or not (note or 200 <= status < 300) or not os.environ.get("AUDIT_TABLE_NAME"):
         return
+    if str(event.get("routeKey") or "").endswith("/family/billing/cart"):
+        return  # saved with every change to it: only paying is worth a line
     if http.get("method") == "DELETE" and not params and (event.get("routeKey") == "DELETE /sites/{site_id}"
                                                           or module.startswith("sites")):
         return  # club deletion: its log was archived to S3 and deleted with it

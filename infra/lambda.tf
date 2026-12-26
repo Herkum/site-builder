@@ -55,6 +55,7 @@ locals {
     OUTBOX_TABLE_NAME          = aws_dynamodb_table.outbox.name
     PEOPLE_TABLE_NAME          = aws_dynamodb_table.people.name
     BILL_SCHEDULES_TABLE_NAME  = aws_dynamodb_table.bill_schedules.name
+    CARTS_TABLE_NAME           = aws_dynamodb_table.carts.name
     LEDGER_TABLE_NAME          = aws_dynamodb_table.ledger.name
     PAYMENTS_TABLE_NAME        = aws_dynamodb_table.payments.name
     DISCOUNTS_TABLE_NAME       = aws_dynamodb_table.discounts.name
@@ -159,6 +160,7 @@ locals {
             aws_dynamodb_table.outbox.arn,
             aws_dynamodb_table.people.arn,
             aws_dynamodb_table.bill_schedules.arn,
+            aws_dynamodb_table.carts.arn,
             aws_dynamodb_table.ledger.arn,
             aws_dynamodb_table.payments.arn,
             aws_dynamodb_table.discounts.arn,
@@ -719,6 +721,12 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.payments.arn
+        },
+        # Parents' carts; staff list them.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+          Resource = aws_dynamodb_table.carts.arn
         },
         # Recurring bills; the daily run goes through every club and keeps
         # billing_settings (overdue reminders) on the club.

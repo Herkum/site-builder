@@ -11,7 +11,7 @@ import { Icon } from "./Icons.jsx";
 
 const TOOL_ICONS = {
   pages: "layout", schedule: "calendar", sponsors: "star", players: "shirt", parents: "users", family: "users", team: "users",
-  teams: "shield", registration: "clipboard", billing: "card", messages: "message", signups: "hand", info: "info",
+  teams: "shield", registration: "clipboard", billing: "card", messages: "message", store: "tag", cart: "cart", signups: "hand", info: "info",
   staff: "lock", activity: "clock", me: "shirt",
 };
 

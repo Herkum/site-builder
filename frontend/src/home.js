@@ -1,6 +1,11 @@
 import { actionsFor, clubRoles } from "./workspaces.js";
 import { teamLabel } from "./teams.js";
 import { money } from "./registration.js";
+import { cartCount, readCart } from "./cart.js";
+
+// A store item on sale: switched on, from its start date through its end date.
+export const forSale = (item, today = new Date().toLocaleDateString("en-CA")) =>
+  item.on === "on" && (item.start_date || "") <= today && today <= (item.end_date || "9999");
 
 // Home's rules (ClubHome.jsx draws them): which tools a person gets and how
 // they're grouped, their week, and what needs them. Presentation only; the
@@ -30,7 +35,7 @@ const HINTS = {
   parent: {
     family: "Contacts, schedules and files", players: "Your children and their teammates", team: "Contact list and team events",
     messages: "Inbox and announcements", registration: "Programs for your children",
-    signups: "Snacks, scorekeeping and more", billing: "What you owe and have paid",
+    signups: "Snacks, scorekeeping and more", billing: "What you owe and have paid", store: "Uniforms and gear", cart: "Ready to pay",
   },
 };
 
@@ -41,6 +46,8 @@ export function homeTools(site) {
   const tools = [];
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true)) {
+      if (action === "store" && !site.info?.store?.some((item) => forSale(item))) continue; // nothing for sale
+      if (action === "cart" && !cartCount(readCart(site.site_id))) continue;
       const copy = role === "parent" && seen.has(action) && PARENT_COPIES[action];
       if (seen.has(action) && !copy) continue;
       seen.add(action);

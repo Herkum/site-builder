@@ -231,6 +231,11 @@ export const api = {
       method: "POST",
       body: { registration_id: registrationId, donation_cents: donationCents || 0 },
     }),
+  // The signed-in parent's own cart, the same on every device: { cart: { registrations, items, version } }.
+  getCart: (siteId) => apiFetch(`/sites/${siteId}/family/billing/cart`),
+  saveCart: (siteId, cart) => apiFetch(`/sites/${siteId}/family/billing/cart`, { method: "PUT", body: cart }),
+  // A parent's cart: { registrations: [{ registration_id, donation_cents }], items, note }, one payment.
+  startCart: (siteId, cart) => apiFetch(`/sites/${siteId}/family/billing/checkout`, { method: "POST", body: { cart } }),
   // Discount codes (registrations Lambda; admins and Accounting).
   createDiscount: (siteId, fields) => apiFetch(`/sites/${siteId}/discounts`, { method: "POST", body: fields }),
   updateDiscount: (siteId, code, fields) => apiFetch(`/sites/${siteId}/discounts/${encodeURIComponent(code)}`, { method: "PUT", body: fields }),

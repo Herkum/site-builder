@@ -490,6 +490,150 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(statement["balance_cents"], 0)  # the donation is outside the balance
         self.assertEqual(th.HandlerTest.bill(self, "GET", th.ALICE, sid)[1]["totals"]["donations_month_cents"], 2500)
 
+    def test_cart_pays_registrations_and_store_items_at_once(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        self.billing = th.load_handler("billing")
+        site = self.tables["Sites"].items[(sid,)]
+        site["info"] = {**(site.get("info") or {}), "store": [
+            {"item_id": "a1b2c3d4e5f6", "name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", "AL"], "colors": []},
+            {"item_id": "b1b2c3d4e5f6", "name": "Old hat", "price_cents": 900, "on": ""}]}
+        pay = lambda cart, user=th.DAN: th.HandlerTest.pay(self, "POST", user, sid, body={"cart": cart})  # noqa: E731
+        card = lambda pid, number="4242424242424242": th.HandlerTest.pay(self, "POST", th.DAN, sid, pid, {"card_number": number}, "/pay")  # noqa: E731
+        first = self.register(sid, program_id=program["program_id"], division_id=u14, player_id=sam["player_id"])[1]
+        second = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]
+        regs = [{"registration_id": r["registration_id"]} for r in (first, second)]
+        jersey = {"item_id": "a1b2c3d4e5f6", "quantity": 2, "size": "YM", "price_cents": 1}
+        view = self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]
+        self.assertTrue(view["cart"])
+        # Refused: nothing in it, the same registration twice, someone else's, not for sale, no size.
+        for bad in ({}, "x", {"registrations": [], "items": []}, {"registrations": regs + regs[:1]},
+                    {"items": [{"item_id": "b1b2c3d4e5f6", "quantity": 1}]}, {"items": [{**jersey, "size": ""}]},
+                    {"registrations": [{**regs[0], "donation_cents": 500}]}):
+            self.assertEqual(pay(bad)[0], 400, bad)
+        self.assertEqual(pay({"registrations": [{"registration_id": "nope"}]})[0], 404)
+        self.assertEqual(pay({"registrations": regs}, th.ERIN)[0], 404)
+        self.assertEqual(self.tables["Payments"].items, {})
+        # One payment for all of it, at the club's prices.
+        fees = first["fee_cents"] + second["fee_cents"]
+        status, checkout = pay({"registrations": regs, "items": [jersey], "note": "For #7"})
+        self.assertEqual((status, checkout["amount_cents"], checkout["cart"], len(checkout["lines"])), (201, fees + 8000, True, 2), checkout)
+        tab = pay({"registrations": regs[:1]})[1]  # another tab, before this one is paid
+        self.assertEqual(card(checkout["payment_id"], "4000000000000002")[0], 402)
+        self.assertEqual(self.tables["Ledger"].items, {})
+        th.SNS.sent.clear()
+        status, paid = card(checkout["payment_id"])
+        self.assertEqual((status, paid["status"]), (200, "paid"), paid)
+        entries = sorted((e["kind"], e["amount_cents"], bool(e["family_id"]), e.get("registration_id", "")) for e in self.tables["Ledger"].items.values())
+        self.assertEqual(entries, sorted([("payment", first["fee_cents"], True, first["registration_id"]),
+                                          ("payment", second["fee_cents"], True, second["registration_id"]), ("sale", 8000, False, "")]))
+        sale = next(e for e in self.tables["Ledger"].items.values() if e["kind"] == "sale")
+        self.assertEqual((sale["description"], sale["note"], sale["items"][0]["size"]), ("Store: 2 × Jersey (YM)", "For #7", "YM"))
+        # One receipt, with every line.
+        [mail] = [m for m in th.SNS.sent if "payment received" in m["message"] or "payment received" in m.get("subject", "")]
+        for text in ("2 × Jersey (YM): $80", "registration", "For #7"):
+            self.assertIn(text, mail["message"])
+        # Paying again charges nothing: this checkout, the other tab, or a new cart.
+        card(checkout["payment_id"])
+        self.assertEqual(card(tab["payment_id"])[0], 400)
+        self.assertEqual(self.tables["Payments"].items[(sid, tab["payment_id"])]["status"], "canceled")
+        self.assertEqual(pay({"registrations": regs[:1]})[0], 400)
+        self.assertEqual(len(self.tables["Ledger"].items), 3)
+        # The two race past the check: the second records nothing at all.
+        for e in self.tables["Ledger"].items.values():
+            if e.get("registration_id") == first["registration_id"]:
+                e["voided_at"] = 1  # voided by staff: it can be paid online again
+        one, two = (pay({"registrations": regs[:1], "items": [jersey]})[1] for _ in range(2))
+        self.assertEqual(card(one["payment_id"])[1]["status"], "paid")
+        row = self.tables["Payments"].items[(sid, two["payment_id"])]
+        self.assertEqual(self.billing.record_payment(site, row, "4242", th.DAN)["status"], "canceled")
+        self.assertEqual(len(self.tables["Ledger"].items), 5)
+        # Accepted, billed and paid some other way: not offered or taken again.
+        third = self.register(sid, program_id=program["program_id"], division_id=u12, player_id=sam["player_id"])[1]
+        row = [{"registration_id": third["registration_id"]}]
+        offered = lambda: next(r for r in self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]["registrations"]  # noqa: E731
+                               if r["registration_id"] == third["registration_id"])["pay_now"]
+        self.assertTrue(offered())
+        keep = dict(self.tables["Ledger"].items)
+        if third["fee_cents"]:
+            self.decide(sid, third["registration_id"], status="accepted")
+            self.assertEqual((offered(), pay({"registrations": row})[0]), (True, 201))
+            self.tables["Ledger"].items[(sid, "check")] = {"site_id": sid, "entry_id": "check", "family_id": third["family_id"], "kind": "payment",
+                                                           "method": "check", "amount_cents": 10_000_000, "date": "2026-01-01", "created_at": 1}
+            self.assertFalse(offered())
+            self.assertIn("on your statement", pay({"registrations": row})[1]["error"])
+        self.tables["Ledger"].items = keep
+        # Store items alone; accepting then leaves nothing owed.
+        alone = pay({"items": [{**jersey, "quantity": 1}]})[1]
+        self.assertEqual((card(alone["payment_id"])[1]["status"], alone["amount_cents"]), ("paid", 4000))
+        for r in regs:
+            self.decide(sid, r["registration_id"], status="accepted")
+        self.assertEqual(th.HandlerTest.bill(self, "GET", th.DAN, sid, family=True)[1]["families"][0]["balance_cents"], 0)
+
+    def test_each_persons_cart_is_saved_and_staff_see_it(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        self.billing = th.load_handler("billing")
+        site = self.tables["Sites"].items[(sid,)]
+        hat = {"item_id": "b1b2c3d4e5f6", "name": "Hat", "price_cents": 900, "on": "on"}
+        site["info"] = {**(site.get("info") or {}), "store": [
+            {"item_id": "a1b2c3d4e5f6", "name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", "AL"], "colors": []}, hat]}
+
+        def cart(method="GET", user=th.DAN, body=None):
+            e = th.event(method, user=user, body=body, site_id=sid)
+            e["routeKey"] = f"{method} /sites/{{site_id}}/family/billing/cart"
+            result = self.billing.handler(e, None)
+            return result["statusCode"], json.loads(result["body"])
+
+        carts = lambda: th.HandlerTest.bill(self, "GET", th.ALICE, sid)[1]["carts"]  # noqa: E731
+        reg = self.register(sid, program_id=program["program_id"], division_id=u14, player_id=sam["player_id"])[1]
+        rid = reg["registration_id"]
+        empty = {"registrations": [], "items": [], "version": ""}
+        self.assertEqual(cart(), (200, {"cart": empty}))
+        self.assertEqual((cart(user=th.CAROL)[0], cart("PUT", th.CAROL, empty)[0], carts()), (404, 404, []))
+        jersey = {"item_id": "a1b2c3d4e5f6", "quantity": 2, "size": "YM", "price_cents": 1}
+        logged = len(self.tables["AuditLog"].items)
+        status, saved = cart("PUT", body={"registrations": [rid, rid, 5, "someone-elses"], "version": "", "items": [
+            jersey, {"item_id": hat["item_id"], "quantity": 1}, {"item_id": "gone", "quantity": 1}, {**jersey, "quantity": 99}, "x"]})
+        self.assertEqual(status, 200, saved)
+        saved = saved["cart"]
+        self.assertEqual((saved["registrations"], [(i["name"], i["price_cents"], i["quantity"]) for i in saved["items"]]),
+                         ([rid, "someone-elses"], [("Jersey", 4000, 2), ("Hat", 900, 1)]))
+        self.assertEqual(cart()[1]["cart"], saved)
+        self.assertEqual(len(self.tables["AuditLog"].items), logged)  # no line per change
+        self.assertEqual(cart(user=th.ERIN)[1]["cart"], empty)
+        # The family's other parent has a cart of their own, and is named.
+        family = next(f for f in self.tables["Families"].items.values() if f["family_id"] == reg["family_id"])
+        contacts = [*(family.get("contacts") or []), {"name": "Pat Lee", "email": "Pat@Example.com", "can_sign_in": True}]
+        self.assertEqual(th.call(self.families, "PUT", body={"contacts": contacts}, site_id=sid, family_id=family["family_id"])[0], 200)
+        self.assertEqual(cart(user="pat@example.com")[1]["cart"], empty)
+        self.assertEqual(cart("PUT", "pat@example.com", {**empty, "items": [{"item_id": hat["item_id"], "quantity": 3}]})[0], 200)
+        self.assertEqual(cart()[1]["cart"], saved)
+        self.assertEqual({(c["email"], c["name"], c["total_cents"]) for c in carts()},
+                         {("pat@example.com", "Pat Lee", 2700), (th.DAN, family["parent"]["name"], reg["fee_cents"] + 8900)})
+        mine = cart(user="pat@example.com")[1]["cart"]
+        self.assertEqual(cart("PUT", "pat@example.com", {**empty, "version": mine["version"]})[0], 200)
+        for bad in ({}, {"registrations": "x", "items": []}, {"registrations": [], "items": [jersey] * 31}):
+            self.assertEqual(cart("PUT", body=bad)[0], 400, bad)
+        # An older copy doesn't overwrite it: it gets the newer one back.
+        for seen in ("", "old"):
+            status, newer = cart("PUT", body={**empty, "version": seen})
+            self.assertEqual((status, newer["cart"]), (409, saved))
+        # Staff see what could be paid for now, at today's prices.
+        [row] = carts()
+        self.assertEqual((row["total_cents"], len(row["lines"]), len(row["items"]), row["email"]), (reg["fee_cents"] + 8900, 1, 2, th.DAN), row)
+        self.assertIn("registration", row["lines"][0]["label"])
+        hat["on"] = ""
+        self.assertEqual([i["name"] for i in carts()[0]["items"]], ["Jersey"])
+        hat["on"] = "on"
+        # Paying takes out what was paid; what was added meanwhile stays.
+        bought = {"registrations": [{"registration_id": rid}], "items": [{**jersey, "quantity": 1}]}
+        checkout = th.HandlerTest.pay(self, "POST", th.DAN, sid, body={"cart": bought})[1]
+        self.assertEqual(th.HandlerTest.pay(self, "POST", th.DAN, sid, checkout["payment_id"], {"card_number": "4242424242424242"}, "/pay")[1]["status"], "paid")
+        now = cart()[1]["cart"]
+        self.assertEqual((now["registrations"], [(i["name"], i["quantity"]) for i in now["items"]]), (["someone-elses"], [("Jersey", 1), ("Hat", 1)]))
+        self.assertNotEqual(now["version"], saved["version"])
+        self.assertEqual(cart("PUT", body={**empty, "version": now["version"]})[0], 200)
+        self.assertEqual(carts(), [])
+
     def test_new_families_join_online_then_register(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         NEW = "new.parent@example.com"

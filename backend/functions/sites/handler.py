@@ -10,7 +10,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_SPORTS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
+from common import (valid_date, platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_SPORTS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -37,6 +37,7 @@ messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
 signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
 outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
 people_table = dynamodb.Table(os.environ["PEOPLE_TABLE_NAME"])
+carts_table = dynamodb.Table(os.environ["CARTS_TABLE_NAME"])
 bill_schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
 ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
 payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
@@ -111,6 +112,7 @@ ZELLE_HOSTS = ("zellepay.com",)
 PAYMENT_PURPOSES = ("support", "donation")
 MAX_PAYMENTS = 10
 MAX_STORE_ITEMS = 30
+MAX_STORE_CHOICES = 24  # sizes, or colors, of one item
 MAX_STORE_CENTS = 1_000_000  # $10,000 an item
 PAYMENT_NAMES = {
     "venmo": (re.compile(r"@?([A-Za-z0-9_-]{5,30})"), "The Venmo username should look like @YourClub (5 to 30 letters, numbers, - or _)."),
@@ -201,6 +203,16 @@ def _seen(site_id):
     return seen
 
 
+def _store_choices(value, limit):
+    """An item's sizes or colors: short names, each once, in order."""
+    out = {}
+    for choice in value if isinstance(value, list) else []:
+        name = " ".join(str(choice).split())[:limit] if isinstance(choice, str) else ""
+        if name:
+            out.setdefault(name.lower(), name)
+    return list(out.values())
+
+
 def _clean_store(value):
     """Club Info's store items (sold on the public site; buyers sign in and
     pay online): (items, error)."""
@@ -226,7 +238,15 @@ def _clean_store(value):
         if not re.fullmatch(r"[a-f0-9]{12}", item_id) or item_id in seen:
             item_id = uuid.uuid4().hex[:12]
         seen.add(item_id)
-        items.append({"item_id": item_id, "name": name, "price_cents": price,
+        sizes, colors = _store_choices(item.get("sizes"), 20), _store_choices(item.get("colors"), 30)
+        if len(sizes) > MAX_STORE_CHOICES or len(colors) > MAX_STORE_CHOICES:
+            return None, f"{name}: up to {MAX_STORE_CHOICES} sizes and {MAX_STORE_CHOICES} colors."
+        start, end = (str(item.get(k) or "") for k in ("start_date", "end_date"))
+        if any(d and not (len(d) == 10 and valid_date(d)) for d in (start, end)):
+            return None, f"{name}: check its dates."
+        if start and end and end < start:
+            return None, f"{name}: the end date can't be before the start date."
+        items.append({"item_id": item_id, "start_date": start, "end_date": end, "name": name, "price_cents": price, "sizes": sizes, "colors": colors,
                       "description": str(item.get("description") or "").strip()[:500], "image": image,
                       "on": "on" if item.get("on") == "on" else ""})
     return items, None
@@ -663,6 +683,7 @@ def _delete_club(site, actor=""):
         (outbox_table, "outbox_id"),
         (people_table, "person_id"),
         (bill_schedules_table, "schedule_id"),
+        (carts_table, "email"),
         (ledger_table, "entry_id"),
         (payments_table, "payment_id"),
         (discounts_table, "code"),

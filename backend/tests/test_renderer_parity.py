@@ -648,10 +648,13 @@ class RendererParityTest(unittest.TestCase):
 
     def test_give_online_and_store(self):
         store = [
-            {"item_id": "a1b2c3d4e5f6", "name": "Shirt <M>", "price_cents": 2550, "description": "Cotton", "image": "https://x.example/s.jpg", "on": "on"},
+            {"item_id": "a1b2c3d4e5f6", "name": "Shirt <M>", "price_cents": 2550, "description": "Cotton", "image": "https://x.example/s.jpg", "on": "on",
+             "sizes": ["YS", "<M>", 5, ""], "colors": ["Navy & Gold"]},
             {"item_id": "b1b2c3d4e5f6", "name": "Hat", "price_cents": 1000, "on": ""},
             {"item_id": "bad", "name": "Bad id", "price_cents": 1000, "on": "on"},
-            {"item_id": "c1b2c3d4e5f6", "name": "Cap", "price_cents": "12", "image": "javascript:x", "on": "on"}, "junk",
+            {"item_id": "c1b2c3d4e5f6", "name": "Cap", "price_cents": "12", "image": "javascript:x", "on": "on", "sizes": "x", "colors": []}, "junk",
+            {"item_id": "d1b2c3d4e5f6", "name": "Scarf", "price_cents": 1000, "on": "on", "start_date": "2026-11-01", "end_date": "2026-11-30"},
+            {"item_id": "e1b2c3d4e5f6", "name": "Socks", "price_cents": 1000, "on": "on", "start_date": "soon", "end_date": 5},
         ]
         blocks = [{"id": f"g{i}", "type": t, "props": props} for i, (t, props) in enumerate([
             ("payments", {"online": "on"}), ("payments", {"online": "on", "purpose": "donation", "buttonText": "Donate"}),
@@ -667,7 +670,12 @@ class RendererParityTest(unittest.TestCase):
                                          "signInUrl": "https://app.example/#/club/s1"})[0]
         self.assertIn('href="https://app.example/#/club/s1/give/donation">Donate</a>', html)
         self.assertIn('href="https://app.example/#/club/s1/store/a1b2c3d4e5f6">Buy</a>', html)
+        for today, there in (("2026-10-31", False), ("2026-11-01", True), ("2026-11-30", True), ("2026-12-01", False), ("", False)):
+            ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026, "today": today, "info": {"store": store}}
+            self.assert_same(SITE, [page], ctx)
+            self.assertEqual("Scarf" in _render_py(SITE, [page], ctx)[0], there, today)
         self.assertIn("Shirt &lt;M&gt;", html)
+        self.assertIn("Sizes: YS, &lt;M&gt; · Colors: Navy &amp; Gold</p>", html)
         self.assertNotIn("Hat", html)
         self.assertNotIn("javascript", html)
 

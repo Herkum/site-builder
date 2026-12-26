@@ -38,6 +38,8 @@ export const ACTIONS = {
     label: "Billing",
     description: "Bill families, record payments and credits, and see who owes.",
   },
+  store: { label: "Store", description: "Buy the club's uniforms and gear." },
+  cart: { label: "Cart", description: "Registrations and store items to pay for, together." },
   signups: {
     label: "Volunteer Sign-up",
     description: "Snack duty, scorekeeping, and other volunteer slots.",
@@ -134,7 +136,7 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "players", "team", "messages", "registration", "signups", "billing"],
+    actions: ["family", "players", "team", "messages", "registration", "signups", "billing", "store", "cart"],
     describe: {
       billing: "Your family's statement: what you owe the club and what you've paid.",
       messages: "Club and team announcements, and messages with coaches and other parents.",
@@ -175,7 +177,7 @@ export function rolesOf(member) {
 // The actions a role offers, as [key, label, description, soon].
 // A family that joined online and isn't approved yet: Registration and
 // paying for it only (the Lambdas enforce it; common.family_pending).
-const PENDING_ACTIONS = ["registration", "billing"];
+const PENDING_ACTIONS = ["registration", "billing", "cart"];
 
 export function actionsFor(role, teamParent = false, pending = false) {
   const ws = WORKSPACES[role];

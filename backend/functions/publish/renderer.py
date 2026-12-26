@@ -948,11 +948,13 @@ def _contact(block, p, ctx):
         rows.append(f'<li><span>Email</span><a href="mailto:{esc(email.strip())}">{esc(email)}</a></li>')
     if "phone" in shown and phone:
         rows.append(f'<li><span>Phone</span><a href="tel:{esc(NOT_PHONE_CHAR.sub("", phone))}">{esc(phone)}</a></li>')
+    # One line for both when they're the same place.
+    same = "street" in shown and "address" in shown and street.strip() == address.strip()
     if "street" in shown and street:
         url = _maps_url(street)
         text = f'<a href="{esc(url)}" target="_blank" rel="noopener">{lines(street)}</a>' if url else lines(street)
-        rows.append(f"<li><span>Street address</span><div>{text}</div></li>")
-    if "address" in shown and address:
+        rows.append(f"<li><span>{'Address' if same else 'Street address'}</span><div>{text}</div></li>")
+    if "address" in shown and address and not same:
         rows.append(f"<li><span>Mailing address</span><div>{lines(address)}</div></li>")
     layout = p.get("layout") if p.get("layout") in CONTACT_LAYOUTS else "list"
     cls = "sb-contact" if layout == "list" else f"sb-contact sb-contact-{layout}"
@@ -2761,6 +2763,17 @@ STORE_LAYOUTS = ("cards", "list")
 STORE_ITEM_ID = re.compile(r"[a-f0-9]{12}")
 
 
+def _store_options(i):
+    """"Sizes: YS, YM · Colors: Navy", or ""."""
+    parts = []
+    for label, key in (("Sizes", "sizes"), ("Colors", "colors")):
+        value = i.get(key)
+        names = [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
+        if names:
+            parts.append(f"{label}: {', '.join(names)}")
+    return f'<p class="sb-store-options">{esc(" · ".join(parts))}</p>' if parts else ""
+
+
 def _store_item(i, sign_in, label):
     image = safe_url(i.get("image"))
     price = package_price(i.get("price_cents"))
@@ -2770,6 +2783,7 @@ def _store_item(i, sign_in, label):
         + f"<h3>{esc(i.get('name'))}</h3>"
         + (f'<p class="sb-store-price">{price}</p>' if price else "")
         + (f'<p class="sb-store-desc">{esc(i.get("description"))}</p>' if _str(i.get("description")) else "")
+        + _store_options(i)
         + (f'<p class="sb-store-buy">{_button(label, sign_in + "/store/" + i["item_id"])}</p>' if sign_in else "")
         + "</div>"
     )
@@ -2777,7 +2791,7 @@ def _store_item(i, sign_in, label):
 
 def _store(block, p, ctx):
     items = [i for i in _list(_obj(ctx.get("info")).get("store"))
-             if i.get("on") == "on" and _str(i.get("name")) and STORE_ITEM_ID.fullmatch(_str(i.get("item_id")))]
+             if i.get("on") == "on" and sponsor_active(i, _str(ctx.get("today"))) and _str(i.get("name")) and STORE_ITEM_ID.fullmatch(_str(i.get("item_id")))]
     if not items:
         if not ctx.get("preview"):
             return ""

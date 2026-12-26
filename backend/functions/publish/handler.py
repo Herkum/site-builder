@@ -168,8 +168,9 @@ def _fingerprint(data, today):
         "sport": str(data["info"].get("sport") or "") if isinstance(data["info"], dict) else "",
         # Payment methods (Payments blocks).
         "payments": data["info"].get("payments") if isinstance(data["info"], dict) else None,
-        # Store items (Store blocks) and visitor analytics (every page).
-        "store": data["info"].get("store") if isinstance(data["info"], dict) else None,
+        # Store items on sale today (Store blocks), so one starting or ending
+        # republishes on the scheduled check, and visitor analytics (every page).
+        "store": [i for i in data["info"].get("store") or [] if renderer.sponsor_active(i, today)] if isinstance(data["info"], dict) else None,
         "analytics": [str(data["info"].get(k) or "") for k in ("analytics_ga", "analytics_pixel")] if isinstance(data["info"], dict) else None,
         "events": events,
         "news": news,

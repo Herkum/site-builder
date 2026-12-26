@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bandColors, contrastRatio, eventDetail, eventTitle, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
+import { bandColors, contrastRatio, eventDetail, eventTitle, forSale, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
 import { ROLE_ORDER, WORKSPACES } from "../src/workspaces.js";
 
 // node --test scripts/home.test.js
@@ -99,4 +99,11 @@ test("words on the club's color stay readable", () => {
     assert.ok(contrastRatio(band, text) >= 4, `${color}: ${contrastRatio(band, text).toFixed(2)}`);
   }
   assert.equal(bandColors("red;}")["--band"], "#2f5bea");
+});
+
+test("a store item is on sale from its start date through its end date", () => {
+  const item = { on: "on", start_date: "2026-11-01", end_date: "2026-11-30" };
+  assert.deepEqual(["2026-10-31", "2026-11-01", "2026-11-30", "2026-12-01"].map((day) => forSale(item, day)), [false, true, true, false]);
+  assert.ok(forSale({ on: "on" }, "2026-12-26"));
+  assert.ok(!forSale({ ...item, on: "" }, "2026-11-10"));
 });

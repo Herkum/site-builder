@@ -548,6 +548,29 @@ resource "aws_dynamodb_table" "bill_schedules" {
   }
 }
 
+# Parents' carts (billing Lambda): one row per person, what they picked and
+# haven't paid for. Emptied, not deleted, when it's paid.
+resource "aws_dynamodb_table" "carts" {
+  name         = "${var.project_name}-Carts"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "email"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "email"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # One person across teams and seasons: the shared profile of the Players
 # rows that point to it (person_id; common.sync_person keeps it current).
 resource "aws_dynamodb_table" "people" {

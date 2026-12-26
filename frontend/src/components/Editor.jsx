@@ -696,7 +696,7 @@ export default function Editor({ siteId, workspace, action }) {
           {section === "signups" && <Signups siteId={siteId} />}
           {section === "billing" && <Billing club={club} />}
           {section === "tasks" && <Tasks siteId={siteId} roles={roles} />}
-          {section === "activity" && <Activity siteId={siteId} />}
+          {section === "activity" && <Activity site={site} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}
           {section === "info" && (

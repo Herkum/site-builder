@@ -160,7 +160,10 @@ checked against its domain), `terms` (Markdown, 30,000 chars; published
 at `legal/terms/` by `legal_pages()`, linked from every footer),
 `analytics_ga` (`G-…`)/`analytics_pixel` (digits: published pages only,
 listed in the cookie policy), `store` (up to 30 `{item_id, name,
-price_cents, description, image, on}`; admin-only like payment methods).
+price_cents, description, image, sizes, colors, start_date, end_date, on}`; an
+order's line needs a `size`/`color` from those lists; sold and shown only while
+`on` and between its dates, both included, in the club's time zone
+(`store_for_sale`; the hourly check republishes when one starts or ends); admin-only like payment methods).
 Every site gets Site Builder's **Privacy policy** (`PRIVACY_POLICY` +
 `privacy_policy`/`privacyPolicy`: the club's email and mailing, else
 street, address appended; `legal/privacy/`) and **Cookie policy**
@@ -238,6 +241,21 @@ Emails: Email, below.
   terms, re-applied when the child moves division). A used code can't be
   deleted, only turned off; withdrawn or declined registrations don't
   give the use back.
+- **Cart** (`POST .../family/billing/checkout` with `cart`:
+  `{registrations: [{registration_id, donation_cents}], items, note}`,
+  `_cart_checkout`): one checkout for several registrations and a store
+  order. The payment row holds `parts` and `items`; paying writes them all in
+  one transaction or none: each registration's own `payment`/`donation`, and
+  one `sale` outside every balance. One receipt. An accepted registration
+  whose fee other payments have gone toward isn't taken
+  (`billed_and_paid_into`): the rest is paid from Billing.
+  The cart itself is kept per person (**Carts**; `GET/PUT
+  .../family/billing/cart`), the same on all their devices; a family's
+  parents each have their own. A save names
+  the `version` it changes; an older one gets a 409 with the newer cart, and
+  the app puts the two together. Paying takes out what was paid. Saves aren't
+  in the activity log. Staff see everyone's cart in Billing › Carts
+  (`carts` in `GET .../billing`): what could be paid for now, at today's prices.
 - **Pay at registration** (when online payments are on): after
   submitting, parents can pay the fee right away (`PayModal` ->
   billing checkout with `registration_id`; once per registration). It
@@ -850,6 +868,9 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `max_uses`/`per_family` (0 = no limit), `uses`, `active`, `note`,
   `applies` (`registration`, `bills`; unset = registration),
   created/updated at/by. Deleted with the club.
+- **Carts** - `site_id` + `email`: what a parent picked and hasn't paid
+  for. `registrations` (ids), `items` (store lines), `version`,
+  `updated_at`. Emptied when paid; deleted with the club.
 - **BillSchedules** - `site_id` + `schedule_id`: recurring bills.
   `description`, `amount_cents`, `family_id`/`team_id`/`all`, `day`,
   `due_days`, `start_month`/`end_month`, `active`, `last_month`,
@@ -1016,6 +1037,7 @@ The **media** Lambda has no routes (EventBridge).
 | `PUT .../billing/settings`, `POST .../billing/schedules`, `PUT/DELETE .../billing/schedules/{schedule_id}` | billing | admin, accounting (overdue reminders, recurring bills) |
 | `POST .../family/billing/code` | billing | parents (a discount code on their bill) |
 | `GET .../tasks` | tasks | admin, club manager, accounting (each sees the kinds they can act on) |
+| `GET .../family/billing/cart`, `PUT .../family/billing/cart` | billing | parents (their own cart) |
 | `GET .../family/billing` | billing | parents (their families' statements) |
 | `POST .../family/billing/checkout`, `GET .../checkout/{payment_id}`, `POST .../checkout/{payment_id}/pay` | billing | parents (their families; `pay` only with the mock provider) |
 | `GET .../give`, `POST .../give/checkout`, `GET .../give/checkout/{payment_id}`, `POST .../{payment_id}/pay` | billing | anyone signed in (not disabled): gifts and store orders; a checkout only by its giver |

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FieldList } from "./Fields.jsx";
 import { SectionBand } from "./HomeLook.jsx";
 import { IconButton } from "./Icons.jsx";
-import { TipLabel } from "./InfoTip.jsx";
+import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 
 // Keeps a table inside its box. While it's too wide: narrower gaps, then
@@ -62,7 +62,8 @@ export function useFit() {
 // - duplicate {label, values(record)}: a copy button on each row, opening the
 //   Add form with those values
 // - band {site, note, actions, notice, below}: Home's look (HomeLook.jsx): the
-//   club-color band, then a box named `listTitle` with the table.
+//   club-color band, then a box named `listTitle` with the table. `bare`:
+//   the band is only its tabs; the tip and Add button go on the box.
 //   A column of amounts is `num` (right aligned).
 //   `groupBy(record)` heads each run of its rows with the same answer
 export default function RecordSection({
@@ -242,7 +243,7 @@ export default function RecordSection({
         <>
           <SectionBand
             site={band.site}
-            title={title}
+            title={!band.bare && title}
             note={band.note}
             tip={intro}
             actions={
@@ -261,8 +262,9 @@ export default function RecordSection({
           {band.notice}
           <section className="home-needs home-list">
             <header>
-              <h2>{listTitle}</h2>
+              <h2>{listTitle} {band.bare && intro && <InfoTip>{intro}</InfoTip>}</h2>
               {toolbar && <div className="home-list-tools">{toolbar}</div>}
+              {band.bare && canAdd && <button className="btn btn-primary" onClick={() => open(null)}>+ {addLabel}</button>}
             </header>
             {items.length === 0 ? <p className="muted">{emptyText}</p> : homeTable()}
           </section>

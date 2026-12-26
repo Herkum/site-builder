@@ -6,12 +6,12 @@ import { InfoTip } from "./InfoTip.jsx";
 // club's color, then white boxes (`home-needs`) as wide as it.
 
 // The band: the screen's name, a line on how things stand (`note`; `tip`
-// explains the screen), its actions, and what's below (tabs, sponsor levels).
+// explains the screen; no title, no heading), its actions, and what's below (tabs, sponsor levels).
 export function SectionBand({ site, title, note, tip, actions, children }) {
   return (
     <section className="home-band" style={bandColors(site.theme?.primary)}>
       <div className="home-inner">
-        <div className="home-band-head">
+        {title && <div className="home-band-head">
           <div className="home-title">
             <h1>{title}</h1>
             {(note || tip) && (
@@ -21,7 +21,7 @@ export function SectionBand({ site, title, note, tip, actions, children }) {
             )}
           </div>
           {actions && <div className="home-band-actions">{actions}</div>}
-        </div>
+        </div>}
         {children}
       </div>
     </section>

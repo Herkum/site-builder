@@ -15,7 +15,7 @@ Registration block: Registration for parents, else `JoinClub`),
 signed-in person gives or orders; the mock checkout is Billing.jsx's
 `MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
-Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
+Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); admins
 Approve it in Parents.
 
 **Home** (`Dashboard.jsx`; `TopBar.jsx`: club menu and account menu, also on
@@ -117,7 +117,7 @@ state, edit actions and layout; parts in `components/builder/`.
 
 `ClubSections.jsx`, mostly `RecordSection.jsx` (table + modal form).
 Schedule (`GamesList`) is a table too; CSV rows wait in it, unsaved, for Save all.
-Content, Sponsors, Teams, Players, Parents, Registration, Billing and Messages have Home's look (`HomeLook.jsx`: the club-color
+Content, Sponsors, Teams, Players, Parents, Registration, Billing, Messages, Club Info, Edit Access and Activity have Home's look (`HomeLook.jsx`: the club-color
 band with tabs; `RecordSection` with `band` puts its table in a `.home-needs` box;
 `compact`: a line a row, longer text behind icons with tooltips; `useFit`
 keeps the table in its box by shortening `.clip` text and row names;
@@ -151,16 +151,34 @@ keeps the table in its box by shortening `.clip` text and row names;
   status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Club Managers edit all but fees (`canManage`), Accounting only fees (`canSetFees`); each sees the other's fields read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
 - **Billing** (admins, Accounting; `Billing.jsx`; tabs Needs attention,
-  Families (who owes, first), Activity, Revenue, Recurring & terms): paged
+  Families (who owes, first), Carts (what each parent picked and hasn't paid for), Activity, Revenue, Recurring & terms): paged
   tables (`Pager.jsx`); `revenue.js` works out what needs attention and what
   each program brought in (payments cover the oldest bill first, as
   `statement` does); a family's row
   opens its statement (`FamilyModal`). Families are last name first in lists,
   as written on receipts and the CSV. Parents' is `FamilyBilling`.
 - **Edit Access**: everyone who can sign in, one table (search, Role and
-  Team filters, sortable, paged): staff (edited here), parents and sign-in
-  contacts (**Family** opens Parents), players with an email (View only),
+  Team filters, sorted by last name, paged): staff (edited here), parents and sign-in
+  contacts (the people icon opens Parents), players with an email (View only),
   team parents. Disabling: docs/architecture.md.
+
+- **Club Info** (`ClubInfo.jsx`): Overview, Web & social and Policies are one
+  draft, saved from the bar at the bottom (`.settings-save`; a tab with changes
+  says Unsaved). Payments and Store are `RecordSection` tables, admins only,
+  each change saved at once (`saveList`) with the last saved info, never the draft.
+  The band is only its tabs (`band.bare`: tip and Add button on the table's box).
+  An address is saved as two lines of text and edited in parts (`AddressInputs`);
+  "Same as mailing address" saves the same text in both.
+- **Cart** (parents, `Cart.jsx`, `cart.js`): fees of submitted registrations
+  and store items, paid at once (`api.startCart`). Each person's cart is on
+  the server; the browser keeps a copy per club and person (`cartSync.js`
+  sends changes and fetches it when the portal opens), checked against the club on load (`refreshCart`), emptied
+  when its own checkout is paid (`finishCart`). An older backend (no `cart`
+  in its answers) keeps the pay window and the store's own order.
+- **Store** (parents, `StoreSection`; the public page `Give.jsx` too): both use
+  `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
+  only while something is for sale.
+- **Activity** (admins, `Activity.jsx`): the audit log as a paged table.
 
 **Family portal** (`FamilyPortal.jsx`): My Family and parent Registration
 (`Registration.jsx`, its own GET) use the Players layout. My Family: people

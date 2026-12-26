@@ -2433,12 +2433,14 @@ const RENDERERS = {
     if (shown.includes("phone") && phone) {
       rows.push(`<li><span>Phone</span><a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a></li>`);
     }
+    // One line for both when they're the same place.
+    const same = shown.includes("street") && shown.includes("address") && street.trim() === address.trim();
     if (shown.includes("street") && street) {
       const url = mapsUrl(street);
       const text = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${lines(street)}</a>` : lines(street);
-      rows.push(`<li><span>Street address</span><div>${text}</div></li>`);
+      rows.push(`<li><span>${same ? "Address" : "Street address"}</span><div>${text}</div></li>`);
     }
-    if (shown.includes("address") && address) {
+    if (shown.includes("address") && address && !same) {
       rows.push(`<li><span>Mailing address</span><div>${lines(address)}</div></li>`);
     }
     const layout = CONTACT_LAYOUTS.includes(p.layout) ? p.layout : "list";
@@ -2504,7 +2506,14 @@ const RENDERERS = {
     return section(block, [], blockHeading(p) + (cards ? `<div class="${cls}">${cards}</div>` : "") + give);
   },
   store(block, p, ctx) {
-    const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && str(i.name) && /^[a-f0-9]{12}$/.test(str(i.item_id)));
+    const options = (i) => {
+      const parts = [["Sizes", i.sizes], ["Colors", i.colors]].flatMap(([label, names]) => {
+        const shown = (Array.isArray(names) ? names : []).filter((v) => typeof v === "string" && v);
+        return shown.length ? [`${label}: ${shown.join(", ")}`] : [];
+      });
+      return parts.length ? `<p class="sb-store-options">${esc(parts.join(" · "))}</p>` : "";
+    };
+    const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && sponsorActive(i, str(ctx.today)) && str(i.name) && /^[a-f0-9]{12}$/.test(str(i.item_id)));
     if (!items.length) {
       if (!ctx.preview) return "";
       return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Club Info › Store."));
@@ -2520,6 +2529,7 @@ const RENDERERS = {
         + `<h3>${esc(i.name)}</h3>`
         + (price ? `<p class="sb-store-price">${price}</p>` : "")
         + (str(i.description) ? `<p class="sb-store-desc">${esc(i.description)}</p>` : "")
+        + options(i)
         + (signIn ? `<p class="sb-store-buy">${button(label, `${signIn}/store/${i.item_id}`)}</p>` : "")
         + "</div>";
     }).join("");

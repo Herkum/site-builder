@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { money, personName, priceText, statusClass, statusLabel, termLines, toCents } from "../registration.js";
+import { money, personName, priceText, statusClass, statusLabel, termLines } from "../registration.js";
 import { formatDate } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
+import { DonationPick, cartHref } from "./Cart.jsx";
+import { addRegistration, changeCart, useCart } from "../cart.js";
 
 // Parents' Registration (registrations Lambda). A program may have waivers
 // to sign, questions to answer and a discount code; once submitted, the fee
-// (plus a donation, when a non-profit club asks) can be paid right away
-// through the online checkout (PayModal; billing Lambda), else it's billed
-// when the club accepts.
+// goes in the family's cart (Cart.jsx), to pay with anything else at once;
+// unpaid, it's billed when the club accepts. PayModal pays one by itself: a
+// donation with a free program, or any fee on a backend without the cart.
 
 // One entry per child (the family has a player row per team).
 function uniqueChildren(children) {
@@ -238,7 +240,9 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
         {division.full
           ? "It's full: you'll join the waitlist, and the club will let you know if a spot opens."
           : data.online
-            ? "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
+            ? data.cart
+              ? "The club reviews each registration. The registration fee goes in your cart, to pay now or later."
+              : "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
             : "The club reviews each registration. The registration fee is billed when the club accepts it."}
       </p>
     </Modal>
@@ -279,17 +283,9 @@ function PaymentTerms({ fees, terms }) {
 function PayModal({ siteId, registration, program, onClose }) {
   const donation = program?.donation;
   const fee = registration.fee_cents || 0;
-  const [pick, setPick] = useState(""); // "", a suggested amount in cents, or "other"
-  const [other, setOther] = useState("");
+  const [gift, setGift] = useState(0); // null while what's typed isn't an amount
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  let gift = 0;
-  let giftError = "";
-  try {
-    gift = pick === "other" ? (other.trim() ? toCents(other, "Donation") : 0) : Number(pick) || 0;
-  } catch (e) {
-    giftError = e.message;
-  }
   const total = fee + gift;
 
   async function pay() {
@@ -312,7 +308,7 @@ function PayModal({ siteId, registration, program, onClose }) {
         <>
           {error && <span className="modal-footer-error">{error}</span>}
           <button className="btn" onClick={onClose} disabled={busy}>{fee ? "Pay later" : "No thanks"}</button>
-          <button className="btn btn-primary" onClick={pay} disabled={busy || !!giftError || total < 100}>
+          <button className="btn btn-primary" onClick={pay} disabled={busy || gift === null || total < 100}>
             {busy ? "Opening checkout…" : `Pay ${money(total)}`}
           </button>
         </>
@@ -332,27 +328,7 @@ function PayModal({ siteId, registration, program, onClose }) {
           </div>
         )}
       </div>
-      {donation && (
-        <fieldset className="reg-donation">
-          <legend>Add a donation?</legend>
-          {donation.message && <p>{donation.message}</p>}
-          <div className="chips">
-            {[["", "No donation"], ...donation.amounts.map((a) => [String(a), money(a)]), ["other", "Other amount"]].map(([v, l]) => (
-              <button key={v} type="button" className={pick === v ? "chip on" : "chip"} aria-pressed={pick === v} onClick={() => setPick(v)}>
-                {l}
-              </button>
-            ))}
-          </div>
-          {pick === "other" && (
-            <label className="field">
-              Donation ($)
-              <input inputMode="decimal" value={other} onChange={(e) => setOther(e.target.value)} />
-            </label>
-          )}
-          {giftError && <p className="error-text">{giftError}</p>}
-          <p className="muted small">The club is a non-profit. A donation is optional and doesn't affect the registration.</p>
-        </fieldset>
-      )}
+      {donation && <DonationPick donation={donation} onChange={setGift} />}
       <p className="muted small">If the club declines the registration, the fee stays as credit on your family's account until the club refunds it.</p>
     </Modal>
   );
@@ -366,6 +342,7 @@ const programStatus = (program) =>
 function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const cart = useCart(siteId);
   const open = program.state === "open";
   const status = programStatus(program);
   const active = data.registrations.filter((r) => r.program_id === program.program_id && isActive(r));
@@ -446,14 +423,18 @@ function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
                           : r.fee_cents
                             ? r.status === "accepted"
                               ? "Registration fee: see Billing"
-                              : "Billed when the club accepts"
+                              : data.cart && r.pay_now ? "Or billed when the club accepts" : "Billed when the club accepts"
                             : ""}
                         {r.discount_code ? ` · code ${r.discount_code}` : ""}
                       </span>
                     </div>
                     <span className="reg-actions">
                       <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
-                      {r.pay_now && (
+                      {r.pay_now && r.fee_cents > 0 && data.cart ? (
+                        cart.registrations.includes(r.registration_id)
+                          ? <a className="btn btn-sm" href={cartHref(siteId)}>In your cart</a>
+                          : <button className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>
+                      ) : r.pay_now && (
                         <button className="btn btn-sm btn-primary" onClick={() => onPay({ registration: r, program })}>
                           {r.fee_cents ? "Pay now" : "Donate"}
                         </button>
@@ -500,6 +481,7 @@ export default function Registration({ siteId, onFamilyChanged }) {
   const [registering, setRegistering] = useState(null);
   const [paying, setPaying] = useState(null); // { registration, program }
   const [notice, setNotice] = useState("");
+  const cart = useCart(siteId);
 
   useEffect(() => {
     api.getMyRegistrations(siteId).then(setData, (e) => setError(e.message));
@@ -522,7 +504,10 @@ export default function Registration({ siteId, onFamilyChanged }) {
     );
     setRegistering(null);
     setSelected(saved.program_id);
-    if (payable) setPaying({ registration: row, program });
+    // A waitlisted child's fee waits too: "Add to cart" is there for it.
+    if (payable && data.cart && saved.fee_cents > 0) {
+      if (saved.status !== "waitlisted") changeCart(siteId, (c) => addRegistration(c, saved.registration_id));
+    } else if (payable) setPaying({ registration: row, program });
     if (players?.length) onFamilyChanged?.();
   }
 
@@ -545,11 +530,12 @@ export default function Registration({ siteId, onFamilyChanged }) {
       </div>
       <p className="muted">
         Register your children for the club's programs. The club reviews each registration
-        {data.online ? "; you can pay the fee when you register or later from Billing." : "; the fee is billed when it's accepted."}
+        {data.online ? data.cart ? "; fees go in your cart, so you can pay for everything at once." : "; you can pay the fee when you register or later from Billing." : "; the fee is billed when it's accepted."}
       </p>
       {notice && (
         <p className="reg-notice" role="status">
           {notice}
+          {data.cart && cart.registrations.length > 0 && <> <a href={cartHref(siteId)}>Go to your cart</a></>}
         </p>
       )}
       <div className="player-layout">

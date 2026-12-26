@@ -11,6 +11,10 @@ import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { BandTabs, some } from "./HomeLook.jsx";
 import { usePages } from "./Pager.jsx";
 import RecordSection, { useFit } from "./RecordSection.jsx";
+import { storeHash } from "./StoreOrder.jsx";
+import { cartHref } from "./Cart.jsx";
+import { finishCart } from "../cart.js";
+import { pullCart } from "../cartSync.js";
 
 // Billing (the billing Lambda). Admins and Accounting bill families (one,
 // a team's, or every family), record payments the club received, give
@@ -292,13 +296,16 @@ function VoidModal({ siteId, entry, onDone, onClose }) {
 // The club's ledger, a line an entry: notes, and why one was voided or a
 // card declined, are behind the note icon.
 function entryColumns(familyName) {
+  // A store order: what to hand out comes first; the card is in the note.
+  const order = (e) => (e.kind === "sale" ? String(e.description || "").replace(/^Store: /, "") : "");
   const what = (e) => {
+    if (order(e)) return order(e);
     const parts = e.kind === "failed" ? [e.description !== "Online payment" && e.description, e.player_name, e.last4 && `card ···· ${e.last4}`]
       : RECEIVED.includes(e.kind) ? [!(e.reference || "").startsWith(METHOD_LABELS[e.method]) && METHOD_LABELS[e.method], e.reference, e.description, e.player_name]
         : [e.description, e.player_name];
     return parts.filter(Boolean).join(" · ") || "—";
   };
-  const notes = (e) => [e.note && `Note: ${e.note}`, e.voided_at && `Voided: ${e.void_reason}`, e.kind === "failed" && e.reason].filter(Boolean).join("\n");
+  const notes = (e) => [...(e.kind === "sale" ? [order(e), e.reference] : []), e.note && `Note: ${e.note}`, e.voided_at && `Voided: ${e.void_reason}`, e.kind === "failed" && e.reason].filter(Boolean).join("\n");
   const type = (e) => (e.kind === "failed" ? "Online payment" : e.kind === "donation" && e.purpose === "support" ? "Support payment" : KIND_LABELS[e.kind]);
   return [
     { label: "Date", render: (e) => <DateCell date={e.date} /> },
@@ -507,6 +514,9 @@ export default function Billing({ club }) {
   return <BillingScreen club={club} data={data} load={load} />;
 }
 
+const cartLines = (cart) => [...cart.lines.map((l) => l.label), ...cart.items.map(orderLine)];
+const changedOn = (cart) => new Date(cart.updated_at).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+
 function BillingScreen({ club, data, load }) {
   const { site, programs = [], registrations = [] } = club;
   const siteId = site.site_id;
@@ -519,6 +529,7 @@ function BillingScreen({ club, data, load }) {
   const [adding, setAdding] = useState(null); // { kind, family_id } | {}
   const [voiding, setVoiding] = useState(null);
   const [openFamily, setOpenFamily] = useState(null);
+  const [openCart, setOpenCart] = useState(null);
   const [notice, setNotice] = useState("");
   const [receipt, setReceipt] = useState(null);
 
@@ -543,6 +554,8 @@ function BillingScreen({ club, data, load }) {
   const sum = (field) => sources.reduce((n, r) => n + r[field], 0);
   const [needRows, needPager] = usePages(needs, need);
   const [familyRows, familyPager] = usePages(families, `${owing}|${q}`);
+  const carts = (data.carts || []).filter((c) => found(c.name, lastFirst(c), c.email));
+  const [cartRows, cartPager] = usePages(carts, q);
   const [entryRows, entryPager] = usePages(entries, `${kind}|${q}`);
   const terms = data.settings || {};
   const noTerms = !terms.received_day && !terms.fee_days && programs.some((p) => p.status !== "draft" && [p, ...(p.divisions || [])].some((x) => x.fee_cents > 0 || x.monthly_cents > 0));
@@ -602,6 +615,7 @@ function BillingScreen({ club, data, load }) {
       <BandTabs label="Billing" value={view} onChange={changeView} tabs={[
         ["attention", "Needs attention", "bell", allNeeds.length],
         ["families", "Families", "users", owe ? `${owe} owe` : null],
+        ...(data.carts && data.online ? [["carts", "Carts", "cart", data.carts.length || null]] : []),
         ["activity", "Activity", "card", null],
         ["revenue", "Revenue", "chart", null],
         ["recurring", "Recurring & terms", "calendar", null],
@@ -636,10 +650,39 @@ function BillingScreen({ club, data, load }) {
     compact: true,
   };
   const readOnly = { canAdd: false, canEdit: () => false, canDelete: () => false };
-  const searchBox = <input type="search" aria-label="Search" placeholder={view === "families" ? "Family or child" : "Family"} value={search} onChange={(e) => setSearch(e.target.value)} />;
+  const searchBox = <input type="search" aria-label="Search" placeholder={{ families: "Family or child", carts: "Name or email" }[view] || "Family"} value={search} onChange={(e) => setSearch(e.target.value)} />;
 
   return (
     <>
+      {view === "carts" && (
+        <RecordSection
+          {...shared}
+          {...readOnly}
+          listTitle="Carts"
+          toolbar={<div className="list-filters">{searchBox}</div>}
+          items={cartRows}
+          rowKey={(c) => c.email}
+          onOpen={setOpenCart}
+          emptyText={q ? "No carts match." : "Nobody has anything in a cart."}
+          footer={cartPager}
+          columns={[
+            { label: "Person", lead: true, render: (c) => <strong>{lastFirst(c)}</strong> },
+            { label: "In the cart", hint: "What they picked and haven't paid for. Only what could be paid for today.", render: (c) => <span className="clip">{cartLines(c).join("; ")}</span> },
+            { label: "Total", num: true, render: (c) => <strong>{dollars(c.total_cents)}</strong> },
+            { label: "Last changed", render: (c) => <span className="one-line">{changedOn(c)}</span> },
+          ]}
+        />
+      )}
+      {openCart && (
+        <Modal title={`${lastFirst(openCart)}: cart`} onClose={() => setOpenCart(null)}>
+          <OrderLines items={openCart.items} lines={openCart.lines} />
+          <div className="reg-line cart-total">
+            <span>Total</span>
+            <strong>{dollars(openCart.total_cents)}</strong>
+          </div>
+          <p className="muted small">{openCart.email} · Last changed {changedOn(openCart)}</p>
+        </Modal>
+      )}
       {view === "attention" && (
         <RecordSection
           {...shared}
@@ -896,6 +939,28 @@ function PayOnlineModal({ siteId, family, online, onClose }) {
   );
 }
 
+const orderLine = (i) => `${i.quantity} × ${i.name}${i.size || i.color ? ` (${[i.size, i.color].filter(Boolean).join(", ")})` : ""}`;
+
+// What a checkout pays for: a cart's registrations (`lines`) and store items.
+export function OrderLines({ items, lines = [] }) {
+  return (
+    <div className="reg-cost">
+      {lines.map((l, n) => (
+        <div className="reg-line" key={n}>
+          <span>{l.label}</span>
+          <strong>{dollars(l.amount_cents)}</strong>
+        </div>
+      ))}
+      {items.map((i) => (
+        <div className="reg-line" key={[i.item_id, i.size, i.color].join("|")}>
+          <span>{orderLine(i)}</span>
+          <strong>{dollars(i.price_cents * i.quantity)}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // The mock provider's checkout, standing in for Stripe's hosted page: takes
 // only test card numbers (a real one is refused by the Lambda, never stored).
 // The mock provider's test checkout. `give`: a gift or store order from the
@@ -906,7 +971,7 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const paidHash = give ? `#/club/${siteId}/give/paid/${paymentId}` : billingHash(siteId, `/paid/${paymentId}`);
-  const backHash = give ? `#/club/${siteId}/give` : billingHash(siteId);
+  const backHash = payment?.cart ? cartHref(siteId) : !give ? billingHash(siteId) : payment?.gift === "store" ? storeHash(siteId) : `#/club/${siteId}/give`;
   useEffect(() => {
     (give ? api.getGiveCheckout : api.getCheckout)(siteId, paymentId).then(setPayment, (e) => setError(e.message));
   }, [siteId, paymentId, give]);
@@ -934,17 +999,8 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
       </p>
       <h1>Pay {payment.club}</h1>
       <p className="muted">{[payment.family_name, payment.player_name, payment.gift && payment.description].filter(Boolean).join(" · ")}</p>
-      {payment.items?.length > 0 && (
-        <div className="reg-cost">
-          {payment.items.map((i) => (
-            <div className="reg-line" key={i.item_id}>
-              <span>{i.quantity} × {i.name}</span>
-              <strong>{dollars(i.price_cents * i.quantity)}</strong>
-            </div>
-          ))}
-        </div>
-      )}
-      {payment.donation_cents > 0 && (
+      {(payment.items?.length > 0 || payment.lines?.length > 0) && <OrderLines items={payment.items || []} lines={payment.lines} />}
+      {payment.donation_cents > 0 && !payment.cart && (
         <div className="reg-cost">
           {payment.fee_cents > 0 && (
             <div className="reg-line">
@@ -993,9 +1049,32 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
           <p className="error-text">
             {payment.status === "expired" ? "This checkout expired." : payment.error || "This checkout was closed."} Start again.
           </p>
-          <a className="btn" href={backHash}>{give ? "Back" : "Back to Billing"}</a>
+          <a className="btn" href={backHash}>{payment.cart ? "Back to your cart" : give ? "Back" : "Back to Billing"}</a>
         </>
       )}
+    </div>
+  );
+}
+
+// Back from a checkout: what was paid. A paid cart is emptied.
+function PaidBanner({ siteId, paymentId, testMode }) {
+  const [payment, setPayment] = useState(null);
+  useEffect(() => {
+    api.getCheckout(siteId, paymentId).then((p) => {
+      setPayment(p);
+      if (p.status === "paid") {
+        finishCart(siteId, paymentId);
+        pullCart(siteId); // anything added on another device since
+      }
+    }, () => {});
+  }, [siteId, paymentId]);
+  if (payment?.status !== "paid") return null;
+  return (
+    <div className="billing-paid-banner">
+      Payment received{testMode ? " (test mode: no money moved)" : ""}.{" "}
+      {!payment.cart ? "It's on your statement below." : payment.items?.length ? "Store items aren't on your statement: your receipt is in your email." : "It's on your statement below."}{" "}
+      <a href={billingHash(siteId)}>Dismiss</a>
+      {payment.cart && <OrderLines items={payment.items || []} lines={payment.lines} />}
     </div>
   );
 }
@@ -1022,12 +1101,7 @@ export function FamilyBilling({ siteId }) {
           <p className="muted">What your family owes the club, and what you've paid.</p>
         </div>
       </div>
-      {step === "paid" && (
-        <p className="billing-paid-banner">
-          Payment received{data.online?.test_mode ? " (test mode: no money moved)" : ""}. It's on your statement below.{" "}
-          <a href={billingHash(siteId)}>Dismiss</a>
-        </p>
-      )}
+      {step === "paid" && <PaidBanner key={checkout.paymentId} siteId={siteId} paymentId={checkout.paymentId} testMode={data.online?.test_mode} />}
       {data.families.map((f) => {
         const [status, cls] = balanceStatus(f);
         return (

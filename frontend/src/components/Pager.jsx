@@ -2,8 +2,8 @@ import { useState } from "react";
 
 // A page of a long list, and the pager under it. `reset` (the filters): a
 // change goes back to the first page.
-export function usePages(items, reset) {
-  const [size, setSize] = useState(10);
+export function usePages(items, reset, first = 10) {
+  const [size, setSize] = useState(first);
   const [at, go] = useState(0);
   const [filters, setFilters] = useState(reset);
   if (filters !== reset) {

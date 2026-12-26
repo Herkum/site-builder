@@ -7,7 +7,7 @@ const config = () => window.APP_CONFIG;
 // from the editor share it; it lasts until the token expires (1 hour) or
 // Sign out. The PKCE verifier and return hash stay per tab (sessionStorage).
 const TOKEN_KEYS = ["id_token", "expires_at", "impersonator_token", "impersonator_expires_at"];
-const store = window.localStorage;
+const store = globalThis.localStorage;
 
 function base64UrlEncode(bytes) {
   let binary = "";

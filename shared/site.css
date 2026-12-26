@@ -3686,7 +3686,8 @@ table.sb-roster {
 
 .sb-program-meta,
 .sb-program-when,
-.sb-store-desc {
+.sb-store-desc,
+.sb-store-options {
   font-size: var(--sb-fs-md);
   opacity: 0.8;
 }

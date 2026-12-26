@@ -146,6 +146,9 @@ locals {
     "POST /sites/{site_id}/billing"           = "billing"
     "PUT /sites/{site_id}/billing/{entry_id}" = "billing"
     "GET /sites/{site_id}/family/billing"     = "billing"
+    # A parent's cart (registrations and store items to pay for).
+    "GET /sites/{site_id}/family/billing/cart" = "billing"
+    "PUT /sites/{site_id}/family/billing/cart" = "billing"
     # Online payments: open a checkout, read it, and (mock provider) pay it.
     "POST /sites/{site_id}/family/billing/checkout"                  = "billing"
     "GET /sites/{site_id}/family/billing/checkout/{payment_id}"      = "billing"

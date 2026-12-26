@@ -1,12 +1,18 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
 import { CLUB_SPORTS } from "../clubSports.js";
 import { api } from "../api.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { toCents, toDollars } from "../registration.js";
+import { STATES, joinAddress, splitAddress } from "../address.js";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
-import { IconButton } from "./Icons.jsx";
+import { IconLabel } from "./Icons.jsx";
+import { InfoTip, TipLabel } from "./InfoTip.jsx";
+import { BandTabs, SectionBand, some } from "./HomeLook.jsx";
+import { forSale } from "../home.js";
+import { NoteIcon, formatDate, todayIso } from "./ClubSections.jsx";
+import RecordSection from "./RecordSection.jsx";
 
 // Club Info: identity (name, description, icon) and contacts, used on the
 // site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
@@ -18,22 +24,17 @@ const CONTACT_FIELDS = [
   {
     name: "street_address",
     label: "Street address",
-    type: "textarea",
-    rows: 5,
     hint: "Where the club is: its gym, field, or office. On the website it links to Google Maps.",
-    half: true,
   },
   {
     name: "mailing_address",
     label: "Mailing address",
-    type: "textarea",
-    rows: 5,
-    hint: "Where post goes, if it's different (a PO box, say). Shown as plain text.",
-    half: true,
+    hint: "Where post goes: a PO box is fine. Checks are mailed here.",
   },
 ];
+const [MAILING, STREET] = ["mailing_address", "street_address"].map((name) => CONTACT_FIELDS.find((f) => f.name === name));
 const WEBSITE_FIELDS = [
-  { name: "website", label: "Main website", type: "url", placeholder: "https://… (if the club has its own)" },
+  { name: "website", label: "Main website", type: "url", half: true, placeholder: "https://… (if the club has its own)" },
 ];
 const SOCIAL_FIELDS = [
   { name: "instagram", label: "Instagram", domain: "instagram.com" },
@@ -157,11 +158,12 @@ const PAYMENT_TYPES = {
 };
 const MAX_PAYMENTS = 10;
 
+// One method's form: how to pay it, then what it's for.
 function paymentFields(kind, mailingAddress) {
   const details = kind === "link"
     ? [
         { name: "label", label: "Name", type: "text", placeholder: "Donate by card" },
-        { name: "url", label: "Payment link", type: "url", placeholder: "https://…", hint: "Use the https link from your payment provider." },
+        { name: "url", label: "Payment link", type: "url", placeholder: "https://…", hint: "The payment page your provider gives you (Stripe, Square, PayPal…). It takes the cards." },
       ]
     : [{
         name: "account", label: ACCOUNT_LABELS[kind], type: "text",
@@ -176,7 +178,7 @@ function paymentFields(kind, mailingAddress) {
   details.push({ name: "note", label: "Note (optional)", type: "text", placeholder: "e.g. Include the player's name" });
 
   const options = [{
-    name: "purposes", label: "Use for", type: "checklist",
+    name: "purposes", label: "Use for", type: "checklist", chips: true,
     options: [["support", "Support payments"], ["donation", "Donations"]],
   }];
   if (QR_HINTS[kind]) {
@@ -188,194 +190,142 @@ function paymentFields(kind, mailingAddress) {
       hint: "Update this address on Overview.",
     });
   }
-  return [details, options];
+  return [...details, ...options];
 }
 
-function PaymentMethods({ methods, mailingAddress, onChange }) {
-  const id = useId();
-  const [selected, setSelected] = useState(0);
-  // Stable keys keep an in-progress QR upload with its payment method.
-  const keys = useRef(methods.map((_, i) => i));
-  const nextKey = useRef(methods.length);
-  const latest = useRef(methods);
-  latest.current = methods;
+const PURPOSES = { support: "Support", donation: "Donations" };
+const omit = (row, ...keys) => Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k)));
+const methodName = (m) => (m.kind === "link" && m.label?.trim()) || PAYMENT_TYPES[m.kind];
 
-  function add(kind) {
-    if (!kind || methods.length >= MAX_PAYMENTS) return;
-    keys.current.push(nextKey.current++);
-    setSelected(methods.length);
-    onChange([...methods, { kind, account: "", purposes: ["support", "donation"], note: "" }]);
-  }
-
-  function move(delta) {
-    const to = selected + delta;
-    const next = [...methods];
-    const ids = keys.current;
-    [next[selected], next[to]] = [next[to], next[selected]];
-    [ids[selected], ids[to]] = [ids[to], ids[selected]];
-    setSelected(to);
-    onChange(next);
-  }
-
-  function remove() {
-    keys.current.splice(selected, 1);
-    setSelected(Math.max(0, Math.min(selected, methods.length - 2)));
-    onChange(methods.filter((_, i) => i !== selected));
-  }
-
-  function update(key, before, after) {
-    const index = keys.current.indexOf(key);
-    if (index < 0) return;
-    const patch = Object.fromEntries(Object.entries(after).filter(([k, v]) => before[k] !== v));
-    onChange(latest.current.map((item, i) => i === index ? { ...item, ...patch } : item));
-  }
-
-  const names = methods.map((item) => (item.kind === "link" && item.label?.trim()) || PAYMENT_TYPES[item.kind]);
-  const labels = names.map((name, i) => names.indexOf(name) === names.lastIndexOf(name)
-    ? name : name + " " + names.slice(0, i + 1).filter((n) => n === name).length);
-
+// The methods as a table in website order (drag to change it). Each save
+// goes live by itself, like any table's.
+function PaymentMethods({ methods, mailingAddress, onSave, ...shared }) {
+  const items = methods.map((m, i) => ({ ...m, at: i }));
   return (
-    <div className="payment-methods">
-      <div className="payment-heading">
-        {methods.length ? (
-          <div className="segmented" role="tablist" aria-label="Payment methods">
-            {labels.map((label, i) => (
-              <button
-                key={keys.current[i]}
-                id={id + i}
-                role="tab"
-                aria-selected={selected === i}
-                aria-controls={id + i + "-panel"}
-                tabIndex={selected === i ? 0 : -1}
-                className={selected === i ? "active" : ""}
-                onClick={() => setSelected(i)}
-                onKeyDown={(event) => {
-                  const next = nextTabIndex(event, i, methods.length);
-                  if (next === undefined) return;
-                  setSelected(next);
-                  document.getElementById(id + next).focus();
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        ) : <span className="muted">Add a payment method to show it on the website.</span>}
-        <select aria-label="Add payment method" value="" disabled={methods.length >= MAX_PAYMENTS} onChange={(e) => add(e.target.value)}>
-          <option disabled value="">{methods.length >= MAX_PAYMENTS ? "10 methods added" : "+ Add method"}</option>
-          {Object.entries(PAYMENT_TYPES).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-        </select>
-      </div>
-      {methods.map((item, i) => {
-        const key = keys.current[i];
-        return (
-          <div key={key} role="tabpanel" id={id + i + "-panel"} aria-labelledby={id + i} hidden={selected !== i}>
-            <div className="payment-fields">
-              {paymentFields(item.kind, mailingAddress).map((fields) => (
-                <FieldList key={fields[0].name} fields={fields} values={item} onChange={(next) => update(key, item, next)} />
-              ))}
-            </div>
-          </div>
-        );
-      })}
-      {methods.length > 0 && (
-        <div className="payment-order">
-          <span>Website order {selected + 1} of {methods.length}</span>
-          <button className="icon-btn" aria-label="Move earlier" title="Move earlier" disabled={!selected} onClick={() => move(-1)}>←</button>
-          <button className="icon-btn" aria-label="Move later" title="Move later" disabled={selected === methods.length - 1} onClick={() => move(1)}>→</button>
-          <IconButton icon="trash" label="Remove method" className="danger outline" onClick={remove} />
-        </div>
-      )}
-    </div>
+    <RecordSection
+      {...shared}
+      listTitle="Payment methods"
+      addLabel="Payment method"
+      rowOpens
+      canAdd={methods.length < MAX_PAYMENTS}
+      items={items}
+      rowKey={(m) => m.at}
+      emptyText="No payment methods yet. The website and Billing show the ones you add."
+      onMove={(dragged, target) => {
+        const next = methods.filter((_, i) => i !== dragged.at);
+        next.splice(target.at, 0, methods[dragged.at]);
+        return onSave(next);
+      }}
+      columns={[
+        {
+          label: "Method", lead: true,
+          render: (m) => (
+            <span className="game-name">
+              <strong>{methodName(m)}</strong>
+              {m.qr && <IconLabel className="grid-icon" icon="image" label="Shows a QR code" />}
+              {m.note && <NoteIcon text={m.note} />}
+            </span>
+          ),
+        },
+        { label: "Pays to", render: (m) => <span className="clip">{(m.kind === "link" ? m.url : m.account) || "—"}</span> },
+        { label: "Use for", render: (m) => <span className="one-line">{(m.purposes || []).map((p) => PURPOSES[p]).join(", ") || "—"}</span> },
+      ]}
+      fields={(method, values) => [
+        method
+          ? { name: "kind", label: "Method", readOnly: true, display: (v) => PAYMENT_TYPES[v] }
+          : { name: "kind", label: "Method", type: "select", options: Object.entries({ ...PAYMENT_TYPES, link: "Credit card or other (payment link)" }) },
+        ...paymentFields(values?.kind || method?.kind || "venmo", mailingAddress),
+      ]}
+      newRecord={{ kind: "venmo", account: "", purposes: ["support", "donation"], note: "" }}
+      deleteMessage={(m) => `${methodName(m)} will be removed from the website and Billing.`}
+      onSave={(values, method) => onSave(method ? methods.map((m, i) => (i === method.at ? omit(values, "at") : m)) : [...methods, values])}
+      onDelete={(method) => onSave(methods.filter((_, i) => i !== method.at))}
+    />
   );
 }
 
 // Store items (the Store block; buyers sign in and pay online). Prices are
-// whole cents; `price_text` keeps what's typed until it's a valid amount.
+// whole cents; the form edits dollars.
 const MAX_STORE_ITEMS = 30;
+// Youth, then adult; anything else goes in "Other sizes".
+const SIZES = ["YXS", "YS", "YM", "YL", "YXL", "XS", "S", "M", "L", "XL", "2XL", "3XL"];
+const typedList = (text) => String(text || "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+const choices = (item) => [item.sizes, item.colors, item.start_date, item.end_date].filter((v) => v?.length);
 const STORE_FIELDS = [
   { name: "name", label: "Item", type: "text", half: true, placeholder: "e.g. Team T-shirt" },
-  { name: "price_text", label: "Price", type: "text", half: true, placeholder: "25" },
-  { name: "on", label: "For sale", type: "select", half: true, options: [["on", "Yes: on the website"], ["", "No: hidden"]] },
-  { name: "image", label: "Picture (optional)", type: "image", half: true },
+  { name: "price", label: "Price ($)", type: "text", half: true, placeholder: "25" },
+  { name: "start_date", label: "Starts (optional)", type: "date", half: true, hint: "The first day it's for sale. Empty: right away." },
+  { name: "end_date", label: "Ends (optional)", type: "date", half: true, hint: "The last day it's for sale. Empty: no end." },
+  { name: "on", label: "For sale", type: "select", options: [["on", "Yes"], ["", "No, hidden"]], hint: "Hidden: not for sale, whatever its dates." },
+  { name: "sizes", label: "Sizes", type: "checklist", chips: true, options: SIZES.map((s) => [s, s]), hint: "Buyers pick one. Y is youth (YS, YM…). None picked: no size to choose." },
+  { name: "more_sizes", label: "Other sizes", type: "text", half: true, placeholder: "e.g. 28, 30, 32" },
+  { name: "color_text", label: "Colors", type: "text", half: true, placeholder: "e.g. Navy, White", hint: "Separate with commas. Buyers pick one." },
+  { name: "image", label: "Picture (optional)", type: "image" },
   { name: "description", label: "Description (optional)", type: "textarea", rows: 2 },
 ];
 
-function StoreItems({ items, onChange }) {
-  const keys = useRef(items.map((_, i) => i));
-  const nextKey = useRef(items.length);
-  const latest = useRef(items);
-  latest.current = items;
-  function update(key, before, after) {
-    const index = keys.current.indexOf(key);
-    if (index < 0) return;
-    const patch = Object.fromEntries(Object.entries(after).filter(([k, v]) => before[k] !== v));
-    if ("price_text" in patch) {
-      try {
-        patch.price_cents = toCents(patch.price_text, "Price");
-      } catch {
-        patch.price_cents = 0;
-      }
-    }
-    onChange(latest.current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
-  }
-  function add() {
-    keys.current.push(nextKey.current++);
-    onChange([...items, { name: "", price_cents: 0, price_text: "", description: "", image: "", on: "on" }]);
-  }
-  function remove(index) {
-    keys.current.splice(index, 1);
-    onChange(items.filter((_, i) => i !== index));
-  }
-  return (
-    <div className="store-items">
-      <p className="muted">
-        Add a Store block to a page to sell these. Buyers sign in (any email), pay online and get a receipt; orders show in Billing as store sales.
-        Online payments are in test mode until Stripe is connected.
-      </p>
-      {items.map((item, i) => {
-        const key = keys.current[i];
-        const values = { ...item, price_text: item.price_text ?? toDollars(item.price_cents) };
-        return (
-          <div key={key} className="store-item-edit">
-            <FieldList fields={STORE_FIELDS} values={values} onChange={(next) => update(key, values, next)} />
-            <IconButton icon="trash" label="Remove item" className="danger outline" onClick={() => remove(i)} />
-          </div>
-        );
-      })}
-      <button className="btn" disabled={items.length >= MAX_STORE_ITEMS} onClick={add}>
-        {items.length >= MAX_STORE_ITEMS ? `${MAX_STORE_ITEMS} items added` : "+ Add item"}
-      </button>
-    </div>
-  );
+const STATUS_PILLS = { "For sale": "pill pill-live", Upcoming: "pill pill-warn" };
+function status(item) {
+  const today = todayIso();
+  if (!item.on) return "Hidden";
+  if (forSale(item, today)) return "For sale";
+  return item.start_date > today ? "Upcoming" : "Ended";
 }
 
-function nextTabIndex(event, index, count) {
-  const next = {
-    ArrowLeft: (index + count - 1) % count,
-    ArrowRight: (index + 1) % count,
-    Home: 0,
-    End: count - 1,
-  }[event.key];
-  if (next !== undefined) event.preventDefault();
-  return next;
+function StoreItems({ items: stored, onSave, ...shared }) {
+  const items = stored.map((item, i) => ({ ...item, price: toDollars(item.price_cents), at: i,
+    sizes: (item.sizes || []).filter((s) => SIZES.includes(s)),
+    more_sizes: (item.sizes || []).filter((s) => !SIZES.includes(s)).join(", "),
+    color_text: (item.colors || []).join(", ") }));
+  const row = (values) => ({ ...omit(values, "price", "at", "more_sizes", "color_text"),
+    sizes: [...SIZES.filter((s) => (values.sizes || []).includes(s)), ...typedList(values.more_sizes)], colors: typedList(values.color_text),
+    price_cents: toCents(values.price, "Price") });
+  function save(values, item) {
+    if (values.start_date && values.end_date && values.end_date < values.start_date) throw new Error("The end date can't be before the start date.");
+    return onSave(item ? stored.map((x, i) => (i === item.at ? row(values) : x)) : [...stored, row(values)]);
+  }
+  return (
+    <RecordSection
+      {...shared}
+      listTitle="Store items"
+      addLabel="Item"
+      rowOpens
+      canAdd={stored.length < MAX_STORE_ITEMS}
+      items={items}
+      rowKey={(item) => item.item_id || item.at}
+      rowClass={(item) => (["Hidden", "Ended"].includes(status(item)) ? "past" : "")}
+      emptyText="Nothing in the store yet."
+      columns={[
+        {
+          label: "Item", lead: true,
+          render: (item) => (
+            <span className="game-name">
+              <strong>{item.name}</strong>
+              {item.image && <IconLabel className="grid-icon" icon="image" label="Has a picture" />}
+              {item.description && <NoteIcon text={item.description} />}
+            </span>
+          ),
+        },
+        { label: "Price", num: true, render: (item) => `$${toDollars(item.price_cents) || "0"}` },
+        { label: "Sizes", render: (item) => <span className="clip">{(stored[item.at].sizes || []).join(", ") || "—"}</span> },
+        { label: "Colors", render: (item) => <span className="clip">{(item.colors || []).join(", ") || "—"}</span> },
+        { label: "Starts", render: (item) => <span className="one-line">{formatDate(item.start_date) || "—"}</span> },
+        { label: "Ends", render: (item) => <span className="one-line">{formatDate(item.end_date) || "—"}</span> },
+        { label: "Status", render: (item) => <span className={STATUS_PILLS[status(item)] || "pill"}>{status(item)}</span> },
+      ]}
+      fields={() => STORE_FIELDS}
+      newRecord={{ name: "", price: "", start_date: "", end_date: "", on: "on", image: "", description: "", sizes: [], more_sizes: "", color_text: "" }}
+      deleteMessage={(item) => `${item.name} will be taken out of the store. Its past orders stay in Billing.`}
+      onSave={save}
+      onDelete={(item) => onSave(stored.filter((_, i) => i !== item.at))}
+    />
+  );
 }
 
 // Each Club Info setting's label, by key (also Help's Website tags).
 export const CLUB_INFO_LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
 
-const TABS = {
-  overview: "Overview",
-  links: "Website & social",
-  payments: "Payments",
-  store: "Store",
-  policies: "Policies",
-};
-const TAB_KEYS = Object.keys(TABS);
 const PROFILE_FIELDS = [
-  { name: "name", label: "Club name", type: "text", half: true },
-  { name: "timezone", label: "Club time zone", type: "select", options: CLUB_TIME_ZONES, half: true },
-  { name: "description", half: true, label: "Club description", type: "textarea", rows: 4, hint: "Used by search engines and link previews." },
   {
     name: "logo",
     half: true,
@@ -383,6 +333,9 @@ const PROFILE_FIELDS = [
     type: "image",
     hint: "Shown beside the club name and as the browser-tab icon. A square image works best.",
   },
+  { name: "name", label: "Club name", type: "text", half: true },
+  { name: "description", label: "Club description", type: "textarea", rows: 2, hint: "Used by search engines and link previews." },
+  { name: "timezone", label: "Club time zone", type: "select", options: CLUB_TIME_ZONES, half: true },
 ];
 // The club's sport; non-profit status (Registration can then ask families
 // for a donation); how long deleted files are kept.
@@ -393,8 +346,8 @@ const ORGANIZATION_FIELDS = [
     label: "Non-profit",
     type: "select",
     half: true,
-    options: [["", "No"], ["on", "Yes: a registered non-profit, e.g. 501(c)(3)"]],
-    hint: "Lets programs ask families for an optional donation when they pay at registration.",
+    options: [["", "No"], ["on", "Yes, registered"]],
+    hint: "Registered non-profits, e.g. 501(c)(3). Lets programs ask families for an optional donation when they pay at registration.",
   },
   { name: "ein", label: "EIN (tax ID)", type: "text", half: true, placeholder: "12-3456789", showIf: (v) => v.nonprofit === "on", hint: "Optional. For donation receipts." },
   {
@@ -438,10 +391,11 @@ function DeleteClub({ site }) {
     }
   }
   return (
-    <div className="delete-club">
-      <h2>Delete this club</h2>
-      <p className="muted">Removes its website, teams, families and records for everyone. It can't be undone.</p>
-      <button type="button" className="btn btn-danger-outline" onClick={() => setAsking(true)}>Delete club</button>
+    <section className="home-needs">
+      <header>
+        <h2>Delete this club <InfoTip>Removes its website, teams, families and records for everyone. It can&apos;t be undone.</InfoTip></h2>
+        <button type="button" className="btn btn-danger-outline" onClick={() => setAsking(true)}>Delete club</button>
+      </header>
       {asking && (
         <ConfirmModal
           title={`Delete “${site.name}”?`}
@@ -456,27 +410,103 @@ function DeleteClub({ site }) {
           }}
         />
       )}
-    </div>
+    </section>
   );
 }
 
+// Club Info keeps an address as text, on two lines; the form edits its parts.
+const addressText = ({ street, city, state, zip }) =>
+  [street.trim(), joinAddress({ street: "", city, state, zip })].filter(Boolean).join("\n");
+const addressParts = (text) => splitAddress(String(text || "").trim().replace(/,?\s*\n\s*/g, ", "));
+
+function AddressInputs({ field, value, disabled, onChange, children }) {
+  // What's typed, while it's still what the saved text says.
+  const [typed, setTyped] = useState(null);
+  const parts = typed && addressText(typed) === value ? typed : addressParts(value);
+  const set = (patch) => {
+    const next = { ...parts, ...patch };
+    setTyped(next);
+    onChange(addressText(next));
+  };
+  const input = (name, label, maxLength) => (
+    <label className={`field address-${name}`}>
+      <span>{label}</span>
+      <input type="text" maxLength={maxLength} disabled={disabled} value={parts[name]} onChange={(e) => set({ [name]: e.target.value })} />
+    </label>
+  );
+  return (
+    <fieldset className="address" aria-label={field.label}>
+      <div className="address-head">
+        <TipLabel hint={field.hint}>{field.label}</TipLabel>
+        {children}
+      </div>
+      {!disabled && (
+        <div className="address-parts">
+          {input("street", "Street", 160)}
+          {input("city", "City", 60)}
+          <label className="field address-state">
+            <span>State</span>
+            <select value={parts.state} onChange={(e) => set({ state: e.target.value })}>
+              <option value="">—</option>
+              {STATES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          </label>
+          {input("zip", "Zip code", 12)}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+// The mailing address, then the street address, which can be the same one
+// (both are saved, so everything that shows either has it).
+function Addresses({ values, onChange }) {
+  const { mailing_address: mailing, street_address: street } = values;
+  const [same, setSame] = useState(!!mailing && mailing === street);
+  const isSame = same && mailing === street;
+  function toggle(on) {
+    setSame(on);
+    // Only a street address so far: it's the mailing address too.
+    if (on) onChange({ ...values, mailing_address: mailing || street, street_address: mailing || street });
+  }
+  return (
+    <>
+      <AddressInputs field={MAILING} value={mailing}
+        onChange={(text) => onChange({ ...values, mailing_address: text, ...(isSame ? { street_address: text } : {}) })} />
+      <AddressInputs field={STREET} value={street} disabled={isSame} onChange={(text) => onChange({ ...values, street_address: text })}>
+        <label className="checkbox">
+          <input type="checkbox" checked={isSame} onChange={(e) => toggle(e.target.checked)} />
+          <span>Same as mailing address</span>
+        </label>
+      </AddressInputs>
+    </>
+  );
+}
+
+// A white box of settings; `tip` explains it.
+function Box({ title, tip, className = "", children }) {
+  return (
+    <section className={`home-needs info-box ${className}`}>
+      <header>
+        <h2>{title} {tip && <InfoTip>{tip}</InfoTip>}</h2>
+      </header>
+      <div>{children}</div>
+    </section>
+  );
+}
+
+// In Home's look. Payments and Store save each change as it's made; the
+// rest is one draft, saved from the bar that shows while it has changes.
 // canEditPayments: admins only (where families send money).
 export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = true }) {
-  const id = useId();
-  const header = useRef(null);
+  const top = useRef(null);
   const [tab, setTab] = useState("overview");
 
   function selectTab(key) {
     setTab(key);
-    const scroller = header.current.closest(".club-section");
+    setMessage("");
+    const scroller = top.current?.closest(".club-section");
     if (scroller) scroller.scrollTop = 0;
-  }
-
-  function moveTab(event, key) {
-    const next = TAB_KEYS[nextTabIndex(event, TAB_KEYS.indexOf(key), TAB_KEYS.length)];
-    if (!next) return;
-    selectTab(next);
-    document.getElementById(id + next).focus();
   }
 
   const [identity, setIdentity] = useState(() => clubIdentity(site));
@@ -494,8 +524,6 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
       values.timezone !== timezone || dirty(CONTACT_FIELDS) || dirty(ORGANIZATION_FIELDS) || IDENTITY_KEYS.some((k) => identity[k] !== (site[k] || "")),
     links: dirty(WEBSITE_FIELDS) || dirty(SOCIAL_FIELDS),
     policies: dirty(LEGAL_FIELDS),
-    payments: JSON.stringify(values.payments || []) !== JSON.stringify(site.info?.payments || []),
-    store: JSON.stringify(values.store || []) !== JSON.stringify(site.info?.store || []),
   };
   const changed = Object.values(changes).some(Boolean);
 
@@ -507,10 +535,12 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     setMessage("");
   }
 
-  const profile = { ...identity, timezone: values.timezone };
-  function editProfile(next) {
-    if (next.timezone !== profile.timezone) edit(values, { timezone: next.timezone }, setValues);
-    else edit(profile, next, setIdentity);
+  // The Club box: the club's own fields (identity) and Club Info's, together.
+  const clubValues = { ...values, ...identity };
+  function editClub(next) {
+    const own = (row) => Object.fromEntries(IDENTITY_KEYS.map((k) => [k, row[k]]));
+    edit(identity, own(next), setIdentity);
+    edit(values, omit(next, ...IDENTITY_KEYS), setValues);
   }
   const editInfo = (next) => edit(values, next, setValues);
 
@@ -526,14 +556,11 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         throw new Error("Give your club a name.");
       }
       const base = anyway ? {} : { base_info_updated_at: site.info_updated_at ?? null };
-      const saved = await api.updateSite(site.site_id, { ...identity, info: values, ...base });
+      // Payments and the store as saved: they aren't part of this draft.
+      const { payments, store } = site.info || {};
+      const saved = await api.updateSite(site.site_id, { ...identity, info: { ...values, payments: payments || [], store: store || [] }, ...base });
       onSaved(saved);
       setConflictBy(null);
-      // A server from before payment methods keeps the rest of Club Info
-      // but silently drops them; say so rather than "Saved".
-      if ((values.payments || []).length && !Array.isArray(saved.info?.payments)) {
-        throw new Error("The rest of Club Info saved, but the server didn't keep the payment methods: it needs the latest deploy.");
-      }
       if (values.timezone !== saved.info?.timezone) {
         throw new Error("The server did not save the club time zone. Update the backend and try again.");
       }
@@ -549,123 +576,123 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     }
   }
 
+  // Payments or the store, on their own: the rest is sent as last saved, so
+  // a draft in the other tabs isn't.
+  async function saveList(key, list) {
+    let saved;
+    try {
+      saved = await api.updateSite(site.site_id, { ...clubIdentity(site), info: { ...site.info, [key]: list }, base_info_updated_at: site.info_updated_at ?? null });
+    } catch (e) {
+      if (e.status === 409 && e.data?.conflict) {
+        throw new Error(`Club Info was changed ${e.data.updated_by ? `by ${e.data.updated_by}` : "in another window"} since you opened it. Reload the page, then try again.`);
+      }
+      throw e;
+    }
+    if (list.length && !Array.isArray(saved.info?.[key])) throw new Error("The server didn't keep this: it needs the latest deploy.");
+    onSaved(saved);
+    if (key === "store" && list.some((item, i) => choices(item).length !== choices(saved.info.store[i] || {}).length)) {
+      throw new Error("Saved, but without its sizes, colors or dates: they need the latest backend deploy. You can close this window.");
+    }
+  }
+
+  const { payments = [], store = [] } = site.info || {};
+  const mark = (key, count) => (changes[key] ? "Unsaved" : count);
+  const band = {
+    site,
+    bare: true,
+    below: (
+      <BandTabs label="Club information" value={tab} onChange={selectTab} tabs={[
+        ["overview", "Overview", "home", mark("overview", null)],
+        ["links", "Web & social", "layout", mark("links", null)],
+        ["payments", "Payments", "card", some(payments.length, "method")],
+        ["store", "Store", "shirt", some(store.length, "item")],
+        ["policies", "Policies", "clipboard", mark("policies", null)],
+      ]} />
+    ),
+  };
+  const table = { title: "Club Info", band, compact: true };
+  const inTable = canEditPayments && (tab === "payments" || tab === "store");
+  const panel = (key) => ({ role: "tabpanel", "aria-label": key, hidden: tab !== key });
+
   return (
-    <div className="record-section club-info">
-      <div className="club-info-header" ref={header}>
-        <div className="dashboard-heading">
-          <h1>Club Info</h1>
-          <div className="club-info-actions">
-            <span className="muted small" role="status">{changed ? "Unsaved changes" : message}</span>
-            <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>
-              {busy ? "Saving…" : "Save changes"}
-            </button>
-          </div>
-        </div>
-        <div className="tabs" role="tablist" aria-label="Club information">
-          {TAB_KEYS.map((key) => (
-            <button
-              key={key}
-              id={id + key}
-              role="tab"
-              aria-selected={tab === key}
-              aria-controls={id + key + "-panel"}
-              tabIndex={tab === key ? 0 : -1}
-              className={tab === key ? "active" : ""}
-              onClick={() => selectTab(key)}
-              onKeyDown={(event) => moveTab(event, key)}
-            >
-              {TABS[key]}
-              {changes[key] && <span className="club-info-dot" aria-label="Unsaved changes" />}
-            </button>
-          ))}
-        </div>
-        {error && <p className="error-text" role="alert">{error}</p>}
-        {conflictBy !== null && (
-          <div className="banner-conflict" role="alert">
-            <span>
-              Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren't
-              saved.
-            </span>
-            <button className="btn btn-sm btn-primary" onClick={() => window.location.reload()}>
-              Reload to see theirs
-            </button>
-            <button className="btn btn-sm" disabled={busy} onClick={() => save(true)}>
-              Save mine anyway
-            </button>
-          </div>
-        )}
-      </div>
-      {TAB_KEYS.map((key) => (
-        <section key={key} role="tabpanel" id={id + key + "-panel"} aria-labelledby={id + key} hidden={tab !== key}>
-          {key === "overview" && (
-            <>
-              <FieldList fields={PROFILE_FIELDS} values={profile} onChange={editProfile} />
-              <h2>Contact details</h2>
-              <div className="club-contact">
-                <FieldList fields={CONTACT_FIELDS} values={values} onChange={editInfo} />
-              </div>
-              <h2>Organization</h2>
-              <FieldList fields={ORGANIZATION_FIELDS} values={values} onChange={editInfo} />
+    <div className="club-info" ref={top}>
+      {tab === "payments" && canEditPayments && (
+        <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveList("payments", list)}
+          intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Site Builder. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
+      )}
+      {tab === "store" && canEditPayments && (
+        <StoreItems {...table} items={store} onSave={(list) => saveList("store", list)}
+          intro="Parents buy these on their Store screen; add a Store block to a page to sell them on the website too. Buyers sign in, pay online and get a receipt; orders show in Billing as store sales. Online payments are in test mode until Stripe is connected." />
+      )}
+      <div className="home-look" hidden={inTable}>
+        <SectionBand site={site}>{band.below}</SectionBand>
+        <div {...panel("overview")}>
+          <div className="info-columns">
+            <div className="info-stack">
+              <Box title="Club" className="info-club" tip="The club's details, for the website, emails and receipts. Saving updates the live website.">
+                <FieldList fields={[...PROFILE_FIELDS, ...ORGANIZATION_FIELDS]} values={clubValues} onChange={editClub} />
+              </Box>
               {canDelete && <DeleteClub site={site} />}
-            </>
-          )}
-          {key === "links" && (
+            </div>
+            <Box title="Contact">
+              <FieldList fields={CONTACT_FIELDS.slice(0, 2)} values={values} onChange={editInfo} />
+              <Addresses values={values} onChange={editInfo} />
+            </Box>
+          </div>
+        </div>
+        <div {...panel("links")}>
+          <Box title="Website">
+            <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
+          </Box>
+          <Box title="Social accounts" className="info-thirds" tip="Enter an account name or paste a profile link. Leave unused accounts blank.">
+            <div className="field-grid">
+              {SOCIAL_FIELDS.map((field) => (
+                <SocialAccount
+                  key={field.name}
+                  field={field}
+                  value={values[field.name] || ""}
+                  onChange={(url) => editInfo({ [field.name]: url })}
+                />
+              ))}
+            </div>
+          </Box>
+          <Box title="Visitor analytics"
+            tip="Optional. Added to the published site only; the site's Cookie policy then says which are on. Some places require a cookie-consent banner for these: check with the club's advisor before turning them on.">
+            <FieldList fields={ANALYTICS_FIELDS} values={values} onChange={editInfo} />
+          </Box>
+        </div>
+        {!canEditPayments && (tab === "payments" || tab === "store") && (
+          <section className="home-needs info-locked">
+            <p>{tab === "payments" ? "Only Admins change payment methods, since this is where families send money." : "Only Admins change the store, since it sets prices."}</p>
+          </section>
+        )}
+        <div {...panel("policies")}>
+          <Box title="Club terms"
+            tip="Every page's footer also links to Site Builder's privacy and cookie policies, which Site Builder writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
+            <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
+          </Box>
+        </div>
+      </div>
+      {(changed || error || message) && (
+        <div className="settings-save" role="region" aria-label="Unsaved changes">
+          {message && !changed && !error ? (
+            <span role="status">{message}</span>
+          ) : conflictBy !== null ? (
             <>
-              <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
-              <h2>Visitor analytics</h2>
-              <p className="muted small">
-                Optional. Added to the published site only; the site's Cookie policy then says which are on. Some places require a cookie-consent banner for
-                these: check with the club's advisor before turning them on.
-              </p>
-              <FieldList fields={ANALYTICS_FIELDS} values={values} onChange={editInfo} />
-              <h2>Social accounts</h2>
-              <p className="muted small">Enter an account name or paste a profile link. Leave unused accounts blank.</p>
-              <div className="field-grid">
-                {SOCIAL_FIELDS.map((field) => (
-                  <SocialAccount
-                    key={field.name}
-                    field={field}
-                    value={values[field.name] || ""}
-                    onChange={(url) => editInfo({ [field.name]: url })}
-                  />
-                ))}
-              </div>
+              <span role="alert">
+                Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren&apos;t saved.
+              </span>
+              <button className="btn" disabled={busy} onClick={() => save(true)}>Save mine anyway</button>
+              <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload to see theirs</button>
             </>
-          )}
-          {key === "payments" && !canEditPayments && (
-            <p className="muted">
-              Only Admins change payment methods, since this is where families send money.{" "}
-              {(values.payments || []).length
-                ? `This club lists ${values.payments.length} payment method${values.payments.length === 1 ? "" : "s"}.`
-                : "None are set up yet."}
-            </p>
-          )}
-          {key === "payments" && canEditPayments && (
-            <PaymentMethods
-              methods={values.payments || []}
-              mailingAddress={values.mailing_address}
-              onChange={(payments) => editInfo({ payments })}
-            />
-          )}
-          {key === "store" && !canEditPayments && (
-            <p className="muted">Only Admins change the store, since it sets prices.</p>
-          )}
-          {key === "store" && canEditPayments && (
-            <StoreItems items={values.store || []} onChange={(store) => editInfo({ store })} />
-          )}
-          {key === "policies" && (
+          ) : (
             <>
-              <p className="muted">
-                Every page's footer links to Site Builder's privacy policy and cookie policy, which Site Builder writes and keeps up to date
-                (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have
-                any.
-              </p>
-              <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
+              {error ? <span className="error-text" role="alert">{error}</span> : <span>Unsaved changes</span>}
+              <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
             </>
           )}
-        </section>
-      ))}
-      <p className="muted small">Saving updates the live website with changes from all tabs.</p>
+        </div>
+      )}
     </div>
   );
 }

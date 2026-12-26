@@ -8,6 +8,10 @@ import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./Playe
 import Registration from "./Registration.jsx";
 import Messages from "./Messages.jsx";
 import Signups from "./Signups.jsx";
+import { StoreSection } from "./StoreOrder.jsx";
+import { CartSection } from "./Cart.jsx";
+import { cartCount, useCart } from "../cart.js";
+import { pullCart } from "../cartSync.js";
 import { FamilyBilling } from "./Billing.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
 import { FieldList } from "./Fields.jsx";
@@ -536,6 +540,10 @@ function TeamParentSection({ siteId, data, setData }) {
 export default function FamilyPortal({ siteId, workspace, action }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const inCart = cartCount(useCart(siteId));
+  useEffect(() => {
+    pullCart(siteId); // they may have filled it on another device
+  }, [siteId]);
 
   const load = useCallback(
     () => api.getFamily(siteId).then(setData, (e) => setError(e.message === "not found" ? "This club isn't linked to your email." : e.message)),
@@ -576,10 +584,10 @@ export default function FamilyPortal({ siteId, workspace, action }) {
       <main className="club-section">
         {role === "parent" && (
           <nav className="parent-sections" aria-label="Parent sections">
-            {actions.map((key) => (
+            {actions.filter((key) => key !== "cart" || inCart || section === key).map((key) => (
               <a key={key} href={workspaceHref(siteId, role, key)} aria-current={section === key ? "page" : undefined}
                 className={section === key ? "btn btn-sm btn-primary" : "btn btn-sm"}>
-                {ACTIONS[key].label}
+                {ACTIONS[key].label}{key === "cart" && inCart ? ` (${inCart})` : ""}
               </a>
             ))}
           </nav>
@@ -599,6 +607,8 @@ export default function FamilyPortal({ siteId, workspace, action }) {
         {section === "messages" && <Messages siteId={siteId} site={data.site} startTab={action === "send" ? "sent" : undefined} />}
         {section === "signups" && <Signups siteId={siteId} />}
         {section === "billing" && <FamilyBilling siteId={siteId} />}
+        {section === "cart" && <CartSection site={data.site} />}
+        {section === "store" && <StoreSection site={data.site} />}
       </main>
     </div>
   );

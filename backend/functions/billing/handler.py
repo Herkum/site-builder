@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (access_blocked, app_link, audited, caller_email, caller_families, club_timezone, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, query_all, send_email, staff_member, staff_roles, statement, valid_date)
+from common import (store_for_sale, billed_and_paid_into, access_blocked, app_link, audited, caller_email, caller_families, club_timezone, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, query_all, send_email, staff_member, staff_roles, statement, valid_date)
 from payments import provider as payment_provider
 
 dynamodb = boto3.resource("dynamodb")
@@ -23,6 +23,7 @@ programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
 registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
 payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
 discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
+carts_table = dynamodb.Table(os.environ["CARTS_TABLE_NAME"])
 schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
 
 # Billing (docs/architecture.md, Billing): a ledger per family. Staff
@@ -54,8 +55,9 @@ schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
 # a `donation` (`purpose` donation/support) or a `sale` (`items`), both
 # outside every balance. The giver gets the receipt.
 GIFTS = ("donation", "support")
-MAX_ORDER_LINES = 10
+MAX_ORDER_LINES = 30  # a line per item, size and color
 MAX_QUANTITY = 20
+MAX_CART_REGISTRATIONS = 20
 KINDS = ("charge", "payment", "credit", "donation", "refund")
 ACTIVE_REGISTRATIONS = ("pending", "accepted", "waitlisted")
 METHODS = ("check", "cash", "venmo", "zelle", "paypal", "cashapp", "card", "bank", "other")
@@ -134,6 +136,7 @@ def _manager_view(site):
         "families": sorted(rows, key=lambda r: r["name"].lower()),
         "entries": sorted(views, key=lambda e: (e.get("date", ""), e.get("created_at", 0)), reverse=True),
         "failed": _failed_tries(site),
+        "carts": _carts_view(site, families, entries),
         "teams": [{f: t.get(f, "") for f in ("team_id", "name", "division", "order")} for t in teams],
         "totals": {
             "outstanding_cents": sum(max(r["balance_cents"], 0) for r in rows),
@@ -540,18 +543,31 @@ def _balance(site, family_id):
     return statement(entries, club_today(site))["balance_cents"]
 
 
+def _part_lines(part):
+    """A cart registration as lines to show: its fee, then its donation."""
+    return [{"label": label, "amount_cents": cents} for label, cents in (
+        (part["label"], int(part["fee_cents"])),
+        (f"Donation with {part['player_name']}'s registration", int(part["donation_cents"]))) if cents]
+
+
 def _payment_view(site, payment, families):
     family = next((f for f in families if f["family_id"] == payment["family_id"]), {})
     prov = payment_provider()
     return {**{k: payment.get(k) for k in ("payment_id", "family_id", "amount_cents", "fee_cents", "donation_cents",
                                            "registration_id", "description", "player_name", "status", "error", "last4",
                                            "entry_id", "created_at", "expires_at", "paid_at", "gift", "items", "note",
-                                           "donor_name")},
+                                           "donor_name", "cart")},
+            "lines": [line for p in payment.get("parts") or [] for line in _part_lines(p)],
             "family_name": _family_name(family) if family else "", "club": site.get("name", ""),
             "online": prov.public() if prov and prov.name == payment.get("provider") else None}
 
 
-def _registration_checkout(site, families, body):
+def _registration_paid(entries, registration_id):
+    return any(e.get("registration_id") == registration_id and e.get("kind") in ("payment", "donation")
+               and not e.get("voided_at") for e in entries)
+
+
+def _registration_checkout(site, families, body, entries=None):
     """(fields, error) for paying a registration when submitting it: its fee
     (unless already billed in full and paid) plus an optional donation if
     the program asks and the club is a non-profit. Once per registration."""
@@ -562,10 +578,11 @@ def _registration_checkout(site, families, body):
         return None, json_response(404, {"error": "not found"})
     if registration["status"] not in ACTIVE_REGISTRATIONS:
         return None, json_response(400, {"error": "This registration was withdrawn or declined."})
-    entries = query_all(ledger_table, site_id)
-    if any(e.get("registration_id") == registration["registration_id"] and e.get("kind") in ("payment", "donation")
-           and not e.get("voided_at") for e in entries):
+    entries = query_all(ledger_table, site_id) if entries is None else entries
+    if _registration_paid(entries, registration["registration_id"]):
         return None, json_response(400, {"error": "This registration is already paid. See Billing for your balance."})
+    if billed_and_paid_into(entries, registration, club_today(site)):
+        return None, json_response(400, {"error": "This registration's fee is on your statement, and payments have gone toward it. Pay the rest from Billing."})
     program = programs_table.get_item(Key={"site_id": site_id, "program_id": registration["program_id"]}).get("Item") or {}
     donation = 0
     if body.get("donation_cents"):
@@ -579,17 +596,151 @@ def _registration_checkout(site, families, body):
     if fee + donation < MIN_ONLINE_CENTS:
         return None, json_response(400, {"error": "Nothing to pay for this registration."})
     name = " ".join(filter(None, (registration.get("first_name"), registration.get("last_name"))))
+    division = next((d.get("name") for d in program.get("divisions") or [] if d.get("division_id") == registration.get("division_id")), "")
     return {"family_id": registration["family_id"], "registration_id": registration["registration_id"],
             "fee_cents": fee, "donation_cents": donation, "amount_cents": fee + donation,
+            # Payments voided before: this one needs entry ids of its own.
+            "voided": sum(1 for e in entries if e.get("voided_at")
+                          and str(e.get("entry_id")).startswith((f"regpay-{registration['registration_id']}", f"regdon-{registration['registration_id']}"))),
             "player_id": registration.get("roster_player_id") or registration.get("player_id", ""), "player_name": name,
+            "label": f"{name}: {', '.join(filter(None, (program.get('name') or 'Program', division)))} registration",
             "description": f"{program.get('name') or 'Program'} registration"}, None
+
+
+# A person's cart (Carts, one row per email): what they picked and haven't
+# paid for, the same on every device they use. Their own: a family's other
+# parent has another. `registrations` are ids, `items` store lines.
+# `version` changes with every save, so a device with an older copy is told
+# (409) and the app puts the two together.
+def _read_cart(site_id, email):
+    return carts_table.get_item(Key={"site_id": site_id, "email": email}, ConsistentRead=True).get("Item") or {}
+
+
+def _cart_body(row):
+    return {"registrations": row.get("registrations") or [], "items": row.get("items") or [], "version": row.get("version", "")}
+
+
+def _put_cart(site_id, email, registrations, items, seen):
+    """Saves over the version `seen` ("" = none yet): the row, or None if
+    another device saved first."""
+    row = {"site_id": site_id, "email": email, "registrations": registrations, "items": items,
+           "version": uuid.uuid4().hex, "updated_at": _now()}
+    condition = {"ConditionExpression": "version = :seen", "ExpressionAttributeValues": {":seen": seen}} if seen else {
+        "ConditionExpression": "attribute_not_exists(email)"}
+    try:
+        carts_table.put_item(Item=row, **condition)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return None
+    return row
+
+
+def _save_cart(site, email, body):
+    ids = body.get("registrations")
+    lines = body.get("items")
+    if not isinstance(ids, list) or not isinstance(lines, list) or len(lines) > MAX_ORDER_LINES or len(ids) > MAX_CART_REGISTRATIONS:
+        return json_response(400, {"error": f"A cart holds up to {MAX_CART_REGISTRATIONS} registrations and {MAX_ORDER_LINES} store items."})
+    store = {i["item_id"]: i for i in (site.get("info") or {}).get("store") or []}
+    items = []
+    for line in lines:  # on sale or not: that's checked when it's shown and paid
+        item = store.get(str(line.get("item_id") or "")) if isinstance(line, dict) else None
+        quantity = line.get("quantity") if item else None
+        if item and isinstance(quantity, int) and not isinstance(quantity, bool) and 1 <= quantity <= MAX_QUANTITY:
+            items.append({"item_id": item["item_id"], "name": item["name"], "price_cents": int(item["price_cents"]),
+                          "size": str(line.get("size") or "")[:30], "color": str(line.get("color") or "")[:30], "quantity": quantity})
+    ids = list(dict.fromkeys(i for i in ids if isinstance(i, str) and 0 < len(i) <= 60))
+    row = _put_cart(site["site_id"], email, ids, items, str(body.get("version") or ""))
+    if row is None:
+        return json_response(409, {"error": "Your cart was changed on another device.", "cart": _cart_body(_read_cart(site["site_id"], email))})
+    return json_response(200, {"cart": _cart_body(row)})
+
+
+def _empty_cart(site_id, payment):
+    """Takes what was just paid out of the payer's cart; anything added
+    since stays. Never fails the payment."""
+    try:
+        paid = {p["registration_id"] for p in payment.get("parts") or []}
+        for _ in range(3):
+            row = _read_cart(site_id, payment["donor_email"])
+            if not row:
+                return
+            bought = {}
+            for i in payment.get("items") or []:
+                key = (i["item_id"], i.get("size") or "", i.get("color") or "")
+                bought[key] = bought.get(key, 0) + int(i["quantity"])
+            left = [{**i, "quantity": int(i["quantity"]) - bought.get((i["item_id"], i["size"], i["color"]), 0)} for i in row["items"]]
+            if _put_cart(site_id, payment["donor_email"], [r for r in row["registrations"] if r not in paid],
+                         [i for i in left if i["quantity"] > 0], row["version"]):
+                return
+    except Exception as e:  # noqa: BLE001 - paid either way; the app leaves paid registrations out
+        print(json.dumps({"cart_not_emptied": repr(e)}))
+
+
+def _carts_view(site, families, entries):
+    """People's carts for staff, newest first: only what could be paid for
+    now, at today's prices."""
+    out = []
+    for row in query_all(carts_table, site["site_id"]):
+        email = row["email"]
+        own = [f for f in families if email in family_sign_in_emails(f)]
+        if not own or not (row.get("registrations") or row.get("items")):
+            continue
+        parts = [p for p, error in (_registration_checkout(site, own, {"registration_id": r}, entries) for r in row["registrations"]) if not error]
+        items = [line for order, _error in (_priced_order(site, [i]) for i in row["items"]) for line in order or []]
+        if parts or items:
+            people = [p for f in own for p in [f.get("parent") or {}, *(f.get("contacts") or [])]]
+            name = next((str(p["name"]).strip() for p in people if str(p.get("email") or "").strip().lower() == email and str(p.get("name") or "").strip()), "")
+            out.append({"email": email, "name": name or email, "family_ids": [f["family_id"] for f in own],
+                        "lines": [line for p in parts for line in _part_lines(p)], "items": items,
+                        "total_cents": sum(p["amount_cents"] for p in parts) + _order_cents(items),
+                        "updated_at": row.get("updated_at", 0)})
+    return sorted(out, key=lambda c: c["updated_at"], reverse=True)
+
+
+def _cart_checkout(site, email, families, cart):
+    """(fields, error) for a parent's cart: registrations (each with its
+    donation, if any) and store items, in one payment. `parts` are the
+    registrations, `items` the order; `family_id` says whose checkout it is."""
+    if not isinstance(cart, dict):
+        return None, json_response(400, {"error": "Your cart is empty."})
+    asked = [r for r in cart.get("registrations") or [] if isinstance(r, dict)] if isinstance(cart.get("registrations"), list) else []
+    ids = [str(r.get("registration_id") or "") for r in asked]
+    if len(ids) > MAX_CART_REGISTRATIONS or len(set(ids)) != len(ids):
+        return None, json_response(400, {"error": f"Pay for up to {MAX_CART_REGISTRATIONS} registrations at once."})
+    entries = query_all(ledger_table, site["site_id"]) if asked else []
+    parts, order = [], []
+    for row in asked:
+        part, error = _registration_checkout(site, families, row, entries)
+        if error:
+            return None, error
+        parts.append(part)
+    if cart.get("items"):
+        order, error = _priced_order(site, cart["items"])
+        if error:
+            return None, json_response(400, {"error": error})
+    if not parts and not order:
+        return None, json_response(400, {"error": "Your cart is empty."})
+    amount = sum(p["amount_cents"] for p in parts) + _order_cents(order)
+    if amount > MAX_CENTS:
+        return None, json_response(400, {"error": "That's more than one online payment can be."})
+    family = next(f for f in families if f["family_id"] == (parts[0]["family_id"] if parts else families[0]["family_id"]))
+    what = [p["label"] for p in parts] + [_order_line(i) for i in order]
+    return {"cart": True, "family_id": family["family_id"], "parts": parts, "items": order, "amount_cents": amount,
+            "fee_cents": sum(p["fee_cents"] for p in parts), "donation_cents": sum(p["donation_cents"] for p in parts),
+            "description": "; ".join(what)[:500], "donor_email": email, "donor_name": _family_name(family)[:100],
+            "note": " ".join(str(cart.get("note") or "").split())[:300]}, None
 
 
 def _checkout(site, email, families, body):
     prov = payment_provider()
     if prov is None:
         return json_response(400, {"error": "Online payments aren't turned on for this club."})
-    if body.get("registration_id"):
+    if "cart" in body:
+        fields, error = _cart_checkout(site, email, families, body["cart"])
+        if error:
+            return error
+    elif body.get("registration_id"):
         fields, error = _registration_checkout(site, families, body)
         if error:
             return error
@@ -628,16 +779,71 @@ def _close(payment, status, error=""):
     payment.update(status=status, error=error)
 
 
+def _priced_order(site, lines):
+    """What someone picked from the store, at the store's prices: (order, error)."""
+    items = {i["item_id"]: i for i in store_for_sale(site, club_today(site))}
+    if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_ORDER_LINES:
+        return None, "Choose something from the store."
+    order = []
+    for line in lines:
+        item = items.get(str((line or {}).get("item_id") or "")) if isinstance(line, dict) else None
+        try:
+            quantity = int(line.get("quantity"))
+        except (TypeError, ValueError, AttributeError):
+            quantity = 0
+        if not item:
+            return None, "Something in your order isn't for sale any more. Reload the store."
+        if not 1 <= quantity <= MAX_QUANTITY:
+            return None, f"Order 1 to {MAX_QUANTITY} of each item."
+        picked = {}
+        for key, choices in (("size", item.get("sizes")), ("color", item.get("colors"))):
+            if choices:
+                picked[key] = str(line.get(key) or "")
+                if picked[key] not in choices:
+                    return None, f"{item['name']}: pick a {key}."
+        order.append({"item_id": item["item_id"], "name": item["name"], "price_cents": int(item["price_cents"]),
+                      "quantity": quantity, **picked})
+    return order, None
+
+
+def _order_cents(order):
+    return sum(int(i["price_cents"]) * int(i["quantity"]) for i in order or [])
+
+
+def _order_line(item):
+    """"2 × Jersey (YM, Navy)"."""
+    choice = ", ".join(filter(None, (item.get("size"), item.get("color"))))
+    return f"{item['quantity']} × {item['name']}{f' ({choice})' if choice else ''}"
+
+
 def _gift_entries(payment, common):
     """The ledger entry for a public-site gift or store order."""
     base = {**common, "entry_id": str(uuid.uuid4()), "amount_cents": int(payment["amount_cents"]),
             "donor_email": payment.get("donor_email", ""), "donor_name": payment.get("donor_name", "")}
     if payment["gift"] == "store":
-        lines = ", ".join(f"{i['quantity']} × {i['name']}" for i in payment.get("items") or [])
+        lines = ", ".join(_order_line(i) for i in payment.get("items") or [])
         return [{**base, "kind": "sale", "items": payment.get("items") or [], "note": payment.get("note", ""),
-                 "description": f"Store: {lines}"[:200]}]
+                 "description": f"Store: {lines}"[:2000]}]
     return [{**base, "kind": "donation", "purpose": payment["gift"],
              "description": "Donation" if payment["gift"] == "donation" else "Support payment"}]
+
+
+def _paid_entries(paid, common):
+    """The ledger entries for a paid balance, or a registration's fee and
+    donation. A registration's have fixed ids, so two checkouts for the same
+    one (two tabs, a double click) can't both record: the second
+    transaction's conditional put fails."""
+    rid = paid.get("registration_id")
+    again = f"-{paid['voided']}" if paid.get("voided") else ""
+    common = {**common, "family_id": paid["family_id"], **{k: paid[k] for k in ("registration_id", "player_id", "player_name") if paid.get(k)}}
+    entries = []
+    for kind, prefix, cents, description in (
+            ("payment", "regpay", int(paid.get("fee_cents", paid.get("amount_cents")) or 0), paid.get("description") or "Online payment"),
+            ("donation", "regdon", int(paid.get("donation_cents") or 0), "Donation")):
+        if cents:
+            entries.append({**common, "entry_id": f"{prefix}-{rid}{again}" if rid else str(uuid.uuid4()), "kind": kind,
+                            "amount_cents": cents, "description": description})
+    return entries
 
 
 def record_payment(site, payment, last4, actor):
@@ -648,25 +854,17 @@ def record_payment(site, payment, last4, actor):
     common = {"site_id": site["site_id"], "family_id": payment["family_id"], "date": club_today(site), "method": "card",
               "reference": f"Online{f' ({prov.label})' if prov and prov.test_mode else ''} ···· {last4}",
               "payment_id": payment["payment_id"], "note": "", "created_at": now, "created_by": actor}
-    for key in ("registration_id", "player_id", "player_name"):
-        if payment.get(key):
-            common[key] = payment[key]
     fee = int(payment.get("fee_cents", payment["amount_cents"]) or 0)
     donation = int(payment.get("donation_cents") or 0)
-    entries = []
-    if payment.get("gift"):
-        fee, donation = 0, 0
+    if payment.get("cart"):
+        entries = [e for part in payment.get("parts") or [] for e in _paid_entries(part, common)]
+        if payment.get("items"):  # outside every balance, like the public store's orders
+            entries += _gift_entries({**payment, "gift": "store", "amount_cents": _order_cents(payment["items"])}, {**common, "family_id": ""})
+    elif payment.get("gift"):
         entries = _gift_entries(payment, common)
-    # Paying at registration: fixed ids, so two checkouts for the same
-    # registration (two tabs, a double click) can't both record: the second
-    # transaction's conditional put fails.
-    rid = payment.get("registration_id")
-    if fee:
-        entries.append({**common, "entry_id": f"regpay-{rid}" if rid else str(uuid.uuid4()), "kind": "payment", "amount_cents": fee,
-                        "description": payment.get("description") or "Online payment"})
-    if donation:
-        entries.append({**common, "entry_id": f"regdon-{rid}" if rid else str(uuid.uuid4()), "kind": "donation", "amount_cents": donation,
-                        "description": "Donation"})
+    else:
+        entries = _paid_entries(payment, common)
+    rid = payment.get("registration_id") or bool(payment.get("parts"))
     entry = entries[0]
     try:
         dynamodb.meta.client.transact_write_items(TransactItems=[
@@ -685,15 +883,37 @@ def record_payment(site, payment, last4, actor):
             raise
         current = payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
         if current.get("status") == "open" and rid:  # another checkout paid this registration first
-            _close(current, "canceled", "This registration was already paid.")
+            _close(current, "canceled", CART_PAID if payment.get("cart") else "This registration was already paid.")
             current = payments_table.get_item(Key={"site_id": site["site_id"], "payment_id": payment["payment_id"]})["Item"]
         return current
     payment.update(status="paid", entry_id=entry["entry_id"], last4=last4, paid_at=now, error="")
-    if payment.get("gift"):
+    if payment.get("cart"):
+        _empty_cart(site["site_id"], payment)
+        _cart_receipt(site, payment, common["reference"])
+    elif payment.get("gift"):
         _gift_receipt(site, payment, entry, common["reference"])
     else:
         _receipt(site, payment, fee, donation, common["reference"])
     return payment
+
+
+def _cart_receipt(site, payment, reference):
+    """One email for everything in the cart, to the family and whoever paid."""
+    club = site.get("name") or "The club"
+    total = _dollars(int(payment["amount_cents"]))
+    lines = [f"{line['label']}: {_dollars(line['amount_cents'])}" for p in payment.get("parts") or [] for line in _part_lines(p)]
+    lines += [f"{_order_line(i)}: {_dollars(int(i['price_cents']) * int(i['quantity']))}" for i in payment.get("items") or []]
+    text = [f"Thank you! {club} received your payment of {total} ({reference}).", "\n".join(lines)]
+    if payment.get("note"):
+        text.append(f"Your note: {payment['note']}")
+    if payment.get("parts"):
+        site_id = site["site_id"]
+        text.append(f"Your statement: {app_link(f'#/sites/{site_id}/parent/billing')}")
+    emails = {payment["donor_email"]}
+    for family_id in {p["family_id"] for p in payment.get("parts") or []}:
+        family = families_table.get_item(Key={"site_id": site["site_id"], "family_id": family_id}).get("Item") or {}
+        emails |= family_sign_in_emails(family)
+    send_email(sorted(emails), f"{club}: payment received, {total}", "\n\n".join(text + [club]), site=site)
 
 
 def _gift_receipt(site, payment, entry, reference):
@@ -709,6 +929,7 @@ def _gift_receipt(site, payment, entry, reference):
     send_email([payment["donor_email"]], f"{club}: thank you, {_dollars(entry['amount_cents'])}", "\n\n".join(lines + [club]), site=site)
 
 
+CART_PAID = "One of these registrations was already paid. Nothing was charged: open your cart again."
 ALREADY_PAID = "Already paid, so it wasn't charged again."
 
 
@@ -716,10 +937,11 @@ def _give_info(site):
     """What the Give screen needs: giving choices, the store, the provider."""
     info = site.get("info") or {}
     return json_response(200, {
-        "club": site.get("name", ""), "online": _online(), "nonprofit": info.get("nonprofit") == "on", "ein": info.get("ein", ""),
+        "club": site.get("name", ""), "online": _online(), "cart": True, "nonprofit": info.get("nonprofit") == "on", "ein": info.get("ein", ""),
         "gifts": [g for g in GIFTS if g != "donation" or info.get("nonprofit") == "on"],
         "store": [{k: i.get(k, "") for k in ("item_id", "name", "price_cents", "description", "image")}
-                  for i in info.get("store") or [] if i.get("on") == "on"],
+                  | {k: i.get(k) or [] for k in ("sizes", "colors")}
+                  for i in store_for_sale(site, club_today(site))],
     })
 
 
@@ -730,26 +952,14 @@ def _give_checkout(site, email, body):
     info = site.get("info") or {}
     gift = body.get("gift")
     donor = " ".join(str(body.get("name") or "").split())[:100]
+    if not donor:  # a parent ordering inside the club: we know who they are
+        donor = next((_family_name(f) for f in caller_families(site, email)), "")[:100]
     note = " ".join(str(body.get("note") or "").split())[:300]
     if gift == "store":
-        items = {i["item_id"]: i for i in info.get("store") or [] if i.get("on") == "on"}
-        lines = body.get("items")
-        if not isinstance(lines, list) or not 1 <= len(lines) <= MAX_ORDER_LINES:
-            return json_response(400, {"error": "Choose something from the store."})
-        order = []
-        for line in lines:
-            item = items.get(str((line or {}).get("item_id") or "")) if isinstance(line, dict) else None
-            try:
-                quantity = int(line.get("quantity"))
-            except (TypeError, ValueError, AttributeError):
-                quantity = 0
-            if not item:
-                return json_response(400, {"error": "Something in your order isn't for sale any more. Reload the store."})
-            if not 1 <= quantity <= MAX_QUANTITY:
-                return json_response(400, {"error": f"Order 1 to {MAX_QUANTITY} of each item."})
-            order.append({"item_id": item["item_id"], "name": item["name"], "price_cents": int(item["price_cents"]),
-                          "quantity": quantity})
-        amount = sum(i["price_cents"] * i["quantity"] for i in order)
+        order, error = _priced_order(site, body.get("items"))
+        if error:
+            return json_response(400, {"error": error})
+        amount = _order_cents(order)
         fields = {"gift": "store", "items": order, "description": "Store order"}
     elif gift in GIFTS:
         if gift == "donation" and info.get("nonprofit") != "on":
@@ -861,15 +1071,16 @@ def _mock_pay(site, email, families, payment, body):
     if _now() > int(payment.get("expires_at") or 0):
         _close(payment, "expired")
         return json_response(400, {"error": "This checkout expired. Start again from Billing."})
-    if not payment.get("registration_id") and not payment.get("gift") and int(payment["amount_cents"]) > _balance(site, payment["family_id"]):
+    if not payment.get("registration_id") and not payment.get("gift") and not payment.get("cart") and int(payment["amount_cents"]) > _balance(site, payment["family_id"]):
         _close(payment, "canceled", "The balance changed before payment.")
         return _not_paid(json_response(400, {"error": "Your balance changed since you started. Start again from Billing."}),
                          payment, "stopped", "The family owed less than this by then, so it wasn't charged.")
-    if payment.get("registration_id") and any(
-            e.get("registration_id") == payment["registration_id"] and e.get("kind") in ("payment", "donation")
-            and not e.get("voided_at") for e in query_all(ledger_table, site["site_id"])):
-        _close(payment, "canceled", "This registration was already paid.")
-        return _not_paid(json_response(400, {"error": "This registration is already paid. See Billing for your balance."}),
+    ids = [payment["registration_id"]] if payment.get("registration_id") else [p["registration_id"] for p in payment.get("parts") or []]
+    entries = query_all(ledger_table, site["site_id"]) if ids else []
+    if any(_registration_paid(entries, rid) for rid in ids):
+        cart = payment.get("cart")
+        _close(payment, "canceled", CART_PAID if cart else "This registration was already paid.")
+        return _not_paid(json_response(400, {"error": CART_PAID if cart else "This registration is already paid. See Billing for your balance."}),
                          payment, "stopped", "This registration was already paid, so it wasn't charged again.")
     ok, error, last4 = prov.charge(body.get("card_number"))
     if not last4:  # not a test card: refused, nothing recorded
@@ -898,6 +1109,10 @@ def _family_route(event, site, email, method, params):
     route = event.get("routeKey") or ""
     if method == "POST" and route.endswith("/billing/code"):
         return _bill_code(site, email, families, json_body(event))
+    if route.endswith("/billing/cart"):
+        if method == "PUT":
+            return _save_cart(site, email, json_body(event))
+        return json_response(200, {"cart": _cart_body(_read_cart(site["site_id"], email))})
     if "/checkout" not in route:
         return _parent_view(site, families) if method == "GET" else json_response(404, {"error": "not found"})
     if method == "POST" and not params.get("payment_id"):

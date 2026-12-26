@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import { toCents } from "../registration.js";
-import { MockCheckout, dollars } from "./Billing.jsx";
+import StoreOrder, { cameFromClub, storeHash } from "./StoreOrder.jsx";
+import { MockCheckout, OrderLines, dollars } from "./Billing.jsx";
 
 // Giving and the store, from a published site's Payments block ("Give
 // online") or Store block ("Buy"): #/club/<site_id>/give[/donation|support]
@@ -99,60 +100,13 @@ function Gift({ siteId, info, purpose }) {
 }
 
 function Store({ siteId, info, itemId }) {
-  const [quantities, setQuantities] = useState(() => (info.store.some((i) => i.item_id === itemId) ? { [itemId]: 1 } : {}));
-  const [note, setNote] = useState("");
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const lines = info.store.filter((i) => quantities[i.item_id] > 0);
-  const total = lines.reduce((sum, i) => sum + i.price_cents * quantities[i.item_id], 0);
-  async function go(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const items = lines.map((i) => ({ item_id: i.item_id, quantity: quantities[i.item_id] }));
-      const { checkout_url: url } = await api.startGive(siteId, { gift: "store", items, note, name });
-      window.location.hash = url;
-    } catch (err) {
-      setError(err.message);
-      setBusy(false);
-    }
-  }
   if (!info.store.length) return <div className="empty-state"><p>{info.club}'s store has nothing for sale right now.</p></div>;
   return (
-    <form className="record-section give-card" onSubmit={go}>
+    <div className="record-section give-card">
       <TestBanner info={info} />
       <h1>{info.club} store</h1>
-      <ul className="give-store">
-        {info.store.map((i) => (
-          <li key={i.item_id}>
-            {i.image && <img src={i.image} alt="" />}
-            <div>
-              <strong>{i.name}</strong> <span className="muted">{dollars(i.price_cents)}</span>
-              {i.description && <div className="muted small">{i.description}</div>}
-            </div>
-            <label className="give-qty">
-              <span className="small">Qty</span>
-              <input type="number" min={0} max={20} value={quantities[i.item_id] || 0}
-                onChange={(e) => setQuantities((q) => ({ ...q, [i.item_id]: Math.max(0, Math.min(20, Number(e.target.value) || 0)) }))} />
-            </label>
-          </li>
-        ))}
-      </ul>
-      <label className="field">
-        <span>Note for the club <span className="muted small">(sizes, a player's name…)</span></span>
-        <input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>Your name</span>
-        <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
-      </label>
-      {error && <p className="error-text">{error}</p>}
-      <button className="btn btn-primary btn-lg" disabled={busy || !lines.length}>
-        {busy ? "Starting…" : lines.length ? `Pay ${dollars(total)}` : "Choose an item"}
-      </button>
-    </form>
+      <StoreOrder siteId={siteId} info={info} itemId={itemId} askName />
+    </div>
   );
 }
 
@@ -173,7 +127,7 @@ function Paid({ siteId, paymentId }) {
         {payment.status === "open" ? (
           <a className="btn btn-primary" href={`#/club/${siteId}/give/pay/${paymentId}`}>Finish paying</a>
         ) : (
-          <a className="btn" href={`#/club/${siteId}/${payment.gift === "store" ? "store" : "give"}`}>Start again</a>
+          <a className="btn" href={payment.gift === "store" ? storeHash(siteId) : `#/club/${siteId}/give`}>Start again</a>
         )}
       </div>
     );
@@ -185,7 +139,10 @@ function Paid({ siteId, paymentId }) {
         {payment.club} received {dollars(payment.amount_cents)}
         {payment.gift === "store" ? " for your order" : ""}. A receipt is on its way to your email.
       </p>
-      <p className="muted small">You can close this page.</p>
+      {payment.items?.length > 0 && <OrderLines items={payment.items} />}
+      {payment.gift === "store" && cameFromClub(siteId)
+        ? <a className="btn btn-primary" href={storeHash(siteId)}>Back to the store</a>
+        : <p className="muted small">You can close this page.</p>}
     </div>
   );
 }

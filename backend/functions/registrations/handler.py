@@ -8,7 +8,7 @@ from datetime import date as Date, timedelta
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (RUNS_CLUB, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, person_of, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
+from common import (RUNS_CLUB, app_link, audited, billed_and_paid_into, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, person_of, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -1067,7 +1067,8 @@ def _parent_view(site, families):
     # Donations are asked only by non-profit clubs (Club Info).
     nonprofit = (site.get("info") or {}).get("nonprofit") == "on"
     online = bool(os.environ.get("PAYMENT_PROVIDER"))
-    paid_ahead = {e.get("registration_id") for e in query_all(ledger_table, site_id)
+    entries = query_all(ledger_table, site_id)
+    paid_ahead = {e.get("registration_id") for e in entries
                   if e.get("kind") in ("payment", "donation") and e.get("registration_id") and not e.get("voided_at")}
     programs = []
     for p in query_all(programs_table, site_id):
@@ -1104,11 +1105,12 @@ def _parent_view(site, families):
     def pay_now(r):
         # Pay the fee (and any donation) at registration, once.
         asks = int(r.get("fee_cents") or 0) or (by_id.get(r["program_id"]) or {}).get("donation")
-        return online and bool(asks) and r["status"] in ACTIVE and r["registration_id"] not in paid_ahead
+        return (online and bool(asks) and r["status"] in ACTIVE and r["registration_id"] not in paid_ahead
+                and not billed_and_paid_into(entries, r, today))
 
     return json_response(200, {
         "programs": programs,
-        "online": online,
+        "online": online, "cart": True,  # billing takes a cart (_cart_checkout)
         "terms": payment_terms(site),
         "registrations": [{**{k: v for k, v in r.items() if k not in ("admin_note", "paid_by", "site_id")},
                            "paid_ahead": r["registration_id"] in paid_ahead, "pay_now": pay_now(r)} for r in mine],
