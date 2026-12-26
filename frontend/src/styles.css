@@ -899,6 +899,11 @@ textarea {
   min-height: min(560px, calc(100vh - 160px));
 }
 
+/* Tabs of very different lengths: the window keeps the tallest one's height. */
+.modal-tall .modal-body {
+  min-height: min(780px, calc(100vh - 110px));
+}
+
 .modal-body {
   padding: 22px 22px 6px;
   display: flex;
@@ -1097,10 +1102,6 @@ textarea {
   width: 170px;
 }
 
-.games-grid .col-label {
-  width: 240px;
-}
-
 /* Tag chips + a small box (games grid Tags column). */
 .tag-input {
   display: flex;
@@ -1154,55 +1155,6 @@ textarea {
   font-size: var(--fs-base);
   line-height: 1;
   cursor: pointer;
-}
-
-.games-grid .col-type {
-  width: 38px;
-}
-
-.games-grid .col-score,
-.games-grid .col-actions {
-  width: 104px;
-}
-
-.players-grid .col-actions {
-  width: 136px;
-}
-
-.players-grid .col-number {
-  width: 56px;
-}
-
-.players-grid .col-position {
-  width: 120px;
-}
-
-.players-grid .col-grade {
-  width: 90px;
-}
-
-.players-grid .col-size {
-  width: 84px;
-}
-
-.players-grid .col-photo {
-  width: 56px;
-}
-
-.players-grid .col-birth {
-  width: 120px;
-}
-
-.players-grid .col-parents {
-  width: 200px;
-}
-
-.players-grid .parents-cell {
-  line-height: 1.35;
-}
-
-.players-grid .parents-cell > div + div {
-  margin-top: 4px;
 }
 
 .grid-input {
@@ -2248,6 +2200,16 @@ a.home-tool:hover {
   white-space: normal;
 }
 
+.home-table th.num .label-with-tip {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.home-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .home-table td {
   padding: 12px;
   border-top: 1px solid var(--subtle);
@@ -2375,8 +2337,41 @@ a.home-tool:hover {
   gap: 8px;
 }
 
+.code-field {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.code-field input {
+  flex: 1;
+  font-weight: 400;
+  min-width: 0;
+}
+
+.home-table-tight :is(th, td):not(:first-child) {
+  padding-left: 7px;
+}
+
+.home-table-tight :is(th, td):not(:last-child) {
+  padding-right: 7px;
+}
+
+.home-table-wraps .one-line {
+  white-space: normal;
+}
+
+.clip {
+  display: inline-block;
+  overflow: hidden;
+  max-width: var(--name-width, 520px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .game-name strong {
-  max-width: min(520px, 36vw);
+  max-width: max(150px, var(--name-width, min(520px, 36vw)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5062,41 +5057,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   width: 52px;
 }
 
-.player-thumb {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  cursor: pointer;
-}
-
-.player-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.player-thumb.empty {
-  border-style: dashed;
-}
-
-.player-thumb:hover:not(:disabled),
-.player-thumb:focus-visible {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.player-thumb:disabled {
-  cursor: default;
-}
-
 /* Crop dialog (CropDialog.jsx): the photo behind a bright crop window. */
 .crop-frame {
   position: relative;
@@ -5970,7 +5930,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   color: var(--ok-text);
 }
 
-.registration-admin > .segmented,
 .help-topics {
   margin-bottom: 18px;
 }
@@ -5981,6 +5940,41 @@ th[aria-sort="descending"] .th-sort-arrow {
   border-radius: var(--radius);
   background: var(--bg);
   overflow-wrap: anywhere;
+}
+
+.reg-waiver .check-row input {
+  flex: none;
+  width: auto;
+}
+
+.reg-terms {
+  margin-top: 16px;
+}
+
+.reg-terms h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-base);
+}
+
+.reg-terms table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-base);
+}
+
+.reg-terms :is(th, td) {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.list-filters.billing-terms select {
+  width: 104px;
+}
+
+.billing-terms .inline-field {
+  white-space: nowrap;
 }
 
 .reg-cost .reg-line + .reg-line {
@@ -6065,6 +6059,11 @@ th[aria-sort="descending"] .th-sort-arrow {
 }
 
 /* My Family and Registration share the Players directory layout. */
+.parent-sections:has(+ .home-look) {
+  max-width: 1200px;
+  margin-inline: auto;
+}
+
 .parent-sections:has(+ .players-page) {
   max-width: 1240px;
   margin-inline: auto;
@@ -6094,39 +6093,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 }
 
 /* Messages (Messages.jsx): teams and channels beside the open thread. */
-.message-team {
-  display: grid;
-  gap: 2px;
-  padding-bottom: 10px;
-}
-
-.message-team + .message-team {
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-
-.message-team h3 {
-  margin: 4px 12px;
-  font-size: var(--fs-base);
-}
-
-.message-team > .pill {
-  justify-self: start;
-  margin: 0 12px 4px;
-}
-
-.message-channel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.player-list .message-channel {
-  color: inherit;
-  font-size: var(--fs-base);
-}
-
 .message-unread {
   display: inline-block;
   min-width: 20px;
@@ -6142,22 +6108,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   vertical-align: middle;
 }
 
-.player-list button.message-new {
-  display: inline-flex;
-  width: auto;
-  justify-self: start;
-  margin: 4px 12px 0;
-  padding: 4px 10px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-}
-
-.message-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .message-closed {
   margin: 0;
   padding: 10px 12px;
@@ -6168,41 +6118,8 @@ th[aria-sort="descending"] .th-sort-arrow {
   font-size: var(--fs-md);
 }
 
-.message-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: max(260px, calc(100vh - 420px));
-  overflow-y: auto;
-  padding: 4px 2px;
-}
-
 .message-older {
   align-self: center;
-}
-
-.message {
-  max-width: 85%;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-}
-
-.message-mine {
-  align-self: flex-end;
-  background: var(--accent-faint);
-}
-
-.message-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-md);
-}
-
-.message-remove {
-  margin-left: auto;
 }
 
 .message-body {
@@ -6213,16 +6130,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 .message-removed {
   margin: 4px 0 0;
   font-style: italic;
-}
-
-.message-compose {
-  display: grid;
-  gap: 8px;
-}
-
-.message-compose textarea {
-  width: 100%;
-  font: inherit;
 }
 
 .message-compose-bar {
@@ -6257,12 +6164,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   border-radius: var(--radius-pill);
   background: var(--bg);
   font-size: var(--fs-md);
-}
-
-.message-compose-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
 }
 
 /* Volunteer Sign-up (Signups.jsx) */
@@ -6399,6 +6300,32 @@ th[aria-sort="descending"] .th-sort-arrow {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
   margin-bottom: 20px;
+}
+
+/* Staff's Billing, in Home's look. */
+.home-look > :is(.billing-totals, .billing-test-banner) {
+  margin: 20px 0 0;
+}
+
+.billing-entries {
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.billing-entries th {
+  padding-top: 10px;
+}
+
+.billing-reminder-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-statement {
+  width: min(1000px, calc(100vw - 48px));
+  max-width: none;
 }
 
 .billing-total {
@@ -6567,22 +6494,341 @@ th[aria-sort="descending"] .th-sort-arrow {
   gap: 8px;
 }
 
-/* Email and text choices (ContactPreferences.jsx, My Family). */
-.contact-prefs {
-  margin-top: 32px;
+/* Teams, Players, Parents (ClubSections.jsx, PlayersPage.jsx). */
+.list-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
-/* Send email/text (SendMessage.jsx) and Messages' "also email/text". */
-.send-channels,
-.message-also {
+.list-filters select {
+  width: 170px;
+}
+
+.list-filters select.wide {
+  width: 250px;
+}
+
+.list-filters input[type="search"] {
+  width: 220px;
+}
+
+.home-table .game-name .link-button {
+  align-self: center;
+  margin: 0;
+}
+
+.home-table .player-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.home-table .home-list-icon {
+  width: 44px;
+  height: 32px;
+}
+
+.home-table-compact .home-list-actions .btn,
+.home-table-compact .game-name .btn {
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 10px;
+}
+
+.grid-icon.warn {
+  color: var(--warn-text);
+}
+
+.player-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  object-fit: cover;
+}
+
+.contact-names {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  align-items: center;
+  gap: 0 12px;
 }
 
-.message-also {
-  margin: 4px 0;
+.player-card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.player-card-head > .pill {
+  margin-left: auto;
+}
+
+.player-card-head img {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.player-card section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.player-card h3 {
+  margin: 0;
+}
+
+/* New message's recipients (RecipientPicker.jsx). */
+.recipients {
+  position: relative;
+}
+
+.recipients-button {
+  width: 100%;
+  padding: 8px 32px 8px 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='3'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 14px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.recipients-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recipients-list {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 300px;
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.16);
+}
+
+.recipients-list > div {
+  display: grid;
+  gap: 6px;
+}
+
+.recipients-heading {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.recipients-person {
+  padding-left: 22px;
+}
+
+/* The inbox and its threads (Messages.jsx). */
+.mail-tools select {
+  width: 200px;
+}
+
+.mail-table {
+  table-layout: fixed;
+}
+
+.mail-table td {
+  padding-block: 9px;
+}
+
+.mail-table th:first-child {
+  width: 220px;
+}
+
+.mail-table th:nth-child(3) {
+  width: 230px;
+}
+
+.mail-table th:last-child {
+  width: 110px;
+}
+
+.mail-table .unread td {
+  background: var(--accent-faint);
+  font-weight: 600;
+}
+
+.mail-table .one-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mail-names,
+.mail-subject {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mail-names > span:first-child,
+.mail-subject button,
+.mail-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-names > .muted {
+  font-weight: 400;
+}
+
+.mail-subject button {
+  flex: 0 1 auto;
+  max-width: 70%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mail-subject .grid-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.mail-snippet {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.mail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mail-list {
+  border-top: 1px solid var(--border);
+}
+
+.mail {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mail > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.mail > header > .muted {
+  margin-left: auto;
+}
+
+.mail-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mail-folded {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border-width: 0 0 1px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mail-folded strong {
+  flex: none;
+  max-width: 200px;
+}
+
+.mail-folded:hover {
+  background: var(--accent-soft);
+}
+
+.mail-reply {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.mail-files {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Email and text choices (ContactPreferences.jsx: Messages, My Family). */
+.contact-prefs .prefs-kind,
+.contact-prefs .prefs-way {
+  text-align: center;
+}
+
+.contact-prefs .prefs-kind .label-with-tip {
+  justify-content: center;
+}
+
+/* On My Family: as wide as the household above it. */
+.players-page ~ .contact-prefs {
+  width: min(1240px, 100%);
+  margin: 28px auto 0;
+}
+
+.home-look > .muted {
+  margin-top: 28px;
+}
+
+.home-table .link-button {
+  font-size: inherit;
+  text-align: left;
+}
+
+.contact-prefs .prefs-way input {
+  width: 18px;
+  height: 18px;
+}
+
+/* Announcements: when they go (SendMessage.jsx, Messages.jsx). */
+.field.send-time input {
+  width: auto;
+}
+
+.field.send-time > .small {
+  font-weight: 400;
 }
 
 .send-time {
@@ -6720,14 +6966,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 }
 
 /* Players: the same person on another team (admins). */
-.player-add-team {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0 16px;
-}
-
 /* Billing: receipts (printable), recurring bills, codes on bills. */
 .receipt dl {
   display: grid;
@@ -6750,20 +6988,11 @@ th[aria-sort="descending"] .th-sort-arrow {
   text-align: right;
 }
 
-.billing-recurring h2 {
-  margin-top: 20px;
-}
-
-.billing-reminders,
 .billing-code {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px;
-}
-
-.billing-code {
   align-items: center;
+  gap: 12px;
   margin-top: 8px;
 }
 

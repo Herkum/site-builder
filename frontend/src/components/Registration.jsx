@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { money, personName, priceText, statusClass, statusLabel, toCents } from "../registration.js";
+import { money, personName, priceText, statusClass, statusLabel, termLines, toCents } from "../registration.js";
 import { formatDate } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
 
@@ -95,7 +95,7 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
         <strong>
           {program.name} · {division.name}
         </strong>
-        {division.schedule && <span>{division.schedule}</span>}
+        {(division.schedule || program.schedule) && <span>{division.schedule || program.schedule}</span>}
         {program.location && <span>{program.location}</span>}
       </div>
       <div className="stack">
@@ -233,14 +233,43 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
           </div>
         )}
       </div>
+      <PaymentTerms fees={{ ...division, fee_cents: discount ? discount.fee_cents : division.fee_cents }} terms={data.terms} />
       <p className="muted small">
         {division.full
-          ? "This division is full: you'll join the waitlist, and the club will let you know if a spot opens."
+          ? "It's full: you'll join the waitlist, and the club will let you know if a spot opens."
           : data.online
             ? "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
             : "The club reviews each registration. The registration fee is billed when the club accepts it."}
       </p>
     </Modal>
+  );
+}
+
+// When each fee is due, and by when the club must receive it (the club's
+// payment terms).
+function PaymentTerms({ fees, terms }) {
+  const lines = termLines(fees, terms);
+  if (!lines.length) return null;
+  const dated = lines.some((l) => l.received);
+  return (
+    <section className="reg-terms">
+      <h3>Payment terms</h3>
+      <table>
+        <thead>
+          <tr><th>Fee</th><th>Due</th>{dated && <th>Received by</th>}</tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.fee}><td>{l.fee}</td><td>{l.due}</td>{dated && <td>{l.received || "—"}</td>}</tr>
+          ))}
+        </tbody>
+      </table>
+      {fees.monthly_cents > 0 && (
+        <p className="muted small">
+          Monthly fees start the month your child is accepted, or when the season starts if that&apos;s later, and are added to Billing on the due day.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -408,7 +437,7 @@ function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
                 return (
                   <div className="reg-division reg-mine" key={r.registration_id}>
                     <strong>{division?.name || "Division"}</strong>
-                    <span>{division?.schedule || ""}</span>
+                    <span>{division?.schedule || program.schedule || ""}</span>
                     <div className="reg-price">
                       <strong>{priceText(r, true)}</strong>
                       <span className="muted small">
@@ -441,7 +470,7 @@ function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
               {available.map((d) => (
                 <div className="reg-division" key={d.division_id}>
                   <strong>{d.name}</strong>
-                  <span>{[d.team, d.schedule].filter(Boolean).join(" · ")}</span>
+                  <span>{[d.team, d.schedule || program.schedule].filter(Boolean).join(" · ")}</span>
                   {price(d)}
                   <button className="btn btn-primary btn-sm" aria-label={`Register ${g.name} for ${program.name} ${d.name}`}
                     onClick={() => onRegister({ program, division: d, preset: g.child })}>

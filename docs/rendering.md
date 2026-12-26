@@ -198,9 +198,9 @@ default); classes only for non-default choices.
   `public_programs` in the preview, as of loading the club) as
   `cards`/`list`. Each shows its state on `today` (`programState`/
   `program_state`: "Registration open until …", "Registration opens …",
-  "Registration closed"; in the fingerprint), season · location, price
+  "Registration closed"; in the fingerprint), season · location · schedule (with `show` divisions), price
   ("$150 registration + $90/month for 4 months", `programPrice`/
-  `_program_price`), summary, divisions (schedule; a division's own price
+  `_program_price`), summary, divisions (an older one's own schedule and price
   when it differs), and a Register button (`buttonText`, default
   Register) to the club's sign-in link + `/register` while open (the
   editor opens Registration, or the Join form for a new family). `include` "all" adds

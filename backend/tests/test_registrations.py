@@ -180,6 +180,44 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid)[0], 400)
         self.assertEqual(len(th.call(self.sites, "GET", site_id=sid)[1]["registrations"]), 5)
 
+    def test_program_capacity_schedule_and_teams(self):
+        """A program's own capacity and schedule, and the team staff pick for
+        an accepted child (`team_id`)."""
+        self.registrations = th.load_handler("registrations")
+        sid, team, other, sam = self.family_club()
+        self.assertEqual(self.program(sid, name="X", capacity=-1)[0], 400)
+        status, program = self.program(sid, name="Fall", status="open", capacity=1, schedule="Mon & Wed",
+                                       divisions=[{"name": "14U"}, {"name": "16U"}])
+        self.assertEqual((status, program["capacity"], program["schedule"]), (201, 1, "Mon & Wed"))
+        d14, d16 = (d["division_id"] for d in program["divisions"])
+        pid = program["program_id"]
+        full = lambda: [d["full"] for d in self.call("GET", "/sites/{site_id}/family/registrations", user=DAN,  # noqa: E731
+                                                     site_id=sid)[1]["programs"][0]["divisions"]]
+        self.assertEqual(full(), [False, False])
+        first = self.register(sid, program_id=pid, division_id=d16, player_id=sam["player_id"])[1]["registration_id"]
+        self.assertEqual(self.decide(sid, first, status="accepted", team_id="nope")[0], 400)
+        reg = self.decide(sid, first, status="accepted", team_id=other["team_id"])[1]
+        self.assertEqual(self.tables["Players"].items[(sid, reg["roster_player_id"])]["team_id"], other["team_id"])
+        # One spot over both divisions: now the program is full.
+        self.assertEqual(full(), [True, True])
+        ava = self.register(sid, program_id=pid, division_id=d14,
+                            child={"first_name": "Ava", "last_name": "Lee", "birth_date": "2014-03-02"})[1]
+        self.assertEqual(ava["status"], "waitlisted")
+        status, error = self.decide(sid, ava["registration_id"], status="accepted")
+        self.assertEqual((status, "Fall is full (1 of 1)" in error["error"]), (400, True), error)
+        self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid, body={"capacity": 0})[0], 200)
+        self.assertEqual(self.decide(sid, ava["registration_id"], status="accepted", team_id="")[1]["roster_player_id"], "")
+
+    def test_accounting_saves_an_older_programs_form(self):
+        """Settings an older program lacks, sent as their defaults, aren't a change."""
+        sid, team, other, sam, program, *_ = self.club()
+        self.add_staff(sid, th.CAROL, "accounting")
+        body = dict(capacity=0, schedule="", divisions=program["divisions"], fee_cents=20000)
+        put = lambda b: self.call("PUT", "/sites/{site_id}/programs/{program_id}", user=th.CAROL, site_id=sid,  # noqa: E731
+                                  program_id=program["program_id"], body=b)
+        self.assertEqual(put(body)[0], 200)
+        self.assertEqual(put({**body, "capacity": 5})[0], 403)
+
     def test_accounting_sets_fees_only_in_registration(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         self.add_staff(sid, th.CAROL, "accounting")
@@ -319,6 +357,42 @@ class RegistrationTest(unittest.TestCase):
         r.club_today = lambda site: "2027-04-02"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})
 
+    def test_payment_terms_date_the_fees(self):
+        """The club's terms (Billing): due and received-by days on registration
+        and monthly fees, in the parents' view and the family's email."""
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        r, billing = self.registrations, th.load_handler("billing")
+        site = lambda: self.tables["Sites"].items[(sid,)]  # noqa: E731
+        save = lambda **b: billing._save_settings(site(), th.CAROL, b)  # noqa: E731
+        self.assertEqual(billing._settings(site())["due_day"], 1)
+        for bad in ({"due_day": 0}, {"due_day": 29}, {"received_day": "x"}, {"due_day": 10, "received_day": 5}, {"fee_days": 61}):
+            self.assertEqual(save(**bad)["statusCode"], 400, bad)
+        self.assertEqual(save(due_day=5, received_day=15, fee_days=14, overdue_reminders="on")["statusCode"], 200)
+        self.assertEqual(save(overdue_reminders="on", every_days=7)["statusCode"], 200)  # an older editor keeps the terms
+        terms = {"due_day": 5, "received_day": 15, "fee_days": 14}
+        view = self.call("GET", "/sites/{site_id}/family/registrations", user=DAN, site_id=sid)[1]
+        self.assertEqual({k: int(v) for k, v in view["terms"].items()}, terms)
+        sent = []
+        r.send_email = lambda to, subject, body, **_k: sent.append(body)
+        r.club_today = lambda _site: "2027-01-20"
+        rid = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
+        self.assertIn("due when the club accepts; the club must receive it within 14 days of accepting", sent[-1])
+        self.assertIn("due on the 5th of each month; the club must receive it by the 15th", sent[-1])
+        self.decide(sid, rid, status="accepted")
+        entries = self.tables["Ledger"].items.values()
+        fee = next(e for e in entries if e.get("registration_id") == rid)
+        self.assertEqual((fee["date"], fee["due_date"], fee["program_id"]), ("2027-01-20", "2027-02-03", program["program_id"]))
+        # Accepted after the due day: the first month has as many days as any
+        # other; the next bills on its due day, not before.
+        r.club_today = lambda _site: "2027-02-04"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
+        r.club_today = lambda _site: "2027-02-05"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
+        monthly = sorted((e["date"], e["due_date"], e["program_id"]) for e in entries if e.get("monthly_registration_id") == rid)
+        self.assertEqual(monthly, [("2027-01-20", "2027-01-30", program["program_id"]), ("2027-02-05", "2027-02-15", program["program_id"])])
+        self.decide(sid, rid, status="declined")
+        self.assertNotIn("Payment:", sent[-1])
+
     def test_waivers_questions_codes_donations_and_paying_at_registration(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         pid = program["program_id"]
@@ -340,8 +414,24 @@ class RegistrationTest(unittest.TestCase):
         code = lambda user, **b: self.call("POST", "/sites/{site_id}/discounts", user=user, site_id=sid, body=b)  # noqa: E731
         self.assertEqual(code("mgr@example.com", code="SIB10", kind="percent", percent=10)[0], 403)
         self.assertEqual(code(th.CAROL, code="x", kind="percent", percent=10)[0], 400)
-        self.assertEqual(code(th.CAROL, code="sib10", kind="percent", percent=10, max_uses=1)[1]["code"], "SIB10")
-        self.assertEqual(code(th.ALICE, code="OLD", kind="amount", amount_cents=500, expires="2020-01-01")[0], 201)
+        self.assertEqual(code(th.CAROL, code="sib10", kind="percent", percent=10, max_uses=1, program_ids=[pid])[1]["code"], "SIB10")
+        self.assertEqual(code(th.ALICE, code="OLD", kind="amount", amount_cents=500, expires="2020-01-01", program_ids=[pid])[0], 201)
+        # A registration code names its program; one for a single family is refused to others.
+        self.assertIn("Pick the program", code(th.CAROL, code="ANY", kind="percent", percent=10)[1]["error"])
+        self.assertEqual(code(th.CAROL, code="LOST", kind="percent", percent=10, program_ids=[pid], family_id="nope")[0], 400)
+        families = {f["parent"]["email"].lower(): f["family_id"] for f in self.tables["Families"].items.values()}
+        for name, owner in (("ERINS", th.ERIN), ("DANS", th.DAN)):
+            self.assertEqual(code(th.CAROL, code=name, kind="percent", percent=10, program_ids=[pid], family_id=families[owner.lower()])[0], 201)
+        check = lambda c: self.call("POST", "/sites/{site_id}/family/registrations/code", user=th.DAN, site_id=sid,  # noqa: E731
+                                    body={"code": c, "program_id": pid, "division_id": u14})
+        self.assertIn("another family", check("ERINS")[1]["error"])
+        self.assertEqual(check("DANS")[0], 200)
+        # An older code for every program still works, and can be turned off as it is.
+        self.tables["Discounts"].items[(sid, "EVERY")] = {"site_id": sid, "code": "EVERY", "kind": "percent", "percent": 5, "active": True,
+                                                          "uses": 0, "program_ids": [], "created_at": 1}
+        self.assertEqual(check("EVERY")[0], 200)
+        put = lambda **b: self.call("PUT", "/sites/{site_id}/discounts/{code}", user=th.CAROL, site_id=sid, code="EVERY", body=b)[0]  # noqa: E731
+        self.assertEqual((put(program_ids=[], active=True), put(program_ids=[], active=False)), (400, 200))
         # The parent view: waivers, questions; no donation until the club is a non-profit.
         view = self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]
         mine = next(p for p in view["programs"] if p["program_id"] == pid)

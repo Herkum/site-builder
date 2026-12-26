@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (access_blocked, app_link, audited, caller_email, caller_families, club_timezone, club_today, family_players, family_sign_in_emails, json_body, json_response, query_all, send_email, staff_member, staff_roles, statement, valid_date)
+from common import (access_blocked, app_link, audited, caller_email, caller_families, club_timezone, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, query_all, send_email, staff_member, staff_roles, statement, valid_date)
 from payments import provider as payment_provider
 
 dynamodb = boto3.resource("dynamodb")
@@ -169,7 +169,7 @@ def _settings(site):
     s = site.get("billing_settings") or {}
     every = int(s.get("every_days") or 14)
     return {"overdue_reminders": "on" if s.get("overdue_reminders") == "on" else "",
-            "every_days": every if every in REMINDER_DAYS else 14}
+            "every_days": every if every in REMINDER_DAYS else 14, **payment_terms(site)}
 
 
 def _save_settings(site, email, body):
@@ -181,6 +181,21 @@ def _save_settings(site, email, body):
     if every not in REMINDER_DAYS:
         return json_response(400, {"error": "Remind every 7, 14 or 30 days."})
     settings["every_days"] = every
+    # The club's payment terms (common.payment_terms). Charges already made
+    # keep their dates.
+    terms = payment_terms(site)
+    for field, most in (("due_day", 28), ("received_day", 28), ("fee_days", 60)):
+        if field in body:
+            try:
+                value = int(body.get(field) or 0)
+            except (TypeError, ValueError):
+                value = -1
+            if not (1 if field == "due_day" else 0) <= value <= most:
+                return json_response(400, {"error": "Days are 1 to 28 of the month, or up to 60 days for the registration fee."})
+            terms[field] = value
+    if terms["received_day"] and terms["received_day"] < terms["due_day"]:
+        return json_response(400, {"error": "The received-by day can't be before the due day."})
+    settings.update(terms)
     sites_table.update_item(Key={"site_id": site["site_id"]}, UpdateExpression="SET billing_settings = :s",
                             ExpressionAttributeValues={":s": {**(site.get("billing_settings") or {}), **settings,
                                                               "updated_at": _now(), "updated_by": email}})
@@ -331,6 +346,8 @@ def _bill_code(site, email, families, body):
     bad = "That code isn't valid for bills."
     if not discount or not discount.get("active") or "bills" not in (discount.get("applies") or ["registration"]):
         return json_response(400, {"error": bad})
+    if discount.get("family_id") and discount["family_id"] != family["family_id"]:
+        return json_response(400, {"error": "That code is for another family."})
     today = club_today(site)
     if discount.get("expires") and today > discount["expires"]:
         return json_response(400, {"error": "That code has expired."})
@@ -920,7 +937,7 @@ def handler(event, context):
     if member is None:
         return json_response(404, {"error": "not found"})
     if not staff_roles(member) & MANAGERS:
-        return json_response(403, {"error": "Only club admins and accounting can manage billing."})
+        return json_response(403, {"error": "Only Admins and Accounting can manage billing."})
     route = event.get("routeKey") or ""
     if route.endswith("/billing/settings") and method == "PUT":
         return _save_settings(site, email, json_body(event))

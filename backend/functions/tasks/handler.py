@@ -18,7 +18,7 @@ ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
 # only to roles that can act on it:
 # - family_approval (admins, Club Managers): families that joined online
 # - registration_review (admins, Club Managers): pending registrations
-# - waitlist_spot (admins, Club Managers): waitlisted while the division
+# - waitlist_spot (admins, Club Managers): waitlisted while the program
 #   has room
 # - overdue (admins, Accounting): families with an overdue balance
 # - refund (admins, Accounting): paid at registration, then declined or
@@ -54,11 +54,19 @@ def _tasks(site, roles):
     if runs:
         programs = {p["program_id"]: p for p in query_all(programs_table, site_id)}
         divisions = {(pid, d["division_id"]): d for pid, p in programs.items() for d in p.get("divisions") or []}
-        accepted = {}
+        accepted, joined = {}, {}  # by division, and by program
         for r in registrations:
             if r.get("status") == "accepted":
                 key = (r.get("program_id"), r.get("division_id"))
                 accepted[key] = accepted.get(key, 0) + 1
+                joined[key[0]] = joined.get(key[0], 0) + 1
+
+        def spots(key):
+            """Open spots: the program's, or a division's own limit; None = no limit."""
+            limits = [(int(programs.get(key[0], {}).get("capacity") or 0), joined.get(key[0], 0)),
+                      (int(divisions.get(key, {}).get("capacity") or 0), accepted.get(key, 0))]
+            left = [limit - taken for limit, taken in limits if limit]
+            return min(left) if left else None
 
         def where(r):
             program = programs.get(r.get("program_id"), {})
@@ -67,7 +75,7 @@ def _tasks(site, roles):
 
         for r in registrations:
             key = (r.get("program_id"), r.get("division_id"))
-            capacity = int(divisions.get(key, {}).get("capacity") or 0)
+            room = spots(key)
             name = " ".join(filter(None, (r.get("first_name"), r.get("last_name")))) or "Player"
             base = {"id": r["registration_id"], "registration_id": r["registration_id"], "program_id": r.get("program_id"),
                     "title": name, "detail": where(r), "family": family_name.get(r.get("family_id"), ""),
@@ -75,9 +83,9 @@ def _tasks(site, roles):
             if r.get("status") == "pending":
                 tasks.append({**base, "kind": "registration_review",
                               "pending_family": families.get(r.get("family_id"), {}).get("approval") == "pending"})
-            elif r.get("status") == "waitlisted" and key in divisions and (not capacity or accepted.get(key, 0) < capacity):
+            elif r.get("status") == "waitlisted" and key in divisions and (room is None or room > 0):
                 tasks.append({**base, "kind": "waitlist_spot",
-                              "spots": capacity - accepted.get(key, 0) if capacity else None})
+                              "spots": room})
     if money:
         entries = query_all(ledger_table, site_id)
         by_family = {}
@@ -115,7 +123,7 @@ def handler(event, context):
         return json_response(404, {"error": "not found"})
     roles = staff_roles(member)
     if not roles & (RUNS_CLUB | MONEY):
-        return json_response(403, {"error": "Tasks are for club admins, managers and accounting."})
+        return json_response(403, {"error": "Tasks are for Club Managers and Accounting."})
     tasks = _tasks(site, roles)
     if ((event.get("queryStringParameters") or {}).get("summary")) == "1":
         return json_response(200, {"count": len(tasks)})

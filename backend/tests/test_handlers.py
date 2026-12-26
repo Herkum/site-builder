@@ -3,7 +3,9 @@ boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
 import copy
 import gzip
+from datetime import datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 import importlib.util
 import json
 import time
@@ -503,6 +505,7 @@ class HandlerTest(unittest.TestCase):
         self.sponsors = load_handler("sponsors")
         self.files = load_handler("files")
         self.messages = load_handler("messages")
+        self.contacts = load_handler("contacts")
         self.signups = load_handler("signups")
         self.billing = load_handler("billing")
 
@@ -2244,6 +2247,174 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, row["audience"]), (201, "Whole club: Board"), row)
         self.assertIn(BOB.lower(), SNS.sent[-1]["message"].lower())
 
+    def prefs(self, method, user, sid, body=None):
+        e = event(method, user=user, body=body, site_id=sid)
+        e["routeKey"] = f"{method} /sites/{{site_id}}/family/preferences"
+        result = self.contacts.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def test_announcements_go_the_way_each_person_chose(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        base = {"groups": ["parents"], "subject": "Picture day", "body": "Wear the home jersey."}
+        me = next(p for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"])
+        # Starting settings: announcements by email, nothing else.
+        self.assertEqual([me[k] for k in ("email_opt_out", "email_chat", "sms_updates", "sms_chat")], [False] * 4)
+        SNS.sent.clear()
+        status, sent = self.outbox("POST", ALICE, sid, body=base)
+        self.assertEqual((status, sent["by_preference"], sent["results"]["texts"]), (201, True, 0), sent)
+        self.assertGreaterEqual(sent["results"]["people"], 2)
+        self.assertIn(DAN.lower(), SNS.sent[-1]["message"].lower())
+        # Whatever they pick it's in the app, for the people it was for only.
+        inbox = lambda user: self.msg("GET", user, sid, "club", "inbox")  # noqa: E731
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["unread"], 1)
+        self.assertEqual([(m["subject"], m["body"]) for m in inbox(DAN)[1]["messages"]], [("Picture day", "Wear the home jersey.")])
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["unread"], 0)
+        self.assertEqual(inbox(BOB)[1]["messages"], [])
+        self.assertEqual(inbox(CAROL)[0], 404)
+        self.assertEqual(self.msg("POST", DAN, sid, "club", "inbox", body={"body": "x"})[0], 404)
+        # Dan turns announcement emails off and agrees to texts.
+        for f in self.tables["Families"].items.values():
+            if f["parent"]["email"].lower() == DAN.lower():
+                f["parent"]["phone"] = "(555) 123-4567"
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_chat": True})[0], 400)  # hasn't agreed
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_opt_in": True})[0], 400)
+        status, saved = self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_opt_in": True, "agree": True})
+        self.assertEqual((status, saved["sms_updates"], saved["sms_chat"]), (200, True, False), saved)
+        self.assertTrue(self.prefs("PUT", DAN, sid, {"key": me["key"], "email_opt_out": True})[1]["email_opt_out"])
+        SNS.sent.clear()
+        long_one = dict(base, body="word " * 200)  # too long for a text, no short version
+        sent = self.outbox("POST", ALICE, sid, body=long_one)[1]
+        self.assertEqual(sent["results"]["texts"], 1, sent)
+        text = next(m["message"] for m in SNS.sent if "[Test mode text]" in m["message"])
+        self.assertIn("... More in Messages.", text)
+        self.assertNotIn(DAN.lower(), next(m["message"] for m in SNS.sent if "[Test mode text]" not in m["message"]).lower())
+        # Texts off for announcements only; STOP beats every choice.
+        self.assertFalse(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_updates": False})[1]["sms_updates"])
+        self.assertEqual(self.outbox("POST", ALICE, sid, body=base)[1]["results"]["texts"], 0)
+        self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_updates": True})
+        self.contacts.handler({"inbound_sms": {"from": "5551234567", "text": "Stop."}}, None)
+        self.assertEqual(self.outbox("POST", ALICE, sid, body=base)[1]["results"]["texts"], 0)
+        # A whole team's shows once, in its Announcements; a post there goes out too.
+        before = self.msg("GET", DAN, sid)[1]["inbox"]["last_at"]
+        self.outbox("POST", ALICE, sid, body=dict(base, team_id=tid, groups=["parents", "coaches", "players"]))
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "announcements")[1]["messages"][-1]["subject"], "Picture day")
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["last_at"], before)
+        status, posted = self.msg("POST", BOB, sid, tid, "announcements", body={"body": "Game moved", "notify": True})
+        self.assertEqual((status, posted["outbox"]["status"]), (201, "sent"), posted)
+        self.assertEqual(len(self.msg("GET", DAN, sid, tid, "announcements")[1]["messages"]), 2)
+
+    def test_staff_choose_too_and_old_choices_are_kept(self):
+        sid, _team, _other, _sam = self.family_club()
+        people = self.prefs("GET", BOB, sid)[1]["people"]
+        self.assertEqual([(p["key"], p["me"], p["may_agree"]) for p in people], [("staff", True, True)])
+        self.assertEqual(self.prefs("GET", CAROL, sid)[0], 404)
+        self.assertTrue(self.prefs("PUT", BOB, sid, {"key": "staff", "email_opt_out": True})[1]["email_opt_out"])
+        SNS.sent.clear()
+        self.outbox("POST", ALICE, sid, body={"groups": ["staff"], "subject": "Hi", "body": "Staff meeting"})
+        self.assertNotIn(BOB.lower(), SNS.sent[-1]["message"].lower())
+        # Agreed to texts, or turned emails off, before there were two kinds.
+        prefs = self.tables["ContactPrefs"].items
+        prefs[(sid, "+15550001111")] = {"site_id": sid, "address": "+15550001111", "sms_opt_in": True}
+        prefs[(sid, "off@x.com")] = {"site_id": sid, "address": "off@x.com", "email_opt_out": True}
+        import common
+        site = {"site_id": sid, "name": "Club"}
+        self.assertEqual(common.send_sms_bulk(site, ["5550001111"], "Hi")[0], ["+15550001111"])
+        self.assertEqual(common.send_sms_bulk(site, ["5550001111"], "Hi", kind="chat")[0], [])
+        self.assertEqual(common.send_email(["off@x.com"], "Hi", "Hi", site=site, optional=True), 0)
+        self.assertEqual(common.send_email(["off@x.com"], "Receipt", "Paid", site=site), 1)  # account emails always go
+
+    def test_conversations_notify_only_those_who_asked_once_until_read(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        post = lambda user, body: self.msg("POST", user, sid, tid, "team", body={"body": body})  # noqa: E731
+        SNS.sent.clear()
+        self.assertEqual(post(BOB, "Secret plan")[0], 201)
+        self.assertEqual(SNS.sent, [])  # off unless turned on
+        for user in (DAN, BOB):
+            key = next(p["key"] for p in self.prefs("GET", user, sid)[1]["people"] if p["me"])
+            self.assertTrue(self.prefs("PUT", user, sid, {"key": key, "email_chat": True})[1]["email_chat"])
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "team")[0], 200)
+        post(BOB, "Secret plan")
+        self.assertEqual(len(SNS.sent), 1)
+        self.assertIn(DAN.lower(), SNS.sent[0]["message"].lower())
+        self.assertNotIn("Secret plan", SNS.sent[0]["message"])
+        self.assertNotIn(f"{BOB.lower()}:", SNS.sent[0]["message"].lower())  # not the writer
+        post(BOB, "Again")
+        self.assertEqual(len(SNS.sent), 1)  # Dan hasn't opened it
+        self.msg("GET", DAN, sid, tid, "team")
+        post(BOB, "Later")
+        self.assertEqual(len(SNS.sent), 2)
+        # One-to-one: the other person only.
+        bob = next(p["id"] for p in self.team_view(DAN, sid, tid)["people"] if p["role"] == "Coach")
+        self.msg("POST", DAN, sid, tid, "direct", body={"body": "Hi coach", "to": bob})
+        self.assertEqual(len(SNS.sent), 3)
+        self.assertIn(BOB.lower(), SNS.sent[-1]["message"].lower())
+        self.assertNotIn("Hi coach", SNS.sent[-1]["message"])
+
+    def test_reminders_of_games_practices_and_events(self):
+        sid, team, other, _sam = self.family_club()
+        tid = team["team_id"]
+        reminders = self.messages.reminders
+        zone = ZoneInfo("America/Los_Angeles")
+        self.tables["Sites"].items[(sid,)]["info"]["timezone"] = "America/Los_Angeles"
+        add = lambda **g: self.tables["Schedule"].put_item(Item={"site_id": sid, "team_id": tid, "kind": "game", "date": "2027-01-09",  # noqa: E731
+                                                                 "time": "14:00", "opponent": "Rockets", **g})
+        add(game_id="g1", location="Main Gym", notes="Wear white")
+        add(game_id="g2", team_id=other["team_id"], opponent="Others")
+        add(game_id="p1", kind="practice")
+        add(game_id="e1", kind="event", team_id="", title="Picture day", time="")
+        at = lambda *when: reminders.run(self.messages.sites_table, self.messages.schedule_table, self.messages.locations_table,  # noqa: E731
+                                         self.messages.messages_table, self.messages._club, datetime(2027, 1, *when, tzinfo=zone))
+        def choose(user, **change):
+            key = next(p["key"] for p in self.prefs("GET", user, sid)[1]["people"] if p["me"])
+            status, saved = self.prefs("PUT", user, sid, {"key": key, **change})
+            self.assertEqual(status, 200, saved)
+            return saved
+        for f in self.tables["Families"].items.values():
+            if f["parent"]["email"].lower() == DAN.lower():
+                f["parent"]["phone"] = "(555) 123-4567"
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": next(p["key"] for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"]), "remind_game": "never"})[0], 400)
+        SNS.sent.clear()
+        self.assertEqual(choose(DAN, remind_game="day", remind_event="day")["remind_by"], "email")  # by email unless they say
+        self.assertEqual(at(8, 16, 59), {"emails": 0, "texts": 0})
+        self.assertEqual(at(8, 17, 0), {"emails": 1, "texts": 0})  # Dan alone: off for everyone else
+        self.assertEqual(at(8, 17, 15), {"emails": 0, "texts": 0})  # once
+        said = SNS.sent[-1]["message"]
+        self.assertEqual(len(SNS.sent), 1)  # one email for both
+        for part in (f"{team['name']} vs Rockets", "Saturday, January 9, 2:00 PM", "Main Gym", "Wear white", "Picture day"):
+            self.assertIn(part, said)
+        self.assertNotIn("Others", said)
+        self.assertNotIn("practice", said)  # didn't ask for those
+        self.assertEqual(at(9, 12, 0), {"emails": 0, "texts": 0})  # not 2 hours before too
+        # Moved to another day: a new reminder. By text, 2 hours before; an event without a time still goes the day before.
+        me = next(p["key"] for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"])
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me, "remind_by": "sms"})[0], 400)  # hasn't agreed to texts
+        saved = choose(DAN, sms_opt_in=True, agree=True, sms_updates=False, remind_by="sms", remind_game="hours", remind_event="hours")
+        self.assertEqual([saved[k] for k in ("remind_by", "remind_game", "remind_practice", "sms_updates")], ["sms", "hours", "", False])
+        add(game_id="g1", date="2027-01-16")
+        add(game_id="e1", date="2027-01-16", kind="event", team_id="", title="Picture day", time="")
+        self.assertEqual(at(15, 18, 0), {"emails": 0, "texts": 1})
+        self.assertIn("Tomorrow: Picture day.", SNS.sent[-1]["message"])
+        self.assertEqual(at(16, 11, 45), {"emails": 0, "texts": 0})
+        self.assertEqual(at(16, 12, 0), {"emails": 0, "texts": 1})
+        self.assertIn(f"Today: {team['name']} vs Rockets, 2:00 PM.", SNS.sent[-1]["message"])
+        self.assertEqual(at(16, 12, 15), {"emails": 0, "texts": 0})
+        # Staff get the club's events, not other teams' games; disabled people get nothing.
+        choose(BOB, remind_event="day", remind_practice="both")
+        add(game_id="p2", kind="practice", date="2027-01-18", time="17:30")
+        self.assertEqual(at(17, 17, 0), {"emails": 1, "texts": 0})
+        self.assertIn(f"{team['name']} practice", SNS.sent[-1]["message"])
+        self.assertEqual(at(18, 15, 30), {"emails": 1, "texts": 0})
+        self.assertEqual([choose(BOB, remind_practice="")[k] for k in ("remind_practice", "remind_event")], ["", "day"])
+        off = choose(DAN, remind_game="", remind_event="")
+        self.assertEqual(off["remind_by"], "")  # nothing to send
+        choose(DAN, remind_by="sms", remind_event="day")
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
+        add(game_id="e2", date="2027-01-20", kind="event", team_id="", title="Banquet")
+        self.assertEqual(at(19, 17, 30), {"emails": 1, "texts": 0})
+        self.assertEqual(self.messages.handler({"event_reminders": True}, None), {"emails": 0, "texts": 0})
+
     def test_send_email_and_text_now_or_later(self):
         sid, team, other, sam = self.family_club()
         tid = team["team_id"]
@@ -2275,6 +2446,10 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.outbox("PUT", BOB, sid, queued["outbox_id"], body={"body": "x"})[0], 404)  # not Bob's
         status, edited = self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"body": "Fields closed today"})
         self.assertEqual((status, edited["body"]), (200, "Fields closed today"))
+        # DynamoDB returns numbers as Decimals: a scheduled text still lists and edits.
+        row["send_at"] = Decimal(row["send_at"])
+        self.assertEqual(self.outbox("GET", ALICE, sid)[0], 200)
+        self.assertEqual(self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"body": "Fields closed today"})[0], 200)
         count = len(SNS.sent)
         self.assertEqual(self.messages.handler({"send_due": True}, None), {"sent": 0})  # not due yet
         self.tables["Outbox"].items[(sid, queued["outbox_id"])]["send_at"] = int(time.time() * 1000) - 1000
@@ -2329,6 +2504,94 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
         self.assertEqual(self.msg("GET", DAN, sid)[0], 404)
 
+    def test_mail_threads(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        def post(user, ch, **body):
+            time.sleep(0.002)  # so threads don't tie for newest
+            return self.msg("POST", user, sid, tid, ch, body=body)
+        inbox = lambda user: self.msg("GET", user, sid)[1]["threads"]  # noqa: E731
+        opened = lambda user, t: self.msg("GET", user, sid, t["team_id"], t["channel"], query={"thread": t["thread"]})  # noqa: E731
+        # Messages from before threads (no summary rows): one thread a channel, announcements one each.
+        table = self.tables["Messages"]
+        for n, (ch, author, text) in enumerate((("team", BOB, "Old one"), ("team", DAN, "Old two"), ("announcements", BOB, "A"), ("announcements", BOB, "B"))):
+            mid = f"{1000 + n:013d}-aaaaaaaa"
+            table.put_item(Item={"site_id": sid, "msg_key": f"m#{tid}#{ch}#{mid}", "team_id": tid, "channel": ch, "message_id": mid,
+                                 "at": 1000 + n, "body": text, "author": author, "author_name": author[:3]})
+        old = inbox(ERIN)
+        self.assertEqual([(t["channel"], t["snippet"], t["count"]) for t in old], [("announcements", "B", 1), ("announcements", "A", 1), ("team", "Old two", 2)])
+        self.assertEqual(old[2]["thread"], "earlier")
+        # A subject starts a thread; a reply stays under it; another subject is another thread.
+        first = post(BOB, "team", subject=" Snack  duty ", body="Who can bring oranges?")[1]
+        self.assertEqual(post(DAN, "team", thread=first["thread"], body="I can")[0], 201)
+        post(BOB, "team", subject="Carpool", body="Two seats")
+        self.assertEqual(post(ERIN, "team", thread="earlier", body="Late answer")[1]["thread"], "earlier")
+        rows = {t["subject"]: t for t in inbox(ERIN) if t["channel"] == "team"}
+        self.assertEqual({k: (v["count"], v["unread"], v["snippet"]) for k, v in rows.items()},
+                         {"Snack duty": (2, True, "I can"), "Carpool": (1, True, "Two seats"), "": (3, False, "Late answer")})
+        self.assertEqual(rows["Snack duty"]["names"], ["Coach", "Dan Lee"])
+        self.assertEqual(next(t for t in inbox(DAN) if t["subject"] == "Snack duty")["names"], ["Coach", "You"])
+        self.assertNotIn("@", json.dumps(self.msg("GET", ERIN, sid)[1]))
+        status, page = opened(ERIN, rows["Snack duty"])
+        self.assertEqual((status, [m["body"] for m in page["messages"]], page["read_to"]), (200, ["Who can bring oranges?", "I can"], ""))
+        self.assertEqual({t["subject"]: t["unread"] for t in inbox(ERIN) if t["channel"] == "team"}, {"Snack duty": False, "Carpool": True, "": False})
+        self.assertEqual(self.msg("GET", ERIN, sid, query={"summary": "1"})[1], {"unread": 3})  # Carpool, A and B
+        post(DAN, "team", thread=first["thread"], body="And water")
+        self.assertEqual(inbox(ERIN)[0]["subject"], "Snack duty")  # back on top, unread
+        self.assertTrue(inbox(ERIN)[0]["unread"])
+        # Nobody answers an announcement, a thread that isn't there, or one they can't read.
+        self.assertEqual(post(BOB, "announcements", thread=old[0]["thread"], body="x")[0], 404)
+        self.assertEqual(post(BOB, "team", thread="nope", body="x")[0], 404)
+        private = post(DAN, "parents", subject="Gift for coach", body="Chip in?")[1]
+        self.assertEqual(self.msg("GET", BOB, sid, tid, "parents", query={"thread": private["thread"]})[0], 404)
+        self.assertEqual(self.msg("GET", BOB, sid, tid, "team", query={"thread": private["thread"]})[0], 404)
+        self.assertNotIn("Gift for coach", json.dumps(inbox(BOB)))
+        self.assertFalse(next(t for t in inbox(ALICE) if t["subject"] == "Gift for coach")["unread"])  # an admin reading along
+        # Removing: the inbox stops showing the words; the subject goes with the last one.
+        self.msg("DELETE", BOB, sid, tid, "team", first["message"]["message_id"])
+        self.assertEqual(next(t for t in inbox(ERIN) if t["thread"] == first["thread"])["subject"], "Snack duty")
+        self.msg("DELETE", DAN, sid, tid, "parents", private["message"]["message_id"])
+        gone = next(t for t in inbox(DAN) if t["thread"] == private["thread"])
+        self.assertEqual((gone["subject"], gone["snippet"], gone["removed"]), ("", "", True))
+        # One person: a subject is a thread there too.
+        coach = next(p["id"] for p in self.team_view(DAN, sid, tid)["people"] if p["role"] == "Coach")
+        for subject in ("Sam's knee", "Uniform size"):
+            post(DAN, "direct", to=coach, subject=subject, body="Hi")
+        self.assertEqual({t["subject"] for t in inbox(BOB) if t["channel"].startswith("dm-")}, {"Sam's knee", "Uniform size"})
+        self.assertNotIn("Sam's knee", json.dumps(inbox(ERIN)))
+
+    def test_a_message_to_several_people(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        ids = {p["name"]: p["id"] for p in self.team_view(DAN, sid, tid)["people"]}
+        post = lambda user, ch, **body: self.msg("POST", user, sid, tid, ch, body=body)  # noqa: E731
+        inbox = lambda user: [t for t in self.msg("GET", user, sid)[1]["threads"] if t["channel"].startswith("dm-")]  # noqa: E731
+        both = [ids["Coach"], ids["Erin"]]
+        status, sent = post(DAN, "direct", to=both, subject="Carpool", body="Room for two")
+        self.assertEqual(status, 201, sent)
+        dm = sent["channel"]
+        # One thread they all share; nobody else (but an admin) has it.
+        self.assertEqual(post(BOB, dm, thread=sent["thread"], body="Me please")[0], 201)
+        self.assertEqual(post(ERIN, dm, thread=sent["thread"], body="Me too")[0], 201)
+        for user in (DAN, BOB, ERIN):
+            self.assertEqual([(t["subject"], t["count"]) for t in inbox(user)], [("Carpool", 3)])
+        self.assertEqual(inbox(FRAN), [])
+        self.assertEqual(self.msg("GET", FRAN, sid, tid, dm, query={"thread": sent["thread"]})[0], 404)
+        label = lambda user: next(c["label"] for c in self.team_view(user, sid, tid)["channels"] if c["id"] == dm)  # noqa: E731
+        self.assertEqual((label(DAN), label(BOB), label(ALICE)), ("Coach & Erin", "Dan Lee & Erin", "Coach, Dan Lee & Erin"))
+        # The same people are the same thread list, whoever writes and in any order; a pair is another.
+        me = {p["name"]: p["id"] for p in self.team_view(BOB, sid, tid)["people"]}
+        self.assertEqual(post(BOB, "direct", to=[me["Erin"], me["Dan Lee"], me["Erin"]], subject="Again", body="x")[1]["channel"], dm)
+        self.assertNotEqual(post(DAN, "direct", to=[ids["Coach"]], subject="Just us", body="x")[1]["channel"], dm)
+        # Everyone named must be another adult on the team.
+        for to in ([], [ids["Coach"], "nobody"], [ids["Coach"], None], [ids["Coach"], ["x"]]):
+            self.assertEqual(post(DAN, "direct", to=to, body="x")[0], 403, to)
+        self.assertEqual(post(DAN, "direct", to=["x"] * 51, body="x")[0], 400)
+        # One of them leaves: out of it; the others go on.
+        self.assertEqual(self.set_access(sid, ERIN, True)[0], 200)
+        self.assertEqual(self.msg("GET", ERIN, sid, tid, dm)[0], 404)
+        self.assertEqual(post(DAN, dm, thread=sent["thread"], body="Still on")[0], 201)
+
     def test_messages_posting_reading_and_unread(self):
         sid, team, _other, sam = self.family_club()
         tid = team["team_id"]
@@ -2379,7 +2642,7 @@ class HandlerTest(unittest.TestCase):
         # The same pair always lands in the same conversation.
         self.assertEqual(self.msg("POST", DAN, sid, tid, "direct", body={"to": people["Coach"], "body": "Thanks"})[1]["channel"], dm)
         bob_dm = next(c for c in self.team_view(BOB, sid, tid)["channels"] if c["id"] == dm)
-        self.assertEqual((bob_dm["kind"], bob_dm["label"], bob_dm["unread"], bob_dm["can_post"]), ("direct", "Dan Lee", 2, True))
+        self.assertEqual((bob_dm["kind"], bob_dm["label"], bob_dm["unread"], bob_dm["can_post"]), ("direct", "Dan Lee", 1, True))
         self.assertEqual(self.msg("POST", BOB, sid, tid, dm, body={"body": "Sure"})[0], 201)
         self.assertEqual(self.msg("GET", FRAN, sid, tid, dm)[0], 404)
         self.assertNotIn(dm, [c["id"] for c in self.team_view(FRAN, sid, tid)["channels"]])
@@ -2488,7 +2751,7 @@ class HandlerTest(unittest.TestCase):
         self.assertIn("players", {c["id"] for c in self.team_view(ALICE, sid, tid)["channels"]})
         self.assertEqual(self.msg("GET", ALICE, sid, tid, "players")[0], 200)
 
-    def test_messages_no_players_group_under_14(self):
+    def test_messages_no_players_group_for_13u_and_younger(self):
         from common import division_age
         for division, age in (("14U", 14), ("u12", 12), ("U-10", 10), ("Under 14", 14), ("12 & Under", 12),
                               ("10 and under", 10), ("Girls 16U", 16), ("Varsity", None), ("", None), ("2014", None)):
@@ -2497,25 +2760,25 @@ class HandlerTest(unittest.TestCase):
         tid = team["team_id"]
         self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
         chans = lambda user: {c["id"] for c in self.team_view(user, sid, tid)["channels"]}  # noqa: E731
-        # An Under-14 division can't turn it on, in one save or two.
-        status, body = call(self.teams, "PUT", body={"division": "14U", "players_group": True}, site_id=sid, team_id=tid)
-        self.assertEqual((status, "Under-14" in body["error"]), (400, True))
+        # A 13U division can't turn it on, in one save or two.
+        status, body = call(self.teams, "PUT", body={"division": "13U", "players_group": True}, site_id=sid, team_id=tid)
+        self.assertEqual((status, "13U and younger" in body["error"]), (400, True))
         self.assertEqual(call(self.teams, "PUT", body={"division": "12U"}, site_id=sid, team_id=tid)[0], 200)
         self.assertEqual(call(self.teams, "PUT", body={"players_group": True}, site_id=sid, team_id=tid)[0], 400)
-        # 15U and up may.
-        self.assertEqual(call(self.teams, "PUT", body={"division": "15U", "players_group": True}, site_id=sid, team_id=tid)[0], 200)
+        # 14U and up may.
+        self.assertEqual(call(self.teams, "PUT", body={"division": "14U", "players_group": True}, site_id=sid, team_id=tid)[0], 200)
         self.assertIn("players", chans(KID))
         self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "Bus at 7"})[0], 201)
-        # Moving to Under-14 with the group on is refused...
-        self.assertEqual(call(self.teams, "PUT", body={"division": "U14"}, site_id=sid, team_id=tid)[0], 400)
+        # Moving to 13U with the group on is refused...
+        self.assertEqual(call(self.teams, "PUT", body={"division": "U13"}, site_id=sid, team_id=tid)[0], 400)
         # ...and a flag left on from before counts as off: members lose it,
         # admins still read what's there.
-        self.tables["Teams"].items[(sid, tid)]["division"] = "U14"
+        self.tables["Teams"].items[(sid, tid)]["division"] = "U13"
         self.assertNotIn("players", chans(KID))
         self.assertNotIn("players", chans(BOB))
         self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "x"})[0], 403)
         self.assertEqual(self.msg("GET", ALICE, sid, tid, "players")[0], 200)
-        # Turning it off works on an Under-14 team.
+        # Turning it off works on a 13U team.
         self.assertEqual(call(self.teams, "PUT", body={"players_group": False}, site_id=sid, team_id=tid)[0], 200)
 
     def signup(self, method, user, sid, sheet_id=None, slot_id=None, body=None, query=None):
@@ -2742,6 +3005,10 @@ class HandlerTest(unittest.TestCase):
         status, credit = self.bill_code(sid, {"family_id": fid, "code": "half"})
         self.assertEqual((status, credit["amount_cents"], credit["kind"]), (201, owed // 2, "credit"), credit)
         self.assertEqual(self.bill_code(sid, {"family_id": fid, "code": "HALF"})[0], 400)
+        # One for another family is refused.
+        table = self.tables["Discounts"].items
+        table[(sid, "THEIRS")] = {**table[(sid, "HALF")], "code": "THEIRS", "family_id": "other", "uses": 0}
+        self.assertIn("another family", self.bill_code(sid, {"family_id": fid, "code": "THEIRS"})[1]["error"])
 
     def registrations_handler(self):
         return load_handler("registrations")
@@ -2981,7 +3248,7 @@ class HandlerTest(unittest.TestCase):
         self.assertIsNone(self.team_view(ALICE, sid, tid))
         self.assertEqual(self.msg("GET", DAN, sid, tid, "announcements")[0], 404)
         self.assertTrue(any(k[0] == sid for k in self.tables["Messages"].items))
-        self.assertEqual(self.messages.handler({"cleanup": True}, None)["deleted"], 3)  # message + two read markers
+        self.assertEqual(self.messages.handler({"cleanup": True}, None)["deleted"], 5)  # message, two read markers, its thread and the team's list of them
         self.assertFalse(any(k[0] == sid for k in self.tables["Messages"].items))
         # A cleanup call can't come through the API.
         e = event("GET", user=ALICE, site_id=sid)

@@ -35,8 +35,8 @@ localStorage), combining all the person's roles, no role picker:
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.
 - **Tools**, each once, grouped (`toolGroups`): Your family, Coaching,
-  Family and team, Website, Teams and families, Registration and money,
-  Communication, Club settings; one group alone has no heading. A shared
+  Family and team, Website, Players and Teams, Registration/Billing,
+  Communications, Club settings; one group alone has no heading. A shared
   action opens through the first role in `clubRoles` order, except Players,
   Registration and Billing, which a parent also gets as "My players" / "My
   registrations" / "My billing" (`PARENT_COPIES`). Short lines: `HINTS`.
@@ -117,29 +117,46 @@ state, edit actions and layout; parts in `components/builder/`.
 
 `ClubSections.jsx`, mostly `RecordSection.jsx` (table + modal form).
 Schedule (`GamesList`) is a table too; CSV rows wait in it, unsaved, for Save all.
-Edit Content and Sponsors have Home's look (`HomeLook.jsx`: the club-color
+Content, Sponsors, Teams, Players, Parents, Registration, Billing and Messages have Home's look (`HomeLook.jsx`: the club-color
 band with tabs; `RecordSection` with `band` puts its table in a `.home-needs` box;
-`compact`: a line a row, longer text behind icons with tooltips).
+`compact`: a line a row, longer text behind icons with tooltips; `useFit`
+keeps the table in its box by shortening `.clip` text and row names;
+`formTabs(values)` + a field's `tab` split the form into tabs with one Save).
 
-- **Players** (`PlayersPage.jsx`; admins, coaches, parents): directory
-  (search, team filter) beside the selected profile (stats, contact,
-  family contacts, files); edits in modals (`PlayerEditor`,
-  `ContactsEditor`, `EditDetails`). Admins edit all and open the roster
-  grid (`PlayersSection`) via "Add or manage roster"; coaches read their
-  teams; parents edit their children, teammates read-only.
-- **Parents** (admins, `ParentsSection`): one row per family (search, Team
-  and Sign-in filters, sortable, paged 10/25/50). `FamilyModal` (fixed
+- **Teams** (`TeamsSection`): one row a team (photo, description and
+  Players + Coaches icons, division, season, players, coaches, Team
+  Parents); a team whose season is over is gray.
+- **Players** (`PlayersPage.jsx`; admins, coaches, parents): one table by
+  team (search, team filter, sorted by last name, number, position or
+  grade); a row opens the profile (stats, contacts, family contacts,
+  files, "Add to another team"). No adding here: a new player is a
+  family's child (Parents, Children tab; same name + team links an existing
+  player). Editing in `PlayerEditor`, `ContactsEditor`, `EditDetails`.
+  Admins edit and delete; coaches read their teams; parents edit their children,
+  who come first, and read teammates.
+- **Parents** (admins, `ParentsSection`): one row per family (search, Team,
+  access and signed-in filters, sortable, paged 10/25/50; icons for Team
+  Parent and never signed in; Approve in Status); a row opens `FamilyModal` (fixed
   size, `modal-tabbed`): Parent (+ `FilesPanel`, `familyFiles`), Contacts
   (notify, can sign in), Children (their player rows: name, team or none,
   birth date, email, phone), Access/Logs (sign-in, end date, Team Parent,
   `FileLog`). After a save `familyGuardians` rebuilds players' read-only
   `guardians`.
 - **Registration** (admins, `RegistrationAdmin`; tabs Programs,
-  Registrations, Discount codes, Seasons): programs (fees, months,
-  divisions with team, own fees, capacity, schedule, waivers, questions,
-  donation ask); registrations filtered by program and
+  Registrations, Discount codes, Seasons): programs (form tabs Program,
+  Waivers, Questions, and Donations when Non-profit is on in Club Info:
+  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in teams.js, the
+  Teams form's list too); fees, capacity and schedule are the program's; Accept
+  asks which team when the club has any of the division, `teamsFor`); registrations filtered by program and
   status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Club Managers edit all but fees (`canManage`), Accounting only fees (`canSetFees`); each sees the other's fields read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
+- **Billing** (admins, Accounting; `Billing.jsx`; tabs Needs attention,
+  Families (who owes, first), Activity, Revenue, Recurring & terms): paged
+  tables (`Pager.jsx`); `revenue.js` works out what needs attention and what
+  each program brought in (payments cover the oldest bill first, as
+  `statement` does); a family's row
+  opens its statement (`FamilyModal`). Families are last name first in lists,
+  as written on receipts and the CSV. Parents' is `FamilyBilling`.
 - **Edit Access**: everyone who can sign in, one table (search, Role and
   Team filters, sortable, paged): staff (edited here), parents and sign-in
   contacts (**Family** opens Parents), players with an email (View only),

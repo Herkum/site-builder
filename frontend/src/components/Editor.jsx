@@ -3,12 +3,11 @@ import { api, publishedUrl } from "../api.js";
 import { BLOCK_TYPES, blockSummary } from "../blockTypes.js";
 import { externalLink, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
-import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
+import { ACTIONS, ROLE_ORDER, WORKSPACES, currentAction, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
 import RegistrationAdmin from "./RegistrationAdmin.jsx";
 import Messages from "./Messages.jsx";
-import SendMessage from "./SendMessage.jsx";
 import StaffProfile from "./StaffProfile.jsx";
 import Signups from "./Signups.jsx";
 import Billing from "./Billing.jsx";
@@ -157,7 +156,7 @@ export default function Editor({ siteId, workspace, action }) {
         const current = held.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : held[0];
         // Open at the action in the URL if this role has it, else its first.
         const actions = openActions(current);
-        const opened = actions.includes(action) ? action : actions[0] || null;
+        const opened = actions.includes(currentAction(action)) ? currentAction(action) : actions[0] || null;
         if (current && (workspaceBySlug(workspace) !== current || action !== opened)) {
           window.history.replaceState(null, "", workspaceHref(siteId, current, opened));
         }
@@ -194,7 +193,7 @@ export default function Editor({ siteId, workspace, action }) {
 
   // Back/forward between actions of the same role.
   useEffect(() => {
-    if (action && openActions(role).includes(action)) setSection(action);
+    if (action && openActions(role).includes(currentAction(action))) setSection(currentAction(action));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action]);
 
@@ -692,11 +691,10 @@ export default function Editor({ siteId, workspace, action }) {
               canManage={roles.includes("admin") || roles.includes("club_manager")}
               canSetFees={roles.includes("admin") || roles.includes("accounting")}
             />}
-          {section === "messages" && <Messages siteId={siteId} />}
-          {section === "send" && <SendMessage siteId={siteId} />}
+          {section === "messages" && <Messages siteId={siteId} site={site} startTab={action === "send" ? "sent" : undefined} />}
           {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "signups" && <Signups siteId={siteId} />}
-          {section === "billing" && <Billing siteId={siteId} />}
+          {section === "billing" && <Billing club={club} />}
           {section === "tasks" && <Tasks siteId={siteId} roles={roles} />}
           {section === "activity" && <Activity siteId={siteId} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}

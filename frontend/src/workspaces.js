@@ -9,22 +9,21 @@
 // - publish: the Publish button
 
 // What each action is called and does. A role can describe an action
-// differently (a coach's Edit Content is just their teams' schedule).
+// differently (a coach's Content is just their teams' schedule).
 export const ACTIONS = {
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
   tasks: { label: "Tasks", description: "What needs action: families to approve, registrations to review, payments." },
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
   info: { label: "Club Info", description: "Contact details and social links, usable on the website through tags." },
-  schedule: { label: "Edit Content", description: "Games, practices, events, and news for every team." },
+  schedule: { label: "Content", description: "Games, practices, events, and news for every team." },
   players: { label: "Players", description: "Rosters and family contacts for every team." },
   parents: { label: "Parents", description: "Families: parents, other contacts, children, files, and sign-in." },
-  teams: { label: "Edit Teams", description: "Teams, divisions, and their coaches." },
+  teams: { label: "Teams", description: "Teams, divisions, and their coaches." },
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
   sponsors: { label: "Sponsors", description: "The club's sponsors and their levels, shown on the website by Sponsors blocks." },
   staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
-  messages: { label: "Messages", description: "Team announcements and conversations with coaches and parents." },
+  messages: { label: "Messages", description: "Your inbox, announcements, and how you hear about them." },
   profile: { label: "My Staff Profile", description: "Your name, photo and bio as they show on the club's website." },
-  send: { label: "Send email/text", description: "Email or text the club or a team, now or at a set time." },
   // Family portal actions (FamilyPortal.jsx).
   family: { label: "My Family", description: "Your children's teams, schedules, contacts, and files." },
   team: { label: "My Team", description: "Your team's contact list, schedule, and events." },
@@ -50,9 +49,9 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "players", "parents", "teams", "registration", "messages", "send", "staff", "signups", "billing", "activity", "profile"],
+    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "billing", "activity", "profile"],
     describe: {
-      messages: "Read every team's announcements and conversations, and remove messages.",
+      messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
       signups: "Post sign-ups for any team: date, time, place, and how many volunteers for what; see who's signed up.",
     },
     scheduleAll: true,
@@ -66,12 +65,12 @@ export const WORKSPACES = {
     slug: "manager",
     label: "Club Manager",
     description: "Runs the club. Deleting it, admins, and money stay with admins.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "players", "parents", "teams", "registration", "messages", "send", "staff", "signups", "profile"],
+    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "profile"],
     describe: {
       info: "Contact details and social links. Payment methods stay with admins.",
       registration: "Programs and registrations, including Accept. Fees are set by admins and Accounting.",
       staff: "Who can sign in and their roles. Admins and Accounting are managed by admins.",
-      messages: "Read every team's announcements and conversations, and remove messages.",
+      messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
     },
     scheduleAll: true,
     teamsAll: true,
@@ -84,7 +83,7 @@ export const WORKSPACES = {
     // share one name; the app itself is "Site Builder".
     label: "Web Builder",
     description: "The website's pages and look.",
-    actions: ["pages", "profile"],
+    actions: ["pages", "messages", "profile"],
     pages: true,
     publish: true,
   },
@@ -92,7 +91,7 @@ export const WORKSPACES = {
     slug: "content",
     label: "Content Editor",
     description: "Schedule, events, and news.",
-    actions: ["schedule", "sponsors", "profile"],
+    actions: ["schedule", "sponsors", "messages", "profile"],
     scheduleAll: true,
   },
   // Registration and (when it ships) Billing; accepting a registration
@@ -101,10 +100,10 @@ export const WORKSPACES = {
     slug: "accounting",
     label: "Accounting",
     description: "Registration fees and payments, and Billing.",
-    actions: ["tasks", "registration", "billing", "profile"],
+    actions: ["tasks", "registration", "billing", "messages", "profile"],
     describe: {
       tasks: "Overdue balances and refunds to decide.",
-      registration: "Program, division and registration fees. Programs, seasons and statuses are run by admins and Club Managers.",
+      registration: "Program, division and registration fees. Programs, seasons and statuses are run by Club Managers.",
       billing: "Bill families, record payments and credits, void mistakes, and export to CSV.",
     },
   },
@@ -113,18 +112,17 @@ export const WORKSPACES = {
     slug: "scorekeeper",
     label: "Scorekeeper",
     description: "Games and scores for every team.",
-    actions: ["schedule", "profile"],
+    actions: ["schedule", "messages", "profile"],
     describe: { schedule: "Add and update every team's games and scores." },
   },
   coach: {
     slug: "coach",
     label: "Coach",
     description: "Your teams.",
-    actions: ["schedule", "players", "teams", "messages", "send", "signups", "profile"],
+    actions: ["schedule", "teams", "players", "messages", "signups", "profile"],
     describe: {
-      send: "Email or text your teams' families, now or at a set time.",
       signups: "See your teams' volunteer sign-ups and who's helping.",
-      messages: "Announcements and conversations with your teams' parents.",
+      messages: "Announce to your teams, now or later, and talk with their parents.",
       schedule: "Your teams' games, practices, events, and scores.",
       players: "View your teams’ rosters, family contacts and files.",
       teams: "Your teams' descriptions and photos.",
@@ -136,11 +134,10 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "players", "team", "messages", "send", "registration", "signups", "billing"],
+    actions: ["family", "players", "team", "messages", "registration", "signups", "billing"],
     describe: {
-      send: "Team Parents: email or text your team's families, now or at a set time.",
       billing: "Your family's statement: what you owe the club and what you've paid.",
-      messages: "Team announcements, and messages with coaches and other parents.",
+      messages: "Club and team announcements, and messages with coaches and other parents.",
       players: "Edit your children’s profiles, add files and find teammates.",
       registration: "Register your children for the club's programs and follow their registrations.",
       signups: "Sign up for snack duty, scorekeeping, and other volunteer slots. Team Parents post them for their teams.",
@@ -158,7 +155,7 @@ export const WORKSPACES = {
 };
 
 // Staff roles, as stored in the Staff table.
-// Scorekeeper after Coach: a coach who keeps score opens Edit Content as a
+// Scorekeeper after Coach: a coach who keeps score opens Content as a
 // coach (the grid adds every team's games for them, Editor's gamesAll).
 export const ROLE_ORDER = ["admin", "club_manager", "site_builder", "content_editor", "coach", "scorekeeper", "accounting"];
 // Family roles, as the sites and family Lambdas return them.
@@ -183,8 +180,7 @@ const PENDING_ACTIONS = ["registration", "billing"];
 export function actionsFor(role, teamParent = false, pending = false) {
   const ws = WORKSPACES[role];
   return ws.actions
-    // My Team and (for families) Send email/text: Team Parents only.
-    .filter((key) => !(key === "team" || (key === "send" && ws.family)) || teamParent)
+    .filter((key) => key !== "team" || teamParent) // My Team: Team Parents only
     .filter((key) => !(pending && role === "parent") || PENDING_ACTIONS.includes(key))
     .map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
 }
@@ -193,6 +189,9 @@ export function actionsFor(role, teamParent = false, pending = false) {
 export function openActions(role, teamParent = false, pending = false) {
   return WORKSPACES[role] ? actionsFor(role, teamParent, pending).filter(([, , , soon]) => !soon).map(([key]) => key) : [];
 }
+
+// Announcements used to have their own screen: its links open Messages.
+export const currentAction = (action) => (action === "send" ? "messages" : action);
 
 export function workspaceBySlug(slug) {
   if (slug === "team-parent") return "parent"; // Old bookmarks resolve within the parent workspace.

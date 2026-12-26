@@ -2922,7 +2922,8 @@ def _program(program, state, show, register):
     when = {"open": "Registration open" + (f" until {_format_date(program.get('closes'))}" if _format_date(program.get("closes")) else ""),
             "upcoming": "Registration opens " + (_format_date(program.get("opens")) or "soon"),
             "closed": "Registration closed"}[state]
-    meta = [_str(program.get(k)) for k in ("season", "location") if k in show and _str(program.get(k))]
+    meta = [_str(program.get(k)) for k, choice in (("season", "season"), ("location", "location"), ("schedule", "divisions"))
+            if choice in show and _str(program.get(k))]
     price = _program_price(program.get("fee_cents"), program.get("monthly_cents"), program.get("months")) if "price" in show else ""
     divisions = []
     for d in _list(program.get("divisions")):

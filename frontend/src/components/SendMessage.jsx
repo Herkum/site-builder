@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../api.js";
+import { EMAIL_ONLY_NOTE, TEAM_GROUPS, wayOut } from "../announce.js";
+import { withSubject } from "../mail.js";
+import { DateCell, NoteIcon } from "./ClubSections.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import { IconButton } from "./Icons.jsx";
+import { InfoTip, TipLabel } from "./InfoTip.jsx";
 
-// Send email/text (messages Lambda, outbox.py): admins and Club Managers to
-// the whole club or any team; a team's coaches and Team Parent to that team.
-// Now, or at a set time (a one-minute sweep sends it; edit or cancel until
-// then). Who gets it is worked out when it goes out. Emails skip people who
-// turned club updates off; texts go only to phones that agreed to them.
+// Announcements, inside Messages (messages Lambda, outbox.py): admins and
+// Club Managers to the whole club or any team; a team's coaches and Team
+// Parent to that team. Now, or at a set time (a one-minute sweep sends it;
+// edit or cancel until then). Who gets it is worked out when it goes out, and
+// each person gets it the way they chose (ContactPreferences.jsx).
 
 const MAX_SUBJECT = 120;
 const MAX_BODY = 2000;
@@ -37,10 +41,10 @@ export function quietHoursWarning(ms, timezone) {
   return hour >= 8 && hour < 21 ? "" : "That's before 8am or after 9pm in the club's time zone: texts may wake people up. They'll still go.";
 }
 
-// Now, or a date and time (shared with Messages' "also email/text").
-export function SendTime({ later, value, onChange, timezone, sms }) {
+// Now, or a date and time.
+function SendTime({ later, value, onChange, timezone }) {
   const ms = fromLocalInput(value);
-  const warning = sms ? quietHoursWarning(later ? ms : Date.now(), timezone) : "";
+  const warning = quietHoursWarning(later ? ms : Date.now(), timezone);
   return (
     <div className="field send-time">
       <span>When</span>
@@ -61,14 +65,12 @@ export function SendTime({ later, value, onChange, timezone, sms }) {
   );
 }
 
-export const sendAt = (when) => (when.later ? fromLocalInput(when.value) : null);
+const sendAt = (when) => (when.later ? fromLocalInput(when.value) : null);
 
-function Composer({ siteId, data, row, onSaved, onClose }) {
+export function Composer({ siteId, data, row, onSaved, onClose }) {
   const [values, setValues] = useState(() => ({
     team_id: row ? row.team_id : data.club ? "" : data.teams[0]?.team_id || "",
-    groups: row ? row.groups : ["parents"],
-    email: row ? row.channels.includes("email") : true,
-    sms: row ? row.channels.includes("sms") : false,
+    groups: row ? row.groups : data.club ? ["parents"] : TEAM_GROUPS,
     subject: row?.subject || "",
     body: row?.body || "",
     text: row?.text || "",
@@ -79,7 +81,6 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
   const [error, setError] = useState("");
   const set = (patch) => setValues((v) => ({ ...v, ...patch }));
   const groupKeys = values.team_id ? data.team_groups : Object.keys(data.groups);
-  const smsLength = (values.text || values.body.split(/\s+/).join(" ").trim()).length;
 
   async function save() {
     setBusy(true);
@@ -87,10 +88,9 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
     const body = {
       team_id: values.team_id,
       groups: values.groups.filter((g) => groupKeys.includes(g)),
-      channels: [values.email && "email", values.sms && "sms"].filter(Boolean),
       subject: values.subject,
       body: values.body,
-      text: values.sms ? values.text : "",
+      ...wayOut(data.by_preference, values.body, values.text.trim(), row, values.later),
       send_at: sendAt({ later: values.later, value: values.when }),
     };
     if (values.later && !Number.isFinite(body.send_at)) {
@@ -99,6 +99,14 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
       return;
     }
     try {
+      // An older backend shows a team's announcement in the app only when it's
+      // posted there; its emails can wait for the time.
+      if (!row && !data.by_preference && values.team_id && TEAM_GROUPS.every((g) => body.groups.includes(g))) {
+        const { outbox } = await api.postMessage(siteId, values.team_id, "announcements", withSubject(false, values.subject.trim(), values.body.trim()).body, null, [],
+          { also: { email: true, sms: !values.later, text: body.text, send_at: body.send_at } });
+        if (outbox?.error) throw new Error(`Posted to the team, but no emails or texts went out: ${outbox.error}`);
+        return onSaved(outbox);
+      }
       onSaved(row ? await api.updateOutbox(siteId, row.outbox_id, body) : await api.sendOutbox(siteId, body));
     } catch (e) {
       setError(e.message);
@@ -108,7 +116,7 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
 
   return (
     <Modal
-      title={row ? "Edit scheduled message" : "Send email or text"}
+      title={row ? "Edit announcement" : "New announcement"}
       onClose={onClose}
       wide
       footer={
@@ -124,13 +132,13 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
       <div className="field-grid">
         <label className="field half">
           <span>To</span>
-          <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
+          <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value, groups: e.target.value ? TEAM_GROUPS : ["parents"] })}>
             {data.club && <option value="">Whole club</option>}
             {data.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
           </select>
         </label>
         <div className="field half">
-          <span>Who</span>
+          <span className="label-with-tip">Who <InfoTip>Each person gets it the way they chose: by email, by text, or only in Messages.</InfoTip></span>
           <div className="chips">
             {groupKeys.map((g) => (
               <button key={g} type="button" className={`chip${values.groups.includes(g) ? " on" : ""}`} aria-pressed={values.groups.includes(g)}
@@ -141,52 +149,44 @@ function Composer({ siteId, data, row, onSaved, onClose }) {
           </div>
         </div>
       </div>
-      <div className="field">
-        <span>Send as</span>
-        <div className="send-channels">
-          <label className="checkbox"><input type="checkbox" checked={values.email} onChange={(e) => set({ email: e.target.checked })} /> Email</label>
-          <label className="checkbox"><input type="checkbox" checked={values.sms} onChange={(e) => set({ sms: e.target.checked })} /> Text message</label>
-        </div>
-      </div>
-      {values.email && (
-        <label className="field">
-          <span>Subject</span>
-          <input value={values.subject} maxLength={MAX_SUBJECT} onChange={(e) => set({ subject: e.target.value })} />
-        </label>
-      )}
+      <label className="field">
+        <span>Subject</span>
+        <input value={values.subject} maxLength={MAX_SUBJECT} onChange={(e) => set({ subject: e.target.value })} />
+      </label>
       <label className="field">
         <span>Message</span>
         <textarea rows={7} maxLength={MAX_BODY} value={values.body} onChange={(e) => set({ body: e.target.value })} />
       </label>
-      {values.sms && (
-        <label className="field">
-          <span>Text version <span className="muted small">(optional; blank = the message · {smsLength}/{data.max_text})</span></span>
-          <textarea rows={2} maxLength={data.max_text} value={values.text} onChange={(e) => set({ text: e.target.value })} />
-          <span className="muted small">Texts start with the club's name and end "Reply STOP to opt out". Only phones that agreed to texts get them.</span>
-        </label>
-      )}
-      <SendTime later={values.later} value={values.when} sms={values.sms} timezone={data.timezone}
+      <label className="field">
+        <TipLabel hint="Optional, for the people who get texts. Left blank, they get the message, or its start if it's long. Texts begin with the club's name and end with how to stop them.">
+          Short version for texts
+        </TipLabel>
+        <textarea rows={2} maxLength={data.max_text} value={values.text} onChange={(e) => set({ text: e.target.value })} />
+      </label>
+      <SendTime later={values.later} value={values.when} timezone={data.timezone}
         onChange={({ later, value }) => set({ later, when: value ?? values.when })} />
-      {values.email && <p className="muted small">Emails skip people who turned club updates off, and include an unsubscribe link.</p>}
+      {values.later && !data.by_preference && <p className="muted small">{EMAIL_ONLY_NOTE}</p>}
     </Modal>
   );
 }
 
-function results(row) {
+export function results(row) {
   const r = row.results || {};
   const parts = [];
+  if (r.people) parts.push(`${r.people} in Messages`);
   if (row.channels.includes("email")) parts.push(`${r.emails || 0} email${r.emails === 1 ? "" : "s"}`);
   if (row.channels.includes("sms")) parts.push(`${r.texts || 0} text${r.texts === 1 ? "" : "s"}`);
-  const skipped = Object.values(r.skipped || {}).reduce((a, b) => a + b, 0);
-  if (skipped) parts.push(`${skipped} phone${skipped === 1 ? "" : "s"} skipped (no consent or STOP)`);
   return parts.join(" · ");
 }
+
+// Why some phones got no text: "3 hasn't agreed to texts".
+const skippedPhones = (row) => Object.entries(row.results?.skipped || {}).map(([why, n]) => `${n}: ${why}`).join("\n");
 
 const STATUS = { scheduled: "Scheduled", sending: "Sending", sent: "Sent", canceled: "Canceled", failed: "Failed" };
 
 // Saved lists (admins, Club Managers): chosen families and staff to send to
 // by name; plus "Families who owe" and "overdue" from Billing.
-function ListsModal({ siteId, data, onSaved, onClose }) {
+export function ListsModal({ siteId, data, onSaved, onClose }) {
   const [lists, setLists] = useState(() => (data.lists || []).map((l) => ({ ...l })));
   const [open, setOpen] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -248,29 +248,21 @@ function ListsModal({ siteId, data, onSaved, onClose }) {
   );
 }
 
-export default function SendMessage({ siteId }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState("");
-  const [editing, setEditing] = useState(null); // { row | null }
+const dayOf = (ms) => toLocalInput(ms).slice(0, 10);
+const timeOf = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const rowTime = (row) => (row.status === "scheduled" ? row.send_at : row.sent_at || row.canceled_at || row.send_at);
+
+// Messages › Announcements. `rows` from getOutbox; `onEdit(row)` opens
+// the composer, `onChanged(row)` takes a canceled one.
+export function Announcements({ siteId, data, onEdit, onChanged }) {
   const [canceling, setCanceling] = useState(null);
   const [cancelError, setCancelError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [lists, setLists] = useState(false);
-
-  const load = useCallback(() => api.getOutbox(siteId).then(setData, (e) => setError(e.message)), [siteId]);
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  if (error) return <div className="empty-state"><p>{error === "not found" ? "You can send to the teams you coach or are Team Parent for." : error}</p></div>;
-  if (!data) return <p className="muted">Loading…</p>;
-
-  const put = (row) => setData((d) => ({ ...d, rows: [row, ...d.rows.filter((r) => r.outbox_id !== row.outbox_id)] }));
+  const [reading, setReading] = useState(null);
 
   async function cancel() {
     setCancelError("");
     try {
-      put(await api.cancelOutbox(siteId, canceling.outbox_id));
+      onChanged(await api.cancelOutbox(siteId, canceling.outbox_id));
       setCanceling(null);
     } catch (e) {
       setCancelError(e.message);
@@ -279,67 +271,88 @@ export default function SendMessage({ siteId }) {
 
   const scheduled = data.rows.filter((r) => r.status === "scheduled").sort((a, b) => a.send_at - b.send_at);
   const done = data.rows.filter((r) => r.status !== "scheduled");
-  const card = (row) => (
-    <article key={row.outbox_id} className="family-card send-card">
-      <div className="players-heading">
-        <div>
-          <h3>{row.subject || row.body.slice(0, 60)}</h3>
-          <p className="muted small">
-            {row.audience} · {row.channels.map((c) => (c === "sms" ? "Text" : "Email")).join(" + ")}
-            {row.source === "announcement" && " · from an Announcement"}
-            {row.created_by_name && ` · by ${row.created_by_name}`}
-          </p>
-        </div>
-        <span className={`pill${row.status === "scheduled" ? " pill-warn" : row.status === "sent" ? " pill-live" : ""}`}>{STATUS[row.status] || row.status}</span>
-      </div>
-      <p className="send-body">{row.body}</p>
-      <p className="muted small">
-        {row.status === "scheduled" ? `Goes out ${whenLabel(row.send_at)}` : row.sent_at ? `Sent ${whenLabel(row.sent_at)} · ${results(row)}` :
-          row.canceled_at ? `Canceled ${whenLabel(row.canceled_at)}` : ""}
-      </p>
-      {row.warning && <p className="warn-text small">{row.warning}</p>}
-      {row.status === "scheduled" && (
-        <div className="heading-actions">
-          <IconButton icon="edit" label="Edit message" className="outline" onClick={() => setEditing({ row })} />
-          <button className="btn btn-sm btn-ghost" onClick={() => { setCancelError(""); setCanceling(row); }}>Cancel sending</button>
-        </div>
-      )}
-    </article>
+  const table = (rows, waiting) => (
+    <table className="home-table home-table-compact">
+      <thead>
+        <tr>
+          <th>Date</th><th>Time</th><th>Announcement</th><th>To</th><th>From</th>
+          {!waiting && (
+            <>
+              <th><TipLabel hint="People who sign in and have it in Messages.">In Messages</TipLabel></th>
+              <th>Emails</th>
+              <th>Texts</th>
+            </>
+          )}
+          {waiting && <th aria-label="Actions" />}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.outbox_id} className={row.status === "canceled" ? "past" : ""}>
+            <td><DateCell date={dayOf(rowTime(row))} /></td>
+            <td><span className="one-line">{timeOf(rowTime(row))}</span></td>
+            <td className="home-table-lead">
+              <span className="game-name">
+                <button type="button" className="link-button" onClick={() => setReading(row)}>{row.subject || row.body.slice(0, 60)}</button>
+                <NoteIcon text={row.body} />
+                {!waiting && row.status !== "sent" && <span className={`pill${row.status === "failed" ? " pill-warn" : ""}`}>{STATUS[row.status] || row.status}</span>}
+              </span>
+              {row.warning && <span className="warn-text small">{row.warning}</span>}
+            </td>
+            <td>{row.audience}</td>
+            <td>{row.created_by_name || "—"}</td>
+            {!waiting && (
+              <>
+                <td>{row.results?.people ?? "—"}</td>
+                <td>{row.results && row.channels.includes("email") ? row.results.emails : "—"}</td>
+                <td>
+                  {row.results && row.channels.includes("sms") ? row.results.texts : "—"}
+                  {skippedPhones(row) && <> <InfoTip>{`No text for ${skippedPhones(row)}.`}</InfoTip></>}
+                </td>
+              </>
+            )}
+            {waiting && (
+              <td className="home-table-actions">
+                <div className="home-list-actions">
+                  <IconButton icon="edit" label="Edit" onClick={() => onEdit(row)} />
+                  <IconButton icon="trash" label="Cancel sending" className="danger" onClick={() => { setCancelError(""); setCanceling(row); }} />
+                </div>
+              </td>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 
   return (
-    <div className="record-section">
-      <div className="dashboard-heading">
-        <div>
-          <h1>Send email/text</h1>
+    <>
+      <section className="home-needs home-list">
+        <header><h2>Scheduled</h2></header>
+        {scheduled.length ? table(scheduled, true) : <p className="muted">Nothing scheduled.</p>}
+      </section>
+      <section className="home-needs home-list">
+        <header><h2>Sent</h2></header>
+        {done.length ? table(done, false) : <p className="muted">Nothing sent yet.</p>}
+      </section>
+      {reading && (
+        <Modal title={reading.subject || "Announcement"} onClose={() => setReading(null)}
+          footer={<button className="btn btn-primary" onClick={() => setReading(null)}>Close</button>}>
           <p className="muted">
-            {data.club ? "Email or text the whole club or a team" : "Email or text your team"}, now or at a set time. Who gets it is worked out when it goes out.
+            {reading.audience}
+            {reading.created_by_name && ` · from ${reading.created_by_name}`}
+            {` · ${reading.status === "scheduled" ? "goes out" : (STATUS[reading.status] || reading.status).toLowerCase()} ${whenLabel(rowTime(reading))}`}
           </p>
-        </div>
-        <div className="heading-actions">
-          {data.club && <button className="btn" onClick={() => setLists(true)}>Lists</button>}
-          <button className="btn btn-primary" onClick={() => { setNotice(""); setEditing({ row: null }); }}>+ New message</button>
-        </div>
-      </div>
-      {notice && <p className="muted">{notice}</p>}
-      <h2>Scheduled</h2>
-      {scheduled.length ? <div className="family-cards">{scheduled.map(card)}</div> : <p className="muted">Nothing scheduled.</p>}
-      <h2>Sent and canceled</h2>
-      {done.length ? <div className="family-cards">{done.map(card)}</div> : <p className="muted">Nothing sent yet.</p>}
-      {lists && <ListsModal siteId={siteId} data={data} onClose={() => setLists(false)} onSaved={() => { setLists(false); load(); }} />}
-      {editing && (
-        <Composer siteId={siteId} data={data} row={editing.row} onClose={() => setEditing(null)}
-          onSaved={(row) => {
-            put(row);
-            setEditing(null);
-            setNotice(row.status === "sent" ? `Sent: ${results(row)}.` : `Scheduled for ${whenLabel(row.send_at)}.`);
-          }} />
+          <p className="send-body">{reading.body}</p>
+          {reading.text && <p className="send-body"><strong>For texts:</strong> {reading.text}</p>}
+          {reading.status === "sent" && <p className="muted">{results(reading)}</p>}
+        </Modal>
       )}
       {canceling && (
         <ConfirmModal title="Cancel sending" confirmLabel="Cancel sending" error={cancelError}
-          message="This message won't go out. It stays listed as canceled."
+          message="This announcement won't go out. It stays listed as canceled."
           onConfirm={cancel} onClose={() => setCanceling(null)} />
       )}
-    </div>
+    </>
   );
 }

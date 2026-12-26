@@ -244,7 +244,7 @@ def _save(club, email, sheet_id, body):
         if not sheet or sheet.get("team_id") not in _visible(club):
             return json_response(404, {"error": "not found"})
         if sheet["team_id"] not in club["manages"]:
-            return json_response(403, {"error": "Only the team's Team Parents and club admins change sign-ups."})
+            return json_response(403, {"error": "Only the team's Team Parents and Club Managers change sign-ups."})
         if "revision" in body and body["revision"] != sheet.get("revision"):
             return json_response(409, {"error": "Someone changed this sign-up. Reload it and try again."})
         team_id = str(body.get("team_id", sheet["team_id"]) or "")
@@ -258,7 +258,7 @@ def _save(club, email, sheet_id, body):
         if "slots" not in body:
             return json_response(400, {"error": "Add at least one thing to volunteer for."})
     if team_id not in club["manages"]:
-        return json_response(403, {"error": "Only club admins post club-wide sign-ups." if team_id == CLUB else
+        return json_response(403, {"error": "Only Club Managers post club-wide sign-ups." if team_id == CLUB else
                                             "Choose a team you're the Team Parent of."})
     sheet["team_id"] = team_id
     revision = int(sheet.get("revision", 0))
@@ -279,7 +279,7 @@ def _delete(club, sheet_id):
     if not sheet or sheet.get("team_id") not in _visible(club):
         return json_response(404, {"error": "not found"})
     if sheet["team_id"] not in club["manages"]:
-        return json_response(403, {"error": "Only the team's Team Parents and club admins change sign-ups."})
+        return json_response(403, {"error": "Only the team's Team Parents and Club Managers change sign-ups."})
     signups_table.delete_item(Key={"site_id": site_id, "sheet_id": sheet_id})
     return json_response(204, {})
 
@@ -297,7 +297,7 @@ def _volunteer(club, email, sheet_id, slot_id, joining, person=None):
         volunteers = slot.setdefault("volunteers", [])
         if person and not joining:
             if sheet["team_id"] not in club["manages"]:
-                return json_response(403, {"error": "Only the team's Team Parents and club admins remove volunteers."})
+                return json_response(403, {"error": "Only the team's Team Parents and Club Managers remove volunteers."})
             kept = [v for v in volunteers if _person_id(site_id, v.get("email", "")) != person]
         else:
             if sheet.get("date", "") < club["today"]:

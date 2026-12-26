@@ -153,16 +153,18 @@ export const api = {
       method: joining ? "POST" : "DELETE",
     }),
   unreadMessages: (siteId) => apiFetch(`/sites/${siteId}/messages?summary=1`),
+  // One mail thread, whole; opening it reads it.
+  getMail: (siteId, teamId, channel, thread) => apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}?thread=${encodeURIComponent(thread)}`),
   getChannel: (siteId, teamId, channel, before) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  postMessage: (siteId, teamId, channel, body, to, attachments, also) =>
+  postMessage: (siteId, teamId, channel, body, to, attachments, extra) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}`, {
       method: "POST",
-      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}), ...(also ? { also } : {}) },
+      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}), ...extra },
     }),
-  // Send email/text (messages Lambda, outbox.py): to the whole club or a
+  // Announcements (messages Lambda, outbox.py): to the whole club or a
   // team's parents, coaches, players (club: staff too), now or at send_at
-  // (epoch ms). Scheduled ones can be edited or canceled until they go.
+  // (epoch ms), each person the way they chose. Scheduled ones can be edited or canceled until they go.
   saveSendLists: (siteId, lists) => apiFetch(`/sites/${siteId}/outbox-lists`, { method: "PUT", body: { lists } }),
   // Platform admins only (404 for everyone else).
   getPlatformClubs: () => apiFetch("/platform/clubs"),

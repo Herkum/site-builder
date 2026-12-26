@@ -318,7 +318,7 @@ def handler(event, context):
         return json_response(404, {"error": "not found"})
     # Admins and Club Managers manage family membership and sign-in settings.
     if not runs_club(member):
-        return json_response(403, {"error": "Only club admins and managers can manage families."})
+        return json_response(403, {"error": "Only Club Managers can manage families."})
 
     if method == "POST" and not family_id:
         family = {

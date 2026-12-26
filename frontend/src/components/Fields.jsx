@@ -936,7 +936,7 @@ function SwitchRow({ field, value, onChange }) {
 
 function Field({ field, value, onChange, visual }) {
   if (visual && field.onOff) return <SwitchRow field={field} value={value} onChange={onChange} />;
-  const kind = visual ? visualKind(field) : null;
+  const kind = field.chips ? "chips" : visual ? visualKind(field) : null; // `chips`: a checklist as buttons anywhere
   if (kind === "chips") return <ToggleChips field={field} value={value} onChange={onChange} />;
   if (kind === "stepper") return <Stepper field={field} value={value} onChange={onChange} />;
   if (kind) return <Choices field={field} value={value} onChange={onChange} kind={kind} />;

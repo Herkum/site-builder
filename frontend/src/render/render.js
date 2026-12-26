@@ -2205,7 +2205,8 @@ function programCard(program, state, show, register) {
     upcoming: "Registration opens " + (formatDate(program.opens) || "soon"),
     closed: "Registration closed",
   }[state];
-  const meta = ["season", "location"].filter((k) => show.includes(k) && str(program[k])).map((k) => str(program[k]));
+  const meta = [["season", "season"], ["location", "location"], ["schedule", "divisions"]]
+    .filter(([k, choice]) => show.includes(choice) && str(program[k])).map(([k]) => str(program[k]));
   const price = show.includes("price") ? programPrice(program.fee_cents, program.monthly_cents, program.months) : "";
   const divisions = [];
   for (const d of list(program.divisions)) {

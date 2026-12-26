@@ -1,13 +1,50 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FieldList } from "./Fields.jsx";
 import { SectionBand } from "./HomeLook.jsx";
 import { IconButton } from "./Icons.jsx";
 import { TipLabel } from "./InfoTip.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 
+// Keeps a table inside its box. While it's too wide: narrower gaps, then
+// the longest text (`.clip`, and a row's own name, which keeps more)
+// shortens to "…" with the whole of it on hover, then lines may wrap.
+const NAME_WIDTHS = [320, 260, 220, 190, 160, 140, 120, 100, 80];
+function fitNames(table) {
+  const box = table?.parentElement;
+  if (!box?.clientWidth) return; // on a tab not showing
+  const fits = () => table.offsetWidth <= box.clientWidth;
+  table.classList.remove("home-table-tight", "home-table-wraps");
+  table.style.removeProperty("--name-width");
+  if (!fits()) table.classList.add("home-table-tight");
+  for (const width of NAME_WIDTHS) {
+    if (fits()) break;
+    table.style.setProperty("--name-width", `${width}px`);
+  }
+  if (!fits()) table.classList.add("home-table-wraps");
+  for (const el of table.querySelectorAll(".clip, .game-name strong")) {
+    if (el.scrollWidth > el.clientWidth) el.title = el.textContent;
+    else el.removeAttribute("title");
+  }
+}
+export function useFit() {
+  const ref = useRef(null);
+  useLayoutEffect(() => fitNames(ref.current));
+  // Also when its tab opens, the window changes, or the font arrives.
+  useEffect(() => {
+    if (!ref.current) return undefined;
+    const watch = new ResizeObserver(() => fitNames(ref.current));
+    watch.observe(ref.current.parentElement);
+    document.fonts?.ready.then(() => fitNames(ref.current));
+    return () => watch.disconnect();
+  });
+  return ref;
+}
+
 // List + form for club data screens: a table, an Add button, an edit/delete
 // dialog.
 // - fields(record | null, values): form fields (null = adding)
+// - formTabs(values): [[key, label]]: the form in tabs, each field in its
+//   `tab` (none = the first)
 // - onSave(values, record | null): resolves when saved, with anything to say
 //   about it (or nothing); throw to show an error
 // - toolbar: controls above the table
@@ -16,6 +53,7 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 // - sort {key, dir} / onSort(key): columns with `sortKey` become sort
 //   buttons; the caller sorts `items`
 // - footer: under the table (paging)
+// - onOpen(record): what a click on a row does, if not editing it
 // - compact: tighter rows, for long lists
 // - adjustValues(next, previous, record): the form's values after an edit,
 //   to fill one field from another (Sponsors: a level's dates)
@@ -25,6 +63,7 @@ import { ConfirmModal, Modal } from "./Modal.jsx";
 //   Add form with those values
 // - band {site, note, actions, notice, below}: Home's look (HomeLook.jsx): the
 //   club-color band, then a box named `listTitle` with the table.
+//   A column of amounts is `num` (right aligned).
 //   `groupBy(record)` heads each run of its rows with the same answer
 export default function RecordSection({
   title,
@@ -47,12 +86,14 @@ export default function RecordSection({
   footer,
   compact = false,
   adjustValues,
+  formTabs,
   deleteMessage,
   onSave,
   onDelete,
   // Optional: click a row to edit; drag by ☰ onto another row
   // (canMove(dragged, target); onMove saves).
   rowOpens = false,
+  onOpen,
   canMove,
   onMove,
   band,
@@ -99,7 +140,7 @@ export default function RecordSection({
   // What a row (tr or li) needs to open on a click and be dragged.
   const rowProps = (item) => ({
     // A click on the row edits it, unless it was on a button or link in it.
-    onClick: rowOpens && canEdit(item) ? (e) => !e.target.closest("button, a, input") && open(item) : undefined,
+    onClick: onOpen || (rowOpens && canEdit(item)) ? (e) => !e.target.closest("button, a, input") && (onOpen || open)(item) : undefined,
     draggable: !!onMove && canMove?.(item, item) !== false,
     onDragStart: onMove
       ? (e) => {
@@ -123,19 +164,32 @@ export default function RecordSection({
       : undefined,
   });
   const rowClasses = (item) =>
-    [rowClass?.(item), rowOpens && canEdit(item) ? "row-opens" : "", dragKey === rowKey(item) ? "row-dragging" : ""].filter(Boolean).join(" ");
+    [rowClass?.(item), onOpen || (rowOpens && canEdit(item)) ? "row-opens" : "", dragKey === rowKey(item) ? "row-dragging" : ""].filter(Boolean).join(" ");
+
+  const heading = (c) =>
+    c.sortKey && onSort ? (
+      <th key={c.label} aria-sort={sort?.key === c.sortKey ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" className="th-sort" onClick={() => onSort(c.sortKey)}>
+          {c.label}
+          <span className="th-sort-arrow" aria-hidden="true">
+            {sort?.key === c.sortKey ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
+          </span>
+        </button>
+      </th>
+    ) : (
+      <th key={c.label} className={c.num ? "num" : undefined}>{c.hint ? <TipLabel hint={c.hint}>{c.label}</TipLabel> : c.label}</th>
+    );
 
   // On phones each row stacks: the `lead` column first, the rest under it,
   // with the column's name when it's `named` (true, or other words for it).
   // `hint`: an ⓘ beside the column's name.
+  const fitted = useFit();
   const homeTable = () => (
-    <table className={compact ? "home-table home-table-compact" : "home-table"}>
+    <table ref={fitted} className={compact ? "home-table home-table-compact" : "home-table"}>
       <thead>
         <tr>
           {onMove && <th aria-label="Reorder" />}
-          {columns.map((c) => (
-            <th key={c.label}>{c.hint ? <TipLabel hint={c.hint}>{c.label}</TipLabel> : c.label}</th>
-          ))}
+          {columns.map(heading)}
           <th aria-label="Actions" />
         </tr>
       </thead>
@@ -156,7 +210,7 @@ export default function RecordSection({
                   </td>
                 )}
                 {columns.map((c) => (
-                  <td key={c.label} className={c.lead ? "home-table-lead" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
+                  <td key={c.label} className={c.lead ? "home-table-lead" : c.num ? "num" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
                     {c.render(item)}
                   </td>
                 ))}
@@ -177,6 +231,10 @@ export default function RecordSection({
       </tbody>
     </table>
   );
+
+  const tabs = editing && formTabs?.(editing.values);
+  const tab = editing?.tab || tabs?.[0][0];
+  const formFields = !editing ? [] : fields(editing.record, editing.values).filter((f) => !tabs || (f.tab || tabs[0][0]) === tab);
 
   return (
     <div className={band ? "home-look" : "record-section"}>
@@ -235,20 +293,7 @@ export default function RecordSection({
                 <thead>
                   <tr>
                     {onMove && <th aria-label="Reorder" className="drag-col" />}
-                    {columns.map((c) =>
-                      c.sortKey && onSort ? (
-                        <th key={c.label} aria-sort={sort?.key === c.sortKey ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-                          <button type="button" className="th-sort" onClick={() => onSort(c.sortKey)}>
-                            {c.label}
-                            <span className="th-sort-arrow" aria-hidden="true">
-                              {sort?.key === c.sortKey ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
-                            </span>
-                          </button>
-                        </th>
-                      ) : (
-                        <th key={c.label}>{c.label}</th>
-                      )
-                    )}
+                    {columns.map(heading)}
                     <th aria-label="Actions" />
                   </tr>
                 </thead>
@@ -292,8 +337,11 @@ export default function RecordSection({
           title={editing.record ? `Edit ${addLabel.toLowerCase()}` : `Add ${addLabel.toLowerCase()}`}
           onClose={() => setEditing(null)}
           wide
+          className={tabs ? "modal-tabbed modal-tall" : ""}
           footer={
             <>
+              {/* With tabs, in the footer: it can be about another tab. */}
+              {tabs && error && <p className="error-text modal-footer-error">{error}</p>}
               <button className="btn" onClick={() => setEditing(null)} disabled={busy}>
                 Cancel
               </button>
@@ -316,14 +364,25 @@ export default function RecordSection({
             </>
           }
         >
+          {tabs && (
+            <div className="tabs" role="tablist" aria-label={addLabel}>
+              {tabs.map(([key, label]) => (
+                <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""}
+                  onClick={() => setEditing((e) => ({ ...e, tab: key }))}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="stack">
             {editing.added && <p className="muted" role="status">Saved. Now the next one.</p>}
             <FieldList
-              fields={fields(editing.record, editing.values)}
+              key={tab}
+              fields={formFields}
               values={editing.values}
               onChange={(values) => setEditing((e) => ({ ...e, values: adjustValues ? adjustValues(values, e.values, e.record) : values }))}
             />
-            {error && <p className="error-text">{error}</p>}
+            {error && !tabs && <p className="error-text">{error}</p>}
           </div>
         </Modal>
       )}

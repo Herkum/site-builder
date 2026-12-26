@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
 import { clubTimeZone } from "../clubTimeZones.js";
-import { guardianExtraFields, playersGroupAllowed, teamLabel } from "../teams.js";
+import { DIVISIONS, divisionOptions, guardianExtraFields, playersGroupAllowed, teamLabel } from "../teams.js";
 import { STATES, addressParts, joinAddress } from "../address.js";
 import { CSV_COLUMNS, gamesFromCsv, sampleCsv } from "../csvGames.js";
+import { lastFirst } from "../mail.js";
 import { api, familyFiles } from "../api.js";
 import { FieldList } from "./Fields.jsx";
 import { BandTabs, some } from "./HomeLook.jsx";
-import { FileLog, FilesPanel, PlayerFilesModal } from "./PlayerFiles.jsx";
-import { Icon, IconButton, IconLabel, WithTooltip } from "./Icons.jsx";
+import { FileLog, FilesPanel } from "./PlayerFiles.jsx";
+import { Icon, IconButton, IconLabel, IconTile, WithTooltip } from "./Icons.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import RecordSection from "./RecordSection.jsx";
 import { clubLevels, eventUsage, levelLabel, levelOf } from "../sponsors.js";
@@ -24,7 +25,9 @@ export function formatDate(iso) {
 }
 
 export function dateRange(start, end) {
-  return start || end ? `${formatDate(start)} – ${formatDate(end)}` : "—";
+  // "Dec 1 – Dec 31, 2026": the year once when it's the same.
+  const from = start && end && start.slice(0, 4) === end.slice(0, 4) ? formatDate(start).replace(/,? \d{4}$/, "") : formatDate(start);
+  return start || end ? `${from} – ${formatDate(end)}` : "—";
 }
 
 export function replaceIn(list, key, record) {
@@ -44,6 +47,12 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   const coachNames = (emails = []) => (emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—");
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
+  const today = todayIso();
+  const over = (team) => {
+    const end = seasons.find((s) => s.season_id === team.season_id)?.end_date;
+    return !!end && end < today;
+  };
+  const size = (team) => (club.players || []).filter((p) => p.team_id === team.team_id).length;
   // Flags belong to active parents of a child on this team.
   const parentNames = {};
   const eligible = activeTeamParents(club);
@@ -72,7 +81,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         display: seasonName,
         half: true,
       },
-      { name: "division", label: "Age group / division", type: "text", placeholder: "e.g. 14U, Varsity", readOnly: locked, half: true },
+      { name: "division", label: "Division", type: "select", options: [["", "Not set"], ...divisionOptions()], readOnly: locked, display: (v) => v || "—", half: true },
       {
         name: "coach_emails",
         label: "Coaches",
@@ -96,7 +105,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         max: 6,
         emptyText: team
           ? "Link a player on this team to a family with parent sign-in enabled."
-          : "Save the team and add its players first; team parents are chosen from their parents.",
+          : "Save the team and put children on it in Parents first; team parents are chosen from their parents.",
         hint: "Adds My Team to an existing parent’s workspace for this team’s contacts and events.",
         staleLabel: (email) => email + " (inactive or no child on this team — remove)",
         readOnly: locked,
@@ -110,12 +119,12 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
               label: "Players + Coaches messaging",
               type: "checkbox",
               text: "Turn on the Players + Coaches group",
-              // Never for Under-14 divisions; a flag left on can still be turned off.
+              // Never for 13U and younger; a flag left on can still be turned off.
               disabled: !groupAllowed && values?.players_group !== true,
               hint: groupAllowed
                 ? "A private group for this team's players and coaches (no parents), where coaches can share plays as PDFs or images. " +
-                  "For older teams, usually high school. Players under 13 join only once a parent allows their sign-in."
-                : "Not available for Under-14 teams (a division such as 14U, U12 or Under 14).",
+                  "For 14U and older. Players under 13 join only once a parent allows their sign-in."
+                : "Not available for teams of 13U and younger.",
             },
           ]
         : []),
@@ -128,22 +137,38 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   return (
     <RecordSection
       title="Teams"
-      intro={isAdmin ? "Every team in the club. Coaches can update the teams assigned to them." : "Teams you coach can be edited here."}
+      intro={`${isAdmin ? "Every team in the club. Coaches can update the photo and description of the teams assigned to them." : "You can edit the photo and description of teams you coach."} A team whose season is over is gray.`}
+      band={{ site, note: `${some(sorted.length, "team")}, ${some((club.players || []).filter((p) => p.team_id).length, "player")}.` }}
+      listTitle="Teams"
+      compact
+      rowOpens
+      rowClass={(t) => (over(t) ? "past" : "")}
       items={sorted}
       rowKey={(t) => t.team_id}
       columns={[
         {
           label: "Team",
+          lead: true,
           render: (t) => (
-            <>
+            <span className="game-name">
+              {t.photo ? <img className="news-thumb" src={t.photo} alt="" /> : <IconTile icon="shield" />}
               <strong>{t.name}</strong>
-              {t.players_group === true && playersGroupAllowed(t) && <div className="muted small">Players + Coaches group on</div>}
-            </>
+              {t.description && <NoteIcon text={t.description} />}
+              {t.players_group === true && playersGroupAllowed(t) && <IconLabel className="grid-icon" icon="message" label="Players + Coaches messaging is on" />}
+            </span>
           ),
         },
-        { label: "Division", render: (t) => t.division || "—" },
-        { label: "Season", render: (t) => seasonName(t.season_id) },
-        { label: "Coaches", render: (t) => coachNames(coaches(t)) },
+        { label: "Division", render: (t) => <span className="clip">{t.division || "—"}</span> },
+        { label: "Season", render: (t) => <span className="clip">{seasonName(t.season_id)}</span> },
+        { label: "Players", named: true, render: size },
+        { label: "Coaches", named: true, render: (t) => coachNames(coaches(t)) },
+        ...(isAdmin
+          ? [{
+              label: "Team Parents",
+              named: true,
+              render: (t) => (t.team_parent_emails || []).map((e) => eligible.get(t.team_id)?.get(lower(e))?.name || e).join(", ") || "—",
+            }]
+          : []),
       ]}
       fields={fields}
       newRecord={{
@@ -165,7 +190,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       onSave={async (values, team) => {
         const { name, season_id, division, coach_emails, team_parent_emails, players_group, photo, description } = values;
         const body = isAdmin
-          ? { name, season_id, division, coach_emails, team_parent_emails: team_parent_emails || [], players_group: players_group === true, photo, description }
+          ? { name, season_id, division: DIVISIONS.includes(division) ? division : "", coach_emails, team_parent_emails: team_parent_emails || [], players_group: players_group === true, photo, description }
           : { photo, description };
         const saved = team ? await api.updateTeam(site.site_id, team.team_id, body) : await api.createTeam(site.site_id, body);
         setClub((c) => ({ ...c, teams: replaceIn(c.teams, "team_id", saved) }));
@@ -179,7 +204,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
 }
 
 // readOnly: Accounting sees seasons in Registration but doesn't change them.
-export function SeasonsSection({ club, setClub, readOnly = false }) {
+export function SeasonsSection({ club, setClub, readOnly = false, tabs }) {
   const { site, seasons, teams } = club;
   // Newest first; ISO dates sort as strings.
   const sorted = [...seasons].sort((a, b) => (b.start_date || "").localeCompare(a.start_date || ""));
@@ -188,14 +213,19 @@ export function SeasonsSection({ club, setClub, readOnly = false }) {
   return (
     <RecordSection
       title="Seasons"
-      intro="Seasons group your teams and set when registration is open."
+      intro="Seasons group your teams and set when registration is open. One that's over is gray."
+      band={{ site, note: `${some(sorted.length, "season")}.`, below: tabs }}
+      listTitle="Seasons"
+      compact
+      rowOpens
+      rowClass={(s) => (s.end_date && s.end_date < todayIso() ? "past" : "")}
       items={sorted}
       rowKey={(s) => s.season_id}
       columns={[
-        { label: "Season", render: (s) => <strong>{s.name}</strong> },
-        { label: "Dates", render: (s) => dateRange(s.start_date, s.end_date) },
-        { label: "Registration", render: (s) => dateRange(s.registration_opens, s.registration_closes) },
-        { label: "Teams", render: (s) => teamCount(s.season_id) },
+        { label: "Season", lead: true, render: (s) => <strong>{s.name}</strong> },
+        { label: "Dates", render: (s) => <span className="one-line">{dateRange(s.start_date, s.end_date)}</span> },
+        { label: "Registration", named: true, render: (s) => <span className="one-line">{dateRange(s.registration_opens, s.registration_closes)}</span> },
+        { label: "Teams", named: true, render: (s) => teamCount(s.season_id) },
       ]}
       fields={(season) => {
         // New seasons must be in the future (the seasons Lambda enforces
@@ -514,7 +544,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
               owner={familyFiles(family.family_id)}
               isAdmin
               showLog={false}
-              who="only club admins and this family (the parent and contacts who can sign in) can download these."
+              who="only Club Managers, Admins and this family (the parent and contacts who can sign in) can download these."
               emptyText="No files yet. Add a contract, release form, or anything else for this family."
             />
           ) : (
@@ -651,10 +681,10 @@ function FamilyModal({ club, family, onSave, onClose }) {
 
 // When a family sign-in email last opened the portal (sites GET `seen`):
 // "Never signed in" often means a typo.
-function SeenNote({ day }) {
+function SeenIcon({ day }) {
   return day
-    ? <div className="muted small">Last signed in {formatDate(day)}</div>
-    : <div className="small warn-text">Never signed in: check the email</div>;
+    ? <IconLabel className="grid-icon" icon="check" label={`Last signed in ${formatDate(day)}`} />
+    : <IconLabel className="grid-icon warn" icon="alert" label="Never signed in: check the email" />;
 }
 
 export function ParentsSection({ club, setClub }) {
@@ -679,6 +709,7 @@ export function ParentsSection({ club, setClub }) {
       .map((id) => playerById[id])
       .filter(Boolean);
   const parentName = (f) => f.parent?.name || f.parent?.email || "No name";
+  const listed = (f) => (f.parent?.name ? lastFirst(f.parent) : parentName(f));
 
   const rows = families.map((f) => ({
       ...f, kids: kids(f), access: familyAccess(f, today) }))
@@ -699,14 +730,14 @@ export function ParentsSection({ club, setClub }) {
       (!seenFilter || signInParents(f).some((person) => lower(person.email) && !seen[lower(person.email)])),
   );
   const sortValue = {
-    name: (f) => parentName (f).toLowerCase(),
+    name: (f) => listed(f).toLowerCase(),
     email: (f) => (f.parent?.email|| "").toLowerCase(),
-    children: (f) => f.kids.map(childName).sort().join(", ").toLowerCase(),
+    children: (f) => f.kids.map((p) => lastFirst({ name: childName(p) })).sort().join(", ").toLowerCase(),
     }[sort.key];
   shown.sort((a, b) => {
     const [x, y] = [sortValue(a), sortValue(b)];
     if (!x !== !y) return x ? -1 : 1;
-    return (sort.dir === "asc" ? x.localeCompare(y) : y.localeCompare(x)) || parentName(a).localeCompare(parentName(b));
+    return (sort.dir === "asc" ? x.localeCompare(y) : y.localeCompare(x)) || listed(a).localeCompare(listed(b));
   });
   const pages = Math.max(1, Math.ceil(shown.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -722,6 +753,8 @@ export function ParentsSection({ club, setClub }) {
       const next = removedId ? (c.families || []).filter((f) => f.family_id !== removedId) : replaceIn(c.families || [], "family_id", saved);
       return { ...c, families: next, players: c.players.map((p) => ({ ...p, guardians: familyGuardians(next, p.player_id) })) };
     });
+
+  const waiting = rows.filter((f) => f.approval === "pending").length;
 
   // A family that joined online gets its parent roles (messages, sign-ups,
   // My Family, ...) only once approved.
@@ -761,58 +794,40 @@ export function ParentsSection({ club, setClub }) {
     setEditing(null);
   }
 
-  const person = (p, extra) => (
-    <div key={p.email || p.name} className="small">
-      {p.name || p.email}
-      {p.relationship && <span className="muted"> ({p.relationship})</span>}
-      {extra}
-    </div>
-  );
-
   return (
     <>
       <RecordSection
         title="Parents"
         intro="Each family: the parent who signs in, other contacts, and the children (added to their teams' rosters). Parents see their children's teams, schedules, and files; you choose which contacts are notified and which can sign in. Turn a family's access off, or set the day it ends (when their term is up, say)."
+        band={{
+          site,
+          note: `${some(rows.length, "family", "families")}${waiting ? `, ${waiting} waiting for approval` : ""}.`,
+          actions: <button className="home-band-button solid" onClick={() => setEditing({ family: null })}>+ Family</button>,
+        }}
+        listTitle="Families"
         toolbar={
-          <>
-            <input
-              className="access-search"
-              type="search"
-              value={search}
-              placeholder="Search by name, child, email, or phone"
-              aria-label="Search families"
-              onChange={(e) => refilter(setSearch)(e.target.value)}
-            />
-            <label className="inline-field">
-              Team
-              <select value={teamFilter} onChange={(e) => refilter(setTeamFilter)(e.target.value)}>
-                <option value="">All teams</option>
-                {sortedTeams.map((t) => (
-                  <option key={t.team_id} value={t.team_id}>
-                    {teamLabel(t)}
-                  </option>
-                ))}
-                <option value="none">No team</option>
-              </select>
-            </label>
-            <label className="inline-field">
-              User access
-              <select value={accessFilter} onChange={(e) => refilter(setAccessFilter)(e.target.value)}>
-                <option value="">All</option>
-                <option value="on">Can sign in</option>
-                <option value="off">Off or ended</option>
-              </select>
-            </label>
-            <label className="inline-field" title="Sign-in emails that have never opened the family portal: often a typo">
-              Signed in
-              <select value={seenFilter} onChange={(e) => refilter(setSeenFilter)(e.target.value)}>
-                <option value="">All</option>
-                <option value="never">Someone never signed in</option>
-              </select>
-            </label>
-            <span className="muted small">{shown.length === rows.length ? `${rows.length} families` : `${shown.length} of ${rows.length} families`}</span>
-          </>
+          <div className="list-filters">
+            {shown.length !== rows.length && <span className="muted small">{shown.length} of {rows.length}</span>}
+            <select aria-label="Team" value={teamFilter} onChange={(e) => refilter(setTeamFilter)(e.target.value)}>
+              <option value="">All teams</option>
+              {sortedTeams.map((t) => (
+                <option key={t.team_id} value={t.team_id}>
+                  {teamLabel(t)}
+                </option>
+              ))}
+              <option value="none">No team</option>
+            </select>
+            <select aria-label="User access" value={accessFilter} onChange={(e) => refilter(setAccessFilter)(e.target.value)}>
+              <option value="">Any access</option>
+              <option value="on">Can sign in</option>
+              <option value="off">Off or ended</option>
+            </select>
+            <select aria-label="Signed in" value={seenFilter} onChange={(e) => refilter(setSeenFilter)(e.target.value)}>
+              <option value="">Signed in or not</option>
+              <option value="never">Someone never signed in</option>
+            </select>
+            <input type="search" value={search} placeholder="Name, child, email, phone" aria-label="Search families" onChange={(e) => refilter(setSearch)(e.target.value)} />
+          </div>
         }
         items={pageRows}
         rowKey={(f) => f.family_id}
@@ -820,6 +835,7 @@ export function ParentsSection({ club, setClub }) {
         canAdd={false}
         canEdit={() => false}
         canDelete={() => false}
+        onOpen={(f) => setEditing({ family: f })}
         emptyText={rows.length ? "No families match." : "No families yet. Add one with + Family."}
         sort={sort}
         onSort={(key) => {
@@ -827,12 +843,9 @@ export function ParentsSection({ club, setClub }) {
           setPage(0);
         }}
         compact
-        rowClass={(f) => (f.access.off ? "row-disabled" : "")}
+        rowClass={(f) => (f.access.off ? "past" : "")}
         footer={
           <div className="pager">
-            <button className="btn btn-primary btn-sm" onClick={() => setEditing({ family: null })}>
-              + Family
-            </button>
             {shown.length > 0 && (
               <>
                 <span className="muted small">
@@ -865,77 +878,81 @@ export function ParentsSection({ club, setClub }) {
           {
             label: "Parent",
             sortKey: "name",
-            render: (f) => (
-              <>
-                <strong>{parentName(f)}</strong>
-                {f.parent?.relationship && <span className="muted small"> ({f.parent.relationship})</span>}
-                {f.parent?.phone && <span className="muted small"> · {f.parent.phone}</span>}
-                {signInParents(f).map((person) => {
-                  const email = lower(person.email);
-                  const names = sortedTeams
-                    .filter((t) => f.teamIds.includes(t.team_id) && t.team_parent_emails?.includes(email))
-                    .map((t) => familyTeamLabel(t, f.kids));
-                  return names.length > 0 && (
-                    <div key={email}>
-                      <span className="pill team-parent-label">
-                        {person !== f.parent && (person.name || email) + " · "}Team Parent · {names.join(" · ")}
-                        {(f.access.off || blocked.has(email)) && " (inactive)"}
-                      </span>
-                    </div>
-                  );
-                })}
-                {(f.access.off || f.access_until) && <span className={f.access.off ? "pill pill-danger" : "pill"}>{f.access.label}</span>}
-                {f.source === "online" && <span className="pill">Joined online</span>}
-                {f.approval === "pending" && (
-                  <div>
-                    <span className="pill pill-warn">Waiting for approval: Registration only</span>{" "}
-                    <button className="btn btn-sm btn-primary" disabled={approving === f.family_id} onClick={() => approve(f)}>
-                      {approving === f.family_id ? "Approving…" : "Approve"}
-                    </button>
-                  </div>
-                )}
-                {blocked.has((f.parent?.email || "").toLowerCase()) && <span className="pill pill-danger">Access disabled</span>}
-              </>
-            ),
+            lead: true,
+            render: (f) => {
+              const teamParents = signInParents(f).flatMap((person) => {
+                const email = lower(person.email);
+                const names = sortedTeams
+                  .filter((t) => f.teamIds.includes(t.team_id) && t.team_parent_emails?.includes(email))
+                  .map((t) => familyTeamLabel(t, f.kids));
+                const inactive = f.access.off || blocked.has(email) ? " (inactive)" : "";
+                return names.length ? [`${person !== f.parent ? `${person.name || email} · ` : ""}Team Parent · ${names.join(" · ")}${inactive}`] : [];
+              });
+              return (
+                <span className="game-name">
+                  <strong>{listed(f)}</strong>
+                  {f.parent?.relationship && <span className="muted">{f.parent.relationship}</span>}
+                  {teamParents.length > 0 && <IconLabel className="grid-icon" icon="star" label={teamParents.join("\n")} />}
+                </span>
+              );
+            },
           },
+          { label: "Phone", render: (f) => <span className="one-line">{f.parent?.phone || "—"}</span> },
           {
             label: "Email",
             sortKey: "email",
             render: (f) => f.parent?.email ? (
-              <>
-                {f.parent.email}
-                <SeenNote day={seen[lower(f.parent.email)]} />
-              </>
+              <span className="game-name"><span className="clip">{f.parent.email}</span> <SeenIcon day={seen[lower(f.parent.email)]} /></span>
             ) : <span className="muted">No email: can't sign in</span>,
           },
           {
             label: "Contacts",
+            named: true,
             render: (f) =>
               (f.contacts || []).length
-                ? f.contacts.map((c) =>
-                    person(
-                      c,
-                      <span className="muted">
-                        {c.notify ? " · notified" : ""}
-                        {c.can_sign_in ? " · signs in" : ""}
-                        {c.can_sign_in && c.email && <SeenNote day={seen[lower(c.email)]} />}
-                      </span>,
-                    ),
-                  )
+                ? f.contacts.map((c, i) => (
+                    <span key={i} className="game-name">
+                      <WithTooltip className="clip" label={[c.name && c.email, c.phone, c.relationship, c.notify && "Notified", c.can_sign_in && "Signs in"].filter(Boolean).join(" · ") || "No details"}>
+                        {c.name || c.email}
+                      </WithTooltip>
+                      {c.can_sign_in && c.email && <SeenIcon day={seen[lower(c.email)]} />}
+                    </span>
+                  ))
                 : "—",
           },
           {
             label: "Children",
             sortKey: "children",
+            named: true,
             render: (f) =>
               f.kids.length
                 ? f.kids.map((p) => (
-                    <div key={p.player_id} className="small">
-                      {childName(p)}
-                      <span className="muted"> · {teamName(p.team_id) || "No team"}</span>
+                    <div key={p.player_id} className="one-line">
+                      <span className="clip">{childName(p)}</span>
+                      <span className="muted clip">&nbsp;· {teamName(p.team_id) || "No team"}</span>
                     </div>
                   ))
                 : "—",
+          },
+          {
+            label: "Status",
+            named: true,
+            render: (f) => {
+              const pills = [
+                f.approval === "pending" && (
+                  <span key="wait" className="game-name">
+                    <WithTooltip className="pill pill-warn" label="Joined online: only Registration is open to them until you approve">Waiting</WithTooltip>
+                    <button className="btn btn-sm btn-primary" disabled={approving === f.family_id} onClick={() => approve(f)}>
+                      {approving === f.family_id ? "Approving…" : "Approve"}
+                    </button>
+                  </span>
+                ),
+                (f.access.off || f.access_until) && <span key="access" className={f.access.off ? "pill pill-danger" : "pill"}>{f.access.label}</span>,
+                blocked.has(lower(f.parent?.email)) && <span key="off" className="pill pill-danger">Access disabled</span>,
+                f.source === "online" && f.approval !== "pending" && <span key="online" className="pill">Joined online</span>,
+              ].filter(Boolean);
+              return pills.length ? pills : "—";
+            },
           },
         ]}
         rowActions={(f) => (
@@ -976,7 +993,7 @@ export function ParentsSection({ club, setClub }) {
 }
 
 // Edit Access: everyone who can sign in. Staff are edited here; family come
-// from club data (Players, Edit Teams). Anyone's access can be disabled
+// from club data (Players, Teams). Anyone's access can be disabled
 // and re-enabled without losing roles or links.
 // isAdmin: Club Managers can't grant Admin or Accounting, or change anyone
 // who has one (the staff Lambda refuses).
@@ -1133,7 +1150,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
     <>
       <RecordSection
         title="Access"
-        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parent flags from Edit Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
+        intro="Everyone who can sign in to this club. Staff get roles here: Admins manage everything, including the account and money; Club Managers run the club; Web Builders do pages, design, and publishing; Content Editors do the schedule, events, and news; Coaches manage their own teams. Parents come from Parents (each family's parent and the contacts who can sign in), players from Players (player emails), and team parent flags from Teams. Disabling access blocks someone from this club only (not their account or other clubs) and keeps their roles and links, so you can turn it back on."
         toolbar={
           <>
             <input
@@ -1348,7 +1365,7 @@ function postStatus(post, today) {
 }
 
 // A date in a table, as a tile: "28 Dec". Its tooltip is the whole date.
-function DateCell({ date }) {
+export function DateCell({ date }) {
   if (!date) return "—";
   const d = new Date(`${date}T12:00:00`);
   return (
@@ -1360,7 +1377,7 @@ function DateCell({ date }) {
 }
 
 // Longer text behind an icon in a table's row, and the album it links to.
-function NoteIcon({ text }) {
+export function NoteIcon({ text }) {
   return <IconLabel className="grid-icon" icon="note" label={text.length > 300 ? `${text.slice(0, 300)}…` : text} />;
 }
 function AlbumIcon({ club, id }) {
@@ -2201,438 +2218,5 @@ export function ScheduleNewsSection(props) {
         </div>
       )}
     </>
-  );
-}
-
-const PLAYER_FIELDS = [
-  "team_id",
-  "number",
-  "first_name",
-  "last_name",
-  "position",
-  "grade",
-  "height",
-  "weight",
-  "photo",
-  "photo_preview",
-  "bio",
-  "birth_date",
-  "birth_date_public",
-  "email",
-  "phone",
-  ];
-
-const PLAYER_BLANKS = { birth_date_public: false };
-
-function pickPlayer(values) {
-  return Object.fromEntries(PLAYER_FIELDS.map((f) => [f, values[f] ?? PLAYER_BLANKS[f] ?? ""]));
-}
-
-function samePlayer(a, b) {
-  return JSON.stringify(pickPlayer(a)) === JSON.stringify(pickPlayer(b));
-}
-
-function numberOrder(p) {
-  return /^[0-9]{1,3}$/.test(p.number || "") ? Number(p.number) : 1000;
-}
-
-// One team's roster as an editable grid like Schedule; photo, bio, and
-// private details behind "More". Coaches see every roster but edit, and get
-// private details for, only theirs (the sites Lambda strips the rest).
-export function PlayersSection({ club, setClub, isAdmin, myEmail }) {
-  const { site, teams, players } = club;
-  const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
-  const myTeamIds = new Set(
-    sortedTeams.filter((t) => isAdmin || (t.coach_emails || []).includes(myEmail)).map((t) => t.team_id)
-  );
-  const [picked, setTeamId] = useState("");
-  // Default to the first team the user can edit (and recover if the picked
-  // team is deleted).
-  const teamId = sortedTeams.some((t) => t.team_id === picked)
-    ? picked
-    : sortedTeams.find((t) => myTeamIds.has(t.team_id))?.team_id || sortedTeams[0]?.team_id || "";
-  const [drafts, setDrafts] = useState({});
-  const [newRows, setNewRows] = useState([]);
-  const [errors, setErrors] = useState({});
-  const [saving, setSaving] = useState({});
-  const [more, setMore] = useState(null); // { key, values }
-  const [filesFor, setFilesFor] = useState(null); // a saved player
-  const [deleting, setDeleting] = useState(null);
-  const [deleteError, setDeleteError] = useState("");
-  // Rows whose parents' phones and emails are showing (per row, this visit).
-  const [contactsShown, setContactsShown] = useState(() => new Set());
-  const toggleContacts = (key) =>
-    setContactsShown((was) => {
-      const next = new Set(was);
-      next.has(key) ? next.delete(key) : next.add(key);
-      return next;
-    });
-  const canEdit = myTeamIds.has(teamId);
-
-  const roster = players
-    .filter((p) => p.team_id === teamId)
-    .sort((a, b) => numberOrder(a) - numberOrder(b) || (a.last_name || "").localeCompare(b.last_name || ""));
-  const rows = [
-    ...roster.map((p) => ({ key: p.player_id, player: p, values: drafts[p.player_id] || p })),
-    ...newRows.filter((r) => r.values.team_id === teamId).map((r) => ({ key: r.key, player: null, values: r.values })),
-  ];
-  const dirty = (row) => !row.player || (drafts[row.key] && !samePlayer(drafts[row.key], row.player));
-  const allDirty = [
-    ...players.filter((p) => drafts[p.player_id] && !samePlayer(drafts[p.player_id], p)).map((p) => ({ key: p.player_id, player: p, values: drafts[p.player_id] })),
-    ...newRows.map((r) => ({ key: r.key, player: null, values: r.values })),
-  ];
-
-  function setValues(row, patch) {
-    const values = { ...row.values, ...patch };
-    if (row.player) setDrafts((d) => ({ ...d, [row.key]: values }));
-    else setNewRows((all) => all.map((r) => (r.key === row.key ? { ...r, values } : r)));
-  }
-
-  function undo(row) {
-    if (row.player) setDrafts(({ [row.key]: _, ...rest }) => rest);
-    else setNewRows((all) => all.filter((r) => r.key !== row.key));
-    setErrors(({ [row.key]: _, ...rest }) => rest);
-  }
-
-  function addRow() {
-    const values = { ...pickPlayer({}), team_id: teamId, };
-    setNewRows((all) => [...all, { key: `new-${crypto.randomUUID()}`, values }]);
-  }
-
-  async function saveRow(row) {
-    setSaving((s) => ({ ...s, [row.key]: true }));
-    setErrors(({ [row.key]: _, ...rest }) => rest);
-    try {
-      const fields = changedFields(row.values, row.player, pickPlayer);
-      const saved = row.player
-        ? await api.updatePlayer(site.site_id, row.player.player_id, fields)
-        : await api.createPlayer(site.site_id, fields);
-      // Parents come from Families (the club GET adds them); keep them.
-      setClub((c) => ({ ...c, players: replaceIn(c.players, "player_id", { ...saved, guardians: row.player?.guardians || [] }) }));
-      undo(row);
-    } catch (e) {
-      setErrors((all) => ({ ...all, [row.key]: e.message }));
-    } finally {
-      setSaving(({ [row.key]: _, ...rest }) => rest);
-    }
-  }
-
-  async function saveAll() {
-    for (const row of allDirty) await saveRow(row);
-  }
-
-  function rowView(row) {
-    const v = row.values;
-    const onKeyDown = (e) => {
-      if (e.key === "Enter" && dirty(row)) {
-        e.preventDefault();
-        saveRow(row);
-      }
-    };
-    const input = (field, placeholder, extra = {}) =>
-      canEdit ? (
-        <input
-          className="grid-input"
-          value={v[field] || ""}
-          placeholder={placeholder}
-          onChange={(e) => setValues(row, { [field]: e.target.value })}
-          onKeyDown={onKeyDown}
-          {...extra}
-        />
-      ) : (
-        <span>{v[field] || ""}</span>
-      );
-    const filled = v.photo || v.bio || v.birth_date || v.email || v.phone || (row.player?.guardians || []).length;
-    // "Show contact information": every parent's phone and email, the
-    // player's own phone and email, and a birth date hidden from the website.
-    const guardians = row.player?.guardians || [];
-    const ownDetails = [v.phone, v.email].filter(Boolean);
-    const hiddenBirthDate = v.birth_date && v.birth_date_public !== true;
-    const hasContactInfo = ownDetails.length > 0 || hiddenBirthDate || guardians.some((g) => g.phone || (g.name && g.email));
-    const shown = contactsShown.has(row.key);
-    return (
-      <tr key={row.key} className={[dirty(row) ? "dirty" : "", errors[row.key] ? "has-error" : ""].join(" ")}>
-        <td className="photo-cell">
-          {/* The player's public photo; click to add or change it (with bio and contacts). */}
-          <button
-            type="button"
-            className={v.photo ? "player-thumb" : "player-thumb empty"}
-            aria-label={v.photo ? "Change photo" : "Add a photo"}
-            title={v.photo ? "Change photo" : "Add a photo"}
-            disabled={!canEdit}
-            onClick={() => setMore({ key: row.key, values: { ...v, } })}
-          >
-            {v.photo ? <img src={v.photo} alt="" /> : <span aria-hidden="true">+</span>}
-          </button>
-        </td>
-        <td>{input("number", "#", { inputMode: "numeric", "aria-label": "Jersey number" })}</td>
-        <td>{input("first_name", "First name")}</td>
-        <td>{input("last_name", "Last name")}</td>
-        <td>{input("position", "e.g. Guard")}</td>
-        <td>{input("grade", "e.g. 8", { inputMode: "numeric", "aria-label": "Grade" })}</td>
-        <td>{input("height", "5'10\"")}</td>
-        <td>{input("weight", "e.g. 150", { inputMode: "numeric", "aria-label": "Weight in pounds" })}</td>
-        <td className="small">
-          {/* Public birth dates show; hidden ones wait for "Show contact information". */}
-          {!v.birth_date ? (
-            <span className="muted">—</span>
-          ) : !hiddenBirthDate ? (
-            formatDate(v.birth_date)
-          ) : shown ? (
-            <>
-              {formatDate(v.birth_date)}
-              <div className="muted">Hidden on website</div>
-            </>
-          ) : (
-            <span className="muted">Hidden</span>
-          )}
-        </td>
-        <td className="parents-cell">
-          {/* Parents from Families (linking this player); coaches get them, and
-              the player's private details, for their own teams only. */}
-          {guardians.length ? (
-            guardians.map((g, i) => (
-              <div key={i} className="small">
-                {g.name || g.email}
-                {g.relationship && <span className="muted"> ({g.relationship})</span>}
-                {shown &&
-                  [g.phone, g.name && g.email].filter(Boolean).map((x) => (
-                    <div key={x} className="muted">
-                      {x}
-                    </div>
-                  ))}
-              </div>
-            ))
-          ) : (
-            <span className="muted small">No parents linked</span>
-          )}
-          {shown && ownDetails.length > 0 && (
-            <div className="small">
-              Player
-              {ownDetails.map((x) => (
-                <div key={x} className="muted">
-                  {x}
-                </div>
-              ))}
-            </div>
-          )}
-          {hasContactInfo && (
-            <button type="button" className="link-button small" aria-expanded={shown} onClick={() => toggleContacts(row.key)}>
-              {shown ? "Hide contact information" : "Show contact information"}
-            </button>
-          )}
-        </td>
-        <td className="row-actions">
-          {canEdit && row.player && (
-            <IconButton icon="file" label="Files (contracts, forms)" onClick={() => setFilesFor(row.player)} />
-          )}
-          {canEdit && (
-            <>
-              <IconButton
-                icon="more"
-                label={filled ? "Photo, bio, contacts (filled in)" : "Photo, bio, contacts"}
-                className={filled ? "has-more" : ""}
-                onClick={() => setMore({ key: row.key, values: { ...v, } })}
-              />
-              {dirty(row) ? (
-                <>
-                  <IconButton
-                    icon="check"
-                    label={saving[row.key] ? "Saving…" : "Save"}
-                    className="primary"
-                    disabled={saving[row.key]}
-                    onClick={() => saveRow(row)}
-                  />
-                  <IconButton
-                    icon={row.player ? "undo" : "x"}
-                    label={row.player ? "Undo changes" : "Remove row"}
-                    disabled={saving[row.key]}
-                    onClick={() => undo(row)}
-                  />
-                </>
-              ) : (
-                <IconButton
-                  icon="trash"
-                  label="Delete"
-                  className="danger"
-                  onClick={() => {
-                    setDeleteError("");
-                    setDeleting(row.player);
-                  }}
-                />
-              )}
-            </>
-          )}
-          {errors[row.key] && <div className="error-text small grid-error">{errors[row.key]}</div>}
-        </td>
-      </tr>
-    );
-  }
-
-  const moreRow = more && [...rows, ...newRows.map((r) => ({ key: r.key, player: null, values: r.values }))].find((r) => r.key === more.key);
-
-  return (
-    <div className="record-section">
-      <div className="dashboard-heading">
-        <div>
-          <h1>Players</h1>
-          <p className="muted">
-            Each team's roster. Edit right in the table, then Save (or press Enter). Contact details, birth dates, and
-            parents never appear on the website; add a Roster block to a page to show a team.
-          </p>
-        </div>
-        <div className="heading-actions">
-          {allDirty.length > 1 && (
-            <button className="btn btn-primary" onClick={saveAll}>
-              Save all ({allDirty.length})
-            </button>
-          )}
-          {canEdit && (
-            <button className="btn" onClick={addRow}>
-              + Add player
-            </button>
-          )}
-        </div>
-      </div>
-
-      {sortedTeams.length === 0 ? (
-        <div className="empty-state">
-          <p>{isAdmin ? "Add a team on the Teams tab first." : "No teams yet."}</p>
-        </div>
-      ) : (
-        <>
-          <div className="record-toolbar">
-            <label className="inline-field">
-              Team
-              <select value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-                {sortedTeams.map((t) => (
-                  <option key={t.team_id} value={t.team_id}>
-                    {teamLabel(t)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {!canEdit && <span className="muted small">You can view this roster; only its coaches and admins can edit it.</span>}
-          </div>
-
-          {rows.length === 0 ? (
-            <div className="empty-state">
-              <p>{canEdit ? "No players yet. Add a player to start the roster." : "No players on this team yet."}</p>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table className="record-table games-grid players-grid">
-                <colgroup>
-                  <col className="col-photo" />
-                  <col className="col-number" />
-                  <col />
-                  <col />
-                  <col className="col-position" />
-                  <col className="col-grade" />
-                  <col className="col-size" />
-                  <col className="col-size" />
-                  <col className="col-birth" />
-                  <col className="col-parents" />
-                  <col className="col-actions" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>Photo</th>
-                    <th>#</th>
-                    <th>First name</th>
-                    <th>Last name</th>
-                    <th>Position</th>
-                    <th>Grade</th>
-                    <th>Height</th>
-                    <th>Weight (lb)</th>
-                    <th>Birth date</th>
-                    <th>Parents &amp; contacts</th>
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>{rows.map(rowView)}</tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-
-      {filesFor && <PlayerFilesModal siteId={site.site_id} player={filesFor} isAdmin={isAdmin} onClose={() => setFilesFor(null)} />}
-
-      {more && moreRow && (
-        <Modal
-          title={[more.values.first_name, more.values.last_name].filter(Boolean).join(" ") || "Player details"}
-          onClose={() => setMore(null)}
-          wide
-          footer={
-            <>
-              <button className="btn" onClick={() => setMore(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  const { photo, photo_preview = "", bio, birth_date, birth_date_public, email, phone } = more.values;
-                  setValues(moreRow, { photo, photo_preview, bio, birth_date, birth_date_public, email, phone });
-                  setMore(null);
-                }}
-              >
-                Done
-              </button>
-            </>
-          }
-        >
-          <FieldList
-            fields={[
-              // Cropped square when picked, as Roster cards show it.
-              { name: "photo", label: "Photo (public)", type: "image", crop: 1, preview: true },
-              { name: "bio", label: "Bio (public)", type: "textarea", rows: 2, placeholder: "Shown on Roster cards" },
-              { name: "birth_date", label: "Birth date", type: "date", half: true },
-              { name: "birth_date_public", label: "Birth date on website", type: "checkbox", text: "Public (shown on Roster blocks)", half: true },
-              { name: "phone", label: "Player phone (private)", type: "text", half: true },
-              { name: "email", label: "Player email (private)", type: "text", half: true },
-            ]}
-            values={more.values}
-            onChange={(values) => setMore((m) => ({ ...m, values }))}
-          />
-          <h3 className="modal-subheading">Family (private)</h3>
-          {(moreRow.player?.guardians || []).length ? (
-            <ul className="family-children">
-              {moreRow.player.guardians.map((g, i) => (
-                <li key={i}>
-                  {[g.name || g.email, g.relationship && `(${g.relationship})`].filter(Boolean).join(" ")}
-                  {g.phone && <span className="muted small"> · {g.phone}</span>}
-                  {g.email && g.name && <span className="muted small"> · {g.email}</span>}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted small">No family linked yet.</p>
-          )}
-          <p className="muted small">
-            Parents and contacts are kept in <strong>Parents</strong> (club admins), where a child is linked to this player. Save the row to keep the changes
-            above.
-          </p>
-        </Modal>
-      )}
-
-      {deleting && (
-        <ConfirmModal
-          title="Remove from the roster?"
-          message={`${[deleting.first_name, deleting.last_name].filter(Boolean).join(" ") || "This player"} and their contact details will be deleted.`}
-          error={deleteError}
-          onConfirm={async () => {
-            try {
-              await api.deletePlayer(site.site_id, deleting.player_id);
-              setClub((c) => ({ ...c, players: c.players.filter((p) => p.player_id !== deleting.player_id) }));
-              setDeleting(null);
-            } catch (e) {
-              setDeleteError(e.message);
-            }
-          }}
-          onClose={() => setDeleting(null)}
-        />
-      )}
-    </div>
   );
 }

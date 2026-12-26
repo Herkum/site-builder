@@ -29,7 +29,7 @@ test("every staff action is on Home: a tool, the Tasks panel or the account menu
 test("a coach who is a parent gets both sets, shared tools once", () => {
   assert.deepEqual(labels({ roles: ["coach"], family_roles: ["parent"] }), [
     ["family", ["My Family", "My players", "Registration", "Billing"]],
-    ["coaching", ["Edit Content", "Players", "Edit Teams", "Send email/text"]],
+    ["coaching", ["Content", "Teams", "Players"]],
     ["shared", ["Messages", "Volunteer Sign-up"]],
   ]);
 });

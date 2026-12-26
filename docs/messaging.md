@@ -19,13 +19,18 @@ access is the **union** of those roles.
 | **Player** | A player on the team signing in with their own `email`, 13+ by `birth_date` or `sign_in_allowed` (`player_may_sign_in`) | Under-13 players without approval; players on no team |
 | **Admin** | Admin staff of the club | Not a team member: reads everything, posts only through a membership of their own |
 
-Nobody else is in messaging: **Web Builder** and **Content Editor** staff
-see nothing unless they also hold one of the roles above. **Disabled**
+Everyone else on **staff**, and parents whose children aren't on a team,
+have Messages with only their own club announcements (`club`/`inbox`:
+read only, seen by them alone) and their notification choices. **Disabled**
 people (Edit Access: Staff `disabled` or an AccessBlocks row) are in no
-team and are not admins. Someone with no team and no admin role gets 404
-on `GET .../messages`.
+team, are not admins and get 404 on `GET .../messages`, like anyone who
+isn't in the club.
 
 ## Channel matrix
+
+A channel is who a message goes to; in the inbox its messages are mail
+threads by subject (architecture.md, Messages). A thread is readable and
+answerable by whoever can read and post in its channel.
 
 R = reads, P = reads and posts, — = no access.
 
@@ -35,18 +40,18 @@ R = reads, P = reads and posts, — = no access.
 | Parents & Coaches (`team`) | P | P (as Parent) | P | — | R |
 | Parents (`parents`) | — | P (as Parent) | P | — | R |
 | Coaches & Team Parents (`coaches`) | P | P | — | — | R |
-| Players + Coaches (`players`), only when `players_group` is on, never Under-14 | P + attach | — | — | P | R |
-| One-to-one (`dm-<id>`) | P (own) | P (own) | P (own) | — | R (all) |
+| Players + Coaches (`players`), only when `players_group` is on, never 13U and younger | P + attach | — | — | P | R |
+| Chosen people (`dm-<id>`) | P (own) | P (own) | P (own) | — | R (all) |
 
 Notes:
 
 - **Team Parent = Parent + extras**: everything a Parent has, plus posting
   in Announcements and the Coaches & Team Parents channel.
 - **Players + Coaches** exists only where an admin turned on
-  `players_group` (Edit Teams). Switched off, members lose it entirely;
+  `players_group` (Teams). Switched off, members lose it entirely;
   admins can still read old messages (it shows only if it has any).
-- **No Players + Coaches group for Under-14 teams.** A division naming an
-  age of 14 or younger (`14U`, `U12`, `U-10`, `Under 14`, `12 & Under`;
+- **No Players + Coaches group for 13U and younger.** A division naming such
+  an age (`13U`, `U12`, `U-10`, `Under 13`, `12 & Under`;
   `division_age`/`players_group_allowed` in common.py, `divisionAge`/
   `playersGroupAllowed` in `frontend/src/teams.js`) can't turn it on, and
   a team can't move to such a division with it on (teams Lambda, 400).
@@ -57,20 +62,22 @@ Notes:
   role's access on that team, with `joined: true` and unread counts; on
   other teams they read as an admin (`joined: false`, no unread counts).
 
-## One-to-one conversations
+## Messages to chosen people (`dm-<id>`)
 
-- Only between two **adults on the same team**: Coach or Parent (Team
-  Parents count as Parents). Coach-coach, coach-parent and parent-parent
-  are all allowed.
-- **Players never have one-to-ones**: no message to a single player, from
-  anyone. Players talk only in Players + Coaches.
-- Started by posting with `channel: "direct"` and `to` = the other
-  person's opaque id (`_person_id`); the id is `dm-<hash of team + both
-  emails>`, so the same pair always lands in the same conversation.
-- Both can post **only while both are still adults on the team**; if
-  either leaves (family closed, coach unassigned, disabled), it becomes
-  read-only for the one left.
-- Admins read every one-to-one of every team; they can't post in them.
+- Between two or more **adults on the same team** (up to 50 recipients):
+  Coach or Parent (Team Parents count as Parents), in any mix.
+- **Never a player by name**, from anyone. Players talk only in Players +
+  Coaches.
+- Started by posting with `channel: "direct"` and `to` = one opaque person
+  id (`_person_id`) or a list of them; the id is `dm-<hash of team + every
+  email>`, so the same people always share the same one. Everyone in it
+  sees who else is.
+- Someone who leaves the team (family closed, coach unassigned, disabled)
+  is out of it. The rest go on while **at least two** are left; the last
+  one can only read.
+- Admins read every one of every team; they can't post in them.
+- Picked from different teams (New message, All groups), people get one
+  thread for each team (`sharedBy`, mail.js).
 
 ## Actions
 
@@ -82,7 +89,7 @@ Notes:
 | Attach files (PDF, JPEG, PNG, 10 MB, 5 per message) | Coaches, in Players + Coaches only |
 | Download an attachment (5-minute link, logged in FileLog) | Anyone who reads the channel, admins included |
 | Remove a message | The writer (own messages) or any admin; the remover must be able to read the channel. Text is blanked, the row kept (`removed_by` writer/admin), attachments deleted (every version) |
-| See the team's people list (to start a one-to-one) | Adult members (coaches, parents); shows name and role only, never emails |
+| See the team's people list (to write to chosen people) | Adult members (coaches, parents); shows name and role only, never emails |
 | Unread counts | Channels you've joined as a member; your own posts count as read |
 
 ## Season end
@@ -104,4 +111,9 @@ attached to a message are deleted after a day.
 - A member with no name on file shows as their role ("Coach", "Parent").
 - Players never see parent-only channels; parents never see Players +
   Coaches.
-- No email or SMS notifications yet (TODO.md).
+- Email and text notifications of a conversation say who wrote and where,
+  never what, and go only to people who turned them on. Announcements go
+  whole, the way each person chose (architecture.md, Announcements).
+- Adults and staff pick for themselves (Messages › Notifications; My
+  Family), a family's original parent for the children. Players have no
+  choices of their own.

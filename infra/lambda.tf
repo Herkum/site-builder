@@ -580,7 +580,8 @@ locals {
     # Team messages: members come from club data on every request; the
     # daily cleanup (below) scans clubs and deletes expired teams' rows.
     messages = {
-      env = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      env     = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      timeout = 60 # reminders and scheduled announcements go through every club
       statements = [
         # Downloads, uploads and removals of message files go to FileLog.
         local.record_activity_statement,
@@ -601,6 +602,9 @@ locals {
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.access_blocks.arn,
             aws_dynamodb_table.ledger.arn,
+            # Reminders of games, practices and events (reminders.py).
+            aws_dynamodb_table.schedule.arn,
+            aws_dynamodb_table.locations.arn,
           ]
         },
         {
@@ -1188,6 +1192,26 @@ resource "aws_lambda_permission" "outbox_send" {
   function_name = aws_lambda_function.function["messages"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.outbox_send.arn
+}
+
+# Every 15 minutes: reminders of upcoming games, practices and events (reminders.py).
+resource "aws_cloudwatch_event_rule" "event_reminders" {
+  name                = "${var.project_name}-event-reminders"
+  schedule_expression = "rate(15 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "event_reminders" {
+  rule  = aws_cloudwatch_event_rule.event_reminders.name
+  arn   = aws_lambda_function.function["messages"].arn
+  input = jsonencode({ event_reminders = true })
+}
+
+resource "aws_lambda_permission" "event_reminders" {
+  statement_id  = "AllowEventReminders"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["messages"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.event_reminders.arn
 }
 
 # MediaConvert's role: reads the original video, writes the MP4 and still

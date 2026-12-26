@@ -806,22 +806,22 @@ def handler(event, context):
     # site builders. Deleting the club is admins only.
     roles = _roles(member)
     if method == "PUT" and not {"admin", "club_manager", "site_builder"} & set(roles):
-        return json_response(403, {"error": "Only admins, club managers and web builders can change club settings."})
+        return json_response(403, {"error": "Only Club Managers and Web Builders can change club settings."})
     body = json_body(event) if method == "PUT" else {}
     # Club Info (identity and contacts) is admins' and Club Managers'; the
     # look is Site Builders' too. Payment methods (where families send
     # money) stay admin-only.
     if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and not RUNS_CLUB & set(roles):
-        return json_response(403, {"error": "Only club admins and managers can change the club's info."})
+        return json_response(403, {"error": "Only Club Managers can change the club's info."})
     if method == "PUT" and isinstance(body.get("info"), dict) and "admin" not in roles:
         wanted, _error = _clean_payments(body["info"].get("payments"))
         if wanted != ((site.get("info") or {}).get("payments") or []):
-            return json_response(403, {"error": "Only club admins change payment methods."})
+            return json_response(403, {"error": "Only Admins change payment methods."})
         store, _error = _clean_store(body["info"].get("store"))
         if store != ((site.get("info") or {}).get("store") or []):
-            return json_response(403, {"error": "Only club admins change the store."})
+            return json_response(403, {"error": "Only Admins change the store."})
     if method == "DELETE" and "admin" not in roles:
-        return json_response(403, {"error": "Only club admins can delete the club."})
+        return json_response(403, {"error": "Only Admins can delete the club."})
     if method == "PUT":
         return _update_club(site, body, email)
     if method == "DELETE":

@@ -68,7 +68,7 @@ def handler(event, context):
     if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
         return json_response(404, {"error": "not found"})
     if not runs_club(member):
-        return json_response(403, {"error": "Only admins and club managers can manage players here."})
+        return json_response(403, {"error": "Only Club Managers can manage players here."})
 
     def may_use(team_id):
         return not team_id or bool(teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"))

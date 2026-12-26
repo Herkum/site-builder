@@ -1,125 +1,281 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import { ALL, CLUB, allGroups, allPeople, canReply, filterInbox, inboxOf, peopleIn, placeLabel, sharedBy, subjectOf, withSubject } from "../mail.js";
 import { ConfirmModal, Modal } from "./Modal.jsx";
 import { formatDate } from "./ClubSections.jsx";
-import { SendTime, sendAt, whenLabel } from "./SendMessage.jsx";
-import { IconButton } from "./Icons.jsx";
+import { Announcements, Composer, ListsModal, results, whenLabel } from "./SendMessage.jsx";
+import ContactPreferences from "./ContactPreferences.jsx";
+import { BandTabs, SectionBand } from "./HomeLook.jsx";
+import { IconButton, IconLabel } from "./Icons.jsx";
+import { InfoTip } from "./InfoTip.jsx";
+import RecipientPicker from "./RecipientPicker.jsx";
 
-// Team messages (the messages Lambda decides who reads and posts what):
-// each team's group channels and one-to-one conversations between adults,
-// in-app only. Admins read everything and remove messages. Shared by every
-// role (Editor and FamilyPortal), so it does its own GET.
+// Messages (the messages Lambda decides who reads and posts what), in tabs:
+// - Inbox: mail threads. Each message has a subject and goes to one of a
+//   team's groups or one adult on it; replies stay under it. Announcements
+//   are there too (no replies). Admins read every team's and remove messages.
+// - Announcements (who may send): to the club, teams, groups and saved
+//   lists, sent and scheduled (SendMessage.jsx).
+// - Notifications: what they also get by email or text (ContactPreferences.jsx).
+// Shared by every role (Editor and FamilyPortal), so it does its own GETs.
 
 const WHO_READS = {
-  announcements: "Coaches and the Team Parent post; everyone on the team reads, players too.",
+  inbox: "Sent to you by the club.",
+  announcements: "Everyone on the team, players too. Announcements can't be answered.",
   team: "Coaches and parents of this team.",
   parents: "Parents of this team. Coaches aren't in this group.",
   coaches: "Coaches and the Team Parent.",
   players: "This team's players and coaches only: parents aren't in this group. Coaches can attach plays.",
-  direct: "Just the people in this conversation.",
+  direct: "Just the people in it, Club Managers and Admins.",
 };
+const whoReads = (channel) => WHO_READS[channel.kind === "direct" ? "direct" : channel.id];
 const MAX_BODY = 2000;
+const MAX_SUBJECT = 120;
 const MAX_FILES = 5;
 const ATTACH_ACCEPT = "application/pdf,image/jpeg,image/png";
+const REFRESH_MS = 30000;
 
 function fileSize(bytes) {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
-const REFRESH_MS = 30000;
 
-function when(ms) {
+// The inbox's date: a time today, else the day.
+function shortWhen(ms) {
   const d = new Date(Number(ms));
-  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
 
-function NewConversation({ team, onSend, onClose }) {
-  const [to, setTo] = useState(team.people[0]?.id || "");
+// Files for the next message (coaches, Players + Coaches): uploaded as soon
+// as they're picked.
+function useFiles(siteId, teamId, channelId) {
+  const [files, setFiles] = useState([]);
+  function add(list) {
+    for (const file of [...list].slice(0, MAX_FILES - files.length)) {
+      const key = `${file.name}-${file.size}-${Date.now()}-${Math.random()}`;
+      setFiles((prev) => [...prev, { key, name: file.name, size: file.size, status: "uploading" }]);
+      api.attachMessageFile(siteId, teamId, channelId, file).then(
+        (id) => setFiles((prev) => prev.map((f) => (f.key === key ? { ...f, id, status: "ready" } : f))),
+        (err) => setFiles((prev) => prev.map((f) => (f.key === key ? { ...f, status: "error", error: err.message } : f)))
+      );
+    }
+  }
+  return {
+    files, add,
+    remove: (key) => setFiles((prev) => prev.filter((f) => f.key !== key)),
+    clear: () => setFiles([]),
+    uploading: files.some((f) => f.status === "uploading"),
+    ids: files.filter((f) => f.status === "ready").map((f) => f.id),
+  };
+}
+
+function FilePicker({ files: { files, add, remove } }) {
+  const pickRef = useRef(null);
+  return (
+    <div className="mail-files">
+      <input ref={pickRef} type="file" hidden multiple accept={ATTACH_ACCEPT} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+      <IconButton icon="clip" label="Attach files: PDF, JPEG or PNG up to 10 MB, 5 per message" className="outline" disabled={files.length >= MAX_FILES}
+        onClick={() => pickRef.current?.click()} />
+      {files.length > 0 && (
+        <ul className="message-files message-files-pending">
+          {files.map((f) => (
+            <li key={f.key} className={f.status === "error" ? "error-text" : ""}>
+              <span>
+                {f.name} <span className="muted small">{f.status === "uploading" ? "Uploading…" : f.status === "error" ? f.error : fileSize(f.size)}</span>
+              </span>
+              <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${f.name}`} onClick={() => remove(f.key)}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Who they can write to: their teams' groups, and the people in them.
+function addressBook(teams) {
+  return teams.filter((t) => t.state === "open").map((team) => ({
+    team,
+    groups: team.channels.filter((c) => c.kind === "group" && c.can_post && c.id !== "announcements"),
+    people: team.people,
+  })).filter((t) => t.groups.length);
+}
+
+function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
+  // A group (or all of them), then everyone in it (null) or the people picked.
+  const [group, setGroup] = useState(() => (book.length === 1 && book[0].groups.length === 1 ? `${book[0].team.team_id}/${book[0].groups[0].id}` : ""));
+  const [picked, setPicked] = useState(null);
+  const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const all = group === ALL;
+  const done = useRef(new Set()); // what it reached, if it goes out as several and some failed
+  const [teamId, channelId] = all ? [] : group.split("/");
+  const place = book.find((t) => t.team.team_id === teamId);
+  const channel = place?.groups.find((c) => c.id === channelId);
+  const people = all ? allPeople(book) : channel ? peopleIn(channelId, place.people) : [];
+  const canAttach = channel?.can_attach && !picked;
+  const files = useFiles(siteId, teamId, channel?.id);
+
   async function send() {
     setBusy(true);
     setError("");
     try {
-      await onSend(to, body.trim());
+      const mail = withSubject(threads, subject.trim(), body.trim());
+      const names = (ids) => people.filter((p) => ids.includes(p.id)).map((p) => p.name).join(", ");
+      const targets = picked
+        ? sharedBy(all ? book : [{ ...place, people }], picked).map(({ team, ids }) => ({ team, channel: "direct", to: ids.length > 1 ? ids : ids[0], label: names(ids) }))
+        : (all ? allGroups(book) : [place && { team: place.team, channel }]).map(({ team, channel: c }) => ({ team, channel: c.id, label: c.label }));
+      let sent;
+      for (const { team, channel: id, to, label } of targets) {
+        const key = `${team.team_id}/${id}`;
+        if (done.current.has(key)) continue; // it has it: trying again sends only the rest
+        try {
+          sent = { team_id: team.team_id, ...(await api.postMessage(siteId, team.team_id, id, mail.body, to || null, canAttach ? files.ids : [], mail.extra)) };
+        } catch (e) {
+          throw targets.length === 1 ? e : new Error(`${done.current.size ? `Sent ${done.current.size} of ${targets.length}. ` : ""}${team.name}, ${label}: ${e.message}`);
+        }
+        done.current.add(key);
+      }
+      if (targets.length > 1) return onSent(null, `Sent to ${targets.map(({ team, label }) => `${team.name} · ${label}`).join("; ")}.`);
+      onSent(`${sent.team_id}/${sent.channel}/${sent.thread || ""}`);
     } catch (e) {
       setError(e.message);
       setBusy(false);
     }
   }
+
   return (
-    <Modal
-      title={`New message · ${team.name}`}
-      onClose={onClose}
+    <Modal title="New message" onClose={onClose} wide
       footer={
         <>
           {error && <span className="error-text">{error}</span>}
           <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={send} disabled={busy || !to || !body.trim()}>
+          <button className="btn btn-primary" onClick={send} disabled={busy || (canAttach && files.uploading) || !(all || channel) || picked?.length === 0 || !subject.trim() || !(body.trim() || (canAttach && files.ids.length))}>
             {busy ? "Sending…" : "Send"}
           </button>
         </>
-      }
-    >
+      }>
+      <div className="field-grid">
+        <label className="field half">
+          <span className="label-with-tip">Group {(all || channel) && (
+            <InfoTip>{all ? "Everyone in all your groups. Each group gets its own copy, so its replies stay with it." : whoReads(channel)}</InfoTip>
+          )}</span>
+          <select value={group} disabled={done.current.size > 0} onChange={(e) => { setGroup(e.target.value); setPicked(null); files.clear(); }}>
+            <option value="" disabled>Pick a group</option>
+            {book.flatMap((t) => t.groups).length > 1 && <option value={ALL}>All groups</option>}
+            {book.length === 1
+              ? book[0].groups.map((c) => <option key={c.id} value={`${book[0].team.team_id}/${c.id}`}>{c.label}</option>)
+              : book.map(({ team, groups }) => (
+                <optgroup key={team.team_id} label={team.name}>
+                  {groups.map((c) => <option key={c.id} value={`${team.team_id}/${c.id}`}>{`${team.name} · ${c.label}`}</option>)}
+                </optgroup>
+              ))}
+          </select>
+        </label>
+        <div className="field half">
+          <span className="label-with-tip">Recipients <InfoTip>{`Everyone, or the people you pick: they share one thread and can all see who's in it.${all ? " People on different teams get one for each team." : ""} Club Managers and Admins can read every message.`}</InfoTip></span>
+          <RecipientPicker key={group} people={people} value={picked} onChange={setPicked} max={maxRecipients}
+            everyone={all ? "Everyone in all groups" : "Everyone in the group"} disabled={!(all || channel) || done.current.size > 0} />
+        </div>
+      </div>
       <label className="field">
-        <span>To</span>
-        <select value={to} onChange={(e) => setTo(e.target.value)}>
-          {team.people.map((p) => (
-            <option key={p.id} value={p.id}>{`${p.name} (${p.role})`}</option>
-          ))}
-        </select>
+        <span>Subject</span>
+        <input value={subject} maxLength={MAX_SUBJECT} onChange={(e) => setSubject(e.target.value)} />
       </label>
       <label className="field">
         <span>Message</span>
-        <textarea rows={5} maxLength={MAX_BODY} value={body} onChange={(e) => setBody(e.target.value)} />
+        <textarea rows={8} maxLength={MAX_BODY} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
-      <p className="muted small">Conversations are between adults on the team. Club admins can read every team message.</p>
+      {canAttach && <FilePicker files={files} />}
     </Modal>
   );
 }
 
-function Thread({ siteId, team, channel, onPosted, admin, timezone }) {
+// One message of a thread, like an email: who and when, then the text. One
+// already read folds to a line.
+function Mail({ m, folded, onToggle, onRemove, onDownload }) {
+  const name = m.mine ? "You" : m.author_name;
+  const time = whenLabel(m.at);
+  if (folded) {
+    return (
+      <button type="button" className="mail mail-folded" onClick={onToggle} aria-expanded={false}>
+        <strong>{name}</strong>
+        <span className="mail-snippet">{m.removed ? "Removed message" : m.body || "Files"}</span>
+        <span className="muted">{shortWhen(m.at)}</span>
+      </button>
+    );
+  }
+  return (
+    <article className="mail">
+      <header>
+        <button type="button" className="mail-from" onClick={onToggle} aria-expanded={true}>
+          <strong>{name}</strong>
+          {m.author_role && <span className="pill">{m.author_role}</span>}
+        </button>
+        <span className="muted">{time}</span>
+        {onRemove && !m.removed && <IconButton icon="trash" label="Remove message" className="danger" onClick={onRemove} />}
+      </header>
+      {m.removed ? (
+        <p className="muted message-removed">{m.removed_by === "admin" ? "Removed by a Club Manager or Admin." : "Removed by the writer."}</p>
+      ) : (
+        <>
+          {m.body && <p className="message-body">{m.body}</p>}
+          {m.attachments?.length > 0 && (
+            <ul className="message-files">
+              {m.attachments.map((a) => (
+                <li key={a.id}>
+                  <button className="btn btn-sm" onClick={() => onDownload(a)}>{a.name}</button>
+                  <span className="muted small">{fileSize(a.size)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+function Thread({ siteId, row, admin, onBack, onChanged }) {
+  const { team, channel, thread } = row;
   const [messages, setMessages] = useState(null);
   const [more, setMore] = useState(false);
+  const [open, setOpen] = useState(null); // ids shown whole
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [removing, setRemoving] = useState(null);
   const [removeError, setRemoveError] = useState("");
-  // Files for the next message: uploaded as soon as they're picked.
-  const [files, setFiles] = useState([]);
-  // Announcements: also email and/or text the team, now or at a set time.
-  const [also, setAlso] = useState({ email: false, sms: false, later: false, value: "" });
-  const [sentNote, setSentNote] = useState("");
-  const pickRef = useRef(null);
-  const endRef = useRef(null);
+  const files = useFiles(siteId, team.team_id, channel.id);
   const older = useRef(false);
+  const known = useRef(new Set());
 
-  // The newest page; older pages already loaded stay above it.
   const load = useCallback(async () => {
-    const page = await api.getChannel(siteId, team.team_id, channel.id);
+    const page = await (thread ? api.getMail(siteId, team.team_id, channel.id, thread) : api.getChannel(siteId, team.team_id, channel.id));
     setMessages((prev) => {
-      if (!prev) return page.messages;
+      if (!prev || thread) return page.messages;
+      // An older backend's running list: older pages already loaded stay above.
       const ids = new Set(page.messages.map((m) => m.message_id));
       return [...prev.filter((m) => !ids.has(m.message_id) && m.message_id < (page.messages[0]?.message_id || "")), ...page.messages];
     });
-    setMore((prev) => (older.current ? prev : page.more));
-  }, [siteId, team.team_id, channel.id]);
+    if (!older.current) setMore(page.more);
+    // The last one and what's new are open; the rest fold. Later checks for
+    // new ones leave alone what the reader folded.
+    const last = page.messages.at(-1);
+    const fresh = page.messages.filter((m) => !known.current.has(m.message_id) && (m === last || !("read_to" in page) || m.message_id > page.read_to));
+    page.messages.forEach((m) => known.current.add(m.message_id));
+    setOpen((prev) => new Set([...(prev || []), ...fresh.map((m) => m.message_id)]));
+  }, [siteId, team.team_id, channel.id, thread]);
 
   useEffect(() => {
-    older.current = false;
-    setMessages(null);
-    setError("");
-    load().catch((e) => setError(e.message));
+    load().then(onChanged, (e) => setError(e.message));
     const id = setInterval(() => document.visibilityState === "visible" && load().catch(() => {}), REFRESH_MS);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
-
-  const count = messages?.length || 0;
-  useEffect(() => {
-    if (!older.current) endRef.current?.scrollIntoView({ block: "nearest" });
-  }, [count]);
 
   async function loadOlder() {
     older.current = true;
@@ -128,41 +284,19 @@ function Thread({ siteId, team, channel, onPosted, admin, timezone }) {
     setMore(page.more);
   }
 
-  async function addFiles(list) {
-    setError("");
-    const picked = [...list].slice(0, MAX_FILES - files.length);
-    for (const file of picked) {
-      const key = `${file.name}-${file.size}-${Date.now()}-${Math.random()}`;
-      setFiles((prev) => [...prev, { key, name: file.name, size: file.size, status: "uploading" }]);
-      api.attachMessageFile(siteId, team.team_id, channel.id, file).then(
-        (id) => setFiles((prev) => prev.map((f) => (f.key === key ? { ...f, id, status: "ready" } : f))),
-        (err) => setFiles((prev) => prev.map((f) => (f.key === key ? { ...f, status: "error", error: err.message } : f)))
-      );
-    }
-  }
-
-  const uploading = files.some((f) => f.status === "uploading");
-  const ready = files.filter((f) => f.status === "ready");
-  const canSend = !busy && !uploading && (draft.trim() || ready.length > 0);
-
-  async function send(e) {
+  const ready = !busy && !files.uploading && (draft.trim() || files.ids.length > 0);
+  async function reply(e) {
     e.preventDefault();
-    if (!canSend) return;
+    if (!ready) return;
     setBusy(true);
     setError("");
     try {
-      const copy = channel.id === "announcements" && (also.email || also.sms)
-        ? { email: also.email, sms: also.sms, send_at: sendAt(also) } : null;
-      const { message, outbox } = await api.postMessage(siteId, team.team_id, channel.id, draft.trim(), null, ready.map((f) => f.id), copy);
-      older.current = false;
+      const { message } = await api.postMessage(siteId, team.team_id, channel.id, draft.trim(), null, files.ids, thread ? { thread } : {});
       setMessages((prev) => [...(prev || []), message]);
+      setOpen((prev) => new Set([...(prev || []), message.message_id]));
       setDraft("");
-      setFiles([]);
-      setAlso({ email: false, sms: false, later: false, value: "" });
-      setSentNote(!outbox ? "" : outbox.error ? `Posted, but the email/text wasn't sent: ${outbox.error}` :
-        outbox.status === "scheduled" ? `Email/text scheduled for ${whenLabel(outbox.send_at)} (Send email/text lists it).` :
-          "Also sent by email/text.");
-      onPosted();
+      files.clear();
+      onChanged();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -176,162 +310,150 @@ function Thread({ siteId, team, channel, onPosted, admin, timezone }) {
       const { message } = await api.removeMessage(siteId, team.team_id, channel.id, removing.message_id);
       setMessages((prev) => prev.map((m) => (m.message_id === message.message_id ? message : m)));
       setRemoving(null);
+      onChanged();
     } catch (e) {
       setRemoveError(e.message);
     }
   }
 
+  const toggle = (id) => setOpen((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const folded = messages?.filter((m) => !open?.has(m.message_id)).length || 0;
+
   return (
-    <article className="player-profile message-thread">
-      <div className="players-heading">
-        <div>
-          <h2>{channel.label}</h2>
-          <span className="muted small">
-            {team.name} · {WHO_READS[channel.kind === "direct" ? "direct" : channel.id]}
-          </span>
+    <section className="home-needs home-list mail-thread">
+      <header>
+        <div className="mail-title">
+          <IconButton icon="back" label="Back to the inbox" onClick={onBack} />
+          <div>
+            <h2>{subjectOf(row)}</h2>
+            <span className="label-with-tip muted">
+              {placeLabel(row)} <InfoTip>{whoReads(channel)}{admin && !channel.joined ? " You can read it because you run the club." : ""}</InfoTip>
+            </span>
+          </div>
         </div>
-      </div>
+        {folded > 0 && <button className="btn btn-sm" onClick={() => setOpen(new Set(messages.map((m) => m.message_id)))}>Open all</button>}
+      </header>
       {team.state === "closed" && (
         <p className="message-closed">
           This team&apos;s season ended {formatDate(team.season_end)}: messages are read-only, and are deleted 90 days after the season ends.
         </p>
       )}
-      {admin && !channel.joined && <p className="muted small">You&apos;re reading as a club admin.</p>}
-      <div className="message-list" aria-live="polite">
-        {more && (
-          <button className="btn btn-sm message-older" onClick={() => loadOlder().catch((e) => setError(e.message))}>
-            Earlier messages
-          </button>
-        )}
-        {messages === null && !error && <p className="muted small">Loading…</p>}
-        {messages?.length === 0 && <p className="muted small">No messages yet.</p>}
+      <div className="mail-list" aria-live="polite">
+        {more && <button className="btn btn-sm message-older" onClick={() => loadOlder().catch((e) => setError(e.message))}>Earlier messages</button>}
+        {messages === null && !error && <p className="muted">Loading…</p>}
         {messages?.map((m) => (
-          <div key={m.message_id} className={m.mine ? "message message-mine" : "message"}>
-            <div className="message-meta">
-              <strong>{m.mine ? "You" : m.author_name}</strong>
-              {m.author_role && <span className="pill">{m.author_role}</span>}
-              <span className="muted small">{when(m.at)}</span>
-              {!m.removed && (m.mine || admin) && (
-                <IconButton icon="trash" label="Remove message" className="danger message-remove" onClick={() => setRemoving(m)} />
-              )}
-            </div>
-            {m.removed ? (
-              <p className="muted small message-removed">{m.removed_by === "admin" ? "Removed by a club admin." : "Removed by the writer."}</p>
-            ) : (
-              <>
-                {m.body && <p className="message-body">{m.body}</p>}
-                {m.attachments?.length > 0 && (
-                  <ul className="message-files">
-                    {m.attachments.map((a) => (
-                      <li key={a.id}>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => api.downloadMessageFile(siteId, team.team_id, channel.id, m.message_id, a.id).catch((err) => setError(err.message))}
-                        >
-                          {a.name}
-                        </button>
-                        <span className="muted small">{fileSize(a.size)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </div>
+          <Mail key={m.message_id} m={m} folded={!open?.has(m.message_id)} onToggle={() => toggle(m.message_id)}
+            onRemove={(m.mine || admin) && channel.kind !== "inbox" ? () => { setRemoveError(""); setRemoving(m); } : null}
+            onDownload={(a) => api.downloadMessageFile(siteId, team.team_id, channel.id, m.message_id, a.id).catch((err) => setError(err.message))} />
         ))}
-        <div ref={endRef} />
       </div>
       {error && <p className="error-text">{error}</p>}
-      {channel.can_post && (
-        <form className="message-compose" onSubmit={send}>
-          <textarea
-            rows={3}
-            maxLength={MAX_BODY}
-            placeholder={channel.id === "announcements" ? "Write an announcement for the whole team" : "Write a message"}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(e);
-            }}
-          />
-          {files.length > 0 && (
-            <ul className="message-files message-files-pending">
-              {files.map((f) => (
-                <li key={f.key} className={f.status === "error" ? "error-text" : ""}>
-                  <span>
-                    {f.name} <span className="muted small">{f.status === "uploading" ? "Uploading…" : f.status === "error" ? f.error : fileSize(f.size)}</span>
-                  </span>
-                  <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove ${f.name}`}
-                    onClick={() => setFiles((prev) => prev.filter((x) => x.key !== f.key))}>
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {channel.id === "announcements" && (
-            <div className="message-also">
-              <label className="checkbox"><input type="checkbox" checked={also.email} onChange={(e) => setAlso({ ...also, email: e.target.checked })} /> Also email it</label>
-              <label className="checkbox"><input type="checkbox" checked={also.sms} onChange={(e) => setAlso({ ...also, sms: e.target.checked })} /> Also text it</label>
-              {(also.email || also.sms) && (
-                <SendTime later={also.later} value={also.value} sms={also.sms} timezone={timezone}
-                  onChange={({ later, value }) => setAlso({ ...also, later, value: value ?? also.value })} />
-              )}
-            </div>
-          )}
-          {sentNote && <p className="muted small">{sentNote}</p>}
+      {canReply(row) && messages && (
+        <form className="mail-reply" onSubmit={reply}>
+          <label className="field">
+            <span>Reply to {channel.label}</span>
+            <textarea rows={4} maxLength={MAX_BODY} value={draft} onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) reply(e);
+              }} />
+          </label>
           <div className="message-compose-bar">
-            <span className="message-compose-tools">
-              {channel.can_attach && (
-                <>
-                  <input ref={pickRef} type="file" hidden multiple accept={ATTACH_ACCEPT}
-                    onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-                  <button type="button" className="btn btn-sm" disabled={files.length >= MAX_FILES} onClick={() => pickRef.current?.click()}>
-                    Attach file
-                  </button>
-                </>
-              )}
-              <span className="muted small">
-                {draft.length > MAX_BODY - 200
-                  ? `${draft.length} / ${MAX_BODY}`
-                  : channel.can_attach
-                    ? "PDF, JPEG or PNG up to 10 MB, 5 per message"
-                    : "⌘/Ctrl + Enter to send"}
-              </span>
-            </span>
-            <button className="btn btn-primary" disabled={!canSend}>
-              {busy ? "Sending…" : "Send"}
-            </button>
+            {channel.can_attach ? <FilePicker files={files} /> : <span />}
+            <button className="btn btn-primary" disabled={!ready}>{busy ? "Sending…" : "Reply"}</button>
           </div>
         </form>
       )}
       {removing && (
-        <ConfirmModal
-          title="Remove message"
-          confirmLabel="Remove"
-          error={removeError}
+        <ConfirmModal title="Remove message" confirmLabel="Remove" error={removeError}
           message="Its text is removed for everyone. The message's place stays, marked as removed."
-          onConfirm={remove}
-          onClose={() => setRemoving(null)}
-        />
+          onConfirm={remove} onClose={() => setRemoving(null)} />
       )}
-    </article>
+    </section>
   );
 }
 
-export default function Messages({ siteId }) {
+function Inbox({ rows, teams, admin, view, setView, onOpen }) {
+  const shown = filterInbox(rows, view);
+  return (
+    <section className="home-needs home-list">
+      <header>
+        <h2>Inbox</h2>
+        <div className="home-list-tools mail-tools">
+          <select aria-label="Show" value={view.show} onChange={(e) => setView({ ...view, show: e.target.value })}>
+            <option value="">All messages</option>
+            <option value="unread">Unread</option>
+            {admin && <option value="mine">Sent to me</option>}
+            {teams.length > 1 && teams.map((t) => <option key={t.team_id} value={t.team_id}>{[t.name, t.division].filter(Boolean).join(" · ")}</option>)}
+          </select>
+          <input type="search" aria-label="Find a message" placeholder="Find" value={view.find} onChange={(e) => setView({ ...view, find: e.target.value })} />
+        </div>
+      </header>
+      {!shown.length ? (
+        <p className="muted">{rows.length ? "No messages match." : teams.length ? "No messages yet." : "No teams to message yet. You'll see your team here once you're its coach, or a parent or player on it."}</p>
+      ) : (
+        <table className="home-table home-table-compact mail-table">
+          <thead>
+            <tr><th>From</th><th>Subject</th><th>With</th><th>Date</th></tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.key} className={`row-opens${r.unread ? " unread" : ""}`} onClick={() => onOpen(r)}>
+                <td>
+                  <span className="mail-names">
+                    <span>{r.names.length > 3 ? `${r.names.slice(0, 2).join(", ")} and ${r.names.length - 2} more` : r.names.join(", ") || "—"}</span>
+                    {r.count > 1 && <span className="muted">({r.count})</span>}
+                  </span>
+                </td>
+                <td className="home-table-lead">
+                  <span className="mail-subject">
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r); }} aria-label={`${subjectOf(r)}${r.unread ? ", unread" : ""}`}>
+                      {subjectOf(r)}
+                    </button>
+                    {r.files && <IconLabel className="grid-icon" icon="clip" label="Has files" />}
+                    {r.snippet && r.snippet !== subjectOf(r) && <span className="mail-snippet">{r.snippet}</span>}
+                  </span>
+                </td>
+                <td><span className="one-line" title={placeLabel(r)}>{placeLabel(r)}</span></td>
+                <td><span className="one-line" title={whenLabel(r.at)}>{shortWhen(r.at)}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+const isSender = (t) => t.roles?.some((r) => r === "coach" || r === "team_parent");
+
+// `site`: for the band; `startTab`: "sent" from an old Send email/text link.
+export default function Messages({ siteId, site, startTab }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(null); // {teamId, channel}
-  const [starting, setStarting] = useState(null);
+  const [tab, setTab] = useState(startTab || "inbox");
+  const [openKey, setOpenKey] = useState(null); // the thread that's open
+  const [view, setView] = useState({ show: "", find: "" });
+  const [writing, setWriting] = useState(false);
+  const [outbox, setOutbox] = useState(null); // sent and scheduled announcements, for who may send
+  const [composing, setComposing] = useState(null); // { row | null }
+  const [lists, setLists] = useState(false);
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(
     () =>
-      api.getMessages(siteId).then(setData, (e) => {
+      api.getMessages(siteId).then((found) => {
+        const inbox = { id: "inbox", label: "Announcements", kind: "inbox", joined: true, can_post: false, ...found.inbox };
+        const club = { team_id: CLUB, name: site?.name || "Club", state: "open", roles: [], people: [], channels: [inbox] };
+        setData({ ...found, teams: [...(found.inbox ? [club] : []), ...found.teams] });
+      }, (e) => {
         if (e.status === 404) setData({ teams: [], admin: false });
         else setError(e.message);
       }),
-    [siteId]
+    [siteId, site?.name]
   );
   useEffect(() => {
     load();
@@ -339,80 +461,79 @@ export default function Messages({ siteId }) {
     return () => clearInterval(id);
   }, [load]);
 
-  const teams = data?.teams || [];
-  const pick = selected && teams.find((t) => t.team_id === selected.teamId);
-  const team = pick || teams[0];
-  const channel =
-    (pick && team.channels.find((c) => c.id === selected.channel)) ||
-    team?.channels.find((c) => c.unread) ||
-    team?.channels[0];
-
-  // Opening a channel reads it.
-  const open = (teamId, channelId) => {
-    setSelected({ teamId, channel: channelId });
-    setData((d) => ({
-      ...d,
-      teams: d.teams.map((t) => (t.team_id !== teamId ? t : { ...t, channels: t.channels.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)) })),
-    }));
-  };
-
-  async function startConversation(to, body) {
-    const result = await api.postMessage(siteId, starting.team_id, "direct", body, to);
-    setStarting(null);
-    await load();
-    setSelected({ teamId: starting.team_id, channel: result.channel });
-  }
+  const canSend = !!data && (data.can_send ?? (data.admin || data.teams.some(isSender)));
+  const loadOutbox = useCallback(() => api.getOutbox(siteId).then(setOutbox, (e) => setNotice(e.message)), [siteId]);
+  useEffect(() => {
+    if (canSend) loadOutbox();
+  }, [canSend, loadOutbox]);
 
   if (error) return <p className="error-text">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
 
+  const put = (row) => setOutbox((o) => ({ ...o, rows: [row, ...o.rows.filter((r) => r.outbox_id !== row.outbox_id)] }));
+  const rows = inboxOf(data);
+  const open = rows.find((r) => r.key === openKey);
+  const unread = rows.filter((r) => r.unread && r !== open).length;
+  const waiting = outbox?.rows.filter((r) => r.status === "scheduled").length || 0;
+  const book = addressBook(data.teams);
+  const tabs = [
+    ["inbox", "Inbox", "message", unread ? `${unread} unread` : null],
+    ...(canSend ? [["sent", "Announcements", "send", waiting ? `${waiting} scheduled` : null]] : []),
+    ["notify", "Notifications", "bell", null],
+  ];
+  const shown = tabs.some(([key]) => key === tab) ? tab : "inbox";
+  // Who has no choices of their own: players (a parent picks), and on an
+  // older backend staff without a family.
+  const noChoices = data.by_preference || data.teams.some((t) => t.roles?.includes("player"))
+    ? "Your parent picks how you hear from the club, in My Family."
+    : "Choosing your own notifications needs the latest backend deploy.";
+  const go = (next, key = null) => {
+    setNotice("");
+    setTab(next);
+    setOpenKey(key);
+  };
+
   return (
-    <div className="players-page">
-      <div className="players-heading">
-        <h1>Messages</h1>
-      </div>
-      <p className="muted">
-        Team announcements and conversations, seen here when you sign in (no emails yet). Club admins can read every team&apos;s messages.
-      </p>
-      {!teams.length ? (
-        <p className="muted">
-          No teams to message yet. You&apos;ll see your team here once you&apos;re its coach, or a parent or player on it.
-        </p>
-      ) : (
-        <div className="player-layout">
-          <aside className="player-directory">
-            <div className="player-list message-teams" aria-label="Teams and conversations">
-              {teams.map((t) => (
-                <section key={t.team_id} className="message-team">
-                  <h3>
-                    {t.name}
-                    {t.division && <span className="muted small"> · {t.division}</span>}
-                  </h3>
-                  {t.state === "closed" && <span className="pill">Season ended · read-only</span>}
-                  {t.channels.map((c) => (
-                    <button key={c.id} aria-pressed={team === t && channel?.id === c.id} onClick={() => open(t.team_id, c.id)}>
-                      <span className="message-channel">
-                        <strong>{c.label}</strong>
-                        {c.unread > 0 && <span className="message-unread" aria-label={`${c.unread} unread`}>{c.unread}</span>}
-                      </span>
-                      {c.last_at > 0 && <span>{when(c.last_at)}</span>}
-                    </button>
-                  ))}
-                  {t.people.length > 0 && t.state === "open" && (
-                    <button className="btn btn-sm message-new" onClick={() => setStarting(t)}>+ New message</button>
-                  )}
-                </section>
-              ))}
-            </div>
-          </aside>
-          {team && channel ? (
-            <Thread key={`${team.team_id}/${channel.id}`} siteId={siteId} team={team} channel={channel} admin={data.admin} timezone={data.timezone} onPosted={load} />
-          ) : (
-            <p className="muted">Nothing to read on this team yet.</p>
-          )}
-        </div>
+    <div className="home-look">
+      <SectionBand site={site || {}} title="Messages" note={unread ? `${unread} unread.` : "You're all caught up."}
+        tip={data.admin ? "Messages from every team, and the club's announcements." : "Messages with your teams, and the club's announcements. Club Managers and Admins can read every message."}
+        actions={
+          <>
+            {canSend && outbox?.club && <button className="home-band-button" onClick={() => setLists(true)}>Lists</button>}
+            {canSend && outbox && <button className="home-band-button" onClick={() => { setNotice(""); setComposing({ row: null }); }}>+ New announcement</button>}
+            {book.length > 0 && <button className="home-band-button solid" onClick={() => { setNotice(""); setWriting(true); }}>+ New message</button>}
+          </>
+        }>
+        <BandTabs label="Messages" value={shown} onChange={(t) => go(t)} tabs={tabs} />
+      </SectionBand>
+      {notice && <p className="muted" role="status">{notice}</p>}
+      {shown === "notify" && <ContactPreferences siteId={siteId} missing={noChoices} />}
+      {shown === "sent" && (outbox
+        ? <Announcements siteId={siteId} data={outbox} onEdit={(row) => { setNotice(""); setComposing({ row }); }} onChanged={put} />
+        : <p className="muted">Loading…</p>)}
+      {shown === "inbox" && (open
+        ? <Thread key={open.key} siteId={siteId} row={open} admin={data.admin} onBack={() => go("inbox")} onChanged={load} />
+        : <Inbox rows={rows} teams={data.teams} admin={data.admin} view={view} setView={setView} onOpen={(r) => go("inbox", r.key)} />)}
+      {writing && (
+        <NewMessage siteId={siteId} book={book} threads={!!data.threads} maxRecipients={data.max_recipients || 1} onClose={() => setWriting(false)}
+          onSent={async (key, said = "") => {
+            setWriting(false);
+            await load();
+            go("inbox", key);
+            setNotice(said);
+          }} />
       )}
-      {starting && <NewConversation team={starting} onSend={startConversation} onClose={() => setStarting(null)} />}
+      {composing && (
+        <Composer siteId={siteId} data={outbox} row={composing.row} onClose={() => setComposing(null)}
+          onSaved={(row) => {
+            put(row);
+            setComposing(null);
+            go("sent");
+            setNotice(row.status === "sent" ? `Sent: ${results(row)}.` : `Scheduled for ${whenLabel(row.send_at)}.`);
+            load();
+          }} />
+      )}
+      {lists && <ListsModal siteId={siteId} data={outbox} onClose={() => setLists(false)} onSaved={() => { setLists(false); loadOutbox(); }} />}
     </div>
   );
 }

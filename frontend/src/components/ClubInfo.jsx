@@ -634,7 +634,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
           )}
           {key === "payments" && !canEditPayments && (
             <p className="muted">
-              Only club admins change payment methods, since this is where families send money.{" "}
+              Only Admins change payment methods, since this is where families send money.{" "}
               {(values.payments || []).length
                 ? `This club lists ${values.payments.length} payment method${values.payments.length === 1 ? "" : "s"}.`
                 : "None are set up yet."}
@@ -648,7 +648,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
             />
           )}
           {key === "store" && !canEditPayments && (
-            <p className="muted">Only club admins change the store, since it sets prices.</p>
+            <p className="muted">Only Admins change the store, since it sets prices.</p>
           )}
           {key === "store" && canEditPayments && (
             <StoreItems items={values.store || []} onChange={(store) => editInfo({ store })} />

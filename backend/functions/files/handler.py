@@ -326,7 +326,7 @@ def handler(event, context):
     if method == "POST" and is_download:
         return _download(f, access, json_body(event), email)
     if access != "admin":
-        return json_response(403, {"error": "Only club admins can change files."})
+        return json_response(403, {"error": "Only Club Managers can change files."})
 
     if method == "PUT":
         body = json_body(event)

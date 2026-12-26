@@ -11,7 +11,7 @@ import { Icon } from "./Icons.jsx";
 
 const TOOL_ICONS = {
   pages: "layout", schedule: "calendar", sponsors: "star", players: "shirt", parents: "users", family: "users", team: "users",
-  teams: "shield", registration: "clipboard", billing: "card", messages: "message", send: "send", signups: "hand", info: "info",
+  teams: "shield", registration: "clipboard", billing: "card", messages: "message", signups: "hand", info: "info",
   staff: "lock", activity: "clock", me: "shirt",
 };
 
@@ -129,7 +129,7 @@ function NeedsYou({ site, tools }) {
 
   const rows = taskRows(tasks || []);
   if (unread > 0) {
-    rows.push({ key: "unread", title: `${unread} unread ${unread === 1 ? "message" : "messages"}`, detail: "From your teams", action: "messages", button: "Open" });
+    rows.push({ key: "unread", title: `${unread} unread ${unread === 1 ? "message" : "messages"}`, detail: "From your club and teams", action: "messages", button: "Open" });
   }
   if (!hasTasks && !rows.length) return null;
   const loading = hasTasks && !tasks && !error;

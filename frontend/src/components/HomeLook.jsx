@@ -2,7 +2,7 @@ import { bandColors } from "../home.js";
 import { Icon } from "./Icons.jsx";
 import { InfoTip } from "./InfoTip.jsx";
 
-// Home's look for a club screen (Edit Content, Sponsors): the band in the
+// Home's look for a club screen (Content, Sponsors): the band in the
 // club's color, then white boxes (`home-needs`) as wide as it.
 
 // The band: the screen's name, a line on how things stand (`note`; `tip`
@@ -42,7 +42,7 @@ export function BandTabs({ label, tabs, value, onChange }) {
         <button key={key} type="button" role="tab" aria-selected={value === key} onClick={() => pick(key)}>
           <Icon name={icon} size={20} />
           <strong>{name}</strong>
-          <span className="band-tab-count">{count}</span>
+          {count != null && <span className="band-tab-count">{count}</span>}
         </button>
       ))}
     </div>

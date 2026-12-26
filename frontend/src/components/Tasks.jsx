@@ -10,7 +10,7 @@ import { ACTIONS, WORKSPACES, workspaceHref } from "../workspaces.js";
 const GROUPS = [
   { kind: "family_approval", title: "Families to approve", action: "parents", hint: "Joined online. Until approved they can only register and pay." },
   { kind: "registration_review", title: "Registrations to review", action: "registration", hint: "Accept, waitlist or decline." },
-  { kind: "waitlist_spot", title: "Waitlisted with room now", action: "registration", hint: "Their division has open spots." },
+  { kind: "waitlist_spot", title: "Waitlisted with room now", action: "registration", hint: "Their program has open spots." },
   { kind: "refund", title: "Refunds to decide", action: "billing", hint: "Paid at registration, then declined or withdrawn. Refund it, or leave it as credit." },
   { kind: "overdue", title: "Overdue balances", action: "billing", hint: "Charges past their due date." },
 ];

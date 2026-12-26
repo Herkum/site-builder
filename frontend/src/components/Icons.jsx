@@ -102,6 +102,11 @@ const PATHS = {
   clipboard: <path d="M6 4h12v17H6zM9 2h6v4H9zM9 14l2 2 4-4" />,
   card: <path d="M3 5h18v14H3zM3 10h18M7 15h4" />,
   message: <path d="M4 4h16v12H9l-5 4z" />,
+  back: <path d="M19 12H5M12 19l-7-7 7-7" />,
+  clip: <path d="m21 11-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" />,
+  tag: <path d="M3 12V4h8l9.5 9.5a2 2 0 0 1 0 2.8l-4.7 4.7a2 2 0 0 1-2.8 0zM7.5 8.5h.01" />,
+  alert: <path d="M12 4 2.5 20h19zM12 10v4M12 17v.5" />,
+  bell: <path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4" />,
   send: <path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />,
   hand: <path d="M8 13V5a2 2 0 0 1 4 0v6M12 11V4a2 2 0 0 1 4 0v8M16 12V7a2 2 0 0 1 4 0v8a7 7 0 0 1-13 3l-3-5a2 2 0 0 1 4-1" />,
   info: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 11v5M12 8h.01" />,
@@ -121,6 +126,8 @@ const PATHS = {
     </>
   ),
   copy: <path d="M9 9h11v11H9zM5 15H4V4h11v1" />,
+  chart: <path d="M4 4v16h16M8.5 16v-4M13 16V8M17.5 16v-6" />,
+  shuffle: <path d="M3 7h4l10 10h4M18 14l3 3-3 3M3 17h4l2.5-2.5M14.5 9.5 17 7h4M18 4l3 3-3 3" />,
   plus: <path d="M12 5v14M5 12h14" />,
   sliders: <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" />,
   chevron: <path d="m7 10 5 5 5-5" />,
@@ -218,7 +225,7 @@ export function IconLabel({ icon, label, className = "" }) {
   );
 }
 
-// An icon in a tile, where a row has no picture (Edit Content, Sponsors).
+// An icon in a tile, where a row has no picture (Content, Sponsors).
 export function IconTile({ icon }) {
   return (
     <span className="home-list-media home-list-icon" aria-hidden="true">

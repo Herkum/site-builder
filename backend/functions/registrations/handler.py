@@ -3,11 +3,12 @@ import os
 import re
 import time
 import uuid
+from datetime import date as Date, timedelta
 
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (RUNS_CLUB, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, person_of, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
+from common import (RUNS_CLUB, app_link, audited, caller_email, caller_families, club_today, family_players, family_sign_in_emails, json_body, json_response, payment_terms, person_of, query_all, refresh_site, save_family, send_email, staff_member, staff_roles, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -30,9 +31,9 @@ discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
 # recorded in Billing, which says whether it's paid. Parents see `open` programs while
 # registration runs (the program's dates, else its season's), submit
 # (pending, or waitlisted when full) and withdraw until accepted; accepting
-# puts the child on the division's team (_place). Parent routes are under
+# puts the child on the team staff pick (_team_for, _place). Parent routes are under
 # /family/registrations; the rest are admins'.
-PROGRAM_TEXT = {"name": 100, "location": 100, "summary": 1000}
+PROGRAM_TEXT = {"name": 100, "location": 100, "schedule": 200, "summary": 1000}
 DIVISION_TEXT = {"name": 60, "schedule": 100}
 PROGRAM_STATUSES = ("draft", "open", "closed")
 STATUSES = ("pending", "accepted", "waitlisted", "declined", "withdrawn")
@@ -81,10 +82,31 @@ def _name(row):
 # inbox): a registration received, and staff's accept / waitlist / decline.
 EMAIL_STATUS = {
     "pending": ("received", "The club will review it and let you know."),
-    "waitlisted": ("waitlisted", "The division is full, so {child} is on the waitlist. The club will let you know if a spot opens."),
+    "waitlisted": ("waitlisted", "It's full, so {child} is on the waitlist. The club will let you know if a spot opens."),
     "accepted": ("accepted", "{child} is in! Any registration fee is now on your Billing statement."),
     "declined": ("declined", "The club couldn't take this registration. Contact the club with any questions."),
 }
+
+
+def _ordinal(day):
+    return f"{day}{'th' if 10 < day < 14 else {1: 'st', 2: 'nd', 3: 'rd'}.get(day % 10, 'th')}"
+
+
+def _terms_text(site, registration, status):
+    """What the registration costs, when it's due and by when the club must
+    receive it, for the family's emails ("" once declined or withdrawn)."""
+    terms, lines = payment_terms(site), []
+    fee, monthly, months = (int(registration.get(k) or 0) for k in ("fee_cents", "monthly_cents", "months"))
+    if status not in ACTIVE:
+        return ""
+    if fee:
+        lines.append(f"- Registration fee: ${fee / 100:,.2f}, {'due now' if status == 'accepted' else 'due when the club accepts'}"
+                     + (f"; the club must receive it within {terms['fee_days']} days of accepting" if terms["fee_days"] else ""))
+    if monthly:
+        lines.append(f"- Monthly fee: ${monthly / 100:,.2f}" + (f" for {months} months" if months else "")
+                     + f", due on the {_ordinal(terms['due_day'])} of each month"
+                     + (f"; the club must receive it by the {_ordinal(terms['received_day'])}" if terms["received_day"] else ""))
+    return "Payment:\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
 def _email_family(site_id, registration, family=None, *, submitted=False):
@@ -102,7 +124,7 @@ def _email_family(site_id, registration, family=None, *, submitted=False):
     what = " · ".join(filter(None, (program.get("name"), division.get("name"))))
     send_email(family_sign_in_emails(family or {}),
                f"{club}: {child}'s registration {word}",
-               f"{child}'s registration for {what} was {word}.\n\n{line.format(child=child)}\n\n"
+               f"{child}'s registration for {what} was {word}.\n\n{line.format(child=child)}\n\n{_terms_text(site, registration, status)}"
                f"See your registrations: {app_link(f'#/sites/{site_id}/parent/registration')}\n\n{club}")
 
 
@@ -191,6 +213,12 @@ def _apply_program(program, body, site_id, registrations):
         if months is None:
             return f"Months is a number up to {MAX_MONTHS} (blank = until they withdraw)."
         program["months"] = months
+    # How many registrations the program takes, over all its divisions.
+    if "capacity" in body:
+        capacity = _whole(body.get("capacity") or 0, MAX_CAPACITY)
+        if capacity is None:
+            return "Capacity is a number of players (blank = no limit)."
+        program["capacity"] = capacity
     if "waivers" in body:
         error = _apply_waivers(program, body["waivers"])
         if error:
@@ -339,6 +367,20 @@ def _accepted(registrations, division_id, skip=None):
                and r["registration_id"] != skip)
 
 
+def _full(program, division, registrations, skip=None):
+    """(name, taken, capacity) of what is full, else None: the program
+    (counting all its divisions), or a division with a limit of its own
+    (from before programs had one)."""
+    capacity = int(program.get("capacity") or 0)
+    taken = sum(1 for r in registrations if r["program_id"] == program["program_id"] and r["status"] == "accepted"
+                and r["registration_id"] != skip)
+    if capacity and taken >= capacity:
+        return program.get("name") or "This program", taken, capacity
+    capacity = int(division.get("capacity") or 0)
+    taken = _accepted(registrations, division["division_id"], skip=skip)
+    return (division["name"], taken, capacity) if capacity and taken >= capacity else None
+
+
 def _money(program):
     """A program's fees, to tell whether a save changed them: the program's,
     and each division's own ({division_id: (fee, monthly)}; None = none)."""
@@ -354,9 +396,8 @@ def _fees_changed(before, after):
     return any(fees != before[1].get(division_id, (None, None)) for division_id, fees in after[1].items())
 
 
-FEES_ERROR = "Only club admins and accounting set fees. Save without changing them, or ask them."
-FEES_ONLY_ERROR = ("Accounting sets fees only. Programs, seasons, divisions, statuses and notes are for club admins "
-                   "and managers.")
+FEES_ERROR = "Only Admins and Accounting set fees. Save without changing them, or ask them."
+FEES_ONLY_ERROR = "Accounting sets fees only. Programs, seasons, divisions, statuses and notes are for Club Managers."
 
 
 def _without_fees(program):
@@ -368,6 +409,8 @@ def _without_fees(program):
     # saving them unchanged isn't a change.
     rest.setdefault("waivers", [])
     rest.setdefault("questions", [])
+    rest.setdefault("schedule", "")
+    rest.setdefault("capacity", 0)
     rest.setdefault("donation", {"on": False, "amounts": [], "message": ""})
     return rest
 
@@ -446,8 +489,9 @@ def _discounts(site_id, body, email, code, method):
         code = _clean_code(body.get("code"))
         if not CODE_RE.match(code):
             return json_response(400, {"error": "Codes are 3-20 letters, digits or dashes."})
-        discount = {"site_id": site_id, "code": code, "uses": 0, "created_at": _now(), "created_by": email}
+        discount = {"site_id": site_id, "code": code, "uses": 0}
         error = _apply_discount(discount, body, site_id)
+        discount.update(created_at=_now(), created_by=email)
         if error:
             return json_response(400, {"error": error})
         try:
@@ -524,6 +568,18 @@ def _apply_discount(discount, body, site_id):
         if not isinstance(applies, list) or not applies or any(a not in ("registration", "bills") for a in applies):
             return "A code works on registration fees, bills, or both."
         discount["applies"] = sorted(set(applies))
+    # A code for registration names its program. (An older one without works
+    # for every program until it's edited; it can still be turned off.)
+    if (not discount.get("created_at") or "program_ids" in body or "applies" in body) and discount["active"] \
+            and "registration" in discount["applies"] and not discount["program_ids"]:
+        return "Pick the program this code is for."
+    # One family only ("" = any).
+    if "family_id" in body or "family_id" not in discount:
+        family_id = str(body.get("family_id") or "")
+        if family_id and family_id != discount.get("family_id") and not families_table.get_item(
+                Key={"site_id": site_id, "family_id": family_id}).get("Item"):
+            return "That family no longer exists. Pick another."
+        discount["family_id"] = family_id
     return None
 
 
@@ -542,6 +598,8 @@ def _discount_for(site, code, program, family, registrations):
         return None, bad
     if discount.get("program_ids") and program["program_id"] not in discount["program_ids"]:
         return None, bad
+    if discount.get("family_id") and discount["family_id"] != family["family_id"]:
+        return None, "That code is for another family."
     if discount.get("expires") and club_today(site) > discount["expires"]:
         return None, "That code has expired."
     if discount.get("max_uses") and discount.get("uses", 0) >= discount["max_uses"]:
@@ -632,6 +690,10 @@ def _fee_charge(site_id, registration_id):
                  if e.get("registration_id") == registration_id and e.get("kind") == "charge" and not e.get("voided_at")), None)
 
 
+def _days_after(day, days):
+    return (Date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
 def _fee_actions(registration, program, division, email, moved):
     """Transaction actions posting an accepted registration's fee to Billing:
     a charge to the family for the child (none for a free division, or when
@@ -649,9 +711,12 @@ def _fee_actions(registration, program, division, email, moved):
     if existing or not fee:
         return actions
     site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
+    today = club_today(site) if site else time.strftime("%Y-%m-%d")
+    days = payment_terms(site)["fee_days"]
     charge = {
         "site_id": site_id, "entry_id": str(uuid.uuid4()), "family_id": registration["family_id"], "kind": "charge",
-        "amount_cents": fee, "date": club_today(site) if site else time.strftime("%Y-%m-%d"), "due_date": "",
+        "amount_cents": fee, "date": today, "due_date": _days_after(today, days) if days else "",
+        "program_id": registration.get("program_id", ""),
         "description": f"{program.get('name') or 'Program'} · {division.get('name') or 'Division'} registration",
         "player_id": registration.get("roster_player_id") or registration.get("player_id", ""),
         "player_name": _name(registration), "registration_id": registration["registration_id"],
@@ -703,12 +768,21 @@ def _player_links(player):
     return {"player": {own} if own else set()}
 
 
-def _place(site_id, registration, division, family):
-    """Puts an accepted child on the division's team. Returns (error,
+def _team_for(site_id, division, picked):
+    """(error, team_id) an accepted child joins: the one staff `picked` (""
+    = none), else the one an older program set on the division."""
+    if picked is None:
+        return None, division.get("team_id") or ""
+    if picked and not teams_table.get_item(Key={"site_id": site_id, "team_id": picked}).get("Item"):
+        return "That team no longer exists. Pick another.", ""
+    return None, picked
+
+
+def _place(site_id, registration, division, family, team_id):
+    """Puts an accepted child on the team. Returns (error,
     roster_player_id, writes): the child's row on that team, or a family
     row of theirs with no team moved onto it, else a new row with their
     details (the family links it)."""
-    team_id = division.get("team_id") or ""
     if not team_id:
         return None, "", []
     if not teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"):
@@ -817,16 +891,18 @@ def _admin_registration(site_id, body, email, registration_id, method, may_set_f
     if accepting:
         lock = [_accept_lock(program)]  # `program` was read before the count below
         registrations = query_all(registrations_table, site_id)
-        capacity = division.get("capacity") or 0
-        taken = _accepted(registrations, division["division_id"], skip=registration["registration_id"])
-        if capacity and taken >= capacity:
-            return json_response(400, {"error": f"{division['name']} is full ({taken} of {capacity}). "
+        full = _full(program, division, registrations, skip=registration["registration_id"])
+        if full:
+            return json_response(400, {"error": f"{full[0]} is full ({full[1]} of {full[2]}). "
                                                 "Raise its capacity first, or waitlist this registration."})
         family = families_table.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item")
         if family is None:
             return json_response(400, {"error": "This registration's family was deleted."})
         original = dict(family)
-        error, roster_id, writes = _place(site_id, registration, division, family)
+        error, team_id = _team_for(site_id, division, str(body["team_id"] or "") if "team_id" in body else None)
+        if error:
+            return json_response(400, {"error": error})
+        error, roster_id, writes = _place(site_id, registration, division, family, team_id)
         if error:
             return json_response(400, {"error": error})
         registration["roster_player_id"] = roster_id
@@ -903,8 +979,7 @@ def _submit(site_id, family, body, email, *, admin=False):
     # A child may take several divisions of a program, each once.
     if _duplicate(registrations, division["division_id"], family, child):
         return json_response(400, {"error": f"{_name(child)} is already registered for {program['name']} · {division['name']}."})
-    capacity = division.get("capacity") or 0
-    full = capacity and _accepted(registrations, division["division_id"]) >= capacity
+    full = _full(program, division, registrations)
     status = body.get("status") if admin and body.get("status") in ACTIVE else "waitlisted" if full else "pending"
     if status == "accepted":
         status = "pending"  # admins accept with a PUT, which places the child
@@ -1004,12 +1079,11 @@ def _parent_view(site, families):
         divisions = []
         for d in p.get("divisions") or []:
             team = teams.get(d.get("team_id")) or {}
-            capacity = d.get("capacity") or 0
             divisions.append({**{k: d.get(k) for k in ("division_id", "name", "schedule")}, **_fees(p, d),
                               "team": team.get("name", ""),
-                              "full": bool(capacity and _accepted(registrations, d["division_id"]) >= capacity)})
+                              "full": bool(_full(p, d, registrations))})
         programs.append({
-            **{k: p.get(k, "") for k in ("program_id", "name", "location", "summary")},
+            **{k: p.get(k, "") for k in ("program_id", "name", "location", "schedule", "summary")},
             "season": season.get("name", ""), "start_date": season.get("start_date", ""),
             "end_date": season.get("end_date", ""),
             "registration_closes": p.get("registration_closes") or season.get("registration_closes") or "",
@@ -1035,6 +1109,7 @@ def _parent_view(site, families):
     return json_response(200, {
         "programs": programs,
         "online": online,
+        "terms": payment_terms(site),
         "registrations": [{**{k: v for k, v in r.items() if k not in ("admin_note", "paid_by", "site_id")},
                            "paid_ahead": r["registration_id"] in paid_ahead, "pay_now": pay_now(r)} for r in mine],
         "children": children,
@@ -1088,8 +1163,8 @@ def _parent(site, email, method, body, registration_id, check_code=False):
 
 
 # Monthly fees (a division's monthly_cents for `months`, 0 = until withdrawn
-# or the season ends) post to Billing on the 1st of each month in the club's
-# time zone: one charge per accepted registration per month, from the month
+# or the season ends) post to Billing on the club's due day (payment_terms, the 1st unless
+# changed) in its time zone: one charge per accepted registration per month, from the month
 # it was accepted (or the season starts, if later). A daily run catches up;
 # each charge's id is fixed by registration and month, so nothing is billed
 # twice. Months before automatic billing started were billed by hand.
@@ -1121,24 +1196,32 @@ def _bill_monthly():
     billed = 0
     kwargs = {}
     while True:
-        page = sites_table.scan(ProjectionExpression="site_id, info", **kwargs)
+        page = sites_table.scan(ProjectionExpression="site_id, info, billing_settings", **kwargs)
         for site in page.get("Items", []):
             site_id = site["site_id"]
             due = [r for r in query_all(registrations_table, site_id)
                    if r.get("status") == "accepted" and int(r.get("monthly_cents") or 0) > 0]
             if not due:
                 continue
-            today = club_today(site)
+            today, terms = club_today(site), payment_terms(site)
             programs = {p["program_id"]: p for p in query_all(programs_table, site_id)}
             seasons = {s["season_id"]: s for s in query_all(seasons_table, site_id)}
             for r in due:
                 program = programs.get(r.get("program_id")) or {}
                 division = next((d for d in program.get("divisions") or [] if d.get("division_id") == r.get("division_id")), {})
                 for month in _months_due(r, seasons.get(program.get("season_id")), today[:7]):
+                    # Billed on the club's due day (or the day accepted, if
+                    # later), to be received as many days on as its terms say.
+                    day = f"{month}-{terms['due_day']:02d}"
+                    if day > today:
+                        continue
+                    day = max(day, str(r.get("accepted_at") or ""))
+                    grace = terms["received_day"] - terms["due_day"] if terms["received_day"] else None
                     charge = {
                         "site_id": site_id, "entry_id": f"monthly-{r['registration_id']}-{month}", "family_id": r["family_id"],
                         "kind": "charge", "amount_cents": int(r["monthly_cents"]),
-                        "date": max(f"{month}-01", str(r.get("accepted_at") or "")), "due_date": "",
+                        "date": day, "due_date": "" if grace is None else _days_after(day, max(grace, 0)),
+                        "program_id": r.get("program_id", ""),
                         "description": f"{program.get('name') or 'Program'} · {division.get('name') or 'Division'} monthly fee "
                                        f"({MONTH_NAMES[int(month[5:7]) - 1]} {month[:4]})",
                         "player_id": r.get("roster_player_id") or r.get("player_id", ""), "player_name": _name(r),
@@ -1183,14 +1266,14 @@ def handler(event, context):
         return json_response(404, {"error": "not found"})
     roles = staff_roles(member)
     if not roles & {"admin", "club_manager", "accounting"}:
-        return json_response(403, {"error": "Only club admins, managers and accounting can manage registration."})
+        return json_response(403, {"error": "Only Club Managers and Accounting can manage registration."})
     # No overlap: Club Managers run Registration but not its fees;
     # Accounting sets fees and nothing else here. Admins do both.
     may_set_fees = bool(roles & {"admin", "accounting"})
     fees_only = not roles & RUNS_CLUB
     if "/discounts" in (event.get("routeKey") or ""):
         if not may_set_fees:
-            return json_response(403, {"error": "Only club admins and accounting manage discount codes."})
+            return json_response(403, {"error": "Only Admins and Accounting manage discount codes."})
         return _discounts(site_id, body, email, params.get("code"), method)
     if "/programs" in (event.get("routeKey") or ""):
         return _programs(site_id, body, email, params.get("program_id"), method, may_set_fees, fees_only)

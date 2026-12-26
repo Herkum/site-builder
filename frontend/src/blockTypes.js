@@ -193,7 +193,7 @@ export const BLOCK_TYPES = {
         label: "Album",
         type: "select",
         options: (club) => [["", "Choose an album…"], ...(club.albums || []).map((a) => [a.album_id, a.title])],
-        hint: "Albums are made in Edit Content > Photos. It shows the album's title and updates when the album is saved.",
+        hint: "Albums are made in Content > Photos. It shows the album's title and updates when the album is saved.",
         showIf: (p) => p.source === "album",
       },
       {
@@ -395,7 +395,7 @@ export const BLOCK_TYPES = {
           ["season", "Season"],
           ["dates", "Registration dates"],
           ["price", "Price"],
-          ["divisions", "Divisions"],
+          ["divisions", "Divisions and schedule"],
           ["summary", "Description"],
           ["location", "Location"],
         ],
@@ -678,7 +678,7 @@ export const BLOCK_TYPES = {
   // which convert on first edit (feedFromOld).
   feed: {
     label: "Schedule & News",
-    description: "Games, results, practices, events, and news stories (from Edit Content)",
+    description: "Games, results, practices, events, and news stories (from Content)",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {
@@ -770,7 +770,7 @@ export const BLOCK_TYPES = {
     label: "Photos",
     hidden: true,
     becomes: (p) => ({ type: "image", props: { ...p, source: "albums" } }),
-    description: "Your photo albums, newest first (from Edit Content > Photos)",
+    description: "Your photo albums, newest first (from Content > Photos)",
   },
   video: {
     label: "Video",
@@ -808,7 +808,7 @@ export const BLOCK_TYPES = {
     label: "Photos",
     hidden: true,
     becomes: (p) => ({ type: "image", props: { ...p, source: "album" } }),
-    description: "One album's photos (from Edit Content > Photos)",
+    description: "One album's photos (from Content > Photos)",
   },
 };
 

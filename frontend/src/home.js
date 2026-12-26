@@ -17,7 +17,7 @@ const PARENT_COPIES = { players: "My players", registration: "My registrations",
 const CLUB_HINTS = {
   pages: "Pages, look, publishing", schedule: "Games, events, news", sponsors: "Sponsors and levels", players: "Rosters and files",
   parents: "Contacts and sign-in", teams: "Divisions and coaches", registration: "Programs and sign-ups", billing: "Charges and payments",
-  messages: "Team conversations", send: "Now or scheduled", signups: "Snacks, scorekeeping", info: "Contact details, payments",
+  messages: "Inbox and announcements", signups: "Snacks, scorekeeping", info: "Contact details, payments",
   staff: "Staff and roles", activity: "Who changed what",
 };
 const HINTS = {
@@ -25,11 +25,11 @@ const HINTS = {
   club_manager: { ...CLUB_HINTS, info: "Contact details and links" },
   coach: {
     schedule: "Games, practices and scores", players: "Rosters and family contacts", teams: "Team descriptions and photos",
-    messages: "Your teams' conversations", send: "Your teams' families", signups: "Who's helping your teams",
+    messages: "Inbox and announcements", signups: "Who's helping your teams",
   },
   parent: {
     family: "Contacts, schedules and files", players: "Your children and their teammates", team: "Contact list and team events",
-    messages: "Announcements and conversations", send: "Your team's families", registration: "Programs for your children",
+    messages: "Inbox and announcements", registration: "Programs for your children",
     signups: "Snacks, scorekeeping and more", billing: "What you owe and have paid",
   },
 };
@@ -56,16 +56,16 @@ const GROUPS = [
   ["coaching", "Coaching"],
   ["shared", "Family and team"],
   ["website", "Website"],
-  ["teams", "Teams and families"],
-  ["money", "Registration and money"],
-  ["communication", "Communication"],
+  ["teams", "Players and Teams"],
+  ["money", "Registration/Billing"],
+  ["communication", "Communications"],
   ["settings", "Club settings"],
 ];
 const ACTION_GROUPS = {
   pages: "website", schedule: "website", sponsors: "website",
-  players: "teams", parents: "teams", teams: "teams", seasons: "teams",
+  teams: "teams", players: "teams", parents: "teams", seasons: "teams",
   registration: "money", billing: "money",
-  messages: "communication", send: "communication", signups: "communication",
+  messages: "communication", signups: "communication",
   info: "settings", staff: "settings", activity: "settings",
 };
 
@@ -215,7 +215,7 @@ export function taskRows(tasks) {
     (l) => (l.length === 1 ? `Review ${l[0].title}'s registration` : `Review ${l.length} registrations`), where);
   group("waitlist_spot", "registration", "Review",
     (l) => (l.length === 1 ? `Offer ${l[0].title} a spot` : `Offer spots to ${l.length} waitlisted players`),
-    (l) => (l.length === 1 ? `${l[0].detail || "Waitlisted"}, room now` : "Their divisions have room now"));
+    (l) => (l.length === 1 ? `${l[0].detail || "Waitlisted"}, room now` : "Their programs have room now"));
   group("refund", "billing", "Decide",
     (l) => (l.length === 1 ? `Decide a ${total(l)} refund` : `Decide ${l.length} refunds`),
     (l) => (l.length === 1 ? [l[0].title, l[0].detail].filter(Boolean).join(", ") : `${total(l)} in all`));

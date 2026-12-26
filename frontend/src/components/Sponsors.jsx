@@ -296,7 +296,7 @@ function SponsorsList({ club, setClub, tabs }) {
   return (
       <RecordSection
         title="Sponsors"
-        intro="Businesses and families supporting the club, listed by level. Each shows on the website for its level's dates. Add a Sponsors block to a page to show them by level, or one at a time as a Spotlight; changes go live on their own. Sponsor events are added under Edit Content › Events. Drag ☰ to reorder within a level; click a row to edit."
+        intro="Businesses and families supporting the club, listed by level. Each shows on the website for its level's dates. Add a Sponsors block to a page to show them by level, or one at a time as a Spotlight; changes go live on their own. Sponsor events are added under Content › Events. Drag ☰ to reorder within a level; click a row to edit."
         toolbar={
           <>
             <input type="search" placeholder="Search sponsors" aria-label="Search sponsors" value={query} onChange={(e) => setQuery(e.target.value)} />

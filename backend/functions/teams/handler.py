@@ -42,7 +42,7 @@ def _apply_fields(team, body, site, fields):
     if "photo" in fields and "photo" in body:
         team["photo"] = str(body.get("photo") or "")[:500]
     # Players + Coaches messaging (the messages Lambda): admins switch it on
-    # per team, usually high-school teams; never Under-14 (checked below).
+    # per team, usually high-school teams; never 13U or younger (checked below).
     if "players_group" in fields and "players_group" in body:
         team["players_group"] = body.get("players_group") is True
     if "coach_emails" in fields and "coach_emails" in body:
@@ -77,7 +77,7 @@ def _apply_fields(team, body, site, fields):
     if not team.get("name"):
         return "Give the team a name."
     if team.get("players_group") is True and not players_group_allowed(team):
-        return "Under-14 teams can't have a Players + Coaches group. Turn it off or change the division."
+        return "Teams of 13U and younger can't have a Players + Coaches group. Turn it off or change the division."
     return None
 
 
@@ -110,7 +110,7 @@ def handler(event, context):
 
     if method == "POST" and not team_id:
         if not is_admin:
-            return json_response(403, {"error": "Only club admins can add teams."})
+            return json_response(403, {"error": "Only Club Managers can add teams."})
         team = {
             "site_id": site_id,
             "team_id": str(uuid.uuid4()),
@@ -152,7 +152,7 @@ def handler(event, context):
 
     if method == "DELETE":
         if not is_admin:
-            return json_response(403, {"error": "Only club admins can delete teams."})
+            return json_response(403, {"error": "Only Club Managers can delete teams."})
         games = schedule_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
         count = sum(1 for g in games if g.get("team_id") == team_id)
         if count:
