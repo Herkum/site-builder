@@ -136,7 +136,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
           }}
         />
       )}
-      {value ? <img src={value} alt="" className="image-thumb" /> : <div className="image-thumb empty">No image</div>}
+      {value ? <img src={value} alt="" className={field.whole ? "image-thumb whole" : "image-thumb"} /> : <div className="image-thumb empty">No image</div>}
       <div className="image-actions">
         <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={busy}>
           {busy ? "Uploading…" : value ? "Replace" : "Upload"}

@@ -26,8 +26,11 @@ are in their CLAUDE.md files.
   distribution's `min_ttl = 0` lets CloudFront honor it.
 - **Set all three CloudFront TTLs together**, or a legacy
   `forwarded_values` behavior fails with `InvalidTTLOrder`.
-- **Google sign-in must map `email_verified`** (`infra/cognito.tf`), or
-  Google users are unverified and every club 404s.
+- **Work or school Microsoft accounts need the `xms_edov` claim** (Azure,
+  Token configuration), or every one is told their email isn't verified.
+- **The `authorizer` Lambda is its own resource** (`infra/signin.tf`), not one
+  of `local.functions`: it needs the Cognito client, whose pool needs one of
+  those (a cycle).
 - **The publish Lambda's name is built, not referenced**
   (`local.publish_function_name`): referencing
   `aws_lambda_function.function["publish"]` from the same `for_each` is a

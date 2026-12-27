@@ -365,7 +365,7 @@ function SponsorsList({ club, setClub, tabs }) {
             ...(sponsor?.own_dates && values?.level === sponsor.level
               ? [{ name: "own_dates", type: "checkbox", text: `Keep the dates it had before: ${whenText(sponsor.start_date, sponsor.end_date)}`, hint: "From before dates moved to the levels. Without them it shows for as long as its level does." }]
               : []),
-            { name: "logo", label: "Logo", type: "image" },
+            { name: "logo", label: "Logo", type: "image", whole: true },
           ];
         }}
         newRecord={{

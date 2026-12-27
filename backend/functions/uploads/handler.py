@@ -8,7 +8,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.client import Config
 
-from common import (access_blocked, audited, caller_email, caller_families, json_response, player_may_sign_in, staff_member)
+from common import (access_blocked, audited, caller_claims, caller_email, caller_families, json_response, player_may_sign_in, staff_member)
 
 # Explicit region and SigV4: otherwise boto3 signs for S3's global endpoint,
 # whose redirect to the regional one a browser can't follow on a signed
@@ -73,7 +73,7 @@ def _may_upload(site_id, email):
 
 @audited
 def handler(event, context):
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    claims = caller_claims(event)
     email = caller_email(event)
     if not email:
         return json_response(401, {"error": "unauthorized"})

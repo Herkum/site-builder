@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { currentEmail, exchangeCodeForTokens, isLoggedIn, logout, onTokenChange, startLogin, tokenExpiresAt } from "./auth.js";
+import { currentEmail, exchangeCodeForTokens, isLoggedIn, logout, onTokenChange, signInProviders, startLogin, tokenExpiresAt } from "./auth.js";
 import { api } from "./api.js";
 import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
@@ -95,6 +95,7 @@ function ClubLink({ siteId, email, register }) {
 }
 
 function SignIn({ registering, joining, giving, error }) {
+  const providers = signInProviders();
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
@@ -110,10 +111,13 @@ function SignIn({ registering, joining, giving, error }) {
                 : "Use the email your club has on file for you as a player, parent, coach or staff member."}
         </p>
         {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn btn-primary btn-lg" onClick={startLogin}>
-          {registering ? "Continue to registration" : "Sign in to your club"}
+        <button className="btn btn-primary btn-lg" onClick={() => startLogin()}>
+          {providers.length ? "Continue with email" : registering ? "Continue to registration" : "Sign in to your club"}
         </button>
-        <p className="small">First time here? Choose Sign up on the next screen and verify your email.</p>
+        {providers.map(({ key, name }) => (
+          <button key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
+        ))}
+        <p className="small">First time here{providers.length > 0 && " with your email"}? Choose Sign up on the next screen and verify your email.</p>
         <div className="sign-in-switch">
           {registering ? (
             <a href="#/members">Already part of a club? Sign in as a member</a>
@@ -131,7 +135,7 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const route = useHashRoute();
 
-  // Cognito redirects back to the root URL with ?code=...
+  // Sign-in comes back to the root URL with ?code=... (and a provider's ?state=).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
@@ -141,11 +145,11 @@ export default function App() {
     window.history.replaceState(null, "", window.location.pathname + destination);
     if (error) {
       sessionStorage.removeItem("return_hash");
-      setAuthError(error);
+      setAuthError(params.get("error") === "access_denied" ? "Sign-in was cancelled." : error);
       return;
     }
     setAuth("pending");
-    exchangeCodeForTokens(code)
+    exchangeCodeForTokens(code, params.get("state"))
       .then(() => setAuth("in"))
       .catch((e) => {
         setAuthError(e.message);

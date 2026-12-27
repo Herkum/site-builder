@@ -1,9 +1,5 @@
-locals {
-  google_idp_enabled = var.google_client_id != "" && var.google_client_secret != ""
-}
-
-# Open sign-up: anyone can create an account with email + password on the
-# Hosted UI (and with Google, once its credentials are set).
+# Email + password sign-in: anyone can create an account on the Hosted UI.
+# Google, Microsoft and Amazon don't come through here (signin.tf).
 resource "aws_cognito_user_pool" "users" {
   name = "${var.project_name}-users"
 
@@ -57,35 +53,6 @@ resource "aws_cognito_user_pool_domain" "users" {
   user_pool_id = aws_cognito_user_pool.users.id
 }
 
-resource "aws_cognito_identity_provider" "google" {
-  count         = local.google_idp_enabled ? 1 : 0
-  user_pool_id  = aws_cognito_user_pool.users.id
-  provider_name = "Google"
-  provider_type = "Google"
-
-  # Values Cognito fills in for a Google IdP, declared to match AWS so plans
-  # don't show a perpetual diff.
-  provider_details = {
-    client_id                     = var.google_client_id
-    client_secret                 = var.google_client_secret
-    authorize_scopes              = "openid email profile"
-    attributes_url                = "https://people.googleapis.com/v1/people/me?personFields="
-    attributes_url_add_attributes = "true"
-    authorize_url                 = "https://accounts.google.com/o/oauth2/v2/auth"
-    oidc_issuer                   = "https://accounts.google.com"
-    token_request_method          = "POST"
-    token_url                     = "https://www.googleapis.com/oauth2/v4/token"
-  }
-
-  # email_verified matters: club access is granted by verified email, and
-  # without this mapping Google sign-ins arrive unverified and see nothing.
-  attribute_mapping = {
-    email          = "email"
-    email_verified = "email_verified"
-    username       = "sub"
-  }
-}
-
 resource "aws_cognito_user_pool_client" "editor" {
   name         = "${var.project_name}-editor"
   user_pool_id = aws_cognito_user_pool.users.id
@@ -105,7 +72,7 @@ resource "aws_cognito_user_pool_client" "editor" {
     access_token = "hours"
   }
 
-  supported_identity_providers = concat(["COGNITO"], local.google_idp_enabled ? ["Google"] : [])
+  supported_identity_providers = ["COGNITO"]
 
   # USER_SRP_AUTH is the Hosted UI's password sign-in (this list replaces the
   # default, so it must stay). CUSTOM_AUTH is local-dev impersonation, which
@@ -115,8 +82,6 @@ resource "aws_cognito_user_pool_client" "editor" {
   # The editor handles the ?code= callback on its own root URL.
   callback_urls = ["${local.app_origin}/", "${local.local_dev_origin}/"]
   logout_urls   = ["${local.app_origin}/", "${local.local_dev_origin}/"]
-
-  depends_on = [aws_cognito_identity_provider.google]
 }
 
 output "cognito_hosted_ui_domain" {
@@ -125,11 +90,6 @@ output "cognito_hosted_ui_domain" {
 
 output "cognito_app_client_id" {
   value = aws_cognito_user_pool_client.editor.id
-}
-
-output "google_idp_redirect_uri_to_register_in_google_console" {
-  description = "Add this exact URI as an authorized redirect URI on the Google OAuth client"
-  value       = "https://${aws_cognito_user_pool_domain.users.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
 }
 
 # Local-dev impersonation secret: the dev server answers the custom auth

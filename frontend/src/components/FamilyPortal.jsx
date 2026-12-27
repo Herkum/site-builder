@@ -598,15 +598,15 @@ export default function FamilyPortal({ siteId, workspace, action }) {
             registrations; messages, sign-ups and the rest open once you're approved.
           </p>
         )}
-        {section === "registration" && <Registration siteId={siteId} onFamilyChanged={load} />}
+        {section === "registration" && <Registration site={data.site} onFamilyChanged={load} />}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "family" && <ContactPreferences siteId={siteId} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}
         {section === "team" && <TeamParentSection siteId={siteId} data={data} setData={setData} />}
         {section === "messages" && <Messages siteId={siteId} site={data.site} startTab={action === "send" ? "sent" : undefined} />}
-        {section === "signups" && <Signups siteId={siteId} />}
-        {section === "billing" && <FamilyBilling siteId={siteId} />}
+        {section === "signups" && <Signups site={data.site} />}
+        {section === "billing" && <FamilyBilling site={data.site} />}
         {section === "cart" && <CartSection site={data.site} />}
         {section === "store" && <StoreSection site={data.site} />}
       </main>

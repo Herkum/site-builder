@@ -6,7 +6,7 @@ manages club data (teams, seasons, schedule, news, players, sponsors, staff)
 and family sign-in. Roadmap: `TODO.md`.
 
 Same architecture as `~/PycharmProjects/basketball-website` (CloudFront +
-S3, API Gateway HTTP API + Cognito JWT, one Python Lambda per resource,
+S3, API Gateway HTTP API + Cognito JWT (or our own, architecture.md "Signing in"), one Python Lambda per resource,
 DynamoDB, Terraform), except the editor is React + Vite and published sites
 have their own CloudFront distribution ("Two origins" in architecture.md).
 

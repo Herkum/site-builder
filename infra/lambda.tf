@@ -800,6 +800,23 @@ locals {
       ]
     }
 
+    # Sign-in with Google, Microsoft or Amazon (signin.tf).
+    signin = {
+      timeout = 15
+      env = {
+        SIGNIN_PROVIDERS_PARAM = aws_ssm_parameter.signin_providers.name
+        SESSION_SECRET_PARAM   = aws_ssm_parameter.session_secret.name
+        SIGNIN_ORIGINS         = "${local.app_origin},${local.local_dev_origin}"
+      }
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = [aws_ssm_parameter.signin_providers.arn, aws_ssm_parameter.session_secret.arn]
+        },
+      ]
+    }
+
     # Private player files. The only function that can read the bucket.
     files = {
       env = merge(local.club_tables_env, {

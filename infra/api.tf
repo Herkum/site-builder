@@ -36,6 +36,7 @@ resource "aws_apigatewayv2_stage" "default" {
 locals {
   throttled_routes = {
     "POST /unsubscribe"                 = { burst = 10, rate = 2 }
+    "POST /signin"                      = { burst = 20, rate = 5 }
     "POST /sites/{site_id}/family/join" = { burst = 10, rate = 2 }
     "POST /uploads"                     = { burst = 20, rate = 5 }
   }
@@ -207,16 +208,19 @@ resource "aws_apigatewayv2_route" "route" {
   api_id    = aws_apigatewayv2_api.api.id
   route_key = each.key
 
-  target             = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
-  authorization_type = "JWT"
-  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+  target = "integrations/${aws_apigatewayv2_integration.function[each.value].id}"
+  # Cognito's tokens only, or ours too once a provider is on (signin.tf).
+  authorization_type = local.signin_enabled ? "CUSTOM" : "JWT"
+  authorizer_id      = local.signin_enabled ? aws_apigatewayv2_authorizer.app.id : aws_apigatewayv2_authorizer.cognito.id
 }
 
-# The only routes without a sign-in: an email's unsubscribe link must work
-# without one (CAN-SPAM). The contacts Lambda checks the link's signed token.
+# The only routes without a sign-in: signing in, and an email's unsubscribe
+# link, which must work without one (CAN-SPAM). The contacts Lambda checks the
+# link's signed token.
 locals {
   public_routes = {
     "POST /unsubscribe" = "contacts"
+    "POST /signin"      = "signin"
   }
 }
 

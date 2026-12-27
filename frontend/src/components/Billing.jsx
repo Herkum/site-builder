@@ -8,7 +8,7 @@ import { DateCell, NoteIcon, formatDate, todayIso } from "./ClubSections.jsx";
 import { Modal } from "./Modal.jsx";
 import { IconButton } from "./Icons.jsx";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
+import { BandTabs, SectionBand, some } from "./HomeLook.jsx";
 import { usePages } from "./Pager.jsx";
 import RecordSection, { useFit } from "./RecordSection.jsx";
 import { storeHash } from "./StoreOrder.jsx";
@@ -327,7 +327,7 @@ function entryColumns(familyName) {
 const EntryActions = ({ entry: e, onVoid, onReceipt }) => (
   <>
     {!e.voided_at && RECEIPTS.includes(e.kind) && <IconButton icon="file" label="Receipt" onClick={() => onReceipt(e)} />}
-    {!e.voided_at && e.kind !== "failed" && <IconButton icon="x" label="Void" className="danger" onClick={() => onVoid(e)} />}
+    {!e.voided_at && e.kind !== "failed" && onVoid && <IconButton icon="x" label="Void" className="danger" onClick={() => onVoid(e)} />}
   </>
 );
 
@@ -350,57 +350,6 @@ function FamilyEntries({ entries, onVoid, onReceipt }) {
             <tr key={e.entry_id} className={e.voided_at ? "past" : ""}>
               {columns.map((c) => <td key={c.label} className={c.num ? "num" : ""}>{c.render(e)}</td>)}
               <td className="home-table-actions"><div className="home-list-actions"><EntryActions entry={e} onVoid={onVoid} onReceipt={onReceipt} /></div></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// A family's own statement (parents).
-function EntriesTable({ entries, onReceipt }) {
-  if (!entries.length) return <p className="muted">Nothing yet.</p>;
-  return (
-    <div className="table-wrap">
-      <table className="record-table record-table-compact">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>What</th>
-            <th className="num">Amount</th>
-            <th>Status</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => (
-            <tr key={e.entry_id} className={e.voided_at ? "row-disabled" : ""}>
-              <td>{formatDate(e.date)}</td>
-              <td>
-                {entryText(e)}
-                {e.kind === "charge" && e.due_date && <div className="muted small">To be received by {formatDate(e.due_date)}</div>}
-                {e.note && <div className="muted small">Note: {e.note}</div>}
-                {e.voided_at && <div className="muted small">Voided: {e.void_reason}</div>}
-                {e.kind === "failed" && <div className="muted small">{e.reason}</div>}
-              </td>
-              <td className="num">{e.kind === "failed" ? <s className="muted" title="Not charged">{dollars(e.amount_cents)}</s> : dollars(signed(e))}</td>
-              <td>
-                {e.kind === "failed" ? (
-                  <span className={e.outcome === "declined" ? "pill pill-danger" : "pill pill-warn"}>{OUTCOMES[e.outcome] || "Not paid"}</span>
-                ) : e.voided_at ? (
-                  <span className="pill">Voided</span>
-                ) : e.kind === "charge" ? (
-                  <span className={STATUS_CLASS[e.status] || "pill"}>{STATUS_LABELS[e.status] || ""}</span>
-                ) : (
-                  <span className="pill">{KIND_LABELS[e.kind]}</span>
-                )}
-              </td>
-              <td className="row-actions">
-                {!e.voided_at && RECEIPTS.includes(e.kind) && (
-                  <button className="btn btn-sm btn-ghost" onClick={() => onReceipt(e)}>Receipt</button>
-                )}
-              </td>
             </tr>
           ))}
         </tbody>
@@ -848,8 +797,9 @@ const PAY_KINDS = { venmo: "Venmo", paypal: "PayPal", zelle: "Zelle", cashapp: "
 function HowToPay({ data }) {
   if (!data.payments.length) return null;
   return (
-    <section className="billing-how">
-      <h2>How to pay {data.club}</h2>
+    <section className="home-needs info-box billing-how">
+      <header><h2>How to pay {data.club} <InfoTip>Payments go to the club directly. They show here once the club records them.</InfoTip></h2></header>
+      <div>
       <ul>
         {data.payments.map((m, i) => {
           const link = PAY_LINKS[m.kind];
@@ -880,7 +830,7 @@ function HowToPay({ data }) {
           );
         })}
       </ul>
-      <p className="muted small">Payments go to the club directly. They show here once the club records them.</p>
+      </div>
     </section>
   );
 }
@@ -1079,7 +1029,34 @@ function PaidBanner({ siteId, paymentId, testMode }) {
   );
 }
 
-export function FamilyBilling({ siteId }) {
+// One family's figures and statement, a page at a time.
+function FamilyStatement({ siteId, family, title, onPay, onReceipt, onUsed }) {
+  const [rows, pager] = usePages(family.entries, "");
+  return (
+    <>
+      <Figures figures={[
+        ["Balance", family.balance_cents],
+        ...(family.overdue_cents > 0 ? [["Overdue", family.overdue_cents, true]] : []),
+        ["Billed", family.billed_cents],
+        ["Paid and credited", family.received_cents],
+      ]} />
+      <section className="home-needs home-list">
+        <header>
+          <h2>{title}</h2>
+          <div className="home-list-tools">
+            <BillCode siteId={siteId} family={family} onUsed={onUsed} />
+            {onPay && <button className="btn btn-primary" onClick={onPay}>Pay online</button>}
+          </div>
+        </header>
+        <FamilyEntries entries={rows} onReceipt={onReceipt} />
+      </section>
+      {pager}
+    </>
+  );
+}
+
+export function FamilyBilling({ site }) {
+  const siteId = site.site_id;
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [paying, setPaying] = useState(null);
@@ -1093,51 +1070,22 @@ export function FamilyBilling({ siteId }) {
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!data) return <p className="muted">Loading…</p>;
 
+  const owe = data.families.reduce((n, f) => n + Math.max(0, f.balance_cents), 0);
+  const overdue = data.families.reduce((n, f) => n + f.overdue_cents, 0);
+  const only = data.families.length === 1 && data.families[0];
+  const payable = (f) => data.online && f.balance_cents >= 100;
   return (
-    <div className="record-section">
-      <div className="dashboard-heading">
-        <div>
-          <h1>Billing</h1>
-          <p className="muted">What your family owes the club, and what you've paid.</p>
-        </div>
-      </div>
+    <div className="home-look">
+      <SectionBand site={site} title="Billing" note={overdue ? `${dollars(overdue)} is overdue.` : owe ? `You owe ${dollars(owe)}.` : "You're all paid up."}
+        tip="What your family owes the club, and what you've paid."
+        actions={only && payable(only) && <button className="home-band-button solid" onClick={() => setPaying(only)}>Pay online</button>} />
       {step === "paid" && <PaidBanner key={checkout.paymentId} siteId={siteId} paymentId={checkout.paymentId} testMode={data.online?.test_mode} />}
-      {data.families.map((f) => {
-        const [status, cls] = balanceStatus(f);
-        return (
-          <section key={f.family_id} className="billing-statement">
-            {data.families.length > 1 && <h2>{f.name}</h2>}
-            <div className="billing-totals">
-              <div className={f.overdue_cents ? "billing-total overdue" : "billing-total"}>
-                <span className="muted small">Balance</span>
-                <strong>{dollars(f.balance_cents)}</strong>
-                <span className={cls}>{status}</span>
-                {data.online && f.balance_cents >= 100 && (
-                  <button className="btn btn-primary btn-sm" onClick={() => setPaying(f)}>
-                    Pay online{data.online.test_mode ? " (test)" : ""}
-                  </button>
-                )}
-              </div>
-              {f.overdue_cents > 0 && (
-                <div className="billing-total overdue">
-                  <span className="muted small">Overdue</span>
-                  <strong>{dollars(f.overdue_cents)}</strong>
-                </div>
-              )}
-              <div className="billing-total">
-                <span className="muted small">Billed</span>
-                <strong>{dollars(f.billed_cents)}</strong>
-              </div>
-              <div className="billing-total">
-                <span className="muted small">Paid and credited</span>
-                <strong>{dollars(f.received_cents)}</strong>
-              </div>
-            </div>
-            <EntriesTable entries={f.entries} onReceipt={(e) => setReceipt({ ...e, who: f.name })} />
-            <BillCode siteId={siteId} family={f} onUsed={() => api.getFamilyBilling(siteId).then(setData)} />
-          </section>
-        );
-      })}
+      {data.online?.test_mode && <p className="billing-test-banner">Online payments are in <strong>test mode</strong>: no money moves.</p>}
+      {data.families.map((f) => (
+        <FamilyStatement key={f.family_id} siteId={siteId} family={f} title={only ? "Statement" : f.name}
+          onPay={!only && payable(f) ? () => setPaying(f) : null} onReceipt={(e) => setReceipt({ ...e, who: f.name })}
+          onUsed={() => api.getFamilyBilling(siteId).then(setData)} />
+      ))}
       <HowToPay data={data} />
       {paying && <PayOnlineModal siteId={siteId} family={paying} online={data.online} onClose={() => setPaying(null)} />}
       {receipt && <ReceiptModal club={data.club} who={receipt.who} entry={receipt} onClose={() => setReceipt(null)} />}

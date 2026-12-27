@@ -118,6 +118,8 @@ resource "aws_s3_object" "app_config" {
     redirect_uri   = "${local.app_origin}/"
     logout_uri     = "${local.app_origin}/"
     sites_origin   = local.sites_origin
+    # The sign-in page's "Continue with" buttons: provider -> client ID.
+    sign_in_providers = jsonencode(local.signin_client_ids)
   })
   content_type  = "application/javascript"
   cache_control = "no-cache"

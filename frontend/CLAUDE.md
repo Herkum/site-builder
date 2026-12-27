@@ -156,7 +156,8 @@ keeps the table in its box by shortening `.clip` text and row names;
   each program brought in (payments cover the oldest bill first, as
   `statement` does); a family's row
   opens its statement (`FamilyModal`). Families are last name first in lists,
-  as written on receipts and the CSV. Parents' is `FamilyBilling`.
+  as written on receipts and the CSV. Parents' is `FamilyBilling`
+  (same table, a page at a time; no Void).
 - **Edit Access**: everyone who can sign in, one table (search, Role and
   Team filters, sorted by last name, paged): staff (edited here), parents and sign-in
   contacts (the people icon opens Parents), players with an email (View only),
@@ -178,18 +179,24 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Store** (parents, `StoreSection`; the public page `Give.jsx` too): both use
   `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
   only while something is for sale.
+- **Tasks** (`Tasks.jsx`): one table, by kind in `KINDS` order; a row opens
+  its screen, a family is approved right there.
+- **Volunteer Sign-up** (`Signups.jsx`, staff and parents): Upcoming / Past
+  tables; a row opens `SheetModal` (slots, who's helping, take or drop a spot).
+- **My Staff Profile** (`StaffProfile.jsx`): a draft, saved from the bar.
 - **Activity** (admins, `Activity.jsx`): the audit log as a paged table.
 
-**Family portal** (`FamilyPortal.jsx`): My Family and parent Registration
-(`Registration.jsx`, its own GET) use the Players layout. My Family: people
+**Family portal** (`FamilyPortal.jsx`): My Family uses the Players layout: people
 and children in the directory, edits in modals (`EditDetails`,
-`PlayerEditor`), each saved on its own. Registration: programs (open, or
-My registrations) in the directory; per child, active registrations
-(withdraw until accepted) and the divisions still open; "Register another
-child". A child added there calls `onFamilyChanged` so the portal reloads
+`PlayerEditor`), each saved on its own. Registration (`Registration.jsx`, its
+own GET): tables of Programs and My registrations (withdraw until accepted);
+`RegisterModal` picks the child, then a division still open to them. A child added there calls `onFamilyChanged` so the portal reloads
 the family (its `family_revision` changed).
 
 `auth.js` is basketball-website's PKCE flow (`?code=` on the root URL).
+`config.js` `signInProviders` (provider -> client ID): "Continue with"
+buttons, straight with the provider, then `POST /signin` (docs/architecture.md,
+"Signing in"). Signing out of one of those doesn't touch Cognito.
 
 ## Local dev
 

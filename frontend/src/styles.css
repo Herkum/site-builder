@@ -357,6 +357,16 @@ textarea {
   grid-row: span 1;
 }
 
+.image-field:has(> .image-thumb.whole) {
+  grid-template-columns: 144px 1fr;
+}
+
+.image-thumb.whole {
+  width: 144px;
+  object-fit: contain;
+  background: var(--surface);
+}
+
 .image-thumb.empty {
   display: grid;
   place-items: center;
@@ -5777,12 +5787,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 }
 
 /* Parent registration prototype */
-.parent-sections:has(+ .registration),
-.registration {
-  max-width: 1060px;
-  margin-inline: auto;
-  overflow-wrap: anywhere;
-}
 
 .reg-line {
   display: flex;
@@ -5792,50 +5796,9 @@ th[aria-sort="descending"] .th-sort-arrow {
   gap: 8px;
 }
 
-.registration .tabs {
-  margin: 18px 0 16px;
-}
-
-.registration .tabs button {
-  flex: none;
-  padding: 10px 18px;
-}
-
-.reg-price,
 .reg-summary {
   display: grid;
   gap: 3px;
-}
-
-.reg-open {
-  background: var(--ok-soft);
-  color: var(--ok-text);
-}
-
-.reg-division {
-  display: grid;
-  grid-template-columns: 1fr 2fr 1.4fr 100px;
-  align-items: center;
-  padding: 13px 22px;
-  gap: 10px;
-  border-top: 1px solid var(--border);
-}
-
-.reg-division > span {
-  color: var(--text-soft);
-  font-size: var(--fs-md);
-}
-
-.reg-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.reg-mine {
-  grid-template-columns: 1fr 2fr 1fr 180px;
 }
 
 .reg-waiting {
@@ -5965,33 +5928,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   padding-left: 18px;
 }
 
-@media (max-width: 760px) {
-  .registration .tabs button {
-    flex: 1;
-    padding: 8px 2px;
-    font-size: var(--fs-md);
-  }
-
-  .reg-division {
-    grid-template-columns: 1fr auto;
-    padding: 14px;
-    gap: 4px 10px;
-  }
-
-  .reg-division > span:first-of-type {
-    grid-area: 2 / 1;
-  }
-
-  .reg-price {
-    grid-area: 3 / 1;
-    margin-top: 4px;
-  }
-
-  .reg-division > :last-child {
-    grid-area: 1 / 2 / 4;
-  }
-}
-
 /* My Family and Registration share the Players directory layout. */
 .parent-sections:has(+ .home-look) {
   max-width: 1200px;
@@ -6008,22 +5944,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.player-profile .reg-division {
-  padding-inline: 0;
-}
-
-.reg-child {
-  padding: 12px 0 4px;
-}
-
-.reg-child + .reg-child {
-  border-top: 1px solid var(--border);
-}
-
-.reg-child h4 {
-  margin: 0 0 4px;
 }
 
 /* Messages (Messages.jsx): teams and channels beside the open thread. */
@@ -6100,37 +6020,7 @@ th[aria-sort="descending"] .th-sort-arrow {
   font-size: var(--fs-md);
 }
 
-/* Volunteer Sign-up (Signups.jsx) */
-
-.signup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.signup-card {
-  padding: 16px 18px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.signup-card.past {
-  opacity: 0.75;
-}
-
-.signup-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.signup-card-head h3 {
-  margin: 0 0 4px;
-  font-size: var(--fs-lg);
-}
+/* Volunteer Sign-up (Signups.jsx): one sign-up's window */
 
 .signup-notes {
   margin: 10px 0 0;
@@ -6193,18 +6083,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .signup-volunteer-remove:hover {
   color: var(--danger);
-}
-
-.signup-past {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  margin-top: 24px;
-}
-
-.signup-past .signup-list {
-  align-self: stretch;
 }
 
 .signup-times {
@@ -6299,25 +6177,18 @@ th[aria-sort="descending"] .th-sort-arrow {
   margin: 12px 0;
 }
 
-.billing-statement {
-  margin-bottom: 28px;
+.home-needs.billing-how li {
+  display: block;
+  padding: 8px 0;
 }
 
-.billing-how {
-  padding: 16px 18px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+.home-needs.billing-how li strong {
+  display: inline;
 }
 
-.billing-how h2 {
-  margin: 0 0 8px;
-  font-size: var(--fs-lg);
-}
-
-.billing-how ul {
-  margin: 0 0 8px;
-  padding-left: 18px;
+.home-list > .billing-entries {
+  margin: 0;
+  border: 0;
 }
 
 /* Online payments (Billing): test-mode notices, the mock checkout. */
@@ -6386,51 +6257,6 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .record-table tr.clickable:hover td {
   background: var(--accent-faint);
-}
-
-/* Tasks (Tasks.jsx): what needs action, grouped by kind. */
-.task-group {
-  margin-bottom: 24px;
-}
-
-.task-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.task-group-head h3 {
-  margin: 0;
-}
-
-.task-list {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.task-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-}
-
-.task-row + .task-row {
-  border-top: 1px solid var(--border);
-}
-
-.task-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* Teams, Players, Parents (ClubSections.jsx, PlayersPage.jsx). */
@@ -7057,4 +6883,21 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .send-list-edit h3 {
   margin: 4px 0 0;
+}
+
+/* Parents' Registration and Billing, in Home's look. */
+.home-look > :is(.reg-notice, .billing-paid-banner, .error-text) {
+  margin: 20px 0 0;
+}
+
+.profile-box {
+  margin-top: 20px;
+}
+
+.home-list-tools .billing-code {
+  margin-top: 0;
+}
+
+.home-list-tools .billing-code input {
+  width: 140px;
 }

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.js";
 import { teamLabel } from "../teams.js";
-import { clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
+import { DateCell, NoteIcon, clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
+import { BandTabs, some } from "./HomeLook.jsx";
 import { ConfirmModal, Modal } from "./Modal.jsx";
-import { IconButton } from "./Icons.jsx";
+import { Icon, IconButton, WithTooltip } from "./Icons.jsx";
+import { usePages } from "./Pager.jsx";
+import RecordSection from "./RecordSection.jsx";
 
 // Volunteer sign-ups (the signups Lambda decides who may do what). A sheet
 // may be club-wide (team_id "": admins post, any parent volunteers) and may
@@ -270,10 +273,25 @@ function MessageVolunteers({ siteId, sheet, onClose }) {
   );
 }
 
-function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete, onMessage }) {
+const openSpots = (sheet) => sheet.slots.reduce((n, slot) => n + Math.max(0, slot.needed - slot.filled), 0);
+const mySpots = (sheet) => sheet.slots.filter((slot) => slot.mine).map((slot) => slot.task);
+const canHelp = (sheet) => sheet.slots.some((slot) => slot.can_sign_up);
+
+function Place({ sheet, locations }) {
+  const where = place(sheet, locations);
+  if (!where.name) return "—";
+  if (!where.address) return <span className="clip">{where.name}</span>;
+  return (
+    <a className="clip" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where.address)}`} target="_blank" rel="noreferrer">
+      {where.name}
+    </a>
+  );
+}
+
+// One sign-up: what's needed, who's helping, and taking or giving up a spot.
+function SheetModal({ siteId, sheet, team, locations, onChange, onClose }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const where = place(sheet, locations);
 
   async function act(slotId, joining, person) {
     setBusy(slotId + (person || ""));
@@ -288,35 +306,17 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete,
   }
 
   return (
-    <article className={sheet.past ? "signup-card past" : "signup-card"}>
-      <header className="signup-card-head">
-        <div>
-          <h3>{sheet.title}</h3>
-          <div className="muted small">
-            {[team ? teamLabel(team) : "", sheet.game?.label && `For: ${sheet.game.label}`, formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
-            {where.name && (
-              <>
-                {" · "}
-                {where.address ? (
-                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where.address)}`} target="_blank" rel="noreferrer">
-                    {where.name}
-                  </a>
-                ) : (
-                  where.name
-                )}
-              </>
-            )}
-          </div>
-        </div>
-        {sheet.can_manage && (
-          <div className="heading-actions">
-            <IconButton icon="edit" label="Edit sign-up" className="outline" onClick={onEdit} />
-            <a className="btn btn-sm" href={csvHref(sheet)} download={`${sheet.title || "sign-up"} volunteers.csv`}>CSV</a>
-            {sheet.slots.some((s) => s.filled) && <button className="btn btn-sm" onClick={onMessage}>Message volunteers</button>}
-            <IconButton icon="trash" label="Delete sign-up" className="danger outline" onClick={onDelete} />
-          </div>
-        )}
-      </header>
+    <Modal title={sheet.title} onClose={onClose}
+      footer={
+        <>
+          {error && <span className="modal-footer-error">{error}</span>}
+          <button className="btn" onClick={onClose}>Close</button>
+        </>
+      }>
+      <p className="muted">
+        {[team ? teamLabel(team) : "", sheet.game?.label && `For: ${sheet.game.label}`, formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
+        {place(sheet, locations).name && <>{" · "}<Place sheet={sheet} locations={locations} /></>}
+      </p>
       {sheet.notes && <p className="signup-notes">{sheet.notes}</p>}
       <ul className="signup-slots">
         {sheet.slots.map((slot) => {
@@ -325,19 +325,13 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete,
             <li key={slot.slot_id} className="signup-slot">
               <div className="signup-slot-main">
                 <strong>{slot.task}</strong>
-                <span className={open > 0 ? "pill" : "pill pill-live"}>
-                  {open > 0 ? `${open} of ${slot.needed} open` : "Full"}
-                </span>
+                <span className={open > 0 ? "pill pill-warn" : "pill pill-live"}>{open > 0 ? `${open} of ${slot.needed} open` : "Full"}</span>
                 <span className="signup-slot-action">
                   {slot.mine && !sheet.past && (
-                    <button className="btn btn-sm" disabled={!!busy} onClick={() => act(slot.slot_id, false)}>
-                      {busy === slot.slot_id ? "…" : "I can't make it"}
-                    </button>
+                    <button className="btn btn-sm" disabled={!!busy} onClick={() => act(slot.slot_id, false)}>{busy === slot.slot_id ? "…" : "I can't make it"}</button>
                   )}
                   {slot.can_sign_up && (
-                    <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(slot.slot_id, true)}>
-                      {busy === slot.slot_id ? "…" : "I'll do it"}
-                    </button>
+                    <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(slot.slot_id, true)}>{busy === slot.slot_id ? "…" : "I'll do it"}</button>
                   )}
                 </span>
               </div>
@@ -347,13 +341,7 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete,
                     <span key={v.id} className="signup-volunteer">
                       {v.mine ? `${v.name} (you)` : v.name}
                       {sheet.can_manage && !v.mine && (
-                        <button
-                          type="button"
-                          className="signup-volunteer-remove"
-                          aria-label={`Remove ${v.name}`}
-                          disabled={!!busy}
-                          onClick={() => act(slot.slot_id, false, v.id)}
-                        >
+                        <button type="button" className="signup-volunteer-remove" aria-label={`Remove ${v.name}`} disabled={!!busy} onClick={() => act(slot.slot_id, false, v.id)}>
                           ×
                         </button>
                       )}
@@ -365,12 +353,12 @@ function SheetCard({ siteId, sheet, team, locations, onChange, onEdit, onDelete,
           );
         })}
       </ul>
-      {error && <div className="error-text small">{error}</div>}
-    </article>
+    </Modal>
   );
 }
 
-export default function Signups({ siteId }) {
+export default function Signups({ site }) {
+  const siteId = site.site_id;
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(null); // { sheet | null }
@@ -378,12 +366,20 @@ export default function Signups({ siteId }) {
   const [deleteError, setDeleteError] = useState("");
   const [messaging, setMessaging] = useState(null);
   const [teamFilter, setTeamFilter] = useState("");
-  const [showPast, setShowPast] = useState(false);
+  const [view, setView] = useState("upcoming");
+  const [openId, setOpenId] = useState("");
 
   const load = useCallback(() => api.getSignups(siteId).then(setData, (e) => setError(e.message)), [siteId]);
   useEffect(() => {
     load();
   }, [load]);
+
+  // "" is the club-wide "team", so the filter calls it "club".
+  const order = (a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time);
+  const shown = (data?.sheets || []).filter((s) => !teamFilter || (s.team_id || "club") === teamFilter);
+  const upcoming = shown.filter((s) => !s.past).sort(order);
+  const past = shown.filter((s) => s.past).sort((a, b) => order(b, a));
+  const [rows, pager] = usePages(view === "past" ? past : upcoming, `${view}|${teamFilter}`);
 
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!data) return <p className="muted">Loading…</p>;
@@ -391,76 +387,83 @@ export default function Signups({ siteId }) {
   const replace = (sheet) => setData((d) => ({ ...d, sheets: [...d.sheets.filter((s) => s.sheet_id !== sheet.sheet_id), sheet] }));
   const canManage = data.teams.some((t) => t.can_manage);
   const teamOf = (id) => data.teams.find((t) => t.team_id === id);
-  const order = (a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time);
-  // "" is the club-wide "team", so the filter calls it "club".
-  const shown = data.sheets.filter((s) => !teamFilter || (s.team_id || "club") === teamFilter);
-  const upcoming = shown.filter((s) => !s.past).sort(order);
-  const past = shown.filter((s) => s.past).sort((a, b) => order(b, a));
-  const card = (sheet) => (
-    <SheetCard
-      key={sheet.sheet_id}
-      siteId={siteId}
-      sheet={sheet}
-      team={teamOf(sheet.team_id)}
-      locations={data.locations}
-      onChange={replace}
-      onEdit={() => setEditing({ sheet })}
-      onMessage={() => setMessaging(sheet)}
-      onDelete={() => {
-        setDeleteError("");
-        setDeleting(sheet);
-      }}
-    />
-  );
+  const needed = upcoming.reduce((n, s) => n + openSpots(s), 0);
+  const opened = data.sheets.find((s) => s.sheet_id === openId);
 
   return (
-    <div className="record-section">
-      <div className="dashboard-heading">
-        <div>
-          <h1>Volunteer Sign-up</h1>
-          <p className="muted">
-            {canManage
-              ? "Post what your team needs help with, and see who's signed up. Parents on the team pick a spot."
-              : data.teams.some((t) => t.parent)
-                ? "Pick a spot to help your team. You can drop out until the day."
-                : "Your teams' volunteer sign-ups and who's helping. Team Parents post them; parents pick a spot."}
-          </p>
-        </div>
-        {canManage && (
-          <div className="heading-actions">
-            <button className="btn btn-primary" onClick={() => setEditing({ sheet: null })}>+ New sign-up</button>
+    <>
+      <RecordSection
+        title="Volunteer Sign-up"
+        intro={canManage
+          ? "Post what your team needs help with, and see who's signed up. Parents on the team pick a spot."
+          : data.teams.some((t) => t.parent)
+            ? "Pick a spot to help your team. You can drop out until the day."
+            : "Your teams' volunteer sign-ups and who's helping. Team Parents post them; parents pick a spot."}
+        band={{
+          site,
+          note: !upcoming.length ? "No sign-ups coming up." : needed ? `${some(needed, "volunteer")} still needed.` : "Every spot is taken.",
+          actions: canManage && <button className="home-band-button solid" onClick={() => setEditing({ sheet: null })}>+ Sign-up</button>,
+          below: (
+            <BandTabs label="Volunteer Sign-up" value={view} onChange={setView}
+              tabs={[["upcoming", "Upcoming", "calendar", upcoming.length], ["past", "Past", "clock", past.length]]} />
+          ),
+        }}
+        listTitle={view === "past" ? "Past" : "Upcoming"}
+        compact
+        canAdd={false}
+        canEdit={() => false}
+        canDelete={() => false}
+        toolbar={data.teams.length > 1 && (
+          <div className="list-filters">
+            <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
+              <option value="">All teams</option>
+              {data.teams.map((t) => (
+                <option key={t.team_id || "club"} value={t.team_id || "club"}>{teamLabel(t)}</option>
+              ))}
+            </select>
           </div>
         )}
-      </div>
-
-      {data.teams.length > 1 && (
-        <div className="record-toolbar">
-          <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
-            <option value="">All teams</option>
-            {data.teams.map((t) => (
-              <option key={t.team_id || "club"} value={t.team_id || "club"}>{teamLabel(t)}</option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {upcoming.length === 0 ? (
-        <div className="empty-state">
-          <p>{canManage ? "No sign-ups coming up. Post one for snacks, the scorebook, or anything else the team needs." : "No sign-ups coming up."}</p>
-        </div>
-      ) : (
-        <div className="signup-list">{upcoming.map(card)}</div>
-      )}
-
-      {past.length > 0 && (
-        <div className="signup-past">
-          <button className="btn btn-sm" onClick={() => setShowPast((v) => !v)}>
-            {showPast ? "Hide past sign-ups" : `Show past sign-ups (${past.length})`}
-          </button>
-          {showPast && <div className="signup-list">{past.map(card)}</div>}
-        </div>
-      )}
-
+        items={rows}
+        rowKey={(s) => s.sheet_id}
+        rowClass={(s) => (s.past ? "past" : "")}
+        onOpen={(s) => setOpenId(s.sheet_id)}
+        emptyText={view === "past" ? "No past sign-ups." : canManage ? "No sign-ups coming up. Post one for snacks, the scorebook, or anything else the team needs." : "No sign-ups coming up."}
+        footer={pager}
+        columns={[
+          { label: "Date", render: (s) => <DateCell date={s.date} /> },
+          { label: "Time", render: (s) => <span className="one-line">{timeRange(s) || "—"}</span> },
+          { label: "Sign-up", lead: true, render: (s) => <span className="game-name"><strong>{s.title}</strong>{s.notes && <NoteIcon text={s.notes} />}</span> },
+          { label: "Team", render: (s) => <span className="clip">{teamOf(s.team_id) ? teamLabel(teamOf(s.team_id)) : "—"}</span> },
+          { label: "Where", render: (s) => <Place sheet={s} locations={data.locations} /> },
+          { label: "Needed for", render: (s) => <span className="clip">{s.slots.map((slot) => slot.task).join(", ")}</span> },
+          ...(data.teams.some((t) => t.parent) ? [{ label: "You", render: (s) => <span className="clip">{mySpots(s).join(", ") || "—"}</span> }] : []),
+          {
+            label: "Spots",
+            render: (s) => {
+              const open = openSpots(s);
+              const total = s.slots.reduce((n, slot) => n + slot.needed, 0);
+              return s.past ? <span className="one-line">{total - open} of {total}</span>
+                : <span className={`one-line pill ${open ? "pill-warn" : "pill-live"}`}>{open ? `${open} of ${total} open` : "Full"}</span>;
+            },
+          },
+        ]}
+        rowActions={(s) => (
+          <>
+            {canHelp(s) && <button className="btn btn-sm btn-primary" onClick={() => setOpenId(s.sheet_id)}>Help</button>}
+            {s.can_manage && (
+              <>
+                <IconButton icon="edit" label="Edit sign-up" onClick={() => setEditing({ sheet: s })} />
+                {s.slots.some((slot) => slot.filled) && <IconButton icon="send" label="Message volunteers" onClick={() => setMessaging(s)} />}
+                <WithTooltip label="Download CSV">
+                  <a className="icon-button" aria-label="Download CSV" href={csvHref(s)} download={`${s.title || "sign-up"} volunteers.csv`}><Icon name="download" /></a>
+                </WithTooltip>
+                <IconButton icon="trash" label="Delete sign-up" className="danger" onClick={() => { setDeleteError(""); setDeleting(s); }} />
+              </>
+            )}
+          </>
+        )}
+      />
+      {opened && <SheetModal siteId={siteId} sheet={opened} team={teamOf(opened.team_id)} locations={data.locations} onChange={replace} onClose={() => setOpenId("")} />}
       {editing && (
         <SheetEditor
           siteId={siteId}
@@ -492,6 +495,6 @@ export default function Signups({ siteId }) {
           }}
         />
       )}
-    </div>
+    </>
   );
 }

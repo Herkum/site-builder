@@ -34,23 +34,37 @@ export function isLoggedIn() {
 
 // Decoded only to show who's signed in - the API's JWT authorizer is what
 // actually verifies the token.
-export function currentEmail() {
+function tokenClaims() {
   const token = getIdToken();
-  if (!token) return null;
+  if (!token) return {};
   try {
     const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes)).email || null;
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return null;
+    return {};
   }
 }
 
-export async function startLogin() {
-  const bytes = new Uint8Array(64);
-  crypto.getRandomValues(bytes);
-  const verifier = base64UrlEncode(bytes);
+export const currentEmail = () => tokenClaims().email || null;
+
+const randomText = () => base64UrlEncode(crypto.getRandomValues(new Uint8Array(64)));
+
+// Straight with each provider, not through Cognito (functions/signin), once
+// it's on: config.js `signInProviders`, its key here -> our client ID there.
+const PROVIDERS = {
+  google: { name: "Google", url: "https://accounts.google.com/o/oauth2/v2/auth", scope: "openid email", prompt: "select_account" },
+  microsoft: { name: "Microsoft", url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", scope: "openid email", prompt: "select_account" },
+  amazon: { name: "Amazon", url: "https://www.amazon.com/ap/oa", scope: "profile" },
+};
+export const signInProviders = () =>
+  Object.keys(PROVIDERS).filter((key) => config().signInProviders?.[key]).map((key) => ({ key, name: PROVIDERS[key].name }));
+
+// `provider`: one of signInProviders; none = email + password (Cognito).
+export async function startLogin(provider) {
+  const verifier = randomText();
   sessionStorage.setItem("pkce_verifier", verifier);
+  sessionStorage.removeItem("provider_signin");
   // Cognito returns to the root URL; come back to where sign-in started
   // (e.g. #/club/<id> from a club website's "Sign in" link).
   sessionStorage.setItem("return_hash", window.location.hash);
@@ -63,10 +77,29 @@ export async function startLogin() {
     code_challenge: await sha256Base64Url(verifier),
     code_challenge_method: "S256",
   });
+  if (provider) {
+    const { url, scope, prompt } = PROVIDERS[provider];
+    const state = randomText();
+    sessionStorage.setItem("provider_signin", JSON.stringify({ provider, state }));
+    params.set("client_id", config().signInProviders[provider]);
+    params.set("scope", scope);
+    params.set("state", state);
+    if (prompt) params.set("prompt", prompt);
+    window.location.href = `${url}?${params}`;
+    return;
+  }
   window.location.href = `${config().cognitoDomain}/oauth2/authorize?${params}`;
 }
 
-export async function exchangeCodeForTokens(code) {
+// Back from sign-in with a code; `state` comes back from a provider, and
+// must be the one this tab sent.
+export async function exchangeCodeForTokens(code, state) {
+  const { provider, state: sent } = JSON.parse(sessionStorage.getItem("provider_signin") || "{}");
+  sessionStorage.removeItem("provider_signin");
+  if (provider || state) {
+    if (!provider || state !== sent) throw new Error("Sign-in didn't finish. Please try again.");
+    return providerTokens(provider, code);
+  }
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     client_id: config().clientId,
@@ -81,7 +114,21 @@ export async function exchangeCodeForTokens(code) {
   });
   if (!response.ok) throw new Error(`Sign-in failed (${response.status}). Please try again.`);
 
-  const tokens = await response.json();
+  keepTokens(await response.json());
+}
+
+async function providerTokens(provider, code) {
+  const response = await fetch(`${config().apiBase}/signin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, code, redirect_uri: config().redirectUri, verifier: sessionStorage.getItem("pkce_verifier") || "" }),
+  });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(answer.error || `Sign-in failed (${response.status}). Please try again.`);
+  keepTokens(answer);
+}
+
+function keepTokens(tokens) {
   store.setItem("id_token", tokens.id_token);
   store.setItem("expires_at", String(Date.now() + tokens.expires_in * 1000));
   sessionStorage.removeItem("pkce_verifier");
@@ -126,8 +173,15 @@ export function onTokenChange(onChange) {
 }
 
 export function logout() {
+  // Our own pass (common/session.py): Cognito has no sign-in to end.
+  const ours = tokenClaims().iss === "site-builder";
   TOKEN_KEYS.forEach((k) => store.removeItem(k));
   sessionStorage.clear();
+  if (ours) {
+    window.history.replaceState(null, "", window.location.pathname);
+    window.location.reload();
+    return;
+  }
   const params = new URLSearchParams({ client_id: config().clientId, logout_uri: config().logoutUri });
   window.location.href = `${config().cognitoDomain}/logout?${params}`;
 }

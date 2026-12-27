@@ -11,7 +11,9 @@ async function apiFetch(path, { method = "GET", body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (response.status === 401) {
+  // 403 "Forbidden" is our authorizer's no (infra/signin.tf), like API
+  // Gateway's own 401; the handlers' 403s come with an `error`.
+  if (response.status === 401 || (response.status === 403 && (await response.clone().json().catch(() => ({}))).message === "Forbidden")) {
     logout();
     throw new Error("Your session has ended.");
   }

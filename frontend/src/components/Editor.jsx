@@ -693,9 +693,9 @@ export default function Editor({ siteId, workspace, action }) {
             />}
           {section === "messages" && <Messages siteId={siteId} site={site} startTab={action === "send" ? "sent" : undefined} />}
           {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
-          {section === "signups" && <Signups siteId={siteId} />}
+          {section === "signups" && <Signups site={site} />}
           {section === "billing" && <Billing club={club} />}
-          {section === "tasks" && <Tasks siteId={siteId} roles={roles} />}
+          {section === "tasks" && <Tasks site={site} roles={roles} />}
           {section === "activity" && <Activity site={site} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}

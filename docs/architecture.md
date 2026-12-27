@@ -4,8 +4,9 @@ Shared by frontend and backend (their own CLAUDE.md load in their folders).
 
 ```
 Editor (React SPA) --> CloudFront "app" --> S3 app bucket
-Editor --> Cognito Hosted UI (email/password, optional Google) --> id_token
-Editor --> API Gateway (JWT on every route) --> Lambda (Python) --> DynamoDB
+Editor --> Cognito Hosted UI (email/password) --> id_token
+Editor --> Google, Microsoft or Amazon (optional) --> signin Lambda --> our own id_token
+Editor --> API Gateway (sign-in on every route) --> Lambda (Python) --> DynamoDB
 Editor --> uploads Lambda (presigned POST) --> browser uploads to S3 sites bucket
 Publish Lambda --> renders HTML --> S3 sites bucket
 Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
@@ -14,10 +15,29 @@ Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
 ## Two origins
 
 Editor and published sites have **separate CloudFront distributions and
-buckets**: pages are user-authored, and the editor keeps its Cognito token
+buckets**: pages are user-authored, and the editor keeps its sign-in token
 in `localStorage` (`auth.js`), readable by any same-origin page. For the
 same reason the preview iframe is `sandbox="allow-scripts"` only. Don't
 merge them or loosen the sandbox.
+
+## Signing in
+
+- **Email + password**: Cognito (`infra/cognito.tf`).
+- **Google, Microsoft, Amazon** (`infra/signin.tf`; keys in
+  aws-and-deploy.md): the app sends the person there (`auth.js`, PKCE and
+  `state`), and posts the code to `POST /signin`. The `signin` Lambda trades
+  it for who they are and answers with our own pass: a JWT signed with a
+  secret in SSM (`common/session.py`), 8 hours, like Cognito's.
+- **Who's calling**: with no provider on, API Gateway checks Cognito's token
+  by itself. With one on, every route asks the `authorizer` Lambda, which
+  takes either. Handlers read it with `common.caller_claims` /
+  `caller_email`, never from the event.
+- **Access is by verified email**, so someone has the same clubs however they
+  sign in; nothing is linked. An email the provider hasn't checked never gets
+  a pass: Google says so; a work or school Microsoft account needs `xms_edov`
+  (its organization owns the email's domain), since its administrators can
+  give an account anyone's email. Personal Microsoft accounts and Amazon don't
+  say: we rely on them making people prove an address.
 
 ## Clubs, staff, and roles
 

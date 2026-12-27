@@ -90,10 +90,17 @@ def json_body(event):
     return json.loads(event.get("body") or "{}", parse_float=Decimal)
 
 
+def caller_claims(event):
+    """The signed-in person's sub, email and email_verified: from our own
+    authorizer (functions/authorizer) or API Gateway's Cognito one (api.tf)."""
+    authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
+    return (authorizer.get("jwt") or {}).get("claims") or authorizer.get("lambda") or {}
+
+
 def caller_email(event):
     # Access is granted by email, so only a verified one counts (claims arrive
     # as strings).
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    claims = caller_claims(event)
     email = (claims.get("email") or "").strip().lower()
     if not email or str(claims.get("email_verified")).lower() != "true":
         return None
