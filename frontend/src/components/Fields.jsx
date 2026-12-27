@@ -496,6 +496,35 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
   );
 }
 
+// `typed`: emails typed in (suggesting `options`), for a list of anyone,
+// like a team's Scorekeepers.
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function TypedEmails({ field, selected, onChange }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const full = field.max && selected.length >= field.max;
+  const listId = `typed-${field.name}`;
+  function add() {
+    const email = text.trim().toLowerCase();
+    if (!email) return;
+    if (!EMAIL.test(email)) return setError("Enter an email address.");
+    if (!selected.includes(email)) onChange([...selected, email]);
+    setText("");
+    setError("");
+  }
+  return (
+    <div className="typed-emails">
+      <input type="email" aria-label={field.label} list={listId} value={text} maxLength={254} disabled={field.disabled || full}
+        placeholder={full ? `Up to ${field.max}` : field.placeholder || "Add an email…"}
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+      <datalist id={listId}>{field.options.filter(([v]) => !selected.includes(v)).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</datalist>
+      <button type="button" className="btn btn-sm" disabled={field.disabled || full || !text.trim()} onClick={add}>Add</button>
+      {error && <span className="error-text small" role="alert">{error}</span>}
+    </div>
+  );
+}
+
 // Several picks: chips (× removes) and a drop-down of the rest. Values no
 // longer offered still show (`staleLabel`) so they can be removed.
 function MultiSelectField({ field, value, onChange }) {
@@ -503,13 +532,13 @@ function MultiSelectField({ field, value, onChange }) {
   const labels = Object.fromEntries(field.options);
   const remaining = field.options.filter(([v]) => !selected.includes(v));
   const full = field.max && selected.length >= field.max;
-  const label = (v) => labels[v] || (field.staleLabel ? field.staleLabel(v) : v);
+  const label = (v) => labels[v] || (field.typed ? v : field.staleLabel ? field.staleLabel(v) : v);
   return (
     <div className="multi-select">
       {selected.length > 0 && (
         <div className="multi-select-chips">
           {selected.map((v) => (
-            <span key={v} className={labels[v] ? "tag" : "tag tag-stale"}>
+            <span key={v} className={labels[v] || field.typed ? "tag" : "tag tag-stale"}>
               {label(v)}
               <button type="button" aria-label={`Remove ${label(v)}`} onClick={() => onChange(selected.filter((x) => x !== v))}>
                 ×
@@ -518,7 +547,9 @@ function MultiSelectField({ field, value, onChange }) {
           ))}
         </div>
       )}
-      {field.options.length === 0 ? (
+      {field.typed ? (
+        <TypedEmails field={field} selected={selected} onChange={onChange} />
+      ) : field.options.length === 0 ? (
         <p className="muted small">{field.emptyText}</p>
       ) : (
         <select aria-label={field.label} value="" disabled={field.disabled || full || remaining.length === 0} onChange={(e) => e.target.value && onChange([...selected, e.target.value])}>
@@ -945,11 +976,11 @@ function Field({ field, value, onChange, visual }) {
   switch (field.type) {
     case "textarea":
       return (
-        <textarea rows={field.rows || 3} value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
+        <textarea aria-label={field.label} rows={field.rows || 3} value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
       );
     case "select":
       return (
-        <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <select aria-label={field.label} value={value} disabled={field.disabled} onChange={(e) => onChange(e.target.value)}>
           {field.options.map(([optionValue, label]) => (
             <option key={optionValue} value={optionValue}>
               {label}
@@ -968,17 +999,18 @@ function Field({ field, value, onChange, visual }) {
     case "images":
       return <ImagesField field={field} value={value} onChange={onChange} />;
     case "date":
-      return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
+      return <input type="date" aria-label={field.label} value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "color":
       // Just the picker: typing a color name is only on Website Style's Colors tab.
       return <ColorInput value={value} fallback={CUSTOM_START} label={field.label} typed={false} onChange={onChange} />;
     case "time":
-      return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
+      return <input type="time" aria-label={field.label} value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "number":
       // Kept as typed text (props are strings); the renderers check the range.
       return (
         <input
           type="number"
+          aria-label={field.label}
           inputMode="numeric"
           min={field.min}
           max={field.max}
@@ -1027,10 +1059,10 @@ function Field({ field, value, onChange, visual }) {
       );
     case "url":
       return (
-        <input value={value || ""} placeholder={field.placeholder || "https://… or /page/"} onChange={(e) => onChange(e.target.value)} />
+        <input aria-label={field.label} value={value || ""} placeholder={field.placeholder || "https://… or /page/"} onChange={(e) => onChange(e.target.value)} />
       );
     default:
-      return <input value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
+      return <input aria-label={field.label} value={value || ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
   }
 }
 

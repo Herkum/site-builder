@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1078" height="439" viewBox="0 0 1078 439" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Player (child) workflow">
+<title>Player (child) workflow</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker></defs>
+<rect width="1078" height="439" fill="#ffffff"/>
+<rect width="1078" height="74" fill="#ea580c"/>
+<text x="24" y="32" font-size="22" font-weight="700" fill="#ffffff">Player (child)</text>
+<text x="24" y="56" font-size="13" fill="#ffffff" fill-opacity="0.9">Signs in with their own email: automatic at 13+, under 13 once a parent approves.</text>
+<rect x="24" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#ea580c" stroke-width="1.5"/>
+<text x="140.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Sign in</text>
+<line x1="260" y1="115" x2="286" y2="115" stroke="#ea580c" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="24" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="162" r="10" fill="#ea580c"/>
+<text x="40" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="58" y="167" font-size="13" fill="#0f172a">A parent or the club sets</text>
+<text x="58" y="184" font-size="13" fill="#0f172a">the player's email</text>
+<text x="58" y="201" font-size="11" fill="#64748b">My Family, Players</text>
+<rect x="24" y="225" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="243" r="10" fill="#ea580c"/>
+<text x="40" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="58" y="248" font-size="13" fill="#0f172a">Under 13: a parent approves</text>
+<text x="58" y="265" font-size="13" fill="#0f172a">sign-in</text>
+<text x="58" y="282" font-size="11" fill="#64748b">My Family</text>
+<rect x="24" y="306" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="324" r="10" fill="#ea580c"/>
+<text x="40" y="328" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="58" y="329" font-size="13" fill="#0f172a">Sign in with that email</text>
+<text x="58" y="346" font-size="11" fill="#64748b">Sign-in</text>
+<rect x="290" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#ea580c" stroke-width="1.5"/>
+<text x="406.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">My Profile</text>
+<line x1="526" y1="115" x2="552" y2="115" stroke="#ea580c" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="290" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="162" r="10" fill="#ea580c"/>
+<text x="306" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="324" y="167" font-size="13" fill="#0f172a">Roster details, phone,</text>
+<text x="324" y="184" font-size="13" fill="#0f172a">contact email, photo</text>
+<text x="324" y="201" font-size="11" fill="#64748b">My Profile</text>
+<rect x="290" y="225" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="243" r="10" fill="#ea580c"/>
+<text x="306" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="324" y="248" font-size="13" fill="#0f172a">Own team's schedule and</text>
+<text x="324" y="265" font-size="13" fill="#0f172a">club-wide events</text>
+<text x="324" y="282" font-size="11" fill="#64748b">My Profile</text>
+<rect x="556" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#ea580c" stroke-width="1.5"/>
+<text x="672.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Messages</text>
+<rect x="556" y="144" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="162" r="10" fill="#ea580c"/>
+<text x="572" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="590" y="167" font-size="13" fill="#0f172a">Read the team's</text>
+<text x="590" y="184" font-size="13" fill="#0f172a">Announcements (from</text>
+<text x="590" y="201" font-size="13" fill="#0f172a">coaches, Team Parents)</text>
+<text x="590" y="218" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="242" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="260" r="10" fill="#ea580c"/>
+<text x="572" y="264" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="590" y="265" font-size="13" fill="#0f172a">Players + Coaches group, if</text>
+<text x="590" y="282" font-size="13" fill="#0f172a">the team has it (not 13U)</text>
+<text x="590" y="299" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="323" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="341" r="10" fill="#ea580c"/>
+<text x="572" y="345" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="590" y="346" font-size="13" fill="#0f172a">Never a one-to-one message</text>
+<text x="590" y="363" font-size="11" fill="#64748b">Messages</text>
+<rect x="822" y="98" width="232" height="34" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="938.0" y="120" font-size="14" font-weight="700" fill="#475569" text-anchor="middle">Can see (read-only)</text>
+<rect x="822" y="144" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="838" cy="162" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="838" cy="162" r="2.5" fill="#64748b"/>
+<text x="856" y="167" font-size="13" fill="#334155">Own team's schedule and</text>
+<text x="856" y="184" font-size="13" fill="#334155">club-wide events</text>
+<text x="856" y="201" font-size="11" fill="#64748b">My Profile</text>
+<rect x="822" y="225" width="232" height="52" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="838" cy="243" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="838" cy="243" r="2.5" fill="#64748b"/>
+<text x="856" y="248" font-size="13" fill="#334155">Team Announcements</text>
+<text x="856" y="265" font-size="11" fill="#64748b">Messages</text>
+<rect x="822" y="289" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="838" cy="307" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="838" cy="307" r="2.5" fill="#64748b"/>
+<text x="856" y="312" font-size="13" fill="#334155">Own name, birth date, team,</text>
+<text x="856" y="329" font-size="13" fill="#334155">bio (the club sets them)</text>
+<text x="856" y="346" font-size="11" fill="#64748b">My Profile</text>
+<rect x="24" y="399" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="50" y="411" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
+<rect x="284" y="399" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="310" y="411" font-size="12" fill="#334155">Planned, not built yet</text>
+<rect x="484" y="399" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="510" y="411" font-size="12" fill="#334155">Can see, can't change</text>
+</svg>

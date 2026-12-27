@@ -14,6 +14,7 @@ access is the **union** of those roles.
 | Role | How you get it, per team | Not included |
 | --- | --- | --- |
 | **Coach** | Coach-role staff whose email is in the team's `coach_emails` | Coach-role staff not assigned to the team |
+| **Team Manager** (a coach's channels and posting, shown as Team Manager) | Team Manager-role staff in the team's `manager_emails` | Team Managers not assigned to the team |
 | **Parent** | Sign-in email (family `parent`, or a contact with `can_sign_in`) of an **open** family (`family_open`) with a child on the team | Contacts without `can_sign_in`; closed families (`sign_in: off`, `access_until` passed) |
 | **Team Parent** | A **Parent** of the team whose email is in `team_parent_emails`. Always a Parent too | A flagged email that is no longer a parent of the team (stale flag grants nothing) |
 | **Player** | A player on the team signing in with their own `email`, 13+ by `birth_date` or `sign_in_allowed` (`player_may_sign_in`) | Under-13 players without approval; players on no team |

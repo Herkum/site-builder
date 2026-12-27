@@ -52,9 +52,10 @@ const ACTIVE = ["pending", "accepted", "waitlisted"];
 
 const isoDay = (ms) => (ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "");
 
-// No overlap in who writes what: canManage (admins, Club Managers) edits
-// everything but fees; canSetFees (admins, Accounting) edits fees. Each sees
-// the other's fields read-only.
+// Who writes what (decided 2026-12-26): canManage (admins, Club Managers)
+// edits everything but fees; canSetFees (admins only) edits fees; canDecide
+// (those two and Accounting) accepts, waitlists, declines and keeps notes.
+// Each sees the rest read-only.
 const optionLabel = (options) => (v) => options.find(([value]) => value === v)?.[1] || "—";
 const locked = (field, display = (v) => v || "—") => ({ ...field, readOnly: true, display });
 
@@ -65,7 +66,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
   const seasonName = (id) => seasons.find((s) => s.season_id === id)?.name || "—";
   const counts = (id) => registrations.filter((r) => r.program_id === id && ACTIVE.includes(r.status)).length;
   const feeLock = canSetFees ? {} : { readOnly: true, display: (v) => (v ? `$${v}` : "—") };
-  // Everything but fees, for those who don't manage Registration (Accounting).
+  // Everything but fees, for those who don't manage Registration.
   const lock = (field, display) => (canManage ? field : locked(field, display));
   // The form edits fees in dollars, numbers as text and divisions as their
   // names.
@@ -217,6 +218,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
       addLabel="Program"
       emptyText="No programs yet. Add one, give it divisions, then set it to Open."
       canAdd={canManage}
+      canEdit={() => canManage || canSetFees} // Accounting reads programs in the table
       canDelete={(p) => canManage && !registrations.some((r) => r.program_id === p.program_id)}
       deleteMessage={(p) => `“${p.name}” will be deleted.`}
       onSave={async (values, program) => {
@@ -264,9 +266,9 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
   );
 }
 
-// canManage: admins and Club Managers (accept, waitlist, decline, move,
-// notes); Accounting only sets fees.
-function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
+// canManage: admins and Club Managers (move, add, delete); canDecide also
+// Accounting (accept, waitlist, decline, notes); canSetFees: admins.
+function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = canManage, tabs }) {
   const { site, programs = [], registrations = [], families = [], players = [], teams = [] } = club;
   const [program, setProgram] = useState("");
   const [status, setStatus] = useState("active");
@@ -437,7 +439,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
           },
         ]}
         rowActions={(r) =>
-          canManage && ["pending", "waitlisted"].includes(r.status) && (
+          canDecide && ["pending", "waitlisted"].includes(r.status) && (
             <>
               <button className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => accept(r)}>
                 Accept
@@ -457,11 +459,11 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                 { name: "program", label: "Program", readOnly: true, display: () => programById[r.program_id]?.name || "Deleted program" },
                 { name: "division_id", label: "Division", type: "select", options: divisionOptions(r.program_id), half: true, readOnly: !canManage,
                   display: () => (division(r) || {}).name || "—" },
-                canManage
+                canDecide
                   ? { name: "status", label: "Status", type: "select", options: STATUSES, half: true,
                       hint: "Accepting puts the child on the team you pick. Declining later leaves the roster alone." }
-                  : locked({ name: "status", label: "Status", half: true, hint: "Club Managers accept, waitlist and decline." }, optionLabel(STATUSES)),
-                ...(canManage && needsTeam(r, values || r)
+                  : locked({ name: "status", label: "Status", half: true, hint: "Club Managers and Accounting accept, waitlist and decline." }, optionLabel(STATUSES)),
+                ...(canDecide && needsTeam(r, values || r)
                   ? [{ name: "join_team", label: "Team they join", type: "select", options: withTeam(teamChoices(r, (values || r).division_id)) }]
                   : []),
                 // Once billed, the fee changes in Billing (void and re-bill).
@@ -502,7 +504,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                   : programById[r.program_id]?.waivers?.length
                     ? [{ name: "waivers", label: "Waivers signed", readOnly: true, display: () => "None (entered by staff): ask the family to sign" }]
                     : []),
-                canManage
+                canDecide
                   ? { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" }
                   : locked({ name: "admin_note", label: "Admin note (not shown to the family)" }),
               ]
@@ -703,7 +705,7 @@ function DiscountsView({ club, setClub, canSetFees, tabs }) {
   );
 }
 
-export default function RegistrationAdmin({ club, setClub, canManage = true, canSetFees = true }) {
+export default function RegistrationAdmin({ club, setClub, canManage = true, canSetFees = true, canDecide = canManage, canCodes = canSetFees }) {
   const [view, setView] = useState("programs");
   // The edit form takes fees in dollars.
   const forForm = {
@@ -721,9 +723,9 @@ export default function RegistrationAdmin({ club, setClub, canManage = true, can
   );
   return (
     <>
-      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} canManage={canManage} canSetFees={canSetFees} tabs={tabs} />}
+      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} canManage={canManage} canSetFees={canSetFees} canDecide={canDecide} tabs={tabs} />}
       {view === "programs" && <ProgramsView club={club} setClub={setClub} canSetFees={canSetFees} canManage={canManage} tabs={tabs} />}
-      {view === "discounts" && <DiscountsView club={club} setClub={setClub} canSetFees={canSetFees} tabs={tabs} />}
+      {view === "discounts" && <DiscountsView club={club} setClub={setClub} canSetFees={canCodes} tabs={tabs} />}
       {view === "seasons" && <SeasonsSection club={club} setClub={setClub} readOnly={!canManage} tabs={tabs} />}
     </>
   );

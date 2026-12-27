@@ -11,15 +11,29 @@ read Staff), and its routes in `local.routes`.
 
 Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
-`staff_member`, `club_for_role`, `access_blocked`, `query_all`,
+`staff_member`, `club_for_role`, `access_blocked`, `club_stopped`/`subscription_state` (a bought club not renewed: both refuse everyone while stopped), `query_all`,
 `valid_date`, `club_today`/`club_timezone`, `refresh_site`, `club_lock`,
 `player_may_sign_in`,
 `activity`, `player_files`/`owner_files`, `apply_roster`, and for parents
 `caller_families`, `family_open` (false while `family_pending`: joined online, not approved), `family_players`/`family_player_ids`,
 `team_parent_ids`, `family_sign_in_emails`, `family_guardians`,
 `save_player`, `save_family`; `send_email`/`send_sms`/`send_sms_bulk`/`sms_quiet_warning`/`app_link`/`club_staff_emails` (test-mode email and texts, with the rules), `audited` (on every handler: the audit log); `statement` (ledger balance, overdue; billing and tasks). `PERSON_FIELDS`/`person_of`/`person_rows`/`sync_person` (one player across teams: call `sync_person` after saving a player row).
-Import them (`from common import ...`); don't copy them into a handler, and don't name a function's file like one in
-`backend/common`.
+Fixed values (roles, limits, shared regexes such as `EMAIL_RE`,
+`LINK_RE`, `TIME_RE`) live in **`backend/common/constants.py`**; settings from
+the environment (`SITES_BUCKET`, `SITES_ORIGIN`, `FILES_BUCKET`) and small
+shared helpers (`now_ms`, `lower`, `person_id`, `signs_in`, `full_name`/
+`player_name`, `person_name`/`family_name`, `cents`, `upload_key`,
+`player_links`, `age`) in `common.py`, which re-exports the constants. Before
+adding a constant or a small helper to a handler, look there; a value two
+Lambdas use goes in constants.py. (The renderer keeps its own copies: it
+mirrors render.js.)
+Handlers `import common` and call `common.<name>(...)`; tables come from
+**`db`** (`from common import db`: `db.sites`, `db.file_log`, ... for
+`<NAME>_TABLE_NAME`, made on first use; `db.client` for transactions,
+`db.resource` for `save_player`/`save_family`/`sync_person`), never
+`dynamodb.Table(...)` in a handler. Don't copy them into a handler, don't
+name a local `common` or `db`, and don't name a function's file like one in
+`backend/common`. Tests patch `<handler>.common.<name>` and `<handler>.db.<table>`.
 
 Tests: `python3 -m unittest discover backend/tests` (in-memory fakes, no
 AWS; the parity test needs `node`). Lint: `.venv/bin/ruff check backend`.
@@ -38,10 +52,11 @@ carry `player_id` or `family_id` (indexes `by_player`, `by_family`).
   `PUT ... {"confirm": true}` records the S3 version (`head_object`).
   Replace = new version; delete = delete marker. Only admins get old
   versions or deleted files.
-- Admins, the team's coaches, and families linking the player (a family's
+- Admins and families linking the player (a family's
   own files: that family) download the current version via a 5-minute
   presigned GET (`Content-Disposition: attachment`). Families count only
-  while they may sign in.
+  while they may sign in. Coaches don't get player files; a Team Manager
+  lists and downloads their teams' players' ("viewer": no adding).
 - **FileLog** records every change and download; the Lambda may only
   `PutItem` it. Only deleting the club removes it.
 - A player or family with files can't be deleted.

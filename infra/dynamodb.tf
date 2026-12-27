@@ -502,6 +502,29 @@ resource "aws_dynamodb_table" "payments" {
   }
 }
 
+# Clubs paying Site Builder (sites/purchases.py): a buyer's purchases, each a
+# new club or another year of one. Kept when the club is deleted.
+resource "aws_dynamodb_table" "club_purchases" {
+  name         = "${var.project_name}-ClubPurchases"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "email"
+  range_key    = "purchase_id"
+
+  attribute {
+    name = "email"
+    type = "S"
+  }
+
+  attribute {
+    name = "purchase_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Registration discount codes (the registrations Lambda; admins and
 # Accounting): site_id + code, with a use count bumped by each submit.
 resource "aws_dynamodb_table" "discounts" {

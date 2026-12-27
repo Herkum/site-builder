@@ -391,7 +391,8 @@ export default function Preview({
             players: previewPlayers,
             locations,
             albums,
-            sponsors: withLevelDates({ sponsor_tiers: sponsorTiers, sponsor_levels: sponsorLevels }, sponsors),
+            // A sponsorship bought online shows once an admin approves it.
+            sponsors: withLevelDates({ sponsor_tiers: sponsorTiers, sponsor_levels: sponsorLevels }, sponsors.filter((s) => s.approval !== "pending")),
             sponsor_tiers: sponsorTiers,
             sponsor_levels: sponsorLevels,
             programs,

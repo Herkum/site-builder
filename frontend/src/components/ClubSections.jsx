@@ -14,6 +14,7 @@ import RecordSection from "./RecordSection.jsx";
 import { usePages } from "./Pager.jsx";
 import { clubLevels, eventUsage, levelLabel, levelOf } from "../sponsors.js";
 import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
+import { relationshipField } from "../familyAccess.js";
 
 // Club data screens. Each gets the club's state from the Editor and
 // replaces records in it after the API confirms a save.
@@ -48,6 +49,26 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   const coachNames = (emails = []) => (emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—");
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
+  // A Team Manager on this team (the Lambda checks the role too).
+  const manages = (team) => !!team && (team.manager_emails || []).includes(myEmail) && rolesOf(staffByEmail[myEmail] || {}).includes("team_manager");
+  const anyManaged = teams.some(manages);
+  // Staff with a role, as multiselect options.
+  const holders = (role) =>
+    staff
+      .filter((m) => rolesOf(m).includes(role) && !m.disabled)
+      .map((m) => [m.email, staffLabel(m)])
+      .sort((a, b) => a[1].localeCompare(b[1]));
+  const staffList = (name, label, role, roleName, team) => ({
+    name,
+    label,
+    type: "multiselect",
+    options: holders(role),
+    placeholder: `Add a ${roleName}…`,
+    emptyText: `An Admin gives someone the ${roleName} role in Edit Access first.`,
+    staleLabel: (email) => `${staffByEmail[email] ? staffLabel(staffByEmail[email]) : email} (no ${roleName} role: remove)`,
+    readOnly: !(isAdmin || (name !== "manager_emails" && manages(team))),
+    display: coachNames,
+  });
   const today = todayIso();
   const over = (team) => {
     const end = seasons.find((s) => s.season_id === team.season_id)?.end_date;
@@ -69,8 +90,10 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
 
   const fields = (team, values) => {
     const groupAllowed = playersGroupAllowed(values);
-    // Coaches may edit only the description and photo of teams they coach.
+    // Coaches may edit only the description and photo of teams they coach;
+    // Team Managers their teams' coaches, Team Parents and Scorekeepers.
     const locked = !isAdmin;
+    const staffLocked = !isAdmin && !manages(team);
     return [
       { name: "name", label: "Team name", type: "text", readOnly: locked },
       {
@@ -83,20 +106,24 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         half: true,
       },
       { name: "division", label: "Division", type: "select", options: [["", "Not set"], ...divisionOptions()], readOnly: locked, display: (v) => v || "—", half: true },
-      {
-        name: "coach_emails",
-        label: "Coaches",
-        type: "multiselect",
-        options: staff
-          .filter((m) => rolesOf(m).includes("coach"))
-          .map((m) => [m.email, staffLabel(m)])
-          .sort((a, b) => a[1].localeCompare(b[1])),
-        placeholder: "Add a coach…",
-        emptyText: "Give someone the Coach role on the Staff tab first.",
-        staleLabel: (email) => `${staffByEmail[email] ? staffLabel(staffByEmail[email]) : email} (no Coach role: remove, or give them the role)`,
-        readOnly: locked,
-        display: coachNames,
-      },
+      ...(isAdmin || (team?.manager_emails || []).length ? [staffList("manager_emails", "Team Managers", "team_manager", "Team Manager", team)] : []),
+      { ...staffList("coach_emails", "Coaches", "coach", "Coach", team), emptyText: "Give someone the Coach role in Edit Access first." },
+      // Scorekeepers aren't staff (decided 2026-12-26): any email, tagged
+      // here by Admins and the team's Team Managers; they're emailed.
+      ...(isAdmin || manages(team) || (team?.scorekeeper_emails || []).length
+        ? [{
+            name: "scorekeeper_emails",
+            label: "Scorekeepers",
+            type: "multiselect",
+            typed: true,
+            max: 6,
+            options: (club.staff || []).filter((m) => m.email).map((m) => [m.email, m.name ? `${m.name} · ${m.email}` : m.email]),
+            placeholder: "Their email…",
+            hint: "They enter and correct the scores of this team's games, nothing else. Anyone with an email: they're not staff, and are emailed how to start.",
+            readOnly: staffLocked,
+            display: (emails = []) => emails.join(", ") || "—",
+          }]
+        : []),
       {
         name: "team_parent_emails",
         label: "Team parents",
@@ -109,7 +136,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
           : "Save the team and put children on it in Parents first; team parents are chosen from their parents.",
         hint: "Adds My Team to an existing parent’s workspace for this team’s contacts and events.",
         staleLabel: (email) => email + " (inactive or no child on this team — remove)",
-        readOnly: locked,
+        readOnly: staffLocked,
         display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
       // Players + Coaches messaging (the messages Lambda): admins only.
@@ -130,15 +157,21 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
           ]
         : []),
       // Cropped to 3:2 when picked: a group photo's usual shape.
-      { name: "photo", label: "Team photo", type: "image", crop: 3 / 2 },
-      { name: "description", label: "Description", type: "textarea", rows: 3 },
+      { name: "photo", label: "Team photo", type: "image", crop: 3 / 2, readOnly: !isAdmin && !coaches(team || {}).includes(myEmail) },
+      { name: "description", label: "Description", type: "textarea", rows: 3, readOnly: !isAdmin && !coaches(team || {}).includes(myEmail) },
     ].filter((f) => team || !f.readOnly);
   };
 
   return (
     <RecordSection
       title="Teams"
-      intro={`${isAdmin ? "Every team in the club. Coaches can update the photo and description of the teams assigned to them." : "You can edit the photo and description of teams you coach."} A team whose season is over is gray.`}
+      intro={`${
+        isAdmin
+          ? "Every team in the club. Team Managers assign their teams' coaches, Team Parents and Scorekeepers; coaches update the photo and description."
+          : anyManaged
+            ? "Assign the coaches, Team Parents and Scorekeepers of the teams you manage."
+            : "You can edit the photo and description of teams you coach."
+      } A team whose season is over is gray.`}
       band={{ site, note: `${some(sorted.length, "team")}, ${some((club.players || []).filter((p) => p.team_id).length, "player")}.` }}
       listTitle="Teams"
       compact
@@ -163,7 +196,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         { label: "Season", render: (t) => <span className="clip">{seasonName(t.season_id)}</span> },
         { label: "Players", named: true, render: size },
         { label: "Coaches", named: true, render: (t) => coachNames(coaches(t)) },
-        ...(isAdmin
+        ...(isAdmin || anyManaged
           ? [{
               label: "Team Parents",
               named: true,
@@ -177,6 +210,8 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         season_id: seasons[0]?.season_id || "",
         division: "",
         coach_emails: [],
+        manager_emails: [],
+        scorekeeper_emails: [],
         team_parent_emails: [],
         players_group: false,
         photo: "",
@@ -185,14 +220,18 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       addLabel="Team"
       emptyText={isAdmin ? "No teams yet. Add your first team to start building rosters and schedules." : "No teams yet."}
       canAdd={isAdmin}
-      canEdit={(t) => isAdmin || coaches(t).includes(myEmail)}
+      canEdit={(t) => isAdmin || coaches(t).includes(myEmail) || manages(t)}
       canDelete={() => isAdmin}
       deleteMessage={(t) => `“${t.name}” will be removed from the club. This can't be undone.`}
       onSave={async (values, team) => {
-        const { name, season_id, division, coach_emails, team_parent_emails, players_group, photo, description } = values;
+        const { name, season_id, division, coach_emails, manager_emails, scorekeeper_emails, team_parent_emails, players_group, photo, description } = values;
+        const staffing = { coach_emails, scorekeeper_emails: scorekeeper_emails || [], team_parent_emails: team_parent_emails || [] };
         const body = isAdmin
-          ? { name, season_id, division: DIVISIONS.includes(division) ? division : "", coach_emails, team_parent_emails: team_parent_emails || [], players_group: players_group === true, photo, description }
-          : { photo, description };
+          ? { name, season_id, division: DIVISIONS.includes(division) ? division : "", ...staffing, manager_emails: manager_emails || [], players_group: players_group === true, photo, description }
+          : {
+              ...(manages(team) ? staffing : {}),
+              ...(coaches(team || {}).includes(myEmail) ? { photo, description } : {}),
+            };
         const saved = team ? await api.updateTeam(site.site_id, team.team_id, body) : await api.createTeam(site.site_id, body);
         setClub((c) => ({ ...c, teams: replaceIn(c.teams, "team_id", saved) }));
       }}
@@ -276,7 +315,7 @@ function needsApproval(player) {
 
 const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
 // Roles only an admin grants or removes (common.py PROTECTED_ROLES).
-const PROTECTED = ["admin", "accounting"];
+const PROTECTED = ["admin", "accounting", "team_manager"];
 
 // Whether a staff member can have a public profile: anyone but
 // Scorekeeper-only staff (the Staff block skips them, render.js).
@@ -469,7 +508,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
   const teamName = (id) => club.teams.find((t) => t.team_id === id)?.name || "";
   const personFields = [
     { name: "name", label: "Name", type: "text", half: true },
-    { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
+    relationshipField(""),
     { name: "email", label: "Email on file", type: "text", half: true },
     { name: "contact_email", label: "Contact email override", type: "text", half: true },
     { name: "phone", label: "Phone", type: "text", half: true },
@@ -534,7 +573,8 @@ function FamilyModal({ club, family, onSave, onClose }) {
       {tab === "parent" && (
         <>
           <FieldList
-            fields={personFields.map((f) => (f.name === "email" ? { ...f, label: "Email (signs in with this)" } : f))}
+            fields={personFields.map((f) => (f.name === "email" ? { ...f, label: "Email (signs in with this)" }
+              : f.name === "relationship" ? relationshipField(values.parent.relationship) : f))}
             values={values.parent}
             onChange={(parent) => setValues((v) => ({ ...v, parent }))}
           />
@@ -998,7 +1038,9 @@ export function ParentsSection({ club, setClub }) {
 // and re-enabled without losing roles or links.
 // isAdmin: Club Managers can't grant Admin or Accounting, or change anyone
 // who has one (the staff Lambda refuses).
-export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
+// `managerOnly`: a Club Manager who isn't the club's Admin adds and removes
+// Admins, nothing else (decided 2026-12-26; the staff Lambda enforces it).
+export function StaffSection({ club, setClub, myEmail, isAdmin = true, managerOnly = false }) {
   const { site, staff, teams, players = [], families = [], blocks = [] } = club;
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -1102,10 +1144,11 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   const [pageRows, pager] = usePages(shown, [words, roleFilter, teamFilter, sort.key, sort.dir].join("|"), 25);
 
   // Everyone but yourself can be disabled, and re-enabled.
-  const protectedRow = (r) => !isAdmin && rolesOf(r.member || {}).some((role) => PROTECTED.includes(role));
-  const givable = ROLE_ORDER.filter((r) => isAdmin || !PROTECTED.includes(r));
+  const protectedRow = (r) => !isAdmin && !managerOnly && rolesOf(r.member || {}).some((role) => PROTECTED.includes(role));
+  // Club Manager comes from buying a club or Site Builder, never from here.
+  const givable = managerOnly ? ["admin"] : ROLE_ORDER.filter((r) => r !== "club_manager" && (isAdmin || !PROTECTED.includes(r)));
   const accessButton = (r) =>
-    r.email === myEmail || protectedRow(r) ? null : r.accessDisabled ? (
+    managerOnly || r.email === myEmail || protectedRow(r) ? null : r.accessDisabled ? (
       <IconButton icon="check" label="Enable access" disabled={busy} onClick={() => setAccess(r, false)} />
     ) : (
       <IconButton
@@ -1218,15 +1261,18 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           member
             ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
             : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
-          { name: "name", label: "Name", type: "text", half: true },
+          { name: "name", label: "Name", type: "text", half: true, readOnly: managerOnly && !!member },
           {
             name: "roles",
             label: "Roles",
             type: "checklist",
             chips: true,
             options: givable.map((r) => [r, WORKSPACES[r].label]),
-            hint: givable.map((r) => `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`).join("\n") + (isAdmin ? "" : "\nOnly Admins give the Admin and Accounting roles."),
+            hint: managerOnly
+              ? "As Club Manager you add and remove the club's Admins. Its Admins give every other role."
+              : givable.map((r) => `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`).join("\n") + (isAdmin ? "" : "\nOnly Admins give the Admin and Accounting roles."),
           },
+          ...(managerOnly ? [] : [
           { name: "title", label: "Title on the website", showIf: onSite, type: "text", placeholder: "e.g. Head Coach, 14U" },
           { name: "show_on_site", label: "Website", showIf: onSite, type: "checkbox", text: "Show on the website (Contact blocks)", half: true },
           { name: "show_email", label: "Public email", showIf: onSite, type: "checkbox", text: "Show their email", half: true },
@@ -1234,8 +1280,9 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           // Cropped square when picked, as Staff and Contact blocks show it.
           { name: "photo", label: "Photo", type: "image", crop: 1, preview: true, showIf: onSite },
           { name: "bio", label: "Profile", showIf: onSite, type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
+          ]),
         ]}
-        newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
+        newRecord={{ email: "", name: "", roles: [managerOnly ? "admin" : "coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
         addLabel="Staff member"
         emptyText={rows.length ? "No one matches." : "No one yet."}
         canEdit={(r) => r.isStaff && !protectedRow(r)}
@@ -1243,8 +1290,14 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
         onSave={async (values, member) => {
           const { name, show_on_site, title, photo, photo_preview = "", bio, phone, show_email } = values;
           // Older rows have a single `role`; the form edits `roles`.
-          const roles = values.roles || rolesOf(values);
-          const profile = { name, roles, show_on_site: show_on_site === true, title, photo, photo_preview, bio, phone, show_email: show_email === true };
+          let roles = values.roles || rolesOf(values);
+          let profile = { name, roles, show_on_site: show_on_site === true, title, photo, photo_preview, bio, phone, show_email: show_email === true };
+          if (managerOnly) {
+            // Only the Admin role changes; their other roles stay as they are.
+            const kept = rolesOf(member || {}).filter((r) => r !== "admin");
+            roles = [...kept, ...(roles.includes("admin") ? ["admin"] : [])];
+            profile = member ? { roles } : { name, roles };
+          }
           const saved = member
             ? await api.updateStaff(site.site_id, member.email, profile)
             : await api.addStaff(site.site_id, { email: values.email, ...profile });
@@ -1411,10 +1464,13 @@ function useScheduleData({ club, setClub, isAdmin, gamesAll, myEmail }) {
   const { site, teams } = club;
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   // myTeams: every row kind (admins, content editors: all; coaches: theirs).
-  // gameTeams: games only; Scorekeepers (gamesAll) get every team.
+  // gameTeams: the teams games can be added to. Scorekeepers (gamesAll) only
+  // enter scores of the teams that tag them (scoreTeamIds; decided
+  // 2026-12-26), so they add none of their own.
   const myTeams = isAdmin ? sortedTeams : sortedTeams.filter((t) => (t.coach_emails || []).includes(myEmail));
   const myTeamIds = new Set(myTeams.map((t) => t.team_id));
-  const gameTeams = gamesAll ? sortedTeams : myTeams;
+  const gameTeams = gamesAll && !myTeams.length ? [] : myTeams;
+  const scoreTeamIds = new Set(gamesAll ? sortedTeams.filter((t) => (t.scorekeeper_emails || []).includes(myEmail)).map((t) => t.team_id) : []);
   const locations = club.locations || [];
   const sortedLocations = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   return {
@@ -1422,6 +1478,7 @@ function useScheduleData({ club, setClub, isAdmin, gamesAll, myEmail }) {
     myTeams,
     myTeamIds,
     gameTeams,
+    scoreTeamIds,
     sortedLocations,
     // What a row shows for its place: the saved venue's name, else the old
     // free text, else "Home" for home games.
@@ -1584,7 +1641,7 @@ const labelsNotice = (tags, saved) => (tags.length && !saved.tags?.length ? NO_L
 // coach are read-only (the Lambda enforces it).
 function GamesList(props) {
   const { club, isAdmin, gamesAll, tabs } = props;
-  const { sortedTeams, myTeams, myTeamIds, gameTeams, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
+  const { sortedTeams, myTeams, myTeamIds, gameTeams, scoreTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
   const [teamFilter, setTeamFilter] = useState("");
   // Rows from a CSV, unsaved: { ...values, game_id: its key, draft: true, error }.
   const [drafts, setDrafts] = useState([]);
@@ -1598,9 +1655,12 @@ function GamesList(props) {
     .filter((g) => g.kind !== "event" && (!teamFilter || g.team_id === teamFilter))
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.time || "").localeCompare(b.time || ""));
   const coming = (practice) => games.filter((g) => g.date >= today && (g.kind === "practice") === practice).length;
-  // Practices need a team you coach (or admin); Scorekeepers edit any game.
+  // Practices need a team you coach (or admin); Scorekeepers score the games
+  // of the teams that tag them.
   const allKinds = (teamId) => isAdmin || myTeamIds.has(teamId);
-  const mayChange = (g) => g.draft || allKinds(g.team_id) || (gamesAll && g.kind === "game");
+  const scoreOnly = (g) => !!g && !g.draft && !allKinds(g.team_id) && scoreTeamIds.has(g.team_id) && g.kind === "game";
+  const mayChange = (g) => g.draft || allKinds(g.team_id) || scoreOnly(g);
+  const mayDelete = (g) => g.draft || allKinds(g.team_id);
 
   // CSV: each line becomes an unsaved row to review, then Save all.
   async function importCsv(file) {
@@ -1643,6 +1703,13 @@ function GamesList(props) {
   const place = (g) => HOME_AWAY.find(([key]) => key === g.home_away) || HOME_AWAY[0];
 
   function fields(game, v) {
+    if (scoreOnly(game)) {
+      return [
+        { name: "game", label: "Game", readOnly: true, display: () => `${teamName(game.team_id)} ${gameMatchup(game)} · ${formatDate(game.date)}` },
+        { name: "our_score", label: "Our score", type: "number", min: 0, half: true },
+        { name: "opponent_score", label: "Their score", type: "number", min: 0, half: true },
+      ];
+    }
     const choices = isGame(v) ? gameTeams : myTeams;
     const teams = choices.some((t) => t.team_id === v.team_id) ? choices : [...choices, { team_id: v.team_id, name: v.team_id ? teamName(v.team_id) : "Team…" }];
     return [
@@ -1698,7 +1765,7 @@ function GamesList(props) {
           isAdmin
             ? "Games and practices for every team. Coaches can add and score their own teams' games."
             : gamesAll
-              ? `Games and scores for every team${myTeams.length ? ", and practices for the teams you coach" : ""}.`
+              ? `Scores of the games of the teams you keep score for${myTeams.length ? ", and the schedule of the teams you coach" : ". The teams' coaches add and change games"}.`
               : "Games and practices for the teams you coach."
         }
         band={{
@@ -1783,10 +1850,10 @@ function GamesList(props) {
         newRecord={nextGame(last)}
         addAnother={nextGame}
         addLabel="Game or practice"
-        emptyText={gameTeams.length ? "No games yet." : isAdmin || gamesAll ? "Add a team under Teams first." : "You aren't coaching any teams yet."}
+        emptyText={gameTeams.length || gamesAll ? "No games yet." : isAdmin ? "Add a team under Teams first." : "You aren't coaching any teams yet."}
         canAdd={gameTeams.length > 0}
         canEdit={mayChange}
-        canDelete={mayChange}
+        canDelete={mayDelete}
         deleteMessage={(g) => `${gameMatchup(g)} on ${formatDate(g.date)} will be removed.`}
         // An old game's title shows as a tag; changing the labels replaces it.
         adjustValues={(next, previous) => (next.tags !== previous.tags ? { ...next, title: "" } : next)}

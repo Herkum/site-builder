@@ -58,6 +58,41 @@ republishing; dev impersonation.
   - Needs from you: a Google OAuth client, an Azure app registration, a
     Login with Amazon security profile (client IDs and secrets go in
     terraform.tfvars).
+- [x] Role changes built 2026-12-27 (batch 1): coaches get no player
+      files; alternate contacts get no files and the statement only as a
+      Spouse, Mother or Father, with a relationship pick list the original
+      parent sets (one Spouse); only the Admin sets fees and Accounting
+      accepts, waitlists and declines; Scorekeepers enter scores only;
+      a club's creator is its Club Manager and Admin.
+- [x] Team Manager role built 2026-12-27 (batch 2): granted by Admins,
+      assigned per team (`manager_emails`); on their teams sets coaches,
+      Team Parents and Scorekeepers, places accepted children and moves
+      them between their teams, reads private details and downloads player
+      files, and has a coach's message channels. Scorekeepers are tagged
+      per team (`scorekeeper_emails`) and score only those teams' games.
+- [x] Team Parent albums and team photo built 2026-12-27 (batch 3): Team
+      Albums for the team only (private files, `team_albums.py`; 10 a team
+      a season, 100 an album, 10 MB / 30 MB, MP4 or MOV played as uploaded,
+      deleted with the team's messages 90 days after the season); the team
+      photo a Team Parent uploads waits for an Admin (Tasks).
+- [x] Sponsor role built 2026-12-27 (batch 4): anyone signed in buys a
+      sponsorship (Sponsor packages' Buy); My Sponsorship sends name,
+      logo and link, a message and events, each approved in Tasks, final
+      once sent; sponsors and levels are the Admin's (not Content Editors').
+- [x] Club subscriptions and the platform built 2026-12-27 (batch 5):
+      a yearly subscription per bought club: 30 days' grace, then stopped
+      (unpublished, nobody in, no scheduled sends), Club Managers emailed
+      30 and 7 days before deletion at a year (daily `subscriptions_daily`);
+      Platform › Purchases (refunds, free set-ups) and cancel/resume a
+      subscription. The Club Manager only pays for clubs and adds or
+      removes their Admins (`RUNS_CLUB` = admin), and comes only from
+      buying a club or a Platform Admin; only Club Managers create clubs;
+      Admins read Billing and Accounting changes it.
+- [x] Scorekeepers aren't staff (built 2026-12-27): a tag on a team
+      (`scorekeeper_emails`, any email, up to 6, emailed when tagged) by
+      Admins and the team's Team Managers; their Scores screen shows only
+      their teams' games (`GET .../scores`), scores only. Every planned
+      step from the role workflows is now built.
 - [x] Parent portal: My Family and Registration use the Players directory
       layout; a child may register for several divisions of a program.
 - [x] Portal tiles: none "Coming soon" now (Billing shipped as records
@@ -131,6 +166,17 @@ republishing; dev impersonation.
 - [x] Confirmation email on signing up; a reminder the day before (daily
       EventBridge run); managers email a sheet's volunteers; CSV export.
 - [x] Texts for reminders (phones with text consent; test mode).
+
+## Game attendance (added 2026-12-27)
+
+- [ ] **Player attendance for games**, to organize the roster for each
+      scheduled game of a club team. Parents (or players 13+) answer
+      going / not going / maybe per game; the team's coaches see who's
+      available and pick the game-day roster. Internal only, like
+      sign-ups. Still to decide: practices and events too, a reply
+      deadline and reminders (Reminders already run every 15 minutes),
+      whether the picked roster is shared with the team, and whether
+      Team Managers or Team Parents also pick it.
 
 ## Billing
 

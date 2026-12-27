@@ -11,6 +11,9 @@
 // What each action is called and does. A role can describe an action
 // differently (a coach's Content is just their teams' schedule).
 export const ACTIONS = {
+  clubs: { label: "Clubs", description: "Every club: approve new ones, take a site down or restore it (Platform Admins)." },
+  club_managers: { label: "Club Managers", description: "Every club's Club Managers: add or remove one (Platform Admins)." },
+  purchases: { label: "Purchases", description: "Every club bought or renewed, refunds, and letting someone set up a club free (Platform Admins)." },
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
   tasks: { label: "Tasks", description: "What needs action: families to approve, registrations to review, payments." },
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
@@ -21,6 +24,8 @@ export const ACTIONS = {
   teams: { label: "Teams", description: "Teams, divisions, and their coaches." },
   seasons: { label: "Edit Seasons", description: "Season dates and registration windows." },
   sponsors: { label: "Sponsors", description: "The club's sponsors and their levels, shown on the website by Sponsors blocks." },
+  scores: { label: "Scores", description: "Enter and correct the scores of the games of the teams you keep score for." },
+  sponsorship: { label: "My Sponsorship", description: "Your logo, link, message and events, and what you've paid." },
   staff: { label: "Edit Access", description: "Who can sign in to manage the club, and their roles." },
   messages: { label: "Messages", description: "Your inbox, announcements, and how you hear about them." },
   profile: { label: "My Staff Profile", description: "Your name, photo and bio as they show on the club's website." },
@@ -44,40 +49,44 @@ export const ACTIONS = {
     label: "Volunteer Sign-up",
     description: "Snack duty, scorekeeping, and other volunteer slots.",
   },
+  team_albums: {
+    label: "Team Albums",
+    description: "Photos and videos the team's Team Parents share with the team; never on the website.",
+  },
 };
 
 export const WORKSPACES = {
+  // Not a club role (so not in ROLE_ORDER): runs Site Builder itself, with a
+  // sign-in and screen of its own, #/platform (Platform.jsx).
+  platform_admin: {
+    slug: "platform",
+    label: "Platform Admin",
+    description: "Every club, its Club Managers and their purchases.",
+    actions: ["clubs", "club_managers", "purchases"],
+  },
   admin: {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "billing", "activity", "profile"],
+    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "team_albums", "billing", "activity", "profile"],
     describe: {
       messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
       signups: "Post sign-ups for any team: date, time, place, and how many volunteers for what; see who's signed up.",
+      billing: "Read every family's bills and payments. Recording and changing them is Accounting's: add that role to make changes.",
     },
     scheduleAll: true,
     teamsAll: true,
     pages: true,
     publish: true,
   },
-  // Runs the club like an admin; deleting it, the Admin and Accounting roles,
-  // payment methods and money (Billing, fees) stay with admins.
+  // Pays for the club (My Clubs) and adds and removes its Admins, nothing
+  // else (decided 2026-12-26): running the club is its Admin's.
   club_manager: {
     slug: "manager",
     label: "Club Manager",
-    description: "Runs the club. Deleting it, admins, and money stay with admins.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "profile"],
-    describe: {
-      info: "Contact details and social links. Payment methods stay with admins.",
-      registration: "Programs and registrations, including Accept. Fees are set by admins and Accounting.",
-      staff: "Who can sign in and their roles. Admins and Accounting are managed by admins.",
-      messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
-    },
-    scheduleAll: true,
-    teamsAll: true,
-    pages: true,
-    publish: true,
+    description: "Pays for the club each year and manages its Admins.",
+    actions: ["staff", "profile"],
+    describe: { staff: "The club's Admins: add or remove one. Pay for the club in My Clubs (account menu)." },
   },
   site_builder: {
     slug: "site-builder",
@@ -93,7 +102,9 @@ export const WORKSPACES = {
     slug: "content",
     label: "Content Editor",
     description: "Schedule, events, and news.",
-    actions: ["schedule", "sponsors", "messages", "profile"],
+    // Sponsors moved to the Admin (decided 2026-12-26): Content Editors only
+    // link events to them, in the schedule.
+    actions: ["schedule", "messages", "profile"],
     scheduleAll: true,
   },
   // Registration and (when it ships) Billing; accepting a registration
@@ -101,32 +112,47 @@ export const WORKSPACES = {
   accounting: {
     slug: "accounting",
     label: "Accounting",
-    description: "Registration fees and payments, and Billing.",
+    description: "Registrations, payments and Billing.",
     actions: ["tasks", "registration", "billing", "messages", "profile"],
     describe: {
-      tasks: "Overdue balances and refunds to decide.",
-      registration: "Program, division and registration fees. Programs, seasons and statuses are run by Club Managers.",
+      tasks: "Registrations to review, overdue balances and refunds to decide.",
+      registration: "Accept, waitlist and decline registrations; discount codes. Programs and their prices are set by Club Managers and Admins.",
       billing: "Bill families, record payments and credits, void mistakes, and export to CSV.",
     },
   },
-  // Games and scores for every team; no practices, events or news.
+  // The scores of the games of the teams that tag them; nothing else.
+  // Not staff (decided 2026-12-26): tagged on a team (scorekeeper_emails),
+  // a family role in the club list; only their teams' games (Scores.jsx).
   scorekeeper: {
     slug: "scorekeeper",
     label: "Scorekeeper",
-    description: "Games and scores for every team.",
-    actions: ["schedule", "messages", "profile"],
-    describe: { schedule: "Add and update every team's games and scores." },
+    description: "Scores for your teams' games.",
+    actions: ["scores"],
+    scores: true,
+  },
+  // The teams an Admin assigns them (manager_emails): their staff, Team
+  // Parents and placing accepted children; never creates teams.
+  team_manager: {
+    slug: "team-manager",
+    label: "Team Manager",
+    description: "The teams you manage.",
+    actions: ["teams", "players", "messages", "team_albums", "profile"],
+    describe: {
+      teams: "Assign your teams' coaches, Team Parents and Scorekeepers.",
+      players: "Your teams' rosters, family contacts and player files; place accepted children on your teams.",
+      messages: "Announce to your teams, now or later, and talk with their parents and coaches.",
+    },
   },
   coach: {
     slug: "coach",
     label: "Coach",
     description: "Your teams.",
-    actions: ["schedule", "teams", "players", "messages", "signups", "profile"],
+    actions: ["schedule", "teams", "players", "messages", "signups", "team_albums", "profile"],
     describe: {
       signups: "See your teams' volunteer sign-ups and who's helping.",
       messages: "Announce to your teams, now or later, and talk with their parents.",
       schedule: "Your teams' games, practices, events, and scores.",
-      players: "View your teams’ rosters, family contacts and files.",
+      players: "View your teams’ rosters and family contacts.",
       teams: "Your teams' descriptions and photos.",
     },
   },
@@ -136,7 +162,7 @@ export const WORKSPACES = {
     slug: "parent",
     label: "Parent",
     description: "Your family.",
-    actions: ["family", "players", "team", "messages", "registration", "signups", "billing", "store", "cart"],
+    actions: ["family", "players", "team", "messages", "registration", "signups", "team_albums", "billing", "store", "cart"],
     describe: {
       billing: "Your family's statement: what you owe the club and what you've paid.",
       messages: "Club and team announcements, and messages with coaches and other parents.",
@@ -150,18 +176,27 @@ export const WORKSPACES = {
     slug: "player",
     label: "Player",
     description: "You.",
-    actions: ["me", "messages"],
+    actions: ["me", "messages", "team_albums"],
     describe: { messages: "Your team's announcements." },
     family: true,
   },
+  // Bought a sponsorship (Give.jsx, a Sponsor packages block's Buy): only
+  // their own sponsorship, posts and receipts (MySponsorship.jsx).
+  sponsor: {
+    slug: "sponsor",
+    label: "Sponsor",
+    description: "Your sponsorship.",
+    actions: ["sponsorship"],
+    sponsor: true,
+  },
 };
 
-// Staff roles, as stored in the Staff table.
-// Scorekeeper after Coach: a coach who keeps score opens Content as a
-// coach (the grid adds every team's games for them, Editor's gamesAll).
-export const ROLE_ORDER = ["admin", "club_manager", "site_builder", "content_editor", "coach", "scorekeeper", "accounting"];
+// Staff roles, as stored in the Staff table. (Scorekeeper isn't one: a
+// team tag. A coach who keeps score for another team scores it in Content,
+// Editor's gamesAll.)
+export const ROLE_ORDER = ["admin", "club_manager", "site_builder", "content_editor", "team_manager", "coach", "accounting"];
 // Family roles, as the sites and family Lambdas return them.
-export const FAMILY_ROLES = ["parent", "player"];
+export const FAMILY_ROLES = ["parent", "player", "sponsor", "scorekeeper"];
 
 // Every role someone holds in a club (from the club list): staff, then family.
 export function clubRoles(site) {
@@ -178,18 +213,22 @@ export function rolesOf(member) {
 // A family that joined online and isn't approved yet: Registration and
 // paying for it only (the Lambdas enforce it; common.family_pending).
 const PENDING_ACTIONS = ["registration", "billing", "cart"];
+// The statement (Billing, Cart): a family's original parent, or a contact
+// who is its Spouse, Mother or Father (common.sees_statement).
+const STATEMENT_ACTIONS = ["billing", "cart"];
 
-export function actionsFor(role, teamParent = false, pending = false) {
+export function actionsFor(role, teamParent = false, pending = false, statement = true) {
   const ws = WORKSPACES[role];
   return ws.actions
     .filter((key) => key !== "team" || teamParent) // My Team: Team Parents only
+    .filter((key) => statement || role !== "parent" || !STATEMENT_ACTIONS.includes(key))
     .filter((key) => !(pending && role === "parent") || PENDING_ACTIONS.includes(key))
     .map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
 }
 
 // The actions a role can open now (not the "coming soon" ones).
-export function openActions(role, teamParent = false, pending = false) {
-  return WORKSPACES[role] ? actionsFor(role, teamParent, pending).filter(([, , , soon]) => !soon).map(([key]) => key) : [];
+export function openActions(role, teamParent = false, pending = false, statement = true) {
+  return WORKSPACES[role] ? actionsFor(role, teamParent, pending, statement).filter(([, , , soon]) => !soon).map(([key]) => key) : [];
 }
 
 // Announcements used to have their own screen: its links open Messages.

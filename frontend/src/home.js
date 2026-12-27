@@ -22,12 +22,12 @@ const PARENT_COPIES = { players: "My players", registration: "My registrations",
 const CLUB_HINTS = {
   pages: "Pages, look, publishing", schedule: "Games, events, news", sponsors: "Sponsors and levels", players: "Rosters and files",
   parents: "Contacts and sign-in", teams: "Divisions and coaches", registration: "Programs and sign-ups", billing: "Charges and payments",
-  messages: "Inbox and announcements", signups: "Snacks, scorekeeping", info: "Contact details, payments",
+  messages: "Inbox and announcements", signups: "Snacks, scorekeeping", team_albums: "Team photos, team only", info: "Contact details, payments",
   staff: "Staff and roles", activity: "Who changed what",
 };
 const HINTS = {
   admin: CLUB_HINTS,
-  club_manager: { ...CLUB_HINTS, info: "Contact details and links" },
+  club_manager: { staff: "Add or remove the club's Admins" },
   coach: {
     schedule: "Games, practices and scores", players: "Rosters and family contacts", teams: "Team descriptions and photos",
     messages: "Inbox and announcements", signups: "Who's helping your teams",
@@ -45,7 +45,7 @@ export function homeTools(site) {
   const seen = new Set();
   const tools = [];
   for (const role of clubRoles(site)) {
-    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true)) {
+    for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true, site.statement !== false)) {
       if (action === "store" && !site.info?.store?.some((item) => forSale(item))) continue; // nothing for sale
       if (action === "cart" && !cartCount(readCart(site.site_id))) continue;
       const copy = role === "parent" && seen.has(action) && PARENT_COPIES[action];
@@ -70,9 +70,9 @@ const GROUPS = [
 ];
 const ACTION_GROUPS = {
   pages: "website", schedule: "website", sponsors: "website",
-  teams: "teams", players: "teams", parents: "teams", seasons: "teams",
+  teams: "teams", players: "teams", parents: "teams", seasons: "teams", scores: "teams",
   registration: "money", billing: "money",
-  messages: "communication", signups: "communication",
+  messages: "communication", signups: "communication", team_albums: "communication",
   info: "settings", staff: "settings", activity: "settings",
 };
 
@@ -84,7 +84,7 @@ export function toolGroups(tools, coaching = "") {
     if (role === "parent") return "family";
     if (role === "player") return "player";
     if (role !== "coach") return ACTION_GROUPS[action] || "settings";
-    return parent && (action === "messages" || action === "signups") ? "shared" : "coaching";
+    return parent && (action === "messages" || action === "signups" || action === "team_albums") ? "shared" : "coaching";
   };
   return GROUPS.map(([key, name]) => ({
     key,
@@ -94,8 +94,11 @@ export function toolGroups(tools, coaching = "") {
 }
 
 // Roles whose work covers every team's schedule; they see the club's whole
-// week. (Web Builder and Accounting don't use the schedule.)
-const CLUB_WIDE = ["admin", "club_manager", "content_editor", "scorekeeper"];
+// week. (Web Builder and Accounting don't use the schedule; Coaches, Team
+// Managers and Scorekeepers see their own teams'.)
+const CLUB_WIDE = ["admin", "content_editor"];
+// A staff role and the team list that names its teams.
+const TEAM_LISTS = { coach: "coach_emails", team_manager: "manager_emails" };
 
 // What to load for the week: `staff` (the club) and/or `family` (the portal).
 export function scheduleSources(site) {
@@ -103,7 +106,7 @@ export function scheduleSources(site) {
   const clubWide = roles.some((r) => CLUB_WIDE.includes(r));
   return {
     clubWide,
-    staff: clubWide || roles.includes("coach"),
+    staff: clubWide || roles.some((r) => r in TEAM_LISTS),
     family: !site.family_pending && roles.some((r) => r === "parent" || r === "player"),
   };
 }
@@ -118,15 +121,18 @@ export function mySchedule({ club, family, email, clubWide }) {
   const teams = new Map([...(family?.teams || []), ...(club?.teams || [])].map((t) => [t.team_id, t]));
   const places = new Map([...(family?.locations || []), ...(club?.locations || [])].map((l) => [l.location_id, l.name]));
   const me = lower(email);
-  // By the coach role, not the list alone: a list can outlive the role.
-  const coached = new Set(
-    (club?.roles || []).includes("coach")
-      ? (club.teams || []).filter((t) => (t.coach_emails || []).some((e) => lower(e) === me)).map((t) => t.team_id)
-      : []
-  );
+  // By the role, not the list alone: a list can outlive the role.
+  const listed = (role) =>
+    new Set(
+      (club?.roles || []).includes(role)
+        ? (club.teams || []).filter((t) => (t[TEAM_LISTS[role]] || []).some((e) => lower(e) === me)).map((t) => t.team_id)
+        : []
+    );
+  const coached = listed("coach");
+  const staffed = new Set([...coached, ...listed("team_manager")]);
   const games = new Map((family?.schedule || []).map((g) => [g.game_id, g]));
   for (const g of club?.schedule || []) {
-    if (clubWide || !g.team_id || coached.has(g.team_id)) games.set(g.game_id, g);
+    if (clubWide || !g.team_id || staffed.has(g.team_id)) games.set(g.game_id, g);
   }
   const events = [...games.values()]
     .filter((g) => g.date)

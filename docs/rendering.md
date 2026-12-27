@@ -179,8 +179,10 @@ default); classes only for non-default choices.
   from whole cents (`packagePrice`/`package_price`: "$1,500",
   "$750.50"); one button under the packages (`buttonText`/`buttonUrl`,
   `sb-packages-cta`, default
-  `mailto:{{club.email}}`); `note` Markdown under. None: preview
-  placeholder, published pages skip it.
+  `mailto:{{club.email}}`); `note` Markdown under. `online: "on"` adds a
+  **Buy** button (`buyText`) on each level with a price and an id
+  (`LEVEL_ID`) to the sign-in link + `/sponsor/<level_id>`
+  (`sb-package-buy`). None: preview placeholder, published pages skip it.
 - **Payments** (`payments`): Club Info's payment methods (`purpose`,
   `layout`); `online: "on"` adds a **Give online** button (`buttonText`)
   to the sign-in link + `/give[/<purpose>]` (`sb-pay-online`); with it

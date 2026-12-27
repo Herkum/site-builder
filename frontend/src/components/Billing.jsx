@@ -388,12 +388,14 @@ function FamilyModal({ family, entries, onAdd, onVoid, onReceipt, onClose }) {
           </div>
         )}
       </div>
-      <div className="heading-actions billing-family-actions">
-        <button className="btn btn-sm" onClick={() => onAdd("charge")}>+ Charge</button>
-        <button className="btn btn-sm" onClick={() => onAdd("payment")}>+ Payment</button>
-        <button className="btn btn-sm" onClick={() => onAdd("credit")}>+ Credit</button>
-        {family.balance_cents < 0 && <button className="btn btn-sm" onClick={() => onAdd("refund")}>+ Refund</button>}
-      </div>
+      {onAdd && (
+        <div className="heading-actions billing-family-actions">
+          <button className="btn btn-sm" onClick={() => onAdd("charge")}>+ Charge</button>
+          <button className="btn btn-sm" onClick={() => onAdd("payment")}>+ Payment</button>
+          <button className="btn btn-sm" onClick={() => onAdd("credit")}>+ Credit</button>
+          {family.balance_cents < 0 && <button className="btn btn-sm" onClick={() => onAdd("refund")}>+ Refund</button>}
+        </div>
+      )}
       <FamilyEntries entries={entries} onVoid={onVoid} onReceipt={onReceipt} />
     </Modal>
   );
@@ -442,7 +444,9 @@ function Figures({ figures }) {
 // Admins' and Accounting's Billing, in Home's look. It opens on what needs
 // attention. Families in lists are
 // last name first; receipts and the CSV keep the name as it's written.
-export default function Billing({ club }) {
+// `canChange`: Accounting. Admins read Billing; changing it is Accounting's
+// (decided 2026-12-26; the billing Lambda enforces it).
+export default function Billing({ club, canChange = true }) {
   const siteId = club.site.site_id;
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -460,13 +464,13 @@ export default function Billing({ club }) {
 
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!data) return <p className="muted">Loading…</p>;
-  return <BillingScreen club={club} data={data} load={load} />;
+  return <BillingScreen club={club} data={data} load={load} canChange={canChange} />;
 }
 
 const cartLines = (cart) => [...cart.lines.map((l) => l.label), ...cart.items.map(orderLine)];
 const changedOn = (cart) => new Date(cart.updated_at).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 
-function BillingScreen({ club, data, load }) {
+function BillingScreen({ club, data, load, canChange }) {
   const { site, programs = [], registrations = [] } = club;
   const siteId = site.site_id;
   const [view, setView] = useState("attention");
@@ -553,8 +557,9 @@ function BillingScreen({ club, data, load }) {
   ];
   const band = {
     site,
-    note: owe ? `${some(owe, "family owes", "families owe")} money.` : "Everyone is paid up.",
-    actions: view !== "recurring" && (
+    note: (owe ? `${some(owe, "family owes", "families owe")} money.` : "Everyone is paid up.")
+      + (canChange ? "" : " Read only: Billing changes are Accounting's (add the role in Edit Access)."),
+    actions: canChange && view !== "recurring" && (
       <>
         <button className="home-band-button" onClick={() => setAdding({ kind: "payment" })}>+ Payment</button>
         <button className="home-band-button solid" onClick={() => setAdding({ kind: "charge" })}>+ Bill</button>
@@ -739,18 +744,18 @@ function BillingScreen({ club, data, load }) {
           rowClass={(e) => (e.voided_at ? "past" : "")}
           emptyText={all.length ? "No entries match." : "Nothing billed or paid yet."}
           columns={entryColumns(familyName)}
-          rowActions={(e) => <EntryActions entry={e} onVoid={setVoiding} onReceipt={setReceipt} />}
+          rowActions={(e) => <EntryActions entry={e} onVoid={canChange ? setVoiding : null} onReceipt={setReceipt} />}
         />
       )}
-      {view === "recurring" && <RecurringBills siteId={siteId} data={data} shared={shared} onChanged={load} />}
+      {view === "recurring" && <RecurringBills siteId={siteId} data={data} shared={canChange ? shared : { ...shared, ...readOnly }} onChanged={load} />}
 
       {receipt && <ReceiptModal club={data.club} who={written(receipt.family_id, receipt)} entry={receipt} onClose={() => setReceipt(null)} />}
       {family && (
         <FamilyModal
           family={family}
           entries={all.filter((e) => e.family_id === family.family_id)}
-          onAdd={(k) => setAdding({ kind: k, family_id: family.family_id })}
-          onVoid={setVoiding}
+          onAdd={canChange ? (k) => setAdding({ kind: k, family_id: family.family_id }) : null}
+          onVoid={canChange ? setVoiding : null}
           onReceipt={setReceipt}
           onClose={() => setOpenFamily(null)}
         />
@@ -911,14 +916,58 @@ export function OrderLines({ items, lines = [] }) {
   );
 }
 
+// The mock's card box: `onPay(card)` throws why it didn't go through.
+export function TestCardForm({ amount, online, backHash, onPay }) {
+  const [card, setCard] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const spaced = (number) => number.replace(/(\d{4})(?=\d)/g, "$1 ");
+  async function pay() {
+    setBusy(true);
+    setError("");
+    try {
+      await onPay(card);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <label className="field">
+        <span>Test card number</span>
+        <input type="text" inputMode="numeric" autoComplete="off" placeholder="4242 4242 4242 4242" value={card} onChange={(e) => setCard(e.target.value)} />
+      </label>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <div className="billing-checkout-actions">
+        <a className="btn" href={backHash}>Cancel</a>
+        <button className="btn btn-primary" disabled={busy || !card.trim()} onClick={pay}>
+          Pay {dollars(amount)}
+        </button>
+      </div>
+      {online?.test_cards && (
+        <details className="billing-test-cards">
+          <summary>Test card numbers</summary>
+          <ul>
+            {online.test_cards.map((c) => (
+              <li key={c.number}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCard(spaced(c.number))}>{spaced(c.number)}</button>{" "}
+                <span className="muted small">{c.result}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 // The mock provider's checkout, standing in for Stripe's hosted page: takes
 // only test card numbers (a real one is refused by the Lambda, never stored).
 // The mock provider's test checkout. `give`: a gift or store order from the
 // public site (Give.jsx), with its own routes and return page.
 export function MockCheckout({ siteId, paymentId, give = false }) {
   const [payment, setPayment] = useState(null);
-  const [card, setCard] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const paidHash = give ? `#/club/${siteId}/give/paid/${paymentId}` : billingHash(siteId, `/paid/${paymentId}`);
   const backHash = payment?.cart ? cartHref(siteId) : !give ? billingHash(siteId) : payment?.gift === "store" ? storeHash(siteId) : `#/club/${siteId}/give`;
@@ -930,16 +979,9 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
     if (payment?.status === "paid") window.location.hash = paidHash;
   }, [payment, paidHash]);
   if (!payment || payment.status === "paid") return error ? <div className="empty-state"><p>{error}</p></div> : <p className="muted">Loading…</p>;
-  async function pay() {
-    setBusy(true);
-    setError("");
-    try {
-      await (give ? api.payGiveCheckout : api.payCheckout)(siteId, paymentId, card);
-      window.location.hash = paidHash;
-    } catch (e) {
-      setError(e.message);
-      setBusy(false);
-    }
+  async function pay(card) {
+    await (give ? api.payGiveCheckout : api.payCheckout)(siteId, paymentId, card);
+    window.location.hash = paidHash;
   }
   const open = payment.status === "open";
   return (
@@ -966,34 +1008,7 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
       )}
       <p className="billing-checkout-amount">{dollars(payment.amount_cents)}</p>
       {open ? (
-        <>
-          <label className="field">
-            <span>Test card number</span>
-            <input type="text" inputMode="numeric" autoComplete="off" placeholder="4242 4242 4242 4242" value={card} onChange={(e) => setCard(e.target.value)} />
-          </label>
-          {error && <p className="error-text">{error}</p>}
-          <div className="billing-checkout-actions">
-            <a className="btn" href={backHash}>Cancel</a>
-            <button className="btn btn-primary" disabled={busy || !card.trim()} onClick={pay}>
-              Pay {dollars(payment.amount_cents)}
-            </button>
-          </div>
-          {payment.online?.test_cards && (
-            <details className="billing-test-cards">
-              <summary>Test card numbers</summary>
-              <ul>
-                {payment.online.test_cards.map((c) => (
-                  <li key={c.number}>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCard(c.number.replace(/(\d{4})(?=\d)/g, "$1 "))}>
-                      {c.number.replace(/(\d{4})(?=\d)/g, "$1 ")}
-                    </button>{" "}
-                    <span className="muted small">{c.result}</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </>
+        <TestCardForm amount={payment.amount_cents} online={payment.online} backHash={backHash} onPay={pay} />
       ) : (
         <>
           <p className="error-text">
@@ -1094,7 +1109,7 @@ export function FamilyBilling({ site }) {
 }
 
 // A printable receipt (Print or Save as PDF from the browser's dialog).
-function ReceiptModal({ club, who, entry, onClose }) {
+export function ReceiptModal({ club, who, entry, onClose }) {
   const refund = entry.kind === "refund";
   return (
     <Modal title="Receipt" onClose={onClose}

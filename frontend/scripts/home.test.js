@@ -30,7 +30,7 @@ test("a coach who is a parent gets both sets, shared tools once", () => {
   assert.deepEqual(labels({ roles: ["coach"], family_roles: ["parent"] }), [
     ["family", ["My Family", "My players", "Registration", "Billing"]],
     ["coaching", ["Content", "Teams", "Players"]],
-    ["shared", ["Messages", "Volunteer Sign-up"]],
+    ["shared", ["Messages", "Volunteer Sign-up", "Team Albums"]],
   ]);
 });
 

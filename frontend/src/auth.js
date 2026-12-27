@@ -61,13 +61,19 @@ export const signInProviders = () =>
   Object.keys(PROVIDERS).filter((key) => config().signInProviders?.[key]).map((key) => ({ key, name: PROVIDERS[key].name }));
 
 // `provider`: one of signInProviders; none = email + password (Cognito).
+// https://<domain>/admin/login: the Platform Admin sign-in. CloudFront serves
+// the app there (infra/s3_app.tf `app_paths`; Vite does in dev); it shows
+// Platform's sign-in and comes back to #/platform.
+export const atAdminLogin = () => /^\/admin\/login\/?$/.test(window.location.pathname);
+
 export async function startLogin(provider) {
   const verifier = randomText();
   sessionStorage.setItem("pkce_verifier", verifier);
   sessionStorage.removeItem("provider_signin");
   // Cognito returns to the root URL; come back to where sign-in started
-  // (e.g. #/club/<id> from a club website's "Sign in" link).
-  sessionStorage.setItem("return_hash", window.location.hash);
+  // (e.g. #/club/<id> from a club website's "Sign in" link; Platform from
+  // /admin/login).
+  sessionStorage.setItem("return_hash", window.location.hash || (atAdminLogin() ? "#/platform" : ""));
 
   const params = new URLSearchParams({
     client_id: config().clientId,

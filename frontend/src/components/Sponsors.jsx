@@ -325,6 +325,7 @@ function SponsorsList({ club, setClub, tabs }) {
                 {s.logo ? <img className="home-list-media home-list-logo" src={s.logo} alt="" /> : <IconTile icon="star" />}
                 <span>
                   <strong>{s.name}</strong>
+                  {s.owner_email && <span className={`pill${s.approval === "pending" ? " pill-warn" : ""}`}>{s.approval === "pending" ? "Bought online: waiting for approval (Tasks)" : "Bought online"}</span>}
                   {s.message && <span className="home-list-clip">{s.message}</span>}
                 </span>
               </span>

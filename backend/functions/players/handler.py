@@ -1,16 +1,8 @@
-import os
-import re
 import uuid
 
-import boto3
+import common
+from common import db
 
-from common import (keep_preview, PERSON_FIELDS, apply_roster, audited, caller_email, json_body, json_response, person_of, person_rows, player_files, refresh_site, runs_club, save_player, staff_member, sync_person, valid_date)
-
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
-players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
-files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
 
 # One row per player per team. Public fields reach the site through Roster
 # blocks; PRIVATE_FIELDS never do, and coaches see them only for their teams.
@@ -20,7 +12,6 @@ PRIVATE_TEXT = {"email": 254, "contact_email": 254, "phone": 40}
 # birth_date is private unless birth_date_public is true. Parents are in
 # Families (the families Lambda), not on the player.
 PRIVATE_FIELDS = ("birth_date", "email", "contact_email", "phone")
-EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 def _apply_fields(player, body):
@@ -29,60 +20,90 @@ def _apply_fields(player, body):
         if field in body:
             value = str(body.get(field) or "")
             player[field] = value[:limit] if field == "bio" else value.strip()[:limit]
-    keep_preview(player, "photo")
-    error = apply_roster(player, body)
+    common.keep_preview(player, "photo")
+    error = common.apply_roster(player, body)
     if error:
         return error
     if "birth_date_public" in body:
         player["birth_date_public"] = body.get("birth_date_public") is True
     if "birth_date" in body:
         value = body.get("birth_date") or ""
-        if value and not valid_date(value):
+        if value and not common.valid_date(value):
             return "Birth date must be YYYY-MM-DD."
         player["birth_date"] = value
-    if any(player.get(k) and not EMAIL_RE.fullmatch(player[k]) for k in ("email", "contact_email")):
+    if any(player.get(k) and not common.EMAIL_RE.fullmatch(player[k]) for k in ("email", "contact_email")):
         return "Check the player's email."
     if not player.get("first_name") and not player.get("last_name"):
         return "Add the player's name."
     return None
 
 
-def _family_emails(player):
-    """Who the row lets sign in: the player's own email (the family Lambda
-    checks 13+ or approval). Parents sign in through Families."""
-    own = str(player.get("email") or "").strip().lower()
-    return {"player": {own} if own else set()}
+def _place(site_id, player_id, body, email, roles):
+    """A Team Manager places a child onto one of their teams (decided
+    2026-12-26): a child already accepted (Registration) who is on no team,
+    or a child on another of their teams. Only `team_id` changes; they never
+    accept, waitlist or decline registrations."""
+    player = db.players.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item")
+    if player is None:
+        return common.json_response(404, {"error": "not found"})
+    if set(body) - {"team_id"}:
+        return common.json_response(403, {"error": "Team Managers only place children on their teams."})
+    team_of = lambda tid: db.teams.get_item(Key={"site_id": site_id, "team_id": tid}).get("Item") if tid else None  # noqa: E731
+    target = team_of(str(body.get("team_id") or ""))
+    if target is None or not common.manages_team(target, email, roles):
+        return common.json_response(403, {"error": "Choose one of the teams you manage."})
+    current = player.get("team_id") or ""
+    if current:
+        if not common.manages_team(team_of(current) or {}, email, roles):
+            return common.json_response(403, {"error": "They're on a team you don't manage. Ask an Admin."})
+    elif not any(r.get("status") == "accepted" and player_id in (r.get("roster_player_id"), r.get("player_id"))
+                 for r in common.query_all(db.registrations, site_id)):
+        return common.json_response(403, {"error": "Only children whose registration was accepted can be placed."})
+    if current == target["team_id"]:
+        return common.json_response(200, player)
+    if any(r.get("team_id") == target["team_id"] for r in common.person_rows(db.players, site_id, common.person_of(player))):
+        return common.json_response(400, {"error": "They're already on that team."})
+    before = common.player_links(player)
+    original = dict(player)
+    player["team_id"] = target["team_id"]
+    error = common.save_player(db.resource, player, before, common.player_links(player), actor=email, original=original)
+    if error:
+        return error
+    common.refresh_site(site_id)
+    return common.json_response(200, player)
 
 
-@audited
+@common.audited
 def handler(event, context):
-    email = caller_email(event)
+    email = common.caller_email(event)
     if not email:
-        return json_response(401, {"error": "unauthorized"})
+        return common.json_response(401, {"error": "unauthorized"})
 
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id, player_id = params.get("site_id"), params.get("player_id")
 
-    member = staff_member(site_id, email)
-    if member is None or not sites_table.get_item(Key={"site_id": site_id}).get("Item"):
-        return json_response(404, {"error": "not found"})
-    if not runs_club(member):
-        return json_response(403, {"error": "Only Club Managers can manage players here."})
+    member = common.staff_member(site_id, email)
+    if member is None or not db.sites.get_item(Key={"site_id": site_id}).get("Item"):
+        return common.json_response(404, {"error": "not found"})
+    if not common.runs_club(member):
+        if "team_manager" in common.staff_roles(member) and method == "PUT" and player_id:
+            return _place(site_id, player_id, common.json_body(event), email, common.staff_roles(member))
+        return common.json_response(403, {"error": "Only Club Managers can manage players here."})
 
     def may_use(team_id):
-        return not team_id or bool(teams_table.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"))
+        return not team_id or bool(db.teams.get_item(Key={"site_id": site_id, "team_id": team_id}).get("Item"))
 
     if method == "POST" and not player_id:
-        body = json_body(event)
+        body = common.json_body(event)
         if not body.get("team_id") or not may_use(body.get("team_id")):
-            return json_response(400, {"error": "Choose one of your teams."})
+            return common.json_response(400, {"error": "Choose one of your teams."})
         # `person_id` (or `same_as`, a row of theirs): the same person on
         # another team, taking their profile.
         same = str(body.get("same_as") or "")
-        source = players_table.get_item(Key={"site_id": site_id, "player_id": same}).get("Item") if same else None
+        source = db.players.get_item(Key={"site_id": site_id, "player_id": same}).get("Item") if same else None
         if same and not source:
-            return json_response(400, {"error": "That player doesn't exist."})
+            return common.json_response(400, {"error": "That player doesn't exist."})
         player = {
             "site_id": site_id,
             "player_id": str(uuid.uuid4()),
@@ -97,55 +118,55 @@ def handler(event, context):
             **{field: "" for field in {**PUBLIC_TEXT, **PRIVATE_TEXT}},
         }
         if source:
-            if any(r.get("team_id") == body["team_id"] for r in person_rows(players_table, site_id, person_of(source))):
-                return json_response(400, {"error": "They're already on that team."})
-            player.update({k: source[k] for k in PERSON_FIELDS if k in source}, person_id=person_of(source))
+            if any(r.get("team_id") == body["team_id"] for r in common.person_rows(db.players, site_id, common.person_of(source))):
+                return common.json_response(400, {"error": "They're already on that team."})
+            player.update({k: source[k] for k in common.PERSON_FIELDS if k in source}, person_id=common.person_of(source))
         error = _apply_fields(player, body)
         if error:
-            return json_response(400, {"error": error})
-        error = save_player(dynamodb, player, {}, _family_emails(player), actor=email)
+            return common.json_response(400, {"error": error})
+        error = common.save_player(db.resource, player, {}, common.player_links(player), actor=email)
         if error:
             return error
-        sync_person(dynamodb, player, email)
-        refresh_site(site_id)
-        return json_response(201, player)
+        common.sync_person(db.resource, player, email)
+        common.refresh_site(site_id)
+        return common.json_response(201, player)
 
-    player = players_table.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item") if player_id else None
+    player = db.players.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item") if player_id else None
     if player is None:
-        return json_response(404, {"error": "not found"})
+        return common.json_response(404, {"error": "not found"})
     original = dict(player)
 
     if method == "PUT":
-        body = json_body(event)
+        body = common.json_body(event)
         if "team_id" in body and body["team_id"] != player.get("team_id"):
             if not may_use(body.get("team_id")):
-                return json_response(400, {"error": "Choose one of your teams."})
+                return common.json_response(400, {"error": "Choose one of your teams."})
             player["team_id"] = body["team_id"]
-        before = _family_emails(player)
+        before = common.player_links(player)
         error = _apply_fields(player, body)
         if error:
-            return json_response(400, {"error": error})
-        if _family_emails(player)["player"] != before["player"]:
+            return common.json_response(400, {"error": error})
+        if common.player_links(player)["player"] != before["player"]:
             # A parent's approval was for the old address.
             player["sign_in_allowed"] = False
-        error = save_player(dynamodb, player, before, _family_emails(player), actor=email, original=original)
+        error = common.save_player(db.resource, player, before, common.player_links(player), actor=email, original=original)
         if error:
             return error
-        others = sync_person(dynamodb, player, email)
-        refresh_site(site_id)
-        return json_response(200, {**player, "also_changed": [r["player_id"] for r in others]})
+        others = common.sync_person(db.resource, player, email)
+        common.refresh_site(site_id)
+        return common.json_response(200, {**player, "also_changed": [r["player_id"] for r in others]})
 
     if method == "DELETE":
         # Files are records (contracts): an admin deletes them first, and
         # their history stays in the log.
-        files = player_files(files_table, player_id)
+        files = common.player_files(db.player_files, player_id)
         count = sum(1 for f in files if f.get("status") == "ready")
         if count:
-            return json_response(400, {"error": f"This player has {count} file(s). Delete them first."})
-        error = save_player(dynamodb, player, _family_emails(player), {}, actor=email, delete=True)
+            return common.json_response(400, {"error": f"This player has {count} file(s). Delete them first."})
+        error = common.save_player(db.resource, player, common.player_links(player), {}, actor=email, delete=True)
         if error:
             return error
-        refresh_site(site_id)
-        return json_response(204, {})
+        common.refresh_site(site_id)
+        return common.json_response(204, {})
 
-    return json_response(400, {"error": "unsupported request"})
+    return common.json_response(400, {"error": "unsupported request"})

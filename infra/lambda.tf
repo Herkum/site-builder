@@ -1,4 +1,7 @@
 locals {
+  # A club's yearly price, 0 = free: also with no way to pay it.
+  club_price_cents = var.payment_provider == "" ? 0 : floor(var.club_yearly_price * 100 + 0.5)
+
   logs_statement = {
     Effect   = "Allow"
     Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
@@ -10,6 +13,14 @@ locals {
     Effect   = "Allow"
     Action   = ["dynamodb:GetItem", "dynamodb:Query"]
     Resource = [aws_dynamodb_table.staff.arn, "${aws_dynamodb_table.staff.arn}/index/*"]
+  }
+
+  # ...and its club's row: a club stopped for not renewing (common.club_stopped)
+  # lets no one in (staff_member, access_blocked).
+  sites_read_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:GetItem"]
+    Resource = aws_dynamodb_table.sites.arn
   }
 
   # Built from the name: referencing aws_lambda_function.function["publish"]
@@ -125,8 +136,18 @@ locals {
         SLUGS_TABLE_NAME = aws_dynamodb_table.slugs.name
         SITES_BUCKET     = aws_s3_bucket.sites.id
         FILES_BUCKET     = aws_s3_bucket.player_files.id
+        # Buying clubs (purchases.py).
+        CLUB_PURCHASES_TABLE_NAME = aws_dynamodb_table.club_purchases.name
+        PAYMENT_PROVIDER          = var.payment_provider
+        CLUB_PRICE_CENTS          = tostring(local.club_price_cents)
       })
       statements = [
+        # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:Scan"]
+          Resource = aws_dynamodb_table.club_purchases.arn
+        },
         # Saving Club Info refreshes the live site ({{club.*}} tags).
         local.invoke_publish_statement,
         # Creates and deletes clubs, so it writes every club table.
@@ -176,6 +197,12 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:UpdateItem", "dynamodb:Scan"]
           Resource = aws_dynamodb_table.sites.arn
+        },
+        # Scan: the platform admins' list of Club Managers.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan"]
+          Resource = aws_dynamodb_table.staff.arn
         },
         # Deleting a club also removes every version of its player files.
         {
@@ -328,17 +355,19 @@ locals {
     }
 
     teams = {
-      env = local.club_tables_env
+      env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
         local.invoke_publish_statement,
+        # Uploads: a Team Parent's suggested team photo must be their own.
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.uploads.arn, aws_dynamodb_table.players.arn]
         },
+        # Query: which teams flag a Team Parent.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.teams.arn
         },
         # A team with games or players can't be deleted.
@@ -351,6 +380,12 @@ locals {
         local.access_blocks_read_statement,
         # Team flags require an active parent on this team.
         local.families_read_statement,
+        # caller_families: a Team Parent suggesting the team photo.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
       ]
     }
 
@@ -375,10 +410,11 @@ locals {
           Action   = ["dynamodb:GetItem"]
           Resource = [aws_dynamodb_table.families.arn, aws_dynamodb_table.players.arn]
         },
+        # Query locations: the places of a Scorekeeper's games (GET .../scores).
         {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
-          Resource = [aws_dynamodb_table.teams.arn, aws_dynamodb_table.family.arn]
+          Resource = [aws_dynamodb_table.teams.arn, aws_dynamodb_table.family.arn, aws_dynamodb_table.locations.arn]
         },
         local.access_blocks_read_statement,
       ]
@@ -424,21 +460,45 @@ locals {
           Action   = ["dynamodb:Query"]
           Resource = "${aws_dynamodb_table.player_files.arn}/index/*"
         },
+        # Team Managers place only children whose registration was accepted.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.registrations.arn
+        },
       ]
     }
 
     # Sponsors and the club's sponsor tiers (admins, content editors).
     sponsors = {
-      env = local.club_tables_env
+      env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
         local.invoke_publish_statement,
+        local.access_blocks_read_statement,
+        # Sponsors' own screen: their Family index rows; a logo must be
+        # their own upload; an approved event becomes a club event.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = aws_dynamodb_table.family.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem"]
+          Resource = aws_dynamodb_table.uploads.arn
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query", "dynamodb:PutItem"]
+          Resource = aws_dynamodb_table.schedule.arn
+        },
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.sites.arn
         },
         {
-          Effect   = "Allow"
+          Effect = "Allow"
           # Query: sponsors follow their level's new name.
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.sponsors.arn
@@ -683,7 +743,8 @@ locals {
           Effect = "Allow"
           Action = ["dynamodb:GetItem", "dynamodb:Query"]
           Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn, aws_dynamodb_table.programs.arn,
-          aws_dynamodb_table.registrations.arn, aws_dynamodb_table.ledger.arn]
+            aws_dynamodb_table.registrations.arn, aws_dynamodb_table.ledger.arn, aws_dynamodb_table.teams.arn,
+          aws_dynamodb_table.sponsors.arn]
         },
       ]
     }
@@ -707,6 +768,13 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
           Resource = aws_dynamodb_table.family.arn
+        },
+        # A paid sponsorship writes the buyer's Sponsors row and Family index
+        # row with the payment (one transaction).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:PutItem"]
+          Resource = [aws_dynamodb_table.sponsors.arn, aws_dynamodb_table.family.arn]
         },
         # No DeleteItem: entries are voided, never deleted.
         {
@@ -1002,7 +1070,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.players.arn, aws_dynamodb_table.sponsors.arn]
         },
         {
           Effect   = "Allow"
@@ -1055,7 +1123,7 @@ resource "aws_iam_role_policy" "function_policy" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([local.logs_statement, local.staff_read_statement, local.audit_write_statement], local.email_statements,
+    Statement = concat([local.logs_statement, local.staff_read_statement, local.sites_read_statement, local.audit_write_statement], local.email_statements,
       local.contact_rules_statements,
     each.value.statements)
   })
@@ -1137,6 +1205,27 @@ resource "aws_lambda_permission" "billing_daily" {
   function_name = aws_lambda_function.function["billing"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.billing_daily.arn
+}
+
+# Daily: clubs' yearly subscriptions (grace, stopped, deletion warnings,
+# deletion; sites/purchases.py `daily`).
+resource "aws_cloudwatch_event_rule" "subscriptions_daily" {
+  name                = "${var.project_name}-subscriptions-daily"
+  schedule_expression = "cron(0 15 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "subscriptions_daily" {
+  rule  = aws_cloudwatch_event_rule.subscriptions_daily.name
+  arn   = aws_lambda_function.function["sites"].arn
+  input = jsonencode({ subscriptions_daily = true })
+}
+
+resource "aws_lambda_permission" "subscriptions_daily" {
+  statement_id  = "AllowSubscriptionsDaily"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["sites"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.subscriptions_daily.arn
 }
 
 # Daily: erase deleted player and family files past each club's retention.

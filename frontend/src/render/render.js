@@ -2229,7 +2229,12 @@ function programCard(program, state, show, register) {
   );
 }
 
-function sponsorPackage(level, show) {
+// `online: "on"`: a Buy button on each level with a price, to the club's
+// sign-in link + /sponsor/<level_id> (Give.jsx; levels saved before ids
+// have none and get no button).
+const LEVEL_ID = /^[0-9a-f-]{36}$/;
+
+function sponsorPackage(level, show, buy = "", label = "Buy") {
   const when = show.includes("dates") ? packageWhen(level) : "";
   const price = show.includes("price") ? packagePrice(level.price_cents) : "";
   const benefits = Array.isArray(level.benefits) ? level.benefits.filter((b) => typeof b === "string" && b) : [];
@@ -2240,6 +2245,7 @@ function sponsorPackage(level, show) {
     (price ? `<p class="sb-package-price">${esc(price)}</p>` : "") +
     (description ? `<div class="sb-package-desc">${description}</div>` : "") +
     (show.includes("benefits") && benefits.length ? `<ul class="sb-package-benefits">${benefits.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : "") +
+    (buy && packagePrice(level.price_cents) && LEVEL_ID.test(str(level.level_id)) ? `<p class="sb-package-buy">${button(label, `${buy}/sponsor/${str(level.level_id)}`)}</p>` : "") +
     "</div>"
   );
 }
@@ -2571,7 +2577,9 @@ const RENDERERS = {
     const noteHtml = markdown(str(p.note));
     const note = noteHtml ? `<div class="sb-package-note">${noteHtml}</div>` : "";
     const twice = (lv) => levels.filter((other) => str(other.name) === str(lv.name)).length > 1;
-    const cards = levels.map((lv) => sponsorPackage(lv, levelUpcoming(lv, str(ctx.today)) || twice(lv) ? ["dates", ...show] : show)).join("");
+    const buy = p.online === "on" ? safeUrl(ctx.signInUrl) : "";
+    const label = str(p.buyText) || "Buy";
+    const cards = levels.map((lv) => sponsorPackage(lv, levelUpcoming(lv, str(ctx.today)) || twice(lv) ? ["dates", ...show] : show, buy, label)).join("");
     // One button for the whole block, under the packages.
     const ctaHtml = button(p.buttonText, p.buttonUrl);
     const cta = ctaHtml ? `<div class="sb-packages-cta">${ctaHtml}</div>` : "";

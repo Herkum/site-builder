@@ -20,10 +20,45 @@ resource "aws_cloudfront_origin_access_control" "app" {
   signing_protocol                  = "sigv4"
 }
 
+# Every request to the editor: the app's own paths. With a domain
+# (dns.tf): www. and the CloudFront address answer 301 to the domain (the
+# browser keeps the #/... part, so old links and emailed ones still work).
+# /admin/login is the Platform Admin sign-in: the app itself (index.html),
+# which shows Platform's sign-in there (App.jsx, auth.js `atAdminLogin`).
+resource "aws_cloudfront_function" "app_paths" {
+  name    = "${var.project_name}-app-paths"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = <<-JS
+    var DOMAIN = "${var.app_domain}";
+    function handler(event) {
+      var request = event.request;
+      var host = request.headers.host ? request.headers.host.value : "";
+      if (DOMAIN && host !== DOMAIN) {
+        var query = [];
+        for (var key in request.querystring) {
+          var item = request.querystring[key];
+          var values = item.multiValue ? item.multiValue : [item];
+          for (var i = 0; i < values.length; i++) {
+            query.push(encodeURIComponent(key) + (values[i].value === "" ? "" : "=" + encodeURIComponent(values[i].value)));
+          }
+        }
+        var location = "https://" + DOMAIN + request.uri + (query.length ? "?" + query.join("&") : "");
+        return { statusCode: 301, statusDescription: "Moved Permanently", headers: { location: { value: location } } };
+      }
+      if (request.uri === "/admin/login" || request.uri === "/admin/login/") {
+        request.uri = "/index.html";
+      }
+      return request;
+    }
+  JS
+}
+
 resource "aws_cloudfront_distribution" "app" {
   enabled             = true
   comment             = "${var.project_name} editor"
   default_root_object = "index.html"
+  aliases             = local.app_names
 
   origin {
     domain_name              = aws_s3_bucket.app.bucket_regional_domain_name
@@ -45,10 +80,16 @@ resource "aws_cloudfront_distribution" "app" {
         forward = "none"
       }
     }
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.app_paths.arn
+    }
   }
 
   # The editor uses hash routing (#/sites/...), so there is no SPA fallback
-  # to index.html here - every real path is a real file.
+  # to index.html: every real path is a real file, except /admin/login
+  # (app_paths, above).
 
   restrictions {
     geo_restriction {
@@ -57,7 +98,10 @@ resource "aws_cloudfront_distribution" "app" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = local.custom_domain ? null : true
+    acm_certificate_arn            = local.custom_domain ? aws_acm_certificate_validation.app[0].certificate_arn : null
+    ssl_support_method             = local.custom_domain ? "sni-only" : null
+    minimum_protocol_version       = local.custom_domain ? "TLSv1.2_2021" : null
   }
 }
 
@@ -120,6 +164,7 @@ resource "aws_s3_object" "app_config" {
     sites_origin   = local.sites_origin
     # The sign-in page's "Continue with" buttons: provider -> client ID.
     sign_in_providers = jsonencode(local.signin_client_ids)
+    club_price_cents  = local.club_price_cents
   })
   content_type  = "application/javascript"
   cache_control = "no-cache"
@@ -139,7 +184,7 @@ resource "null_resource" "invalidate_app_cache" {
   }
 
   provisioner "local-exec" {
-    command = "aws cloudfront create-invalidation --distribution-id ${aws_cloudfront_distribution.app.id} --paths '/index.html' '/config.js' '/' --profile ${var.aws_profile}"
+    command = "aws cloudfront create-invalidation --distribution-id ${aws_cloudfront_distribution.app.id} --paths '/index.html' '/config.js' '/' '/admin/login' --profile ${var.aws_profile}"
   }
 
   depends_on = [aws_s3_object.app_files, aws_s3_object.app_config]

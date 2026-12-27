@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
+import { MY_CLUBS, clubPriceCents } from "../buying.js";
 import { CLUB_TIME_ZONES, PACIFIC } from "../clubTimeZones.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import ClubHome from "./ClubHome.jsx";
@@ -16,7 +17,8 @@ function slugify(name) {
     .replace(/-+$/, "");
 }
 
-function NewSiteModal({ onClose, onCreated }) {
+// A new club's name, address and time zone: to register it, or buy it (MyClubs).
+export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClose }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [timezone, setTimezone] = useState(PACIFIC);
@@ -29,8 +31,7 @@ function NewSiteModal({ onClose, onCreated }) {
     setBusy(true);
     setError("");
     try {
-      const { site } = await api.createSite({ name, slug, timezone });
-      onCreated(site);
+      await onSubmit({ name, slug, timezone });
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -38,7 +39,7 @@ function NewSiteModal({ onClose, onCreated }) {
   }
 
   return (
-    <Modal title="Register a new club" onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <form onSubmit={submit} className="stack">
         <label className="field">
           <span>Club name</span>
@@ -73,13 +74,14 @@ function NewSiteModal({ onClose, onCreated }) {
             {CLUB_TIME_ZONES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        {error && <p className="error-text">{error}</p>}
+        {note && <p className="muted small">{note}</p>}
+        {error && <p className="error-text" role="alert">{error}</p>}
         <div className="modal-footer flush">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button className="btn btn-primary" disabled={busy || !name.trim() || !slug}>
-            {busy ? "Creating…" : "Create club"}
+            {busy ? busyLabel : submitLabel}
           </button>
         </div>
       </form>
@@ -119,10 +121,11 @@ export default function Dashboard({ email, registering }) {
             {sites && sites.length === 0 && (
               <div className="empty-state">
                 <h1>No clubs linked yet</h1>
+                {platform && <a className="btn btn-primary" href="#/platform">Open Platform</a>}
                 <p>
                   Ask your club to add <strong>{email}</strong> to its records, or sign out and use the email your club has on file.
                 </p>
-                <a href="#/register">Register a new club</a>
+                {clubPriceCents() > 0 ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>}
               </div>
             )}
             {import.meta.env.DEV && <ImpersonationPanel />}
@@ -131,9 +134,10 @@ export default function Dashboard({ email, registering }) {
       </main>
 
       {registering && sites && (
-        <NewSiteModal
+        <ClubForm title="Register a new club" submitLabel="Create club" busyLabel="Creating…"
           onClose={() => window.location.replace("#/members")}
-          onCreated={(created) => {
+          onSubmit={async (club) => {
+            const { site: created } = await api.createSite(club);
             choose(created.site_id);
             window.location.replace(workspaceHref(created.site_id, "admin"));
           }}

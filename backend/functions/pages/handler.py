@@ -1,17 +1,12 @@
-import os
 import re
-import time
 import uuid
 from decimal import Decimal
 
-import boto3
 from botocore.exceptions import ClientError
 
-from common import (audited, caller_email, club_for_role, club_lock, ClubBusy, json_body, json_response, query_all)
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
 
 # A page's path becomes a folder under the site's slug; the home page is
 # the only one with an empty path.
@@ -49,7 +44,7 @@ def _apply_fields(page, body, siblings):
         title = str(body.get("title") or "").strip()[:100]
         page["title"] = title if page.get("divider") else title or "Untitled"
     if "path" in body and page.get("path") != "":
-        path = str(body.get("path") or "").strip().lower()
+        path = common.lower(body.get("path"))
         if not PATH_RE.match(path):
             return "Page addresses use lowercase letters, numbers, and dashes."
         if any(p.get("path") == path for p in siblings):
@@ -132,7 +127,7 @@ def _conflict(page, body):
         return None
     by = str(page.get("updated_by") or "")
     who = f"by {by}" if by else "somewhere else"
-    return json_response(409, {
+    return common.json_response(409, {
         "error": f"This page was changed {who} since you opened it.",
         "conflict": True,
         "updated_by": by,
@@ -153,52 +148,52 @@ def _save(site, page, prev=_NEW):
     else:
         condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": prev}}
     try:
-        pages_table.put_item(Item=page, **condition)
+        db.pages.put_item(Item=page, **condition)
     except ClientError as e:
         # DynamoDB's 400KB item limit is the effective page size limit.
         if e.response["Error"]["Code"] == "ValidationException":
-            return json_response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
+            return common.json_response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            stored = pages_table.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
+            stored = db.pages.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
             if stored is None:
-                return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
-            return _conflict(stored, {"base_updated_at": prev}) or json_response(
+                return common.json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+            return _conflict(stored, {"base_updated_at": prev}) or common.json_response(
                 409, {"error": "This page was changed somewhere else since you opened it.", "conflict": True, "updated_by": ""}
             )
         raise
-    sites_table.update_item(
+    db.sites.update_item(
         Key={"site_id": site["site_id"]},
         UpdateExpression="SET updated_at = :now",
-        ExpressionAttributeValues={":now": int(time.time() * 1000)},
+        ExpressionAttributeValues={":now": common.now_ms()},
     )
     return None
 
 
-@audited
+@common.audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id, page_id = params.get("site_id"), params.get("page_id")
 
-    site, error = club_for_role(event, site_id, allowed=("site_builder",))
+    site, error = common.club_for_role(event, site_id, allowed=("site_builder",))
     if error:
         return error
 
     # Serialize path checks with writes, including moves and link checks.
     try:
-        with club_lock(sites_table, site_id, "page_lease"):
+        with common.club_lock(db.sites, site_id, "page_lease"):
             return _edit(event, site, site_id, page_id, method)
-    except ClubBusy:
-        return json_response(409, {"error": "Another page is saving. Try again."})
+    except common.ClubBusy:
+        return common.json_response(409, {"error": "Another page is saving. Try again."})
 
 
 def _edit(event, site, site_id, page_id, method):
-    pages = query_all(pages_table, site_id, ConsistentRead=True)
+    pages = common.query_all(db.pages, site_id, ConsistentRead=True)
 
     if method == "POST" and not page_id:
         if len(pages) >= MAX_PAGES:
-            return json_response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
-        body = json_body(event)
+            return common.json_response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
+        body = common.json_body(event)
         page = {
             "site_id": site_id,
             "page_id": str(uuid.uuid4()),
@@ -217,20 +212,20 @@ def _edit(event, site, site_id, page_id, method):
         except ValueError as e:
             error = str(e)
         if error:
-            return json_response(400, {"error": error})
-        page["updated_at"] = int(time.time() * 1000)
-        page["updated_by"] = caller_email(event)
-        return _save(site, page) or json_response(201, page)
+            return common.json_response(400, {"error": error})
+        page["updated_at"] = common.now_ms()
+        page["updated_by"] = common.caller_email(event)
+        return _save(site, page) or common.json_response(201, page)
 
     page = next((p for p in pages if p["page_id"] == page_id), None)
     if page is None:
-        return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
+        return common.json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
     read_version = page.get("updated_at")
 
     if method == "PUT":
         siblings = [p for p in pages if p["page_id"] != page_id]
         old_path = page.get("path")
-        body = json_body(event)
+        body = common.json_body(event)
         clash = _conflict(page, body)
         if clash:
             return clash
@@ -239,37 +234,37 @@ def _edit(event, site, site_id, page_id, method):
         except ValueError as e:
             error = str(e)
         if error:
-            return json_response(400, {"error": error})
+            return common.json_response(400, {"error": error})
         if page.get("path") != old_path:
             # This page's own blocks as they're being saved, too.
             links = _links_to(site["slug"], old_path, siblings + [page])
             if links:
-                return json_response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
-        page["updated_at"] = max(int(time.time() * 1000), int(read_version or 0) + 1)
-        page["updated_by"] = caller_email(event)
-        return _save(site, page, read_version) or json_response(200, page)
+                return common.json_response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
+        page["updated_at"] = max(common.now_ms(), int(read_version or 0) + 1)
+        page["updated_by"] = common.caller_email(event)
+        return _save(site, page, read_version) or common.json_response(200, page)
 
     if method == "DELETE":
         if page.get("path") == "":
-            return json_response(400, {"error": "The home page can't be deleted."})
-        body = json_body(event)
+            return common.json_response(400, {"error": "The home page can't be deleted."})
+        body = common.json_body(event)
         if "base_updated_at" not in body:
-            return json_response(400, {"error": "Reload the editor before deleting this page."})
+            return common.json_response(400, {"error": "Reload the editor before deleting this page."})
         clash = _conflict(page, body)
         if clash:
             return clash
         links = _links_to(site["slug"], page["path"], [p for p in pages if p["page_id"] != page_id])
         if links:
-            return json_response(409, {"error": _address_in_use(site["slug"], page["path"], links, "delete the page"), "links": links})
+            return common.json_response(409, {"error": _address_in_use(site["slug"], page["path"], links, "delete the page"), "links": links})
         condition = {"ConditionExpression": "attribute_exists(page_id) AND attribute_not_exists(updated_at)"}
         if read_version is not None:
             condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": read_version}}
         try:
-            pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id}, **condition)
+            db.pages.delete_item(Key={"site_id": site_id, "page_id": page_id}, **condition)
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
-            return json_response(409, {"error": "Page changed. Reload before deleting.", "conflict": True})
-        return json_response(204, {})
+            return common.json_response(409, {"error": "Page changed. Reload before deleting.", "conflict": True})
+        return common.json_response(204, {})
 
-    return json_response(400, {"error": "unsupported request"})
+    return common.json_response(400, {"error": "unsupported request"})

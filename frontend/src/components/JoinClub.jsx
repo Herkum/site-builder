@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { logout } from "../auth.js";
 import { workspaceHref } from "../workspaces.js";
 import { IconButton } from "./Icons.jsx";
+import { RELATIONSHIPS } from "../familyAccess.js";
 
 // Joining a club online (family Lambda, /family/join): someone signed in with
 // an email the club doesn't have yet adds their family (them as the parent,
@@ -50,7 +51,10 @@ export default function JoinClub({ siteId, email, club }) {
           <div className="field-grid">
             <label className="field half">
               Relationship (optional)
-              <input value={parent.relationship} maxLength={30} placeholder="e.g. Mother" onChange={(e) => setParent({ ...parent, relationship: e.target.value })} />
+              <select value={parent.relationship} onChange={(e) => setParent({ ...parent, relationship: e.target.value })}>
+                <option value="">Choose…</option>
+                {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
             </label>
             <label className="field half">
               Phone (optional)

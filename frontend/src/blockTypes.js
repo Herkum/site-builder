@@ -464,6 +464,18 @@ export const BLOCK_TYPES = {
         ],
         fallback: () => ["dates", "price", "description", "benefits"],
       },
+      {
+        name: "online",
+        onOff: ["on", ""],
+        label: "Buy online buttons",
+        type: "select",
+        options: [
+          ["", "No"],
+          ["on", "Yes"],
+        ],
+        hint: "A Buy button on each level with a price. Buyers sign in, pay by card and become your Sponsor; their logo, link and message show once an Admin approves them (Tasks). Test mode until Stripe.",
+      },
+      { name: "buyText", label: "Buy button text", type: "text", showIf: (v) => v.online === "on", hint: "Blank = Buy." },
       { name: "buttonText", label: "Button text", type: "text", hint: "One button under the packages, e.g. Become a sponsor. Leave empty for none.", half: true },
       { name: "buttonUrl", label: "Button link", type: "url", hint: "e.g. mailto:{{club.email}} or a sign-up form.", half: true },
       { name: "note", label: "Text under the packages", type: "textarea", rows: 3, hint: "Optional. {{club.email}} becomes your club's email. " + MARKDOWN_HINT },

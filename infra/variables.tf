@@ -17,7 +17,7 @@ variable "project_name" {
 }
 
 variable "payment_provider" {
-  description = "Online payments in Billing: \"mock\" (test mode, no money moves; billing/payments.py) or \"\" (off). Stripe later."
+  description = "Online payments in Billing: \"mock\" (test mode, no money moves; backend/common/payments.py) or \"\" (off). Stripe later."
   type        = string
   default     = "mock"
 }
@@ -67,6 +67,17 @@ variable "amazon_client_secret" {
   default     = ""
 }
 
+variable "club_yearly_price" {
+  description = "What a club pays Site Builder for a year, in dollars. Set, new clubs are bought (\"Buy a club\" on the sign-in page) and Club Managers renew them. 0 = anyone creates a club, free. Test cards only while payment_provider is \"mock\": no money moves."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.club_yearly_price == 0 || var.club_yearly_price >= 1
+    error_message = "Use 0 (free), or a price of at least $1."
+  }
+}
+
 variable "platform_admins" {
   description = "Emails of Site Builder operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
   type        = list(string)
@@ -77,4 +88,10 @@ variable "max_clubs_per_account" {
   description = "How many clubs one account may create (platform admins: no limit)."
   type        = number
   default     = 3
+}
+
+variable "app_domain" {
+  description = "The editor's domain, a Route 53 zone in this account (dns.tf): served there and at www., with the Platform Admin sign-in at /admin/login. Empty = the CloudFront address. Published sites stay on their own distribution (a different origin, architecture.md \"Two origins\")."
+  type        = string
+  default     = "team-manager.us"
 }

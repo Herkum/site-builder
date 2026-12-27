@@ -1,15 +1,11 @@
 import json
-import os
 
 import boto3
 
-from common import query_all, refresh_site
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
 s3 = boto3.client("s3")
-SITES_BUCKET = os.environ["SITES_BUCKET"]
-SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 
 # Finishes a conversion the albums Lambda started, on MediaConvert "Job State
 # Change" events for our jobs (userMetadata.app = "site-builder"). COMPLETE
@@ -20,27 +16,20 @@ SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 
 def _url(s3_path):
     """s3://bucket/key -> the key's URL on the sites distribution."""
-    prefix = f"s3://{SITES_BUCKET}/"
-    return f"{SITES_ORIGIN}/{s3_path[len(prefix):]}" if s3_path.startswith(prefix) else ""
-
-
-def _key(url):
-    """The S3 key of one of our uploads, or None for any other URL."""
-    prefix = f"{SITES_ORIGIN}/"
-    key = url[len(prefix):] if url.startswith(prefix) else ""
-    return key if key.startswith("uploads/") and "/" in key[len("uploads/"):] else None
+    prefix = f"s3://{common.SITES_BUCKET}/"
+    return f"{common.SITES_ORIGIN}/{s3_path[len(prefix):]}" if s3_path.startswith(prefix) else ""
 
 
 def _delete_original(site_id, original, video):
     """Deletes a converted original unless another of the club's albums shows
     it. Failures are logged, not raised (the album is already updated)."""
-    key = _key(original)
+    key = common.upload_key(original)
     if key is None or original == video:
         return
-    if any(item.get("src") == original for album in query_all(albums_table, site_id) for item in album.get("photos") or []):
+    if any(item.get("src") == original for album in common.query_all(db.albums, site_id) for item in album.get("photos") or []):
         return
     try:
-        s3.delete_object(Bucket=SITES_BUCKET, Key=key)
+        s3.delete_object(Bucket=common.SITES_BUCKET, Key=key)
     except Exception as e:  # noqa: BLE001
         print(f"couldn't delete {key}: {e!r}")
 
@@ -61,7 +50,7 @@ def handler(event, context):
     if meta.get("app") != "site-builder" or status not in ("COMPLETE", "ERROR"):
         return {"ignored": True}
     site_id, album_id, original = meta.get("site_id"), meta.get("album_id"), meta.get("src")
-    album = albums_table.get_item(Key={"site_id": site_id, "album_id": album_id}).get("Item")
+    album = db.albums.get_item(Key={"site_id": site_id, "album_id": album_id}).get("Item")
     if album is None:
         return {"result": "album deleted"}
 
@@ -86,8 +75,8 @@ def handler(event, context):
         else:
             item["src"] = result["src"]
             item["preview"] = item.get("preview") or result["still"]
-    albums_table.put_item(Item=album)
+    db.albums.put_item(Item=album)
     if result != "failed":
         _delete_original(site_id, original, result["src"])
-    refresh_site(site_id)
+    common.refresh_site(site_id)
     return {"result": "failed" if result == "failed" else "converted"}

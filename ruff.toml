@@ -5,3 +5,7 @@ target-version = "py312"
 [lint]
 select = ["E", "F", "W"]
 ignore = ["E501", "E731"]
+
+[lint.per-file-ignores]
+# common.py re-exports constants.py (handlers read common.<NAME>).
+"backend/common/common.py" = ["F403", "F405"]

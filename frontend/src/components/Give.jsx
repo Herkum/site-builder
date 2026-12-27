@@ -28,6 +28,7 @@ export default function Give({ siteId, mode, arg, paymentId }) {
   else if (!info) body = <p className="muted">Loading…</p>;
   else if (!info.online) body = <div className="empty-state"><p>{info.club} doesn't take online payments yet.</p></div>;
   else if (mode === "store") body = <Store siteId={siteId} info={info} itemId={arg} />;
+  else if (mode === "sponsor") body = <Sponsor siteId={siteId} info={info} levelId={arg} />;
   else body = <Gift siteId={siteId} info={info} purpose={arg} />;
   return <main className="give-page">{body}</main>;
 }
@@ -99,6 +100,53 @@ function Gift({ siteId, info, purpose }) {
   );
 }
 
+// Buying a sponsorship (a Sponsor packages block's Buy, decided 2026-12-26):
+// priced from the level by the billing Lambda; paying makes the buyer the
+// club's Sponsor (My Sponsorship), shown once the club approves.
+function Sponsor({ siteId, info, levelId }) {
+  const levels = info.sponsorships || [];
+  const [pick, setPick] = useState(levels.some((l) => l.level_id === levelId) ? levelId : levels[0]?.level_id || "");
+  const [business, setBusiness] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!levels.length) return <div className="empty-state"><p>{info.club} has no sponsorships for sale online right now.</p></div>;
+  async function go(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const { checkout_url: url } = await api.startGive(siteId, { gift: "sponsor", level_id: pick, business });
+      window.location.hash = url;
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="record-section give-card" onSubmit={go}>
+      <TestBanner info={info} />
+      <h1>Sponsor {info.club}</h1>
+      <div className="give-levels" role="radiogroup" aria-label="Sponsorship">
+        {levels.map((l) => (
+          <label key={l.level_id} className={`give-level${pick === l.level_id ? " active" : ""}`}>
+            <input type="radio" name="level" checked={pick === l.level_id} onChange={() => setPick(l.level_id)} />
+            <strong>{l.name}</strong> {dollars(l.price_cents)}
+            {(l.period || l.start_date) && <span className="muted small"> · {l.period || [l.start_date, l.end_date].filter(Boolean).join(" to ")}</span>}
+            {l.description && <span className="muted small"> · {l.description}</span>}
+          </label>
+        ))}
+      </div>
+      <label className="field">
+        <span>Business or family name</span>
+        <input value={business} maxLength={100} required onChange={(e) => setBusiness(e.target.value)} />
+      </label>
+      <p className="muted small">After paying, add your logo, link and message. They show on the website once the club approves them.</p>
+      {error && <p className="error-text">{error}</p>}
+      <button className="btn btn-primary btn-lg" disabled={busy || !business.trim()}>{busy ? "Starting…" : "Continue to payment"}</button>
+    </form>
+  );
+}
+
 function Store({ siteId, info, itemId }) {
   if (!info.store.length) return <div className="empty-state"><p>{info.club}'s store has nothing for sale right now.</p></div>;
   return (
@@ -137,10 +185,13 @@ function Paid({ siteId, paymentId }) {
       <h1>Thank you!</h1>
       <p>
         {payment.club} received {dollars(payment.amount_cents)}
-        {payment.gift === "store" ? " for your order" : ""}. A receipt is on its way to your email.
+        {payment.gift === "store" ? " for your order" : payment.gift === "sponsor" ? ` for your ${payment.level_name} sponsorship` : ""}. A receipt is on its way to your email.
       </p>
+      {payment.gift === "sponsor" && (
+        <a className="btn btn-primary" href={`#/sites/${siteId}/sponsor/sponsorship`}>Add your logo, link and message</a>
+      )}
       {payment.items?.length > 0 && <OrderLines items={payment.items} />}
-      {payment.gift === "store" && cameFromClub(siteId)
+      {payment.gift === "sponsor" ? null : payment.gift === "store" && cameFromClub(siteId)
         ? <a className="btn btn-primary" href={storeHash(siteId)}>Back to the store</a>
         : <p className="muted small">You can close this page.</p>}
     </div>

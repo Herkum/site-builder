@@ -9,7 +9,7 @@ import urllib.request
 import boto3
 
 import session
-from common import json_response
+import common
 
 # Sign-in with Google, Microsoft or Amazon, straight with them, not through
 # Cognito (which keeps email + password). The app sends the person to the
@@ -106,7 +106,7 @@ def _sign_in(body):
         detail = e.read()[:500] if isinstance(e, urllib.error.HTTPError) else repr(e)
         print(json.dumps({"signin": provider, "failed": str(detail)}))
         raise Refused(f"{name} sign-in didn't work. Please try again.") from e
-    email = str(email or "").strip().lower()
+    email = common.lower(email)
     if not email:
         raise Refused(f"{name} didn't share an email address, and your club knows you by yours. Sign in with your email instead.")
     if not verified:
@@ -117,8 +117,8 @@ def _sign_in(body):
 def handler(event, context):
     try:
         body = json.loads(event.get("body") or "{}")
-        return json_response(200, _sign_in(body if isinstance(body, dict) else {}))
+        return common.json_response(200, _sign_in(body if isinstance(body, dict) else {}))
     except Refused as e:
-        return json_response(400, {"error": str(e)})
+        return common.json_response(400, {"error": str(e)})
     except ValueError:
-        return json_response(400, {"error": "Sign-in didn't finish. Please try again."})
+        return common.json_response(400, {"error": "Sign-in didn't finish. Please try again."})

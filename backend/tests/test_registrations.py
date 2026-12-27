@@ -208,17 +208,17 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid, body={"capacity": 0})[0], 200)
         self.assertEqual(self.decide(sid, ava["registration_id"], status="accepted", team_id="")[1]["roster_player_id"], "")
 
-    def test_accounting_saves_an_older_programs_form(self):
+    def test_admins_save_an_older_programs_form(self):
         """Settings an older program lacks, sent as their defaults, aren't a change."""
         sid, team, other, sam, program, *_ = self.club()
-        self.add_staff(sid, th.CAROL, "accounting")
         body = dict(capacity=0, schedule="", divisions=program["divisions"], fee_cents=20000)
-        put = lambda b: self.call("PUT", "/sites/{site_id}/programs/{program_id}", user=th.CAROL, site_id=sid,  # noqa: E731
+        put = lambda b: self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid,  # noqa: E731
                                   program_id=program["program_id"], body=b)
         self.assertEqual(put(body)[0], 200)
-        self.assertEqual(put({**body, "capacity": 5})[0], 403)
 
-    def test_accounting_sets_fees_only_in_registration(self):
+    def test_accounting_manages_registrations_but_not_fees(self):
+        """Decided 2026-12-26: only Admins set fees; Accounting accepts,
+        waitlists and declines (and keeps notes), and reads programs."""
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         self.add_staff(sid, th.CAROL, "accounting")
         pid = program["program_id"]
@@ -231,27 +231,26 @@ class RegistrationTest(unittest.TestCase):
         club = th.call(self.sites, "GET", user=th.CAROL, site_id=sid)[1]
         self.assertEqual((len(club["registrations"]), len(club["programs"]), len(club["families"]) > 0), (1, 1, True))
         self.assertEqual(club["blocks"], [])
-        # Fees: the program's, a division's, a registration's.
-        divisions = [dict(d, fee_cents=12345) if d["division_id"] == u12 else d for d in program["divisions"]]
-        status, saved = put_program(fee_cents=20000, divisions=divisions)
-        self.assertEqual((status, saved["fee_cents"]), (200, 20000), saved)
-        self.assertEqual(next(d for d in saved["divisions"] if d["division_id"] == u12)["fee_cents"], 12345)
-        status, reg = as_carol(rid, fee_cents=80000, status="pending", admin_note="", division_id=u14)  # unchanged rest is fine
-        self.assertEqual((status, reg["fee_cents"]), (200, 80000), reg)
-        # Nothing else in Registration: Club Managers' (and admins').
+        # No fees anywhere, and no program changes.
+        self.assertEqual(put_program(fee_cents=20000)[0], 403)
+        self.assertEqual(as_carol(rid, fee_cents=80000)[0], 403)
         self.assertEqual(self.program(sid, user=th.CAROL, name="Summer camp")[0], 403)
         self.assertEqual(put_program(name="Renamed")[0], 403)
-        self.assertEqual(put_program(status="closed")[0], 403)
-        self.assertEqual(put_program(divisions=program["divisions"][:1] + [dict(program["divisions"][1], capacity=3)] + program["divisions"][2:])[0], 403)
         self.assertEqual(self.call("DELETE", "/sites/{site_id}/programs/{program_id}", user=th.CAROL, site_id=sid, program_id=pid)[0], 403)
         self.assertEqual(th.call(self.seasons, "POST", user=th.CAROL, site_id=sid,
                                  body={"name": "Fall", "start_date": "2027-09-01", "end_date": "2027-11-30"})[0], 403)
-        rosters = dict(self.tables["Players"].items)
-        for body in ({"status": "accepted"}, {"status": "waitlisted"}, {"status": "declined"}, {"admin_note": "Check #12"},
-                     {"division_id": clinic}):
-            status, error = as_carol(rid, **body)
-            self.assertEqual((status, "fees only" in error.get("error", "")), (403, True), body)
-        self.assertEqual(self.tables["Players"].items, rosters)
+        # Waitlist, note, accept (which bills the fee); unchanged fees are fine.
+        reg = self.tables["Registrations"].items[(sid, rid)]
+        status, saved = as_carol(rid, status="waitlisted", fee_cents=int(reg.get("fee_cents") or 0), revision=reg.get("revision"))
+        self.assertEqual((status, saved.get("status")), (200, "waitlisted"), saved)
+        status, saved = as_carol(rid, admin_note="Check #12", revision=saved.get("revision"))
+        self.assertEqual((status, saved.get("admin_note")), (200, "Check #12"), saved)
+        status, saved = as_carol(rid, status="accepted", revision=saved.get("revision"))
+        self.assertEqual((status, saved.get("status")), (200, "accepted"), saved)
+        self.assertTrue(saved.get("roster_player_id"))
+        # Not moving, adding or deleting registrations.
+        status, error = as_carol(rid, division_id=clinic, revision=saved.get("revision"))
+        self.assertEqual(status, 403, error)
         self.assertEqual(self.call("DELETE", "/sites/{site_id}/registrations/{registration_id}", user=th.CAROL,
                                    site_id=sid, registration_id=rid)[0], 403)
         self.assertEqual(self.call("POST", "/sites/{site_id}/registrations", user=th.CAROL, site_id=sid,
@@ -344,7 +343,7 @@ class RegistrationTest(unittest.TestCase):
         reg = self.decide(sid, rid, status="accepted")[1]
         self.assertTrue(reg["accepted_at"])
         self.tables["Registrations"].items[(sid, rid)]["accepted_at"] = "2027-01-20"
-        r.club_today = lambda site: "2027-03-05"
+        r.common.club_today = lambda site: "2027-03-05"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 3})
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})  # never twice
         monthly = sorted((e for e in self.tables["Ledger"].items.values() if e.get("monthly_registration_id") == rid),
@@ -354,7 +353,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertFalse(any("registration_id" in e for e in monthly))  # not mistaken for the registration fee
         # Withdrawn or declined: no more months.
         self.decide(sid, rid, status="declined")
-        r.club_today = lambda site: "2027-04-02"
+        r.common.club_today = lambda site: "2027-04-02"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})
 
     def test_payment_terms_date_the_fees(self):
@@ -373,8 +372,8 @@ class RegistrationTest(unittest.TestCase):
         view = self.call("GET", "/sites/{site_id}/family/registrations", user=DAN, site_id=sid)[1]
         self.assertEqual({k: int(v) for k, v in view["terms"].items()}, terms)
         sent = []
-        r.send_email = lambda to, subject, body, **_k: sent.append(body)
-        r.club_today = lambda _site: "2027-01-20"
+        r.common.send_email = lambda to, subject, body, **_k: sent.append(body)
+        r.common.club_today = lambda _site: "2027-01-20"
         rid = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
         self.assertIn("due when the club accepts; the club must receive it within 14 days of accepting", sent[-1])
         self.assertIn("due on the 5th of each month; the club must receive it by the 15th", sent[-1])
@@ -384,9 +383,9 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual((fee["date"], fee["due_date"], fee["program_id"]), ("2027-01-20", "2027-02-03", program["program_id"]))
         # Accepted after the due day: the first month has as many days as any
         # other; the next bills on its due day, not before.
-        r.club_today = lambda _site: "2027-02-04"
+        r.common.club_today = lambda _site: "2027-02-04"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
-        r.club_today = lambda _site: "2027-02-05"
+        r.common.club_today = lambda _site: "2027-02-05"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
         monthly = sorted((e["date"], e["due_date"], e["program_id"]) for e in entries if e.get("monthly_registration_id") == rid)
         self.assertEqual(monthly, [("2027-01-20", "2027-01-30", program["program_id"]), ("2027-02-05", "2027-02-15", program["program_id"])])
@@ -602,7 +601,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(cart(user=th.ERIN)[1]["cart"], empty)
         # The family's other parent has a cart of their own, and is named.
         family = next(f for f in self.tables["Families"].items.values() if f["family_id"] == reg["family_id"])
-        contacts = [*(family.get("contacts") or []), {"name": "Pat Lee", "email": "Pat@Example.com", "can_sign_in": True}]
+        contacts = [*(family.get("contacts") or []), {"name": "Pat Lee", "relationship": "Spouse", "email": "Pat@Example.com", "can_sign_in": True}]
         self.assertEqual(th.call(self.families, "PUT", body={"contacts": contacts}, site_id=sid, family_id=family["family_id"])[0], 200)
         self.assertEqual(cart(user="pat@example.com")[1]["cart"], empty)
         self.assertEqual(cart("PUT", "pat@example.com", {**empty, "items": [{"item_id": hat["item_id"], "quantity": 3}]})[0], 200)
@@ -703,6 +702,7 @@ class RegistrationTest(unittest.TestCase):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         tasks_h = th.load_handler("tasks")
         self.billing = th.load_handler("billing")
+        th.HandlerTest.accountant(self, sid)  # Admins read Billing; Accounting changes it and gets the money tasks
 
         def tasks(user=th.ALICE, summary=False):
             e = th.event("GET", user=user, site_id=sid)
@@ -741,8 +741,8 @@ class RegistrationTest(unittest.TestCase):
         self.assertIn("overdue", kinds())
         self.add_staff(sid, th.CAROL, "accounting")
         self.add_staff(sid, "mgr@example.com", "club_manager")
-        self.assertEqual(kinds(th.CAROL), ["overdue"])
-        self.assertEqual(kinds("mgr@example.com"), ["family_approval", "registration_review", "waitlist_spot"])
+        self.assertEqual(kinds(th.CAROL), ["overdue", "registration_review", "waitlist_spot"])  # not family approvals
+        self.assertEqual(tasks("mgr@example.com")[0], 403)  # Club Managers pay for clubs and manage Admins only
         self.add_staff(sid, "coach2@example.com", "coach")
         self.assertEqual(tasks("coach2@example.com")[0], 403)
         self.assertEqual(tasks("stranger@example.com")[0], 404)
@@ -950,65 +950,39 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(script.entries_for(dict(reg, status="pending"), program, []), [])
         self.assertEqual(script.entries_for(dict(reg, fee_cents=0), program, []), [])
 
-    def test_club_managers_run_the_club_but_not_admin_only_parts(self):
+    def test_club_managers_pay_for_clubs_and_manage_admins_only(self):
+        """Decided 2026-12-26: the Club Manager doesn't run the club (that's
+        its Admin's); in Edit Access they add and remove Admins, nothing else."""
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         self.billing = th.load_handler("billing")
         M = th.CAROL
         self.add_staff(sid, M, "club_manager")
-        self.add_staff(sid, "money@example.com", "accounting")
         call = th.call
-        # Runs the club: Club Info, teams, players, families, schedule, pages.
-        self.assertEqual(call(self.sites, "PUT", user=M, site_id=sid, body={"description": "Hoops"})[0], 200)
-        self.assertEqual(call(self.teams, "POST", user=M, site_id=sid, body={"name": "U10"})[0], 201)
-        self.assertEqual(call(self.players, "POST", user=M, site_id=sid, body={"team_id": team["team_id"], "first_name": "Max"})[0], 201)
-        self.assertEqual(call(self.families, "POST", user=M, site_id=sid, body={"parent": {"email": "new@x.com"}})[0], 201)
-        self.assertEqual(call(self.schedule, "POST", user=M, site_id=sid,
-                              body={"kind": "event", "title": "Picnic", "date": "2027-01-10"})[0], 201)
-        club = call(self.sites, "GET", user=M, site_id=sid)[1]
-        self.assertTrue(club["families"] and club["registrations"] is not None)
-        self.assertIn("email", next(p for p in club["players"] if p["player_id"] == sam["player_id"]))  # private details
-        # Registration with Accept (which bills the fee), but no fee changes.
-        pid = program["program_id"]
-        self.assertEqual(self.program(sid, user=M, name="Camp")[0], 201)
-        self.assertEqual(self.program(sid, user=M, name="Paid camp", fee_cents=5000)[0], 403)
-        self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", user=M, site_id=sid, program_id=pid,
-                                   body={"name": "Spring 2027!"})[0], 200)
-        self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", user=M, site_id=sid, program_id=pid,
-                                   body={"fee_cents": 1})[0], 403)
-        rid = self.register(sid, program_id=pid, division_id=u14, player_id=sam["player_id"])[1]["registration_id"]
-        put = lambda **b: self.call("PUT", "/sites/{site_id}/registrations/{registration_id}", user=M, body=b,  # noqa: E731
-                                    site_id=sid, registration_id=rid)
-        self.assertEqual(put(fee_cents=1)[0], 403)
-        self.assertEqual(put(admin_note="Called them", status="waitlisted")[1]["status"], "waitlisted")
-        self.assertEqual(call(self.seasons, "POST", user=M, site_id=sid,
-                              body={"name": "Fall", "start_date": "2027-09-01", "end_date": "2027-11-30"})[0], 201)
-        self.assertEqual(put(status="accepted")[1]["status"], "accepted")
-        self.assertEqual(len(self.tables["Ledger"].items), 1)
-        # No Billing, no payment methods, no deleting the club.
+        for handler, method, body in ((self.sites, "PUT", {"description": "Hoops"}), (self.teams, "POST", {"name": "U10"}),
+                                      (self.families, "POST", {"parent": {"email": "new@x.com"}}),
+                                      (self.schedule, "POST", {"kind": "event", "title": "Picnic", "date": "2027-01-10"})):
+            self.assertEqual(call(handler, method, user=M, site_id=sid, body=body)[0], 403, handler.__name__)
+        self.assertEqual(self.program(sid, user=M, name="Camp")[0], 403)
         e = event("GET", user=M, site_id=sid)
         e["routeKey"] = "GET /sites/{site_id}/billing"
         self.assertEqual(self.billing.handler(e, None)["statusCode"], 403)
-        info = call(self.sites, "GET", site_id=sid)[1]["site"]["info"]
-        status, body = call(self.sites, "PUT", user=M, site_id=sid,
-                            body={"info": {**info, "payments": [{"kind": "venmo", "account": "MyOwnVenmo"}]}})
-        self.assertEqual((status, "payment methods" in body["error"]), (403, True))
-        self.assertEqual(call(self.sites, "PUT", user=M, site_id=sid, body={"info": {**info, "phone": "555-0100"}})[0], 200)
         self.assertEqual(call(self.sites, "DELETE", user=M, site_id=sid)[0], 403)
-        # Edit Access: other staff yes; Admin and Accounting (and their holders) no.
-        self.assertEqual(call(self.staff, "POST", user=M, site_id=sid, body={"email": "c@x.com", "roles": ["coach"]})[0], 201)
-        self.assertEqual(call(self.staff, "POST", user=M, site_id=sid, body={"email": "m2@x.com", "roles": ["club_manager"]})[0], 201)
-        for roles in (["admin"], ["accounting"], ["coach", "admin"]):
+        # Edit Access: Admins only.
+        self.assertEqual(call(self.staff, "POST", user=M, site_id=sid, body={"email": "a@x.com", "roles": ["admin"]})[0], 201)
+        for roles in (["coach"], ["accounting"], ["coach", "admin"], ["club_manager"]):
             self.assertEqual(call(self.staff, "POST", user=M, site_id=sid, body={"email": "z@x.com", "roles": roles})[0], 403, roles)
-        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email=M, body={"roles": ["club_manager", "admin"]})[0], 403)
-        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email=M, body={"roles": ["club_manager", "accounting"]})[0], 403)
-        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email="c@x.com", body={"roles": ["coach", "scorekeeper"]})[0], 200)
-        for target in (th.ALICE, "money@example.com"):
-            self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email=target, body={"name": "x"})[0], 403, target)
-            self.assertEqual(call(self.staff, "DELETE", user=M, site_id=sid, email=target)[0], 403, target)
-            self.assertEqual(self.set_access(sid, target, True, user=M)[0], 403, target)
-        self.assertEqual(self.set_access(sid, "c@x.com", True, user=M)[0], 200)
-        # Admins still can.
-        self.assertEqual(call(self.staff, "PUT", site_id=sid, email=M, body={"roles": ["club_manager", "accounting"]})[0], 200)
+        self.add_staff(sid, "c@x.com", "coach")
+        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email="c@x.com", body={"roles": ["coach", "admin"]})[0], 200)
+        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email="c@x.com", body={"roles": ["coach"]})[0], 200)
+        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email="c@x.com", body={"roles": ["scorekeeper"]})[0], 403)
+        self.assertEqual(call(self.staff, "PUT", user=M, site_id=sid, email="c@x.com", body={"name": "x"})[0], 403)
+        self.assertEqual(call(self.staff, "DELETE", user=M, site_id=sid, email="c@x.com")[0], 403)  # a coach: not theirs
+        self.assertEqual(call(self.staff, "DELETE", user=M, site_id=sid, email="a@x.com")[0], 204)  # an Admin
+        self.assertEqual(self.set_access(sid, "c@x.com", True, user=M)[0], 403)
+        # Nobody grants or removes Club Manager in Edit Access; a save leaving it out keeps it.
+        self.assertEqual(call(self.staff, "PUT", site_id=sid, email="c@x.com", body={"roles": ["coach", "club_manager"]})[0], 403)
+        self.assertEqual(call(self.staff, "PUT", site_id=sid, email=M, body={"roles": ["accounting"]})[1]["roles"], ["club_manager", "accounting"])
+        self.assertEqual(call(self.staff, "DELETE", site_id=sid, email=M)[0], 403)
 
     def test_one_child_one_registration_per_division(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
@@ -1034,18 +1008,18 @@ class RegistrationTest(unittest.TestCase):
         rid = self.register(sid, program_id=pid, division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
         # Another accept lands after this one read the program: it must not
         # count capacity on stale data.
-        real = self.registrations.query_all
+        real = self.registrations.common.query_all
 
         def racing(table, site_id):
-            if table is self.registrations.registrations_table:
+            if table is self.registrations.db.registrations:
                 self.tables["Programs"].items[(sid, pid)]["accept_rev"] = "someone-else"
             return real(table, site_id)
 
-        self.registrations.query_all = racing
+        self.registrations.common.query_all = racing
         try:
             self.assertEqual(self.decide(sid, rid, status="accepted")[0], 409)
         finally:
-            self.registrations.query_all = real
+            self.registrations.common.query_all = real
         self.assertEqual(self.decide(sid, rid, status="accepted")[1]["status"], "accepted")
         # Program edits still save once an accept set accept_rev.
         self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid,

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api.js";
+import { MY_CLUBS, clubPriceCents } from "../buying.js";
 import { currentEmail, logout } from "../auth.js";
 import { Icon } from "./Icons.jsx";
 import { WORKSPACES, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
@@ -76,7 +77,7 @@ function ClubSwitcher({ sites, site, onChoose }) {
           </span>
         </button>
       ))}
-      {canRegister && <a href="#/register">Register a new club</a>}
+      {canRegister && (clubPriceCents() > 0 ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>)}
     </Menu>
   );
 }
@@ -116,6 +117,7 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
           }
         >
           {staffRole && <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a>}
+          {clubPriceCents() > 0 && sites?.some((s) => rolesOf(s).includes("club_manager")) && <a href={MY_CLUBS}>My Clubs</a>}
           {platform && <a href="#/platform">Platform</a>}
           <button type="button" onClick={logout}>Sign out</button>
         </Menu>

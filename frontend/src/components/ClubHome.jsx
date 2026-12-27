@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, publishedUrl } from "../api.js";
+import { MY_CLUBS } from "../buying.js";
 import { clubTimeZone } from "../clubTimeZones.js";
 import { addDays, bandColors, eventDetail, eventTitle, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../home.js";
 import { clubRoles, workspaceHref } from "../workspaces.js";
@@ -169,7 +170,7 @@ function Tools({ site, tools, coached }) {
   const groups = toolGroups(tools, coached.length === 1 ? coached[0] : "");
   if (!groups.length) return null;
   const single = groups.length === 1;
-  const manages = clubRoles(site).some((r) => r === "admin" || r === "club_manager");
+  const manages = clubRoles(site).includes("admin");
   return (
     <section className={`home-tools ${single ? "single" : groups.length > 5 ? "many" : ""}`}>
       <h2>{manages ? "Manage the club" : "Your club"}</h2>
@@ -215,7 +216,39 @@ function PublishStatus({ site }) {
   return <>Website live, last published {new Date(Number(site.published_at)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</>;
 }
 
+// Stopped for not renewing (the club list's `stopped`): its website is
+// offline and nobody gets in until a Club Manager renews it in My Clubs.
+function StoppedClub({ site }) {
+  const manager = clubRoles(site).includes("club_manager");
+  return (
+    <section className="home-band" style={bandColors(site.theme?.primary)}>
+      <div className="home-inner">
+        <div className="home-band-head">
+          {site.logo && <img className="home-logo" src={site.logo} alt="" />}
+          <div className="home-title">
+            <h1>{site.name}</h1>
+            <p>
+              {site.name} is stopped: its yearly subscription wasn't renewed, so its website is offline and its tools are off.
+              {manager ? " Renew it to turn everything back on; nothing was lost." : " Its Club Manager can renew it; nothing was lost."}
+              {" "}A club not renewed for a year is deleted.
+            </p>
+          </div>
+          {manager && (
+            <div className="home-band-actions">
+              <a className="home-band-button solid" href={MY_CLUBS}>Renew in My Clubs</a>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function ClubHome({ site, email }) {
+  return site.stopped ? <StoppedClub site={site} /> : <ClubHomeLive site={site} email={email} />;
+}
+
+function ClubHomeLive({ site, email }) {
   const { schedule, error } = useSchedule(site, email);
   const tools = homeTools(site);
   const roles = clubRoles(site);

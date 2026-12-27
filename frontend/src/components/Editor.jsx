@@ -10,6 +10,7 @@ import RegistrationAdmin from "./RegistrationAdmin.jsx";
 import Messages from "./Messages.jsx";
 import StaffProfile from "./StaffProfile.jsx";
 import Signups from "./Signups.jsx";
+import TeamAlbums from "./TeamAlbums.jsx";
 import Billing from "./Billing.jsx";
 import Tasks from "./Tasks.jsx";
 import Activity from "./Activity.jsx";
@@ -682,23 +683,29 @@ export default function Editor({ siteId, workspace, action }) {
       {section !== "pages" && (
         <main className="club-section">
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
-          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} gamesAll={roles.includes("scorekeeper")} myEmail={myEmail} />}
+          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} gamesAll={(club.teams || []).some((t) => (t.scorekeeper_emails || []).includes(myEmail))} myEmail={myEmail} />}
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
           {section === "registration" && <RegistrationAdmin
               club={club}
               setClub={setClub}
-              canManage={roles.includes("admin") || roles.includes("club_manager")}
-              canSetFees={roles.includes("admin") || roles.includes("accounting")}
+              canManage={roles.includes("admin")}
+              canSetFees={roles.includes("admin")}
+              canDecide={roles.some((r) => ["admin", "accounting"].includes(r))}
+              canCodes={roles.includes("admin") || roles.includes("accounting")}
             />}
           {section === "messages" && <Messages siteId={siteId} site={site} startTab={action === "send" ? "sent" : undefined} />}
           {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "signups" && <Signups site={site} />}
-          {section === "billing" && <Billing club={club} />}
+          {section === "team_albums" && <TeamAlbums site={site} />}
+          {section === "billing" && <Billing club={club} canChange={roles.includes("accounting")} />}
           {section === "tasks" && <Tasks site={site} roles={roles} />}
           {section === "activity" && <Activity site={site} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
-          {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}
+          {section === "staff" && (
+            <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")}
+              managerOnly={roles.includes("club_manager") && !roles.includes("admin")} />
+          )}
           {section === "info" && (
             <ClubInfoSection
               site={site}

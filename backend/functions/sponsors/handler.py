@@ -1,18 +1,15 @@
-import os
 import re
-import time
 import uuid
 from datetime import date
 from decimal import Decimal
 
-import boto3
+import common
+from common import db
+import sponsorship
 
-from common import (DEFAULT_SPONSOR_TIERS, audited, club_for_role, json_body, json_response, query_all, refresh_site,
-                    sponsor_level, sponsor_levels, with_level_dates)
-
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
+# The Sponsor's own screen (sponsorship.py).
+SPONSOR_CTX = {"sponsors": db.sponsors, "family": db.family,
+               "schedule": db.schedule}
 
 # Sponsors: name, kind (a category line), website, tier, logo, message. Tiers
 # are the club's own: `sponsor_tiers` (names, in order, once each, what
@@ -26,9 +23,8 @@ TIER_LIMIT = 60
 # `message_limit`, never past MESSAGE_MAX.
 MESSAGE_MAX = 1000
 URL_LIMIT = 500
-DEFAULT_TIERS = DEFAULT_SPONSOR_TIERS
+DEFAULT_TIERS = common.DEFAULT_SPONSOR_TIERS
 MAX_TIERS = 30
-LINK_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 # When a level's sponsors show on the website: from start_date through
 # end_date (ISO YYYY-MM-DD, either may be empty). Sponsors have no dates of
 # their own; ones from before can only be cleared (common.with_level_dates).
@@ -53,7 +49,7 @@ def _apply_fields(sponsor, body):
     for field in ("website", "logo"):
         if field in body:
             value = str(body.get(field) or "").strip()[:URL_LIMIT]
-            if field == "website" and value and not LINK_RE.fullmatch(value):
+            if field == "website" and value and not common.LINK_RE.fullmatch(value):
                 return "The website must start with http:// or https://"
             sponsor[field] = value
     if "order" in body and isinstance(body.get("order"), (int, Decimal)) and not isinstance(body.get("order"), bool):
@@ -71,7 +67,7 @@ def _apply_fields(sponsor, body):
 def club_levels(site):
     """sponsor_levels(), with the names saved without details (or the
     defaults) as levels too: no limits."""
-    levels = sponsor_levels(site)
+    levels = common.sponsor_levels(site)
     names = site.get("sponsor_tiers") if isinstance(site.get("sponsor_tiers"), list) else DEFAULT_TIERS
     known = {lv["name"] for lv in levels}
     return levels + [{"level_id": name, "name": name} for name in names if name not in known]
@@ -81,7 +77,7 @@ def _apply_level(sponsor, body, site):
     """The level in `body`: its `level_id`, or its name alone (`tier`). At
     another level, dates of the sponsor's own from before are gone."""
     levels = club_levels(site)
-    before = sponsor_level(levels, sponsor)
+    before = common.sponsor_level(levels, sponsor)
     if "level_id" in body:
         level_id = str(body.get("level_id") or "").strip()
         level = next((lv for lv in levels if lv["level_id"] == level_id), None)
@@ -92,14 +88,14 @@ def _apply_level(sponsor, body, site):
     elif "tier" in body:
         sponsor.pop("level_id", None)
         sponsor["tier"] = str(body.get("tier") or "").strip()[:TIER_LIMIT]
-    if sponsor_level(levels, sponsor) != before:
+    if common.sponsor_level(levels, sponsor) != before:
         for field in DATE_FIELDS:
             sponsor.pop(field, None)
     return None
 
 
 def _message_error(sponsor, site):
-    limit = (sponsor_level(sponsor_levels(site), sponsor) or {}).get("message_limit")
+    limit = (common.sponsor_level(common.sponsor_levels(site), sponsor) or {}).get("message_limit")
     message = sponsor.get("message") or ""
     if isinstance(limit, (int, Decimal)) and len(message) > int(limit):
         return f"The {sponsor.get('tier')} level allows a message of up to {int(limit)} characters."
@@ -204,13 +200,13 @@ def _move_sponsors(site_id, before, levels):
     if not changed_ids and not removed_ids:
         return []
     moved = []
-    for sponsor in query_all(sponsors_table, site_id):
-        level_id = (sponsor_level(before, sponsor) or {}).get("level_id")
+    for sponsor in common.query_all(db.sponsors, site_id):
+        level_id = (common.sponsor_level(before, sponsor) or {}).get("level_id")
         if level_id in removed_ids:
-            dated = with_level_dates({"sponsor_levels": before}, [sponsor])[0]
+            dated = common.with_level_dates({"sponsor_levels": before}, [sponsor])[0]
             after = dict(sponsor, level_id=level_id, **{f: dated[f] for f in DATE_FIELDS if dated[f]})
             if after != sponsor:
-                sponsors_table.put_item(Item=after)
+                db.sponsors.put_item(Item=after)
                 moved.append(after)
         if level_id not in changed_ids:
             continue
@@ -219,7 +215,7 @@ def _move_sponsors(site_id, before, levels):
             if field in after and (after[field] or "") == (old[level_id].get(field) or ""):
                 del after[field]
         if after != sponsor:
-            sponsors_table.put_item(Item=after)
+            db.sponsors.put_item(Item=after)
             moved.append(after)
     return moved
 
@@ -240,20 +236,32 @@ def _apply(sponsor, body, site):
     return _apply_level(sponsor, body, site) or _apply_fields(sponsor, body) or _message_error(sponsor, site)
 
 
-@audited
+@common.audited
 def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     params = event.get("pathParameters") or {}
     site_id, sponsor_id = params.get("site_id"), params.get("sponsor_id")
 
-    site, error = club_for_role(event, site_id, allowed=("content_editor",))
+    # A Sponsor's own sponsorships (not staff): sponsorship.py.
+    if "/sponsorship" in (event.get("routeKey") or ""):
+        email = common.caller_email(event)
+        if not email:
+            return common.json_response(401, {"error": "unauthorized"})
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
+        if not site:
+            return common.json_response(404, {"error": "not found"})
+        return sponsorship.own_route(SPONSOR_CTX, event, site, email, method, params, common.json_body(event))
+
+    # Sponsors and levels are the Admin's and Club Manager's (decided
+    # 2026-12-26: no longer Content Editors, who still link events).
+    site, error = common.club_for_role(event, site_id)
     if error:
         return error
 
     # PUT /sites/{site_id}/sponsor-tiers {"levels": [{name, ...}]} or the
     # older {"tiers": [names]} (keeps the details of levels it keeps).
     if method == "PUT" and event.get("routeKey", "").endswith("/sponsor-tiers"):
-        body = json_body(event)
+        body = common.json_body(event)
         if "levels" in body:
             levels, error = _clean_levels(body.get("levels"), club_levels(site))
         else:
@@ -261,16 +269,16 @@ def handler(event, context):
             before = club_levels(site)
             levels = [lv for t in tiers or [] for lv in [b for b in before if b["name"] == t] or [{"level_id": str(uuid.uuid4()), "name": t}]]
         if error:
-            return json_response(400, {"error": error})
+            return common.json_response(400, {"error": error})
         moved = _move_sponsors(site_id, club_levels(site), levels)
         tiers = list(dict.fromkeys(lv["name"] for lv in levels))
-        sites_table.update_item(
+        db.sites.update_item(
             Key={"site_id": site_id},
             UpdateExpression="SET sponsor_tiers = :t, sponsor_levels = :l",
             ExpressionAttributeValues={":t": tiers, ":l": levels},
         )
-        refresh_site(site_id)
-        return json_response(200, {"sponsor_tiers": tiers, "sponsor_levels": levels, "sponsors": moved})
+        common.refresh_site(site_id)
+        return common.json_response(200, {"sponsor_tiers": tiers, "sponsor_levels": levels, "sponsors": moved})
 
     if method == "POST" and not sponsor_id:
         first = next(iter(club_levels(site)), {})
@@ -283,30 +291,33 @@ def handler(event, context):
             "tier": first.get("name", ""),
             "level_id": first.get("level_id", ""),
             # New sponsors go to the end of their tier.
-            "order": int(time.time() * 1000),
+            "order": common.now_ms(),
         }
-        error = _apply(sponsor, json_body(event), site)
+        error = _apply(sponsor, common.json_body(event), site)
         if error:
-            return json_response(400, {"error": error})
-        sponsors_table.put_item(Item=sponsor)
-        refresh_site(site_id)
-        return json_response(201, sponsor)
+            return common.json_response(400, {"error": error})
+        db.sponsors.put_item(Item=sponsor)
+        common.refresh_site(site_id)
+        return common.json_response(201, sponsor)
 
-    sponsor = sponsors_table.get_item(Key={"site_id": site_id, "sponsor_id": sponsor_id}).get("Item") if sponsor_id else None
+    sponsor = db.sponsors.get_item(Key={"site_id": site_id, "sponsor_id": sponsor_id}).get("Item") if sponsor_id else None
     if sponsor is None:
-        return json_response(404, {"error": "not found"})
+        return common.json_response(404, {"error": "not found"})
+
+    if method == "PUT" and "review" in common.json_body(event):
+        return sponsorship.review(SPONSOR_CTX, site, sponsor, common.json_body(event), common.caller_email(event))
 
     if method == "PUT":
-        error = _apply(sponsor, json_body(event), site)
+        error = _apply(sponsor, common.json_body(event), site)
         if error:
-            return json_response(400, {"error": error})
-        sponsors_table.put_item(Item=sponsor)
-        refresh_site(site_id)
-        return json_response(200, sponsor)
+            return common.json_response(400, {"error": error})
+        db.sponsors.put_item(Item=sponsor)
+        common.refresh_site(site_id)
+        return common.json_response(200, sponsor)
 
     if method == "DELETE":
-        sponsors_table.delete_item(Key={"site_id": site_id, "sponsor_id": sponsor_id})
-        refresh_site(site_id)
-        return json_response(204, {})
+        db.sponsors.delete_item(Key={"site_id": site_id, "sponsor_id": sponsor_id})
+        common.refresh_site(site_id)
+        return common.json_response(204, {})
 
-    return json_response(400, {"error": "unsupported request"})
+    return common.json_response(400, {"error": "unsupported request"})

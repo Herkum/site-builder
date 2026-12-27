@@ -11,6 +11,7 @@ import { some } from "./HomeLook.jsx";
 import { TipLabel } from "./InfoTip.jsx";
 import RecordSection from "./RecordSection.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
+import { relationshipField, seesFiles } from "../familyAccess.js";
 import { Icon, IconButton, IconLabel, WithTooltip } from "./Icons.jsx";
 
 const nameOf = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
@@ -123,7 +124,8 @@ function ContactsEditor({ family, admin, onSave, onClose }) {
         <div key={i}>
           <h3 className="modal-subheading">{i ? "Contact " + i : "Parent"}</h3>
           <FieldList
-            fields={fields.map((f) => f.name === "contact_email" ? { ...f, placeholder: person.email || "Email" } : f)}
+            fields={fields.map((f) => f.name === "contact_email" ? { ...f, placeholder: person.email || "Email" }
+              : f.name === "relationship" ? relationshipField([family.parent, ...family.contacts][i]?.relationship) : f)}
             values={person}
             onChange={(next) => setValues(values.map((v, j) => j === i ? next : v))}
           />
@@ -154,8 +156,11 @@ const byName = (a, b) => lastFirst({ name: nameOf(a) }).localeCompare(lastFirst(
 // a family's children, in Parents; admins edit and delete; a family's original parent edits its children; the rest
 // read.
 export default function PlayersPage({ club, setClub, role, myEmail }) {
-  const admin = role === "admin" || role === "club_manager";
+  const admin = role === "admin";
   const parent = role === "parent";
+  // Team Managers: their teams' rosters and player files (download only),
+  // and placing accepted children on them (players Lambda `_place`).
+  const manager = role === "team_manager";
   const { site, families = [] } = club;
   const [open, setOpen] = useState(""); // the profile showing
   const [team, setTeam] = useState("");
@@ -165,8 +170,13 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
   const [files, setFiles] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [deleteError, setDeleteError] = useState("");
+  const [placing, setPlacing] = useState(false); // the Children to place window
+  const [placeError, setPlaceError] = useState("");
 
-  const teams = club.teams.filter((t) => admin || parent || (t.coach_emails || []).includes(myEmail)).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const teams = club.teams
+    .filter((t) => admin || parent || (manager ? (t.manager_emails || []).includes(myEmail) : (t.coach_emails || []).includes(myEmail)))
+    .sort((a, b) => (a.order || 0) - (b.order || 0));
+  const toPlace = manager ? club.to_place || [] : [];
   const teamNames = new Map(teams.map((t) => [t.team_id, teamLabel(t)]));
   const teamOrder = new Map(teams.map((t, i) => [t.team_id, i]));
   const children = new Set((club.children || []).map((p) => p.player_id));
@@ -185,7 +195,10 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
   // Families: only the original parent edits the children (family Lambda,
   // is_head); each person edits their own contact details in My Family.
   const mayEdit = (p) => admin || (own(p) && linksOf(p).some((f) => (f.parent?.email || "").toLowerCase() === me));
-  const mayRead = (p) => own(p) || !parent; // their private details and files
+  const mayRead = (p) => own(p) || !parent; // their private details
+  // Files: admins and the child's family's main parent (not its other
+  // contacts, not coaches).
+  const mayFiles = (p) => admin || (manager && teamNames.has(p.team_id)) || (own(p) && linksOf(p).some((f) => seesFiles(f, me)));
   const player = players.find((p) => p.player_id === open);
   const links = player ? linksOf(player) : [];
 
@@ -237,8 +250,32 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
     }
   }
 
-  const show = (p) => { setAddError(""); setOpen(p.player_id); };
-  const showFiles = (p) => setFiles({ player: p, owner: playerFiles(p.player_id), title: nameOf(p), who: "Club Managers, Admins, assigned coaches and linked families can download these files." });
+  // Team Managers: onto one of their teams; only the team changes.
+  async function placeOn(row, teamId) {
+    if (!teamId) return;
+    setPlaceError("");
+    try {
+      const saved = await api.updatePlayer(site.site_id, row.player_id, { team_id: teamId });
+      setClub((c) => ({
+        ...c,
+        players: c.players.some((p) => p.player_id === saved.player_id)
+          ? replaceIn(c.players, "player_id", { ...c.players.find((p) => p.player_id === saved.player_id), team_id: saved.team_id })
+          : [...c.players, saved],
+        to_place: (c.to_place || []).filter((w) => w.player_id !== saved.player_id),
+      }));
+    } catch (e) {
+      setPlaceError(e.message);
+    }
+  }
+  const teamPicker = (row, label) => (
+    <select aria-label={label} value="" onChange={(e) => placeOn(row, e.target.value)}>
+      <option value="">{label}…</option>
+      {teams.filter((t) => t.team_id !== row.team_id).map((t) => <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>)}
+    </select>
+  );
+
+  const show = (p) => { setAddError(""); setPlaceError(""); setOpen(p.player_id); };
+  const showFiles = (p) => setFiles({ player: p, owner: playerFiles(p.player_id), title: nameOf(p), who: "Club Managers, Admins, the team's Team Managers and the child's parent can download these files." });
   const contactsOf = (p) => {
     const linked = linksOf(p);
     return linked.length ? linked.flatMap((f) => [f.parent, ...(f.contacts || [])]) : p.guardians || [];
@@ -252,11 +289,15 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
         title="Players"
         intro={admin ? "Every team's roster, with family contacts and files. New players are added in Parents, as a family's children. Click a player for the whole profile. Contact details, families and hidden birth dates never appear on the website; a Roster block shows a team there. Changes are logged." :
           parent ? "Your children appear first. Teammates and their shared contacts are read-only." :
-            "Profiles, contacts and files for the teams you coach, read-only."}
+            manager ? "The rosters of the teams you manage, with family contacts and player files. Place children whose registration was accepted, or move a child between your teams." :
+            "Profiles and contacts for the teams you coach, read-only."}
         band={{
           site,
           note: parent ? `${some(children.size, "child", "children")}, ${some(players.length - children.size, "teammate")}.`
             : `${some(onTeams, "player")} on ${some(teams.length, "team")}${players.length > onTeams ? `, ${players.length - onTeams} on no team` : ""}.`,
+          actions: manager && toPlace.length > 0 && (
+            <button className="btn btn-primary" onClick={() => { setPlaceError(""); setPlacing(true); }}>Children to place ({toPlace.length})</button>
+          ),
         }}
         listTitle="Roster"
         toolbar={
@@ -315,7 +356,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
         ]}
         rowActions={(p) => (
           <>
-            {mayRead(p) && <IconButton icon="file" label={admin ? "Files and activity" : "Files"} onClick={() => showFiles(p)} />}
+            {mayFiles(p) && <IconButton icon="file" label={admin ? "Files and activity" : "Files"} onClick={() => showFiles(p)} />}
             {mayEdit(p) && <IconButton icon="edit" label="Edit" onClick={() => setEditing({ player: p })} />}
             {admin && <IconButton icon="trash" label="Delete" className="danger" onClick={() => { setDeleteError(""); setDeleting(p); }} />}
           </>
@@ -324,7 +365,9 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
       {player && (
         <Modal title={nameOf(player)} wide onClose={() => setOpen("")} footer={
           <>
-            {mayRead(player) && <IconButton icon="file" label={admin ? "Player files and activity" : "Player files"} className="outline" onClick={() => showFiles(player)} />}
+            {placeError && <span role="alert" className="error-text">{placeError}</span>}
+            {manager && teams.length > 1 && teamNames.has(player.team_id) && teamPicker(player, "Move to")}
+            {mayFiles(player) && <IconButton icon="file" label={admin ? "Player files and activity" : "Player files"} className="outline" onClick={() => showFiles(player)} />}
             {mayEdit(player) && <IconButton icon="edit" label="Edit player" className="outline" onClick={() => setEditing({ player })} />}
             <button className="btn btn-primary" onClick={() => setOpen("")}>Close</button>
           </>
@@ -382,8 +425,10 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                 <div className="players-heading">
                   <h3>Family contacts</h3>
                   <div className="heading-actions">
-                    <IconButton icon="file" label="Family files" className="outline"
-                      onClick={() => setFiles({ owner: familyFiles(family.family_id), title: "Family", who: "Club Managers, Admins and this family can download these files." })} />
+                    {(admin || seesFiles(family, me)) && (
+                      <IconButton icon="file" label="Family files" className="outline"
+                        onClick={() => setFiles({ owner: familyFiles(family.family_id), title: "Family", who: "Club Managers, Admins and the family's main parent can download these files." })} />
+                    )}
                     {admin ? (
                       <IconButton icon="edit" label="Edit contacts" className="outline" onClick={() => setEditing({ family })} />
                     ) : (
@@ -412,6 +457,25 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
         ? <ContactsEditor family={editing.family} admin={admin} onSave={saveFamily} onClose={() => setEditing(null)} />
         : <PlayerEditor player={editing.player} teams={teams} admin={admin} onSave={savePlayer} onClose={() => setEditing(null)} />)}
       {files && <FilesModal siteId={site.site_id} owner={files.owner} title={files.title} who={files.who} isAdmin={admin} canAdd={files.player ? own(files.player) : parent} emptyText="No files yet." onClose={() => setFiles(null)} />}
+      {placing && (
+        <Modal title="Children to place" onClose={() => setPlacing(false)} footer={<button className="btn btn-primary" onClick={() => setPlacing(false)}>Done</button>}>
+          <p className="muted small">Their registration was accepted with no team picked. Put each one on one of your teams.</p>
+          {placeError && <p role="alert" className="error-text">{placeError}</p>}
+          {toPlace.length ? (
+            <table className="home-table home-table-compact">
+              <tbody>
+                {toPlace.map((w) => (
+                  <tr key={w.player_id}>
+                    <td><strong>{[w.first_name, w.last_name].filter(Boolean).join(" ")}</strong></td>
+                    <td className="muted">{[w.program, w.division].filter(Boolean).join(" · ")}</td>
+                    <td>{teamPicker({ player_id: w.player_id, team_id: "" }, "Place on")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p>Everyone is placed.</p>}
+        </Modal>
+      )}
       {deleting && (
         <ConfirmModal title="Remove from the roster?" message={`${nameOf(deleting)} and their contact details will be deleted.`} error={deleteError} onConfirm={remove} onClose={() => setDeleting(null)} />
       )}

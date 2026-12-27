@@ -127,7 +127,7 @@ class SignInTest(unittest.TestCase):
         self.assertIsNotNone(self.who(self.cognito(header={"alg": "RS256", "kid": "k9"})))
 
     def test_handlers_read_either_authorizer(self):
-        caller = th.load_handler("sites").caller_email
+        caller = th.load_handler("sites").common.caller_email
         for claims, email in (({"email": "Dan@Example.com", "email_verified": "true"}, DAN), ({"email": DAN, "email_verified": "false"}, None), ({}, None)):
             for authorizer in ({"jwt": {"claims": claims}}, {"lambda": claims}):
                 self.assertEqual(caller({"requestContext": {"authorizer": authorizer}}), email)

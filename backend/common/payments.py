@@ -1,5 +1,5 @@
 """Online payment providers for Billing (docs/architecture.md, Online
-payments). The billing Lambda talks only to this interface, so switching
+payments) and for buying clubs (sites/purchases.py). Both talk only to this interface, so switching
 from the mock to Stripe changes this file, not the flow:
 
 1. `checkout_url(site_id, payment_id)`: where to send the parent to pay.
@@ -41,6 +41,10 @@ class MockProvider:
         if give:
             return f"#/club/{site_id}/give/pay/{payment_id}"
         return f"#/sites/{site_id}/parent/billing/pay/{payment_id}"
+
+    def club_checkout_url(self, purchase_id):
+        """Buying a club, or another year of one (sites/purchases.py)."""
+        return f"#/manager/pay/{purchase_id}"
 
     def charge(self, card_number):
         """(ok, error, last4) for a test card number."""

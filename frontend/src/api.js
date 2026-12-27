@@ -34,6 +34,8 @@ async function apiFetch(path, { method = "GET", body } = {}) {
 // Upload size limits, matching the uploads Lambda (S3 enforces them; the
 // editor checks first so nobody waits through an upload that will fail).
 export const UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 30 * 1024 * 1024 };
+// Team albums' types (team_albums.py IMAGE_TYPES, VIDEO_TYPES).
+export const TEAM_ALBUM_TYPES = { image: ["image/jpeg", "image/png", "image/webp"], video: ["video/mp4", "video/quicktime"] };
 
 // Player and family files (the files Lambda's TYPES and MAX_BYTES), and
 // the owners that hold them.
@@ -79,6 +81,8 @@ export const api = {
   updateTeam: (siteId, teamId, fields) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "PUT", body: fields }),
   deleteTeam: (siteId, teamId) => apiFetch(`/sites/${siteId}/teams/${teamId}`, { method: "DELETE" }),
   createGame: (siteId, game) => apiFetch(`/sites/${siteId}/schedule`, { method: "POST", body: game }),
+  // A Scorekeeper's teams and games (the schedule Lambda; not staff).
+  getScores: (siteId) => apiFetch(`/sites/${siteId}/scores`),
   updateGame: (siteId, gameId, fields) => apiFetch(`/sites/${siteId}/schedule/${gameId}`, { method: "PUT", body: fields }),
   deleteGame: (siteId, gameId) => apiFetch(`/sites/${siteId}/schedule/${gameId}`, { method: "DELETE" }),
   createPlayer: (siteId, player) => apiFetch(`/sites/${siteId}/players`, { method: "POST", body: player }),
@@ -137,6 +141,12 @@ export const api = {
   // Giving and the store from the public site (any signed-in person).
   getGiveInfo: (siteId) => apiFetch(`/sites/${siteId}/give`),
   startGive: (siteId, body) => apiFetch(`/sites/${siteId}/give/checkout`, { method: "POST", body }),
+  // A Sponsor's own sponsorships (sponsors Lambda, sponsorship.py).
+  getSponsorship: (siteId) => apiFetch(`/sites/${siteId}/sponsorship`),
+  updateSponsorship: (siteId, sponsorId, fields) => apiFetch(`/sites/${siteId}/sponsorship/${sponsorId}`, { method: "PUT", body: fields }),
+  postSponsorEvent: (siteId, sponsorId, fields) => apiFetch(`/sites/${siteId}/sponsorship/${sponsorId}/events`, { method: "POST", body: fields }),
+  // Admins and Club Managers: {part listing/message/event, event_id, decision approve/reject, reason}.
+  reviewSponsor: (siteId, sponsorId, review) => apiFetch(`/sites/${siteId}/sponsors/${sponsorId}`, { method: "PUT", body: { review } }),
   getGiveCheckout: (siteId, paymentId) => apiFetch(`/sites/${siteId}/give/checkout/${paymentId}`),
   payGiveCheckout: (siteId, paymentId, cardNumber) =>
     apiFetch(`/sites/${siteId}/give/checkout/${paymentId}/pay`, { method: "POST", body: { card_number: cardNumber } }),
@@ -171,12 +181,40 @@ export const api = {
   // Platform admins only (404 for everyone else).
   getPlatformClubs: () => apiFetch("/platform/clubs"),
   platformAction: (siteId, body) => apiFetch(`/platform/clubs/${siteId}`, { method: "PUT", body }),
+  getPlatformPurchases: () => apiFetch("/platform/purchases"),
+  refundPurchase: (purchase, reason) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
+    { method: "PUT", body: { action: "refund", email: purchase.email, reason } }),
+  grantFreeClub: (email) => apiFetch("/platform/grants", { method: "POST", body: { email } }),
+  // Buying clubs and paying for another year (sites/purchases.py): the
+  // person's own. `body`: {name, slug, timezone}, or {site_id}.
+  getPurchases: () => apiFetch("/purchases"),
+  startPurchase: (body) => apiFetch("/purchases", { method: "POST", body }),
+  getPurchase: (id) => apiFetch(`/purchases/${id}`),
+  payPurchase: (id, cardNumber) => apiFetch(`/purchases/${id}/pay`, { method: "POST", body: { card_number: cardNumber } }),
   getOutbox: (siteId) => apiFetch(`/sites/${siteId}/outbox`),
   sendOutbox: (siteId, body) => apiFetch(`/sites/${siteId}/outbox`, { method: "POST", body }),
   updateOutbox: (siteId, outboxId, body) => apiFetch(`/sites/${siteId}/outbox/${outboxId}`, { method: "PUT", body }),
   cancelOutbox: (siteId, outboxId) => apiFetch(`/sites/${siteId}/outbox/${outboxId}`, { method: "DELETE" }),
   removeMessage: (siteId, teamId, channel, messageId) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}/${messageId}`, { method: "DELETE" }),
+  // Team albums (messages Lambda, team_albums.py): team-only, private files
+  // shown through links that last an hour.
+  getTeamAlbums: (siteId, teamId) => apiFetch(`/sites/${siteId}/team-albums/${teamId}`),
+  createTeamAlbum: (siteId, teamId, title) => apiFetch(`/sites/${siteId}/team-albums/${teamId}`, { method: "POST", body: { title } }),
+  updateTeamAlbum: (siteId, teamId, albumId, fields) =>
+    apiFetch(`/sites/${siteId}/team-albums/${teamId}/${albumId}`, { method: "PUT", body: fields }),
+  deleteTeamAlbum: (siteId, teamId, albumId) => apiFetch(`/sites/${siteId}/team-albums/${teamId}/${albumId}`, { method: "DELETE" }),
+  // One photo or video: presigned POST, then the album adds it. Resolves to the album.
+  async addTeamAlbumItem(siteId, teamId, albumId, file) {
+    const video = TEAM_ALBUM_TYPES.video.includes(file.type);
+    if (!video && !TEAM_ALBUM_TYPES.image.includes(file.type)) throw new Error(`${file.name}: photos can be JPEG, PNG or WebP; videos MP4 or MOV.`);
+    const limit = video ? UPLOAD_LIMITS.video : UPLOAD_LIMITS.image;
+    if (file.size > limit) throw new Error(`${file.name} is over ${limit / 1024 / 1024} MB.`);
+    const base = `/sites/${siteId}/team-albums/${teamId}/${albumId}`;
+    const { item_id, upload } = await apiFetch(`${base}/uploads`, { method: "POST", body: { content_type: file.type } });
+    await postToS3(upload, file, `${file.name} is too large.`);
+    return apiFetch(`${base}/items/${item_id}`, { method: "POST", body: {} });
+  },
   // A coach's file for Players + Coaches: presigned POST to the private
   // bucket; resolves to its attachment id, which the next message names.
   async attachMessageFile(siteId, teamId, channel, file) {
@@ -349,7 +387,7 @@ export const api = {
 // screen that uploads is under #/sites/<site_id>/<role>/<action>, so both
 // come from the URL; album photos and videos say so themselves.
 const UPLOAD_CATEGORIES = { info: "info", pages: "pages", teams: "teams", staff: "staff", schedule: "news", sponsors: "sponsors",
-  players: "players", family: "players", me: "players" };
+  players: "players", family: "players", me: "players", team: "teams", sponsorship: "sponsors" };
 function uploadPlace(category) {
   const [, siteId = "", action = ""] = window.location.hash.match(/^#\/sites\/([\w-]+)(?:\/[\w-]+)?(?:\/([\w-]+))?/) || [];
   return { site_id: siteId, category: category || UPLOAD_CATEGORIES[action] || "other", screen: action };

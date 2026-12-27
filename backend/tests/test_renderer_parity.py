@@ -1132,6 +1132,25 @@ class RendererParityTest(unittest.TestCase):
         self.assertNotIn("javascript:", html)
         self.assertIn('<div class="sb-package"><h3>Name only</h3></div>', html)  # a level without details still shows
         self.assertEqual(html.count("<script"), 1)
+        # Buy buttons (`online` "on"): only levels with a price and an id, only with a sign-in link.
+        ids = [dict(lv, level_id=f"{n:08x}-0000-4000-8000-000000000000") if isinstance(lv, dict) else lv for n, lv in enumerate(levels)]
+        ids.append({"name": "Bad id", "price_cents": 500, "level_id": "../x"})
+        buy_blocks = [{"id": f"b{i}", "type": "packages", "props": props} for i, props in enumerate([
+            {"online": "on"}, {"online": "on", "buyText": NASTY}, {"online": "yes"}, {"online": "on", "show": []}])]
+        buy_page = {"page_id": "p", "title": "P", "path": "", "blocks": buy_blocks}
+        for url in ("https://app.example/#/club/s1", "javascript:alert(1)", None):
+            for preview in (False, True):
+                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": preview, "year": 2026, "today": "2026-06-01",
+                       "info": site["info"], "sponsor_levels": ids, "sponsor_tiers": names + ["Bad id"]}
+                if url:
+                    ctx["signInUrl"] = url
+                self.assert_same(site, [buy_page], ctx)
+        bought = renderer.render_page(site, [buy_page], buy_page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01",
+                                                                   "sponsor_levels": ids, "sponsor_tiers": names + ["Bad id"], "info": site["info"],
+                                                                   "sign_in_url": "https://app.example/#/club/s1"})
+        self.assertIn('<p class="sb-package-buy"><a class="sb-button" href="https://app.example/#/club/s1/sponsor/00000000-0000-4000-8000-000000000000">Buy</a></p>', bought)
+        self.assertNotIn("/sponsor/../x", bought)
+        self.assertNotIn('data-block-id="b2"', bought.split("sb-package-buy")[-1])  # "yes" isn't on
         # No tiers saved: the default level names, as the Sponsors block.
         bare = renderer.render_page(site, [page], page, {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "today": "2026-06-01"})
         self.assertIn("<h3>Friend of the Program</h3>", bare)
