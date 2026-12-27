@@ -97,16 +97,42 @@ const PATHS = {
   calendar: <path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />,
   star: <path d="m12 3 2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.1L6.4 20l1.3-6.2L3 9.5l6.3-.7z" />,
   shirt: <path d="M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z" />,
+  cart: <path d="M3 4h2l2.5 11h10L20 7H6M9 20h.01M17 20h.01" />,
+  refresh: <path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6" />,
+  open: <path d="M5 12h14M13 6l6 6-6 6" />,
   users: <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M19 15a7 7 0 0 1 3 6" />,
   shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
   clipboard: <path d="M6 4h12v17H6zM9 2h6v4H9zM9 14l2 2 4-4" />,
   card: <path d="M3 5h18v14H3zM3 10h18M7 15h4" />,
   message: <path d="M4 4h16v12H9l-5 4z" />,
+  back: <path d="M19 12H5M12 19l-7-7 7-7" />,
+  clip: <path d="m21 11-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" />,
+  tag: <path d="M3 12V4h8l9.5 9.5a2 2 0 0 1 0 2.8l-4.7 4.7a2 2 0 0 1-2.8 0zM7.5 8.5h.01" />,
+  alert: <path d="M12 4 2.5 20h19zM12 10v4M12 17v.5" />,
+  bell: <path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4" />,
   send: <path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />,
   hand: <path d="M8 13V5a2 2 0 0 1 4 0v6M12 11V4a2 2 0 0 1 4 0v8M16 12V7a2 2 0 0 1 4 0v8a7 7 0 0 1-13 3l-3-5a2 2 0 0 1 4-1" />,
   info: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 11v5M12 8h.01" />,
   lock: <path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4" />,
   clock: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2" />,
+  edit: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
+  note: (
+    <>
+      <path d="M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9Z" />
+      <path d="M15 3v6h6" />
+      <path d="M8 13h8M8 17h5" />
+    </>
+  ),
+  copy: <path d="M9 9h11v11H9zM5 15H4V4h11v1" />,
+  chart: <path d="M4 4v16h16M8.5 16v-4M13 16V8M17.5 16v-6" />,
+  shuffle: <path d="M3 7h4l10 10h4M18 14l3 3-3 3M3 17h4l2.5-2.5M14.5 9.5 17 7h4M18 4l3 3-3 3" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  sliders: <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" />,
   chevron: <path d="m7 10 5 5 5-5" />,
 };
 
@@ -176,6 +202,19 @@ export function IconButton({ icon, label, className = "", onClick, ...props }) {
   );
 }
 
+// Anything else with the same tooltip (a date tile's full date).
+export function WithTooltip({ label, className = "", children }) {
+  const { tip, handlers } = useTooltip();
+  return (
+    <>
+      <span className={className} aria-label={label} role="img" tabIndex={0} {...handlers}>
+        {children}
+      </span>
+      <TooltipBubble tip={tip} label={label} />
+    </>
+  );
+}
+
 // A non-interactive icon with the same tooltip (e.g. a read-only row's type).
 export function IconLabel({ icon, label, className = "" }) {
   const { tip, handlers } = useTooltip();
@@ -186,5 +225,14 @@ export function IconLabel({ icon, label, className = "" }) {
       </span>
       <TooltipBubble tip={tip} label={label} />
     </>
+  );
+}
+
+// An icon in a tile, where a row has no picture (Content, Sponsors).
+export function IconTile({ icon }) {
+  return (
+    <span className="home-list-media home-list-icon" aria-hidden="true">
+      <Icon name={icon} size={20} />
+    </span>
   );
 }

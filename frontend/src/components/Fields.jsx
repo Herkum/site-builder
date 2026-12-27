@@ -3,6 +3,7 @@ import { api, tooLarge } from "../api.js";
 import { imagePreview, videoStill } from "../media.js";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // A typed color (hex with or without #, or a CSS name) as #rrggbb, via the
 // browser's parser; "" if it isn't one.
@@ -23,6 +24,9 @@ export function parseColor(text) {
   const b = read("#ffffff");
   return a === b && /^#[0-9a-f]{6}$/i.test(a) ? a.toLowerCase() : "";
 }
+
+// What a color field shows before one is picked.
+const CUSTOM_START = "#eef1f6";
 
 // A color picker plus a box for a name or hex (applied on Enter or blur;
 // invalid shows red). `typed: false` leaves out the box.
@@ -84,6 +88,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cropping, setCropping] = useState(null); // the picked file, while it's cropped
+  const [linking, setLinking] = useState(false); // typing an image's URL
 
   function pick(file) {
     if (!file) return;
@@ -131,15 +136,13 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
           }}
         />
       )}
-      {value ? <img src={value} alt="" className="image-thumb" /> : <div className="image-thumb empty">No image</div>}
+      {value ? <img src={value} alt="" className={field.whole ? "image-thumb whole" : "image-thumb"} /> : <div className="image-thumb empty">No image</div>}
       <div className="image-actions">
         <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={busy}>
           {busy ? "Uploading…" : value ? "Replace" : "Upload"}
         </button>
         {value && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onChange("", "")}>
-            Remove
-          </button>
+          <IconButton icon="trash" label="Remove picture" className="danger" onClick={() => onChange("", "")} />
         )}
       </div>
       <input
@@ -149,8 +152,11 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
         hidden
         onChange={(e) => pick(e.target.files[0])}
       />
-      {!field.uploadOnly && <input
+      {/* Only until there's a picture: an uploaded one's URL is no use to anyone. */}
+      {!field.uploadOnly && (!value || linking) && <input
         className="image-url"
+        onFocus={() => setLinking(true)}
+        onBlur={() => setLinking(false)}
         placeholder="…or paste an image URL"
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
@@ -538,7 +544,8 @@ function splitLabel(label) {
   return m ? [m[1], m[2]] : [String(label), ""];
 }
 
-// A small drawing of each block layout (see LayoutPicture in styles.css).
+// A small drawing of each block layout (see LayoutPicture in styles.css). A
+// new `layout` choice needs one here, or its field falls back to words.
 const PICTURES = {
   table: ["row", "row", "row", "row"],
   cards: ["cards"],
@@ -550,6 +557,7 @@ const PICTURES = {
   tiers: ["tier-big", "tier-small"],
   spotlight: ["spot"],
   calendar: ["cal"],
+  carousel: ["slides"],
 };
 
 function LayoutPicture({ kind }) {
@@ -571,6 +579,7 @@ function LayoutPicture({ kind }) {
             ))}
           {part === "line" && <i />}
           {part === "spot" && <i />}
+          {part === "slides" && [0, 1, 2].map((n) => <i key={n} />)}
           {part === "cal" && [0, 1, 2, 3, 4, 5, 6, 7].map((n) => <i key={n} />)}
         </span>
       ))}
@@ -744,14 +753,15 @@ export function ChoiceIcon({ kind }) {
 // the button's tooltip).
 const SHORT_TITLES = { "Site default": "Default", "Full width": "Full" };
 
-// One choice from a few, as radio buttons drawn as cards or pills.
+// One choice from a few, as radio buttons: pictures or icons where there are
+// some, else words. The rest of a choice's label is only its tooltip.
 function Choices({ field, value, onChange, kind }) {
   // Unset is the empty option where there is one (as the renderers read it).
   const current = value ?? (field.options.some(([v]) => v === "") ? "" : field.options[0][0]);
   return (
     <div className={`choices choices-${kind}`} role="radiogroup" aria-label={field.label}>
       {field.options.map(([optionValue, label]) => {
-        const [title, detail] = splitLabel(label);
+        const [title] = splitLabel(label);
         const on = optionValue === current;
         return (
           <button
@@ -760,7 +770,7 @@ function Choices({ field, value, onChange, kind }) {
             role="radio"
             aria-checked={on}
             className={on ? "choice on" : "choice"}
-            title={kind === "segmented" ? label : undefined}
+            title={kind === "icons" ? undefined : label}
             aria-label={kind === "icons" ? label : undefined}
             data-tip={kind === "icons" ? label : undefined}
             onClick={() => onChange(optionValue)}
@@ -771,7 +781,6 @@ function Choices({ field, value, onChange, kind }) {
             ) : (
               <span className="choice-title">{kind === "segmented" ? SHORT_TITLES[title] || title : title}</span>
             )}
-            {kind === "cards" && detail && <span className="choice-detail">{detail}</span>}
           </button>
         );
       })}
@@ -799,7 +808,15 @@ function Stepper({ field, value, onChange }) {
 
 // Several picks from a short list, as chips that toggle.
 function ToggleChips({ field, value, onChange }) {
-  const selected = Array.isArray(value) ? value : [];
+  const picked = (Array.isArray(value) ? value : []).filter((v) => !field.emptyIsAll || field.options.some(([known]) => known === v));
+  // `emptyIsAll`: saved as nothing picked while every one is on, so choices
+  // added later show too. The last one can't be switched off.
+  const all = field.options.map(([v]) => v);
+  const selected = field.emptyIsAll && !value?.length ? all : picked;
+  const save = (next) => {
+    if (field.emptyIsAll && !next.length) return;
+    onChange(field.emptyIsAll && next.length === all.length ? [] : next);
+  };
   return (
     <div className="toggle-chips" role="group" aria-label={field.label}>
       {field.options.map(([optionValue, label]) => {
@@ -811,7 +828,7 @@ function ToggleChips({ field, value, onChange }) {
             aria-pressed={on}
             className={on ? "chip on" : "chip"}
             title={label}
-            onClick={() => onChange(on ? selected.filter((v) => v !== optionValue) : [...selected, optionValue])}
+            onClick={() => save(on ? selected.filter((v) => v !== optionValue) : [...selected, optionValue])}
           >
             {on && <span aria-hidden="true">✓ </span>}
             {splitLabel(label)[0]}
@@ -887,7 +904,7 @@ function OrderedField({ field, value, onChange }) {
 // stay drop-downs).
 function visualKind(field) {
   const options = Array.isArray(field.options) ? field.options : null;
-  if (field.type === "checklist" && options && options.length && options.length <= 6) return "chips";
+  if (field.type === "checklist" && options && options.length && (options.length <= 6 || field.emptyIsAll)) return "chips";
   if (field.type !== "select" || field.dropdown || !options || options.length < 2) return null;
   if (field.icons) return "icons";
   if (field.segmented) return "segmented";
@@ -900,11 +917,31 @@ function visualKind(field) {
   return null;
 }
 
+// A two-way choice (`onOff`: its on and off values) as a switch, its name on
+// the left.
+function SwitchRow({ field, value, onChange }) {
+  const [on, off] = field.onOff;
+  return (
+    <label className="switch-row">
+      <span className="label-with-tip">
+        <span>{field.label}</span>
+        {field.hint && <InfoTip>{field.hint}</InfoTip>}
+      </span>
+      <span className="checkbox switch">
+        <input type="checkbox" checked={(value ?? "") === on} onChange={(e) => onChange(e.target.checked ? on : off)} />
+      </span>
+    </label>
+  );
+}
+
 function Field({ field, value, onChange, visual }) {
-  const kind = visual ? visualKind(field) : null;
+  if (visual && field.onOff) return <SwitchRow field={field} value={value} onChange={onChange} />;
+  const kind = field.chips ? "chips" : visual ? visualKind(field) : null; // `chips`: a checklist as buttons anywhere
   if (kind === "chips") return <ToggleChips field={field} value={value} onChange={onChange} />;
   if (kind === "stepper") return <Stepper field={field} value={value} onChange={onChange} />;
   if (kind) return <Choices field={field} value={value} onChange={onChange} kind={kind} />;
+  // A control of the screen's own (the schedule's tags).
+  if (field.control) return field.control(value, onChange);
   switch (field.type) {
     case "textarea":
       return (
@@ -934,7 +971,7 @@ function Field({ field, value, onChange, visual }) {
       return <input type="date" value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
     case "color":
       // Just the picker: typing a color name is only on Website Style's Colors tab.
-      return <ColorInput value={value} fallback="#eef1f6" label={field.label} typed={false} onChange={onChange} />;
+      return <ColorInput value={value} fallback={CUSTOM_START} label={field.label} typed={false} onChange={onChange} />;
     case "time":
       return <input type="time" value={value || ""} onChange={(e) => onChange(e.target.value)} />;
     case "number":
@@ -1014,17 +1051,24 @@ export function FieldList({ fields, values, onChange, visual = false }) {
     if (field.inline && rows.length) rows[rows.length - 1].inline.push(field);
     else rows.push({ field, inline: [] });
   }
+  // Picking Custom starts its color (the field named by `custom`) at the one
+  // there was, so the picker shows what the block has.
+  const started = (field, v) => {
+    if (v !== "custom" || !field.custom || values?.[field.custom]) return {};
+    const before = (field.options.find(([o]) => o === values?.[field.name]) || field.options[0])[2];
+    return { [field.custom]: parseColor(before || "") || CUSTOM_START };
+  };
   const control = (field) =>
     field.readOnly ? (
       <p className="read-only">{field.display ? field.display(values?.[field.name]) : values?.[field.name] || "—"}</p>
     ) : (
-      <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v, preview) => onChange({ ...values, [field.name]: v, ...(field.preview ? { [`${field.name}_preview`]: preview || "" } : {}) })} />
+      <Field field={field} value={values?.[field.name]} visual={visual} onChange={(v, preview) => onChange({ ...values, [field.name]: v, ...started(field, v), ...(field.preview ? { [`${field.name}_preview`]: preview || "" } : {}) })} />
     );
   return (
     <div className={visual ? "field-grid visual" : "field-grid"}>
       {rows.map(({ field, inline }) => (
         <div key={field.name} className={field.half ? "field half" : "field"}>
-          {field.label ? <TipLabel hint={field.hint}>{field.label}</TipLabel> : null}
+          {field.label && !(visual && field.onOff) ? <TipLabel hint={field.hint}>{field.label}</TipLabel> : null}
           {inline.length ? (
             <div className="field-inline">
               {control(field)}

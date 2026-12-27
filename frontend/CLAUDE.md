@@ -15,10 +15,11 @@ Registration block: Registration for parents, else `JoinClub`),
 signed-in person gives or orders; the mock checkout is Billing.jsx's
 `MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
-Registration and Billing (`PENDING_ACTIONS`, workspaces.js); admins
+Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); admins
 Approve it in Parents.
 
-**Home** (`Dashboard.jsx`: top bar, club menu, account menu; `ClubHome.jsx`:
+**Home** (`Dashboard.jsx`; `TopBar.jsx`: club menu and account menu, also on
+every screen but Web Builder, with a Home button; `ClubHome.jsx`:
 one club; rules in `src/home.js`, tests `node --test scripts/home.test.js`)
 shows one club at a time (the last one chosen, `home_club` in
 localStorage), combining all the person's roles, no role picker:
@@ -34,8 +35,8 @@ localStorage), combining all the person's roles, no role picker:
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.
 - **Tools**, each once, grouped (`toolGroups`): Your family, Coaching,
-  Family and team, Website, Teams and families, Registration and money,
-  Communication, Club settings; one group alone has no heading. A shared
+  Family and team, Website, Players and Teams, Registration/Billing,
+  Communications, Club settings; one group alone has no heading. A shared
   action opens through the first role in `clubRoles` order, except Players,
   Registration and Billing, which a parent also gets as "My players" / "My
   registrations" / "My billing" (`PARENT_COPIES`). Short lines: `HINTS`.
@@ -48,12 +49,27 @@ The header shows Home, "Club · Action" over the role, and the task's tools.
 
 ## Web Builder
 
-Two modes, both drafts until Publish: **Pages** (side panel: **Outline** of
-pages with the current page's blocks, draggable; **Settings** for the
-selected page or block under a "Page › Block" trail; page picker and
-Desktop/Phone above the preview) and **Style** (`builder/WebsiteStyle.jsx`:
-Colors, Header, Blocks, Text; sections in `WebsiteStyleSections.jsx`). Site
-address and Unpublish sit in the menu beside Publish. `Editor.jsx` holds
+Two modes, both drafts until Publish, each one side panel beside a
+full-width preview:
+
+- **Pages** (`PageOutline`): a page menu (every page and divider; its
+  settings button beside it) over that page's blocks. Rows drag; the rest is
+  in each row's ⋯ (`RowMenu`). A block's settings open in place under it
+  (`BlockSettings`): heading, display (with its own options), the rest, then
+  the Layout section (alignment, width, spacing) and Background and button. Choices are pictures or icons
+  with the detail as a tooltip, never descriptions: a new `layout` choice
+  needs a drawing in `PICTURES` (Fields.jsx). Picking a block there scrolls the preview to it.
+- **Add a block** (`BlockMenu`) offers *kinds* (`builder/blockKinds.js`): a
+  block type, or one set up for a job (Hero, Call to action; Schedule, News).
+  `blockKind(block)` names a block by what it's set up as now; nothing extra
+  is saved.
+- **Style** (`builder/WebsiteStyle.jsx`): club color, highlight color
+  (`secondary`) and headline font (`FONT_PAIRS`), then screens for header
+  and menu, footer, and fine-tuning (`WebsiteStyleSections.jsx`). Ready-made
+  looks show only while a site has no style of its own (or after Reset all).
+
+The Publish button counts what's waiting; Help, the address and Unpublish
+sit in the ⋯ beside it. `Editor.jsx` holds
 state, edit actions and layout; parts in `components/builder/`.
 
 - **Autosave** (`useAutosave`): the preview updates at once; dirty
@@ -100,43 +116,87 @@ state, edit actions and layout; parts in `components/builder/`.
 ## Club data screens
 
 `ClubSections.jsx`, mostly `RecordSection.jsx` (table + modal form).
-Schedule (`GamesGrid`) is an inline grid (per-row drafts, Save / Enter /
-Save all, details behind "More").
+Schedule (`GamesList`) is a table too; CSV rows wait in it, unsaved, for Save all.
+Content, Sponsors, Teams, Players, Parents, Registration, Billing, Messages, Club Info, Edit Access and Activity have Home's look (`HomeLook.jsx`: the club-color
+band with tabs; `RecordSection` with `band` puts its table in a `.home-needs` box;
+`compact`: a line a row, longer text behind icons with tooltips; `useFit`
+keeps the table in its box by shortening `.clip` text and row names;
+`formTabs(values)` + a field's `tab` split the form into tabs with one Save).
 
-- **Players** (`PlayersPage.jsx`; admins, coaches, parents): directory
-  (search, team filter) beside the selected profile (stats, contact,
-  family contacts, files); edits in modals (`PlayerEditor`,
-  `ContactsEditor`, `EditDetails`). Admins edit all and open the roster
-  grid (`PlayersSection`) via "Add or manage roster"; coaches read their
-  teams; parents edit their children, teammates read-only.
-- **Parents** (admins, `ParentsSection`): one row per family (search, Team
-  and Sign-in filters, sortable, paged 10/25/50). `FamilyModal` (fixed
+- **Teams** (`TeamsSection`): one row a team (photo, description and
+  Players + Coaches icons, division, season, players, coaches, Team
+  Parents); a team whose season is over is gray.
+- **Players** (`PlayersPage.jsx`; admins, coaches, parents): one table by
+  team (search, team filter, sorted by last name, number, position or
+  grade); a row opens the profile (stats, contacts, family contacts,
+  files, "Add to another team"). No adding here: a new player is a
+  family's child (Parents, Children tab; same name + team links an existing
+  player). Editing in `PlayerEditor`, `ContactsEditor`, `EditDetails`.
+  Admins edit and delete; coaches read their teams; parents edit their children,
+  who come first, and read teammates.
+- **Parents** (admins, `ParentsSection`): one row per family (search, Team,
+  access and signed-in filters, sortable, paged 10/25/50; icons for Team
+  Parent and never signed in; Approve in Status); a row opens `FamilyModal` (fixed
   size, `modal-tabbed`): Parent (+ `FilesPanel`, `familyFiles`), Contacts
   (notify, can sign in), Children (their player rows: name, team or none,
   birth date, email, phone), Access/Logs (sign-in, end date, Team Parent,
   `FileLog`). After a save `familyGuardians` rebuilds players' read-only
   `guardians`.
 - **Registration** (admins, `RegistrationAdmin`; tabs Programs,
-  Registrations, Discount codes, Seasons): programs (fees, months,
-  divisions with team, own fees, capacity, schedule, waivers, questions,
-  donation ask); registrations filtered by program and
+  Registrations, Discount codes, Seasons): programs (form tabs Program,
+  Waivers, Questions, and Donations when Non-profit is on in Club Info:
+  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in teams.js, the
+  Teams form's list too); fees, capacity and schedule are the program's; Accept
+  asks which team when the club has any of the division, `teamsFor`); registrations filtered by program and
   status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Club Managers edit all but fees (`canManage`), Accounting only fees (`canSetFees`); each sees the other's fields read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
+- **Billing** (admins, Accounting; `Billing.jsx`; tabs Needs attention,
+  Families (who owes, first), Carts (what each parent picked and hasn't paid for), Activity, Revenue, Recurring & terms): paged
+  tables (`Pager.jsx`); `revenue.js` works out what needs attention and what
+  each program brought in (payments cover the oldest bill first, as
+  `statement` does); a family's row
+  opens its statement (`FamilyModal`). Families are last name first in lists,
+  as written on receipts and the CSV. Parents' is `FamilyBilling`
+  (same table, a page at a time; no Void).
 - **Edit Access**: everyone who can sign in, one table (search, Role and
-  Team filters, sortable, paged): staff (edited here), parents and sign-in
-  contacts (**Family** opens Parents), players with an email (View only),
+  Team filters, sorted by last name, paged): staff (edited here), parents and sign-in
+  contacts (the people icon opens Parents), players with an email (View only),
   team parents. Disabling: docs/architecture.md.
 
-**Family portal** (`FamilyPortal.jsx`): My Family and parent Registration
-(`Registration.jsx`, its own GET) use the Players layout. My Family: people
+- **Club Info** (`ClubInfo.jsx`): Overview, Web & social and Policies are one
+  draft, saved from the bar at the bottom (`.settings-save`; a tab with changes
+  says Unsaved). Payments and Store are `RecordSection` tables, admins only,
+  each change saved at once (`saveList`) with the last saved info, never the draft.
+  The band is only its tabs (`band.bare`: tip and Add button on the table's box).
+  An address is saved as two lines of text and edited in parts (`AddressInputs`);
+  "Same as mailing address" saves the same text in both.
+- **Cart** (parents, `Cart.jsx`, `cart.js`): fees of submitted registrations
+  and store items, paid at once (`api.startCart`). Each person's cart is on
+  the server; the browser keeps a copy per club and person (`cartSync.js`
+  sends changes and fetches it when the portal opens), checked against the club on load (`refreshCart`), emptied
+  when its own checkout is paid (`finishCart`). An older backend (no `cart`
+  in its answers) keeps the pay window and the store's own order.
+- **Store** (parents, `StoreSection`; the public page `Give.jsx` too): both use
+  `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
+  only while something is for sale.
+- **Tasks** (`Tasks.jsx`): one table, by kind in `KINDS` order; a row opens
+  its screen, a family is approved right there.
+- **Volunteer Sign-up** (`Signups.jsx`, staff and parents): Upcoming / Past
+  tables; a row opens `SheetModal` (slots, who's helping, take or drop a spot).
+- **My Staff Profile** (`StaffProfile.jsx`): a draft, saved from the bar.
+- **Activity** (admins, `Activity.jsx`): the audit log as a paged table.
+
+**Family portal** (`FamilyPortal.jsx`): My Family uses the Players layout: people
 and children in the directory, edits in modals (`EditDetails`,
-`PlayerEditor`), each saved on its own. Registration: programs (open, or
-My registrations) in the directory; per child, active registrations
-(withdraw until accepted) and the divisions still open; "Register another
-child". A child added there calls `onFamilyChanged` so the portal reloads
+`PlayerEditor`), each saved on its own. Registration (`Registration.jsx`, its
+own GET): tables of Programs and My registrations (withdraw until accepted);
+`RegisterModal` picks the child, then a division still open to them. A child added there calls `onFamilyChanged` so the portal reloads
 the family (its `family_revision` changed).
 
 `auth.js` is basketball-website's PKCE flow (`?code=` on the root URL).
+`config.js` `signInProviders` (provider -> client ID): "Continue with"
+buttons, straight with the provider, then `POST /signin` (docs/architecture.md,
+"Signing in"). Signing out of one of those doesn't touch Cognito.
 
 ## Local dev
 

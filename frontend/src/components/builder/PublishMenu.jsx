@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { publishedUrl } from "../../api.js";
 import { IconButton } from "../Icons.jsx";
 
-// Next to Publish: the site's address, and Unpublish.
-export default function PublishMenu({ site, onUnpublish }) {
+// The top bar's ⋯: the site's address, Help, and (canPublish) Unpublish.
+export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const box = useRef(null);
@@ -21,7 +21,7 @@ export default function PublishMenu({ site, onUnpublish }) {
   const url = publishedUrl(site);
   return (
     <div className="publish-menu" ref={box}>
-      <IconButton icon="more" label="More publishing options" aria-expanded={open} onClick={() => setOpen(!open)} />
+      <IconButton icon="more" label="Address, help and more" aria-expanded={open} onClick={() => setOpen(!open)} />
       {open && (
         <div className="publish-menu-list" role="menu">
           <p className="muted small">
@@ -40,7 +40,16 @@ export default function PublishMenu({ site, onUnpublish }) {
             Schedule, news, staff, and Club Info changes update the live site by themselves. Pages and style go live when you
             Publish.
           </p>
-          {site.published_at && (
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onHelp();
+            }}
+          >
+            Help
+          </button>
+          {canPublish && site.published_at && (
             <button
               role="menuitem"
               className="danger"

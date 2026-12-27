@@ -24,7 +24,7 @@ def handler(event, context):
     if member is None:
         return json_response(404, {"error": "not found"})
     if "admin" not in staff_roles(member):
-        return json_response(403, {"error": "Only club admins see the activity log."})
+        return json_response(403, {"error": "Only Admins see the activity log."})
     query = {"KeyConditionExpression": Key("site_id").eq(site_id), "ScanIndexForward": False, "Limit": PAGE}
     cursor = (event.get("queryStringParameters") or {}).get("before")
     if cursor:

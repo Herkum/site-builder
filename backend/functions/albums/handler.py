@@ -4,7 +4,7 @@ import uuid
 
 import boto3
 
-from common import (audited, club_for_role, json_body, json_response, query_all, refresh_site, valid_date)
+from common import (audited, clean_tags, club_for_role, json_body, json_response, query_all, refresh_site, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
@@ -169,6 +169,10 @@ def _apply_fields(album, body):
         if value and not valid_date(value):
             return "Dates must be YYYY-MM-DD."
         album["date"] = value
+    if "tags" in body:
+        album["tags"], error = clean_tags(body.get("tags"))
+        if error:
+            return error
     if "photos" in body:
         photos = _photos(body.get("photos"))
         if photos is None:
@@ -190,7 +194,7 @@ def handler(event, context):
         return error
 
     if method == "POST" and not album_id:
-        album = {"site_id": site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "photos": [], "conversions": {}}
+        album = {"site_id": site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "tags": [], "photos": [], "conversions": {}}
         error = _apply_fields(album, json_body(event))
         if error:
             return json_response(400, {"error": error})

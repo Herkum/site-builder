@@ -55,6 +55,7 @@ locals {
     OUTBOX_TABLE_NAME          = aws_dynamodb_table.outbox.name
     PEOPLE_TABLE_NAME          = aws_dynamodb_table.people.name
     BILL_SCHEDULES_TABLE_NAME  = aws_dynamodb_table.bill_schedules.name
+    CARTS_TABLE_NAME           = aws_dynamodb_table.carts.name
     LEDGER_TABLE_NAME          = aws_dynamodb_table.ledger.name
     PAYMENTS_TABLE_NAME        = aws_dynamodb_table.payments.name
     DISCOUNTS_TABLE_NAME       = aws_dynamodb_table.discounts.name
@@ -159,6 +160,7 @@ locals {
             aws_dynamodb_table.outbox.arn,
             aws_dynamodb_table.people.arn,
             aws_dynamodb_table.bill_schedules.arn,
+            aws_dynamodb_table.carts.arn,
             aws_dynamodb_table.ledger.arn,
             aws_dynamodb_table.payments.arn,
             aws_dynamodb_table.discounts.arn,
@@ -437,7 +439,8 @@ locals {
         },
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+          # Query: sponsors follow their level's new name.
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"]
           Resource = aws_dynamodb_table.sponsors.arn
         },
       ]
@@ -579,7 +582,8 @@ locals {
     # Team messages: members come from club data on every request; the
     # daily cleanup (below) scans clubs and deletes expired teams' rows.
     messages = {
-      env = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      env     = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      timeout = 60 # reminders and scheduled announcements go through every club
       statements = [
         # Downloads, uploads and removals of message files go to FileLog.
         local.record_activity_statement,
@@ -600,6 +604,9 @@ locals {
             aws_dynamodb_table.players.arn,
             aws_dynamodb_table.access_blocks.arn,
             aws_dynamodb_table.ledger.arn,
+            # Reminders of games, practices and events (reminders.py).
+            aws_dynamodb_table.schedule.arn,
+            aws_dynamodb_table.locations.arn,
           ]
         },
         {
@@ -708,11 +715,18 @@ locals {
           Resource = aws_dynamodb_table.ledger.arn
         },
         # Checkouts: opened, then paid (with the ledger entry, one
-        # transaction), expired or canceled. No DeleteItem.
+        # transaction), expired or canceled. Listed for the declined and
+        # stopped ones Billing shows. No DeleteItem.
         {
           Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
           Resource = aws_dynamodb_table.payments.arn
+        },
+        # Parents' carts; staff list them.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"]
+          Resource = aws_dynamodb_table.carts.arn
         },
         # Recurring bills; the daily run goes through every club and keeps
         # billing_settings (overdue reminders) on the club.
@@ -782,6 +796,23 @@ locals {
           Effect   = "Allow"
           Action   = ["ssm:GetParameter"]
           Resource = aws_ssm_parameter.impersonation_secret.arn
+        },
+      ]
+    }
+
+    # Sign-in with Google, Microsoft or Amazon (signin.tf).
+    signin = {
+      timeout = 15
+      env = {
+        SIGNIN_PROVIDERS_PARAM = aws_ssm_parameter.signin_providers.name
+        SESSION_SECRET_PARAM   = aws_ssm_parameter.session_secret.name
+        SIGNIN_ORIGINS         = "${local.app_origin},${local.local_dev_origin}"
+      }
+      statements = [
+        {
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = [aws_ssm_parameter.signin_providers.arn, aws_ssm_parameter.session_secret.arn]
         },
       ]
     }
@@ -1186,6 +1217,26 @@ resource "aws_lambda_permission" "outbox_send" {
   function_name = aws_lambda_function.function["messages"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.outbox_send.arn
+}
+
+# Every 15 minutes: reminders of upcoming games, practices and events (reminders.py).
+resource "aws_cloudwatch_event_rule" "event_reminders" {
+  name                = "${var.project_name}-event-reminders"
+  schedule_expression = "rate(15 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "event_reminders" {
+  rule  = aws_cloudwatch_event_rule.event_reminders.name
+  arn   = aws_lambda_function.function["messages"].arn
+  input = jsonencode({ event_reminders = true })
+}
+
+resource "aws_lambda_permission" "event_reminders" {
+  statement_id  = "AllowEventReminders"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["messages"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.event_reminders.arn
 }
 
 # MediaConvert's role: reads the original video, writes the MP4 and still

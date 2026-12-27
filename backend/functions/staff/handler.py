@@ -86,7 +86,7 @@ def _unassign_from_teams(site_id, email):
             teams_table.put_item(Item=team)
 
 
-PROTECTED_ERROR = "Only club admins grant or remove the Admin and Accounting roles, or change someone who has one."
+PROTECTED_ERROR = "Only Admins grant or remove the Admin and Accounting roles, or change someone who has one."
 
 
 def _protected(member):

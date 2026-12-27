@@ -2,10 +2,40 @@
 // new, unsaved grid rows the person reviews, then saves (Save all), so the
 // schedule Lambda checks each one as if typed.
 
-export const CSV_TEMPLATE =
-  "Date,Time,End time,Team,Type,Opponent,Home/Away,Location,Notes\n" +
-  "2027-01-09,10:00 AM,,14U Black,Game,Eagles,Home,Main Gym,\n" +
-  "1/12/2027,6:00 PM,7:30 PM,14U Black,Practice,,,Main Gym,Bring both jerseys\n";
+// The file's columns, for the Import CSV dialog: [name, needed, what goes in].
+export const CSV_COLUMNS = [
+  ["Date", "Yes", "2027-01-09 or 1/9/2027"],
+  ["Team", "Yes", "The team's name, as in your club"],
+  ["Type", "", "Game or Practice. Empty means Game"],
+  ["Opponent", "Games", "Who you play"],
+  ["Home/Away", "", "Home, Away or Neutral. Empty means Home"],
+  ["Time", "", "6:00 PM or 18:00"],
+  ["End time", "", "Practices only"],
+  ["Location", "", "One of your saved locations, or any other place"],
+  ["Notes", "", "Anything families should know"],
+];
+
+const csvCell = (value) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+
+// A file that imports as it is: the club's own teams and locations, from a
+// week after `today` (YYYY-MM-DD).
+export function sampleCsv({ teams, locations, teamLabel, today }) {
+  const team = (i) => (teams.length ? teamLabel(teams[i % teams.length]) : "14U Black");
+  const place = (i) => (locations.length ? locations[i % locations.length].name : "Main Gym");
+  const day = (n) => {
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const rows = [
+    { Date: day(7), Team: team(0), Type: "Game", Opponent: "Eagles", "Home/Away": "Home", Time: "10:00 AM", Location: place(0), Notes: "Wear white" },
+    { Date: day(8), Team: team(1), Type: "Game", Opponent: "Riverside Hawks", "Home/Away": "Away", Time: "1:30 PM", Location: "Riverside High School" },
+    { Date: day(10), Team: team(0), Type: "Practice", Time: "6:00 PM", "End time": "7:30 PM", Location: place(0), Notes: "Bring both jerseys, and water" },
+    { Date: day(14), Team: team(0), Type: "Game", Opponent: "Lions", "Home/Away": "Neutral", Time: "9:00 AM", Location: place(1) },
+  ];
+  const names = CSV_COLUMNS.map(([name]) => name);
+  return [names, ...rows.map((row) => names.map((name) => csvCell(row[name] || "")))].map((cells) => `${cells.join(",")}\n`).join("");
+}
 
 // RFC 4180: commas, quoted fields with "" for a quote, CRLF or LF.
 export function parseCsv(text) {

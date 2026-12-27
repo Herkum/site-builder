@@ -3,6 +3,9 @@ boto3). Run from the repo root: python3 -m unittest discover backend/tests"""
 
 import copy
 import gzip
+from datetime import datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
 import importlib.util
 import json
 import time
@@ -70,6 +73,14 @@ class Key:
         return ("exists", self.name)
 
 
+def stored(value):
+    """How DynamoDB keeps a value: it takes Decimals (kept as text here), but
+    not dates or anything else."""
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f"Unsupported type {type(value)} for value {value!r}")
+
+
 class FakeTable:
     def __init__(self, name, keys):
         self.name, self.keys, self.items = name, keys, {}
@@ -89,7 +100,7 @@ class FakeTable:
         if not condition:
             return
         item = item or {}
-        values = json.loads(json.dumps(values or {}, default=str))
+        values = json.loads(json.dumps(values or {}, default=stored))
 
         def holds(term):
             term = term.strip()
@@ -112,7 +123,7 @@ class FakeTable:
 
     def put_item(self, Item, ConditionExpression=None, ExpressionAttributeNames=None, ExpressionAttributeValues=None):
         self._check(self.items.get(self._key(Item)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
-        self.items[self._key(Item)] = json.loads(json.dumps(Item, default=str))
+        self.items[self._key(Item)] = json.loads(json.dumps(Item, default=stored))
 
     def delete_item(self, Key, ConditionExpression=None, ExpressionAttributeValues=None):
         self._check(self.items.get(self._key(Key)), ConditionExpression, None, ExpressionAttributeValues)
@@ -124,17 +135,21 @@ class FakeTable:
         self._check(self.items.get(self._key(Key)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         item = self.items[self._key(Key)]
         names = ExpressionAttributeNames or {}
-        values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=str))
+        values = json.loads(json.dumps(ExpressionAttributeValues or {}, default=stored))
         # Clauses in either order: "SET a = :x REMOVE b".
         for verb, body in re.findall(r"(SET|REMOVE) (.*?)(?= (?:SET|REMOVE) |$)", UpdateExpression):
             if verb == "SET":
-                for assignment in body.split(", "):
+                for assignment in re.split(r", (?![^(]*\))", body):  # not the commas in a function's arguments
                     field, placeholder = assignment.split(" = ")
                     *parents, leaf = [names.get(part, part) for part in field.split(".")]
                     target = item
                     for part in parents:  # a nested map path, which must exist
                         target = target[part]
-                    target[leaf] = values[placeholder]
+                    append = re.fullmatch(r"list_append\(if_not_exists\((\w+), (:\w+)\), (:\w+)\)", placeholder)
+                    if append:
+                        target[leaf] = item.get(append[1], values[append[2]]) + values[append[3]]
+                    else:
+                        target[leaf] = values[placeholder]
             else:
                 for field in body.split(", "):
                     item.pop(names.get(field, field), None)
@@ -312,6 +327,7 @@ TABLE_KEYS = {
     "Outbox": ("site_id", "outbox_id"),
     "People": ("site_id", "person_id"),
     "BillSchedules": ("site_id", "schedule_id"),
+    "Carts": ("site_id", "email"),
     "Signups": ("site_id", "sheet_id"),
     "Ledger": ("site_id", "entry_id"),
     "Payments": ("site_id", "payment_id"),
@@ -405,6 +421,7 @@ def install_fakes():
             "OUTBOX_TABLE_NAME": "Outbox",
             "PEOPLE_TABLE_NAME": "People",
             "BILL_SCHEDULES_TABLE_NAME": "BillSchedules",
+            "CARTS_TABLE_NAME": "Carts",
             "SIGNUPS_TABLE_NAME": "Signups",
             "LEDGER_TABLE_NAME": "Ledger",
             "PAYMENTS_TABLE_NAME": "Payments",
@@ -490,6 +507,7 @@ class HandlerTest(unittest.TestCase):
         self.sponsors = load_handler("sponsors")
         self.files = load_handler("files")
         self.messages = load_handler("messages")
+        self.contacts = load_handler("contacts")
         self.signups = load_handler("signups")
         self.billing = load_handler("billing")
 
@@ -2081,10 +2099,17 @@ class HandlerTest(unittest.TestCase):
     def test_sponsor_dates(self):
         sid = self.published_club()  # today: 2026-12-10
         post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
-        for bad in ({"start_date": "2026-13-01"}, {"end_date": "12/31/2026"}, {"start_date": "2027-02-01", "end_date": "2027-01-01"}):
-            self.assertEqual(post(dict(bad, name="X"))[0], 400, bad)
-        status, later = post({"name": "Starts in January", "tier": "Banner", "start_date": "2027-01-01", "end_date": "2027-06-30"})
-        self.assertEqual((status, later["start_date"], later["end_date"]), (201, "2027-01-01", "2027-06-30"))
+        self.set_levels(sid, [{"name": "Banner", "start_date": "2027-01-01", "end_date": "2027-06-30"}, {"name": "Court"}])
+        # A sponsor shows for its level's dates; it has none of its own.
+        status, later = post({"name": "Starts in January", "tier": "Banner", "start_date": "2026-01-01", "end_date": "2029-06-30"})
+        self.assertEqual((status, "start_date" in later, "end_date" in later), (201, False, False))
+        # Ones from before still shorten it: ended stays ended, until cleared
+        # or put at another level.
+        ended = post({"name": "Ended before", "tier": "Court"})[1]
+        key = (sid, ended["sponsor_id"])
+        self.tables["Sponsors"].items[key]["end_date"] = "2026-03-01"
+        put = lambda body: call(self.sponsors, "PUT", site_id=sid, sponsor_id=ended["sponsor_id"], body=body)[1]
+        self.assertEqual(put({"kind": "Cafe", "end_date": "2030-01-01"})["end_date"], "2026-03-01")
         call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
              body={"blocks": [{"id": "s", "type": "sponsors", "props": {"layout": "cards"}}]})
         call(self.publish, "POST", site_id=sid)
@@ -2093,9 +2118,20 @@ class HandlerTest(unittest.TestCase):
         self.at("2027-01-01")
         self.assertEqual(self.refresh(sid), "republished")
         self.assertIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("Ended before", self.s3.objects["my-club/index.html"].decode())
         self.at("2027-07-01")
         self.assertEqual(self.refresh(sid), "republished")
         self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        # Removing an ended level doesn't bring its sponsors back.
+        moved = self.set_levels(sid, [{"name": "Court"}])[1]["sponsors"]
+        self.assertEqual([(s["name"], s["end_date"]) for s in moved], [("Starts in January", "2027-06-30")])
+        self.refresh(sid)
+        self.assertNotIn("Starts in January", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("end_date", put({"end_date": ""}))
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn("Ended before", self.s3.objects["my-club/index.html"].decode())
+        self.tables["Sponsors"].items[key]["end_date"] = "2026-03-01"
+        self.assertNotIn("end_date", put({"tier": "Elsewhere"}))
 
     def test_sponsors(self):
         sid = self.published_club()
@@ -2113,7 +2149,9 @@ class HandlerTest(unittest.TestCase):
         e = event("PUT", body={"tiers": [" Gold ", "Silver", "Gold", ""]}, site_id=sid)
         e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
         result = self.sponsors.handler(e, None)
-        self.assertEqual(json.loads(result["body"]), {"sponsor_tiers": ["Gold", "Silver"], "sponsor_levels": [{"name": "Gold"}, {"name": "Silver"}]})
+        saved = json.loads(result["body"])
+        self.assertEqual((saved["sponsor_tiers"], [lv["name"] for lv in saved["sponsor_levels"]], saved["sponsors"]), (["Gold", "Silver"], ["Gold", "Silver"], []))
+        self.assertEqual(len({lv["level_id"] for lv in saved["sponsor_levels"]}), 2)
         self.assertEqual(call(self.sponsors, "POST", body={"name": "Cafe"}, site_id=sid)[1]["tier"], "Gold")
         call(self.sponsors, "PUT", body={"tier": "Silver"}, site_id=sid, sponsor_id=s1["sponsor_id"])
         club = call(self.sites, "GET", site_id=sid)[1]
@@ -2144,7 +2182,7 @@ class HandlerTest(unittest.TestCase):
             sys.path.pop(0)
         status, saved = self.set_levels(sid, sample.SAMPLE_SPONSOR_LEVELS)
         self.assertEqual(status, 200, saved)
-        self.assertEqual(saved["sponsor_levels"], sample.SAMPLE_SPONSOR_LEVELS)
+        self.assertEqual([{k: v for k, v in lv.items() if k != "level_id"} for lv in saved["sponsor_levels"]], sample.SAMPLE_SPONSOR_LEVELS)
 
     def msg(self, method, user, sid, team_id=None, channel=None, message_id=None, body=None, query=None):
         path = {k: v for k, v in (("site_id", sid), ("team_id", team_id), ("channel", channel), ("message_id", message_id)) if v}
@@ -2211,6 +2249,174 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, row["audience"]), (201, "Whole club: Board"), row)
         self.assertIn(BOB.lower(), SNS.sent[-1]["message"].lower())
 
+    def prefs(self, method, user, sid, body=None):
+        e = event(method, user=user, body=body, site_id=sid)
+        e["routeKey"] = f"{method} /sites/{{site_id}}/family/preferences"
+        result = self.contacts.handler(e, None)
+        return result["statusCode"], json.loads(result["body"])
+
+    def test_announcements_go_the_way_each_person_chose(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        base = {"groups": ["parents"], "subject": "Picture day", "body": "Wear the home jersey."}
+        me = next(p for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"])
+        # Starting settings: announcements by email, nothing else.
+        self.assertEqual([me[k] for k in ("email_opt_out", "email_chat", "sms_updates", "sms_chat")], [False] * 4)
+        SNS.sent.clear()
+        status, sent = self.outbox("POST", ALICE, sid, body=base)
+        self.assertEqual((status, sent["by_preference"], sent["results"]["texts"]), (201, True, 0), sent)
+        self.assertGreaterEqual(sent["results"]["people"], 2)
+        self.assertIn(DAN.lower(), SNS.sent[-1]["message"].lower())
+        # Whatever they pick it's in the app, for the people it was for only.
+        inbox = lambda user: self.msg("GET", user, sid, "club", "inbox")  # noqa: E731
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["unread"], 1)
+        self.assertEqual([(m["subject"], m["body"]) for m in inbox(DAN)[1]["messages"]], [("Picture day", "Wear the home jersey.")])
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["unread"], 0)
+        self.assertEqual(inbox(BOB)[1]["messages"], [])
+        self.assertEqual(inbox(CAROL)[0], 404)
+        self.assertEqual(self.msg("POST", DAN, sid, "club", "inbox", body={"body": "x"})[0], 404)
+        # Dan turns announcement emails off and agrees to texts.
+        for f in self.tables["Families"].items.values():
+            if f["parent"]["email"].lower() == DAN.lower():
+                f["parent"]["phone"] = "(555) 123-4567"
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_chat": True})[0], 400)  # hasn't agreed
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_opt_in": True})[0], 400)
+        status, saved = self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_opt_in": True, "agree": True})
+        self.assertEqual((status, saved["sms_updates"], saved["sms_chat"]), (200, True, False), saved)
+        self.assertTrue(self.prefs("PUT", DAN, sid, {"key": me["key"], "email_opt_out": True})[1]["email_opt_out"])
+        SNS.sent.clear()
+        long_one = dict(base, body="word " * 200)  # too long for a text, no short version
+        sent = self.outbox("POST", ALICE, sid, body=long_one)[1]
+        self.assertEqual(sent["results"]["texts"], 1, sent)
+        text = next(m["message"] for m in SNS.sent if "[Test mode text]" in m["message"])
+        self.assertIn("... More in Messages.", text)
+        self.assertNotIn(DAN.lower(), next(m["message"] for m in SNS.sent if "[Test mode text]" not in m["message"]).lower())
+        # Texts off for announcements only; STOP beats every choice.
+        self.assertFalse(self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_updates": False})[1]["sms_updates"])
+        self.assertEqual(self.outbox("POST", ALICE, sid, body=base)[1]["results"]["texts"], 0)
+        self.prefs("PUT", DAN, sid, {"key": me["key"], "sms_updates": True})
+        self.contacts.handler({"inbound_sms": {"from": "5551234567", "text": "Stop."}}, None)
+        self.assertEqual(self.outbox("POST", ALICE, sid, body=base)[1]["results"]["texts"], 0)
+        # A whole team's shows once, in its Announcements; a post there goes out too.
+        before = self.msg("GET", DAN, sid)[1]["inbox"]["last_at"]
+        self.outbox("POST", ALICE, sid, body=dict(base, team_id=tid, groups=["parents", "coaches", "players"]))
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "announcements")[1]["messages"][-1]["subject"], "Picture day")
+        self.assertEqual(self.msg("GET", DAN, sid)[1]["inbox"]["last_at"], before)
+        status, posted = self.msg("POST", BOB, sid, tid, "announcements", body={"body": "Game moved", "notify": True})
+        self.assertEqual((status, posted["outbox"]["status"]), (201, "sent"), posted)
+        self.assertEqual(len(self.msg("GET", DAN, sid, tid, "announcements")[1]["messages"]), 2)
+
+    def test_staff_choose_too_and_old_choices_are_kept(self):
+        sid, _team, _other, _sam = self.family_club()
+        people = self.prefs("GET", BOB, sid)[1]["people"]
+        self.assertEqual([(p["key"], p["me"], p["may_agree"]) for p in people], [("staff", True, True)])
+        self.assertEqual(self.prefs("GET", CAROL, sid)[0], 404)
+        self.assertTrue(self.prefs("PUT", BOB, sid, {"key": "staff", "email_opt_out": True})[1]["email_opt_out"])
+        SNS.sent.clear()
+        self.outbox("POST", ALICE, sid, body={"groups": ["staff"], "subject": "Hi", "body": "Staff meeting"})
+        self.assertNotIn(BOB.lower(), SNS.sent[-1]["message"].lower())
+        # Agreed to texts, or turned emails off, before there were two kinds.
+        prefs = self.tables["ContactPrefs"].items
+        prefs[(sid, "+15550001111")] = {"site_id": sid, "address": "+15550001111", "sms_opt_in": True}
+        prefs[(sid, "off@x.com")] = {"site_id": sid, "address": "off@x.com", "email_opt_out": True}
+        import common
+        site = {"site_id": sid, "name": "Club"}
+        self.assertEqual(common.send_sms_bulk(site, ["5550001111"], "Hi")[0], ["+15550001111"])
+        self.assertEqual(common.send_sms_bulk(site, ["5550001111"], "Hi", kind="chat")[0], [])
+        self.assertEqual(common.send_email(["off@x.com"], "Hi", "Hi", site=site, optional=True), 0)
+        self.assertEqual(common.send_email(["off@x.com"], "Receipt", "Paid", site=site), 1)  # account emails always go
+
+    def test_conversations_notify_only_those_who_asked_once_until_read(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        post = lambda user, body: self.msg("POST", user, sid, tid, "team", body={"body": body})  # noqa: E731
+        SNS.sent.clear()
+        self.assertEqual(post(BOB, "Secret plan")[0], 201)
+        self.assertEqual(SNS.sent, [])  # off unless turned on
+        for user in (DAN, BOB):
+            key = next(p["key"] for p in self.prefs("GET", user, sid)[1]["people"] if p["me"])
+            self.assertTrue(self.prefs("PUT", user, sid, {"key": key, "email_chat": True})[1]["email_chat"])
+        self.assertEqual(self.msg("GET", DAN, sid, tid, "team")[0], 200)
+        post(BOB, "Secret plan")
+        self.assertEqual(len(SNS.sent), 1)
+        self.assertIn(DAN.lower(), SNS.sent[0]["message"].lower())
+        self.assertNotIn("Secret plan", SNS.sent[0]["message"])
+        self.assertNotIn(f"{BOB.lower()}:", SNS.sent[0]["message"].lower())  # not the writer
+        post(BOB, "Again")
+        self.assertEqual(len(SNS.sent), 1)  # Dan hasn't opened it
+        self.msg("GET", DAN, sid, tid, "team")
+        post(BOB, "Later")
+        self.assertEqual(len(SNS.sent), 2)
+        # One-to-one: the other person only.
+        bob = next(p["id"] for p in self.team_view(DAN, sid, tid)["people"] if p["role"] == "Coach")
+        self.msg("POST", DAN, sid, tid, "direct", body={"body": "Hi coach", "to": bob})
+        self.assertEqual(len(SNS.sent), 3)
+        self.assertIn(BOB.lower(), SNS.sent[-1]["message"].lower())
+        self.assertNotIn("Hi coach", SNS.sent[-1]["message"])
+
+    def test_reminders_of_games_practices_and_events(self):
+        sid, team, other, _sam = self.family_club()
+        tid = team["team_id"]
+        reminders = self.messages.reminders
+        zone = ZoneInfo("America/Los_Angeles")
+        self.tables["Sites"].items[(sid,)]["info"]["timezone"] = "America/Los_Angeles"
+        add = lambda **g: self.tables["Schedule"].put_item(Item={"site_id": sid, "team_id": tid, "kind": "game", "date": "2027-01-09",  # noqa: E731
+                                                                 "time": "14:00", "opponent": "Rockets", **g})
+        add(game_id="g1", location="Main Gym", notes="Wear white")
+        add(game_id="g2", team_id=other["team_id"], opponent="Others")
+        add(game_id="p1", kind="practice")
+        add(game_id="e1", kind="event", team_id="", title="Picture day", time="")
+        at = lambda *when: reminders.run(self.messages.sites_table, self.messages.schedule_table, self.messages.locations_table,  # noqa: E731
+                                         self.messages.messages_table, self.messages._club, datetime(2027, 1, *when, tzinfo=zone))
+        def choose(user, **change):
+            key = next(p["key"] for p in self.prefs("GET", user, sid)[1]["people"] if p["me"])
+            status, saved = self.prefs("PUT", user, sid, {"key": key, **change})
+            self.assertEqual(status, 200, saved)
+            return saved
+        for f in self.tables["Families"].items.values():
+            if f["parent"]["email"].lower() == DAN.lower():
+                f["parent"]["phone"] = "(555) 123-4567"
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": next(p["key"] for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"]), "remind_game": "never"})[0], 400)
+        SNS.sent.clear()
+        self.assertEqual(choose(DAN, remind_game="day", remind_event="day")["remind_by"], "email")  # by email unless they say
+        self.assertEqual(at(8, 16, 59), {"emails": 0, "texts": 0})
+        self.assertEqual(at(8, 17, 0), {"emails": 1, "texts": 0})  # Dan alone: off for everyone else
+        self.assertEqual(at(8, 17, 15), {"emails": 0, "texts": 0})  # once
+        said = SNS.sent[-1]["message"]
+        self.assertEqual(len(SNS.sent), 1)  # one email for both
+        for part in (f"{team['name']} vs Rockets", "Saturday, January 9, 2:00 PM", "Main Gym", "Wear white", "Picture day"):
+            self.assertIn(part, said)
+        self.assertNotIn("Others", said)
+        self.assertNotIn("practice", said)  # didn't ask for those
+        self.assertEqual(at(9, 12, 0), {"emails": 0, "texts": 0})  # not 2 hours before too
+        # Moved to another day: a new reminder. By text, 2 hours before; an event without a time still goes the day before.
+        me = next(p["key"] for p in self.prefs("GET", DAN, sid)[1]["people"] if p["me"])
+        self.assertEqual(self.prefs("PUT", DAN, sid, {"key": me, "remind_by": "sms"})[0], 400)  # hasn't agreed to texts
+        saved = choose(DAN, sms_opt_in=True, agree=True, sms_updates=False, remind_by="sms", remind_game="hours", remind_event="hours")
+        self.assertEqual([saved[k] for k in ("remind_by", "remind_game", "remind_practice", "sms_updates")], ["sms", "hours", "", False])
+        add(game_id="g1", date="2027-01-16")
+        add(game_id="e1", date="2027-01-16", kind="event", team_id="", title="Picture day", time="")
+        self.assertEqual(at(15, 18, 0), {"emails": 0, "texts": 1})
+        self.assertIn("Tomorrow: Picture day.", SNS.sent[-1]["message"])
+        self.assertEqual(at(16, 11, 45), {"emails": 0, "texts": 0})
+        self.assertEqual(at(16, 12, 0), {"emails": 0, "texts": 1})
+        self.assertIn(f"Today: {team['name']} vs Rockets, 2:00 PM.", SNS.sent[-1]["message"])
+        self.assertEqual(at(16, 12, 15), {"emails": 0, "texts": 0})
+        # Staff get the club's events, not other teams' games; disabled people get nothing.
+        choose(BOB, remind_event="day", remind_practice="both")
+        add(game_id="p2", kind="practice", date="2027-01-18", time="17:30")
+        self.assertEqual(at(17, 17, 0), {"emails": 1, "texts": 0})
+        self.assertIn(f"{team['name']} practice", SNS.sent[-1]["message"])
+        self.assertEqual(at(18, 15, 30), {"emails": 1, "texts": 0})
+        self.assertEqual([choose(BOB, remind_practice="")[k] for k in ("remind_practice", "remind_event")], ["", "day"])
+        off = choose(DAN, remind_game="", remind_event="")
+        self.assertEqual(off["remind_by"], "")  # nothing to send
+        choose(DAN, remind_by="sms", remind_event="day")
+        self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
+        add(game_id="e2", date="2027-01-20", kind="event", team_id="", title="Banquet")
+        self.assertEqual(at(19, 17, 30), {"emails": 1, "texts": 0})
+        self.assertEqual(self.messages.handler({"event_reminders": True}, None), {"emails": 0, "texts": 0})
+
     def test_send_email_and_text_now_or_later(self):
         sid, team, other, sam = self.family_club()
         tid = team["team_id"]
@@ -2242,6 +2448,10 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.outbox("PUT", BOB, sid, queued["outbox_id"], body={"body": "x"})[0], 404)  # not Bob's
         status, edited = self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"body": "Fields closed today"})
         self.assertEqual((status, edited["body"]), (200, "Fields closed today"))
+        # DynamoDB returns numbers as Decimals: a scheduled text still lists and edits.
+        row["send_at"] = Decimal(row["send_at"])
+        self.assertEqual(self.outbox("GET", ALICE, sid)[0], 200)
+        self.assertEqual(self.outbox("PUT", ALICE, sid, queued["outbox_id"], body={"body": "Fields closed today"})[0], 200)
         count = len(SNS.sent)
         self.assertEqual(self.messages.handler({"send_due": True}, None), {"sent": 0})  # not due yet
         self.tables["Outbox"].items[(sid, queued["outbox_id"])]["send_at"] = int(time.time() * 1000) - 1000
@@ -2296,6 +2506,94 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
         self.assertEqual(self.msg("GET", DAN, sid)[0], 404)
 
+    def test_mail_threads(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        def post(user, ch, **body):
+            time.sleep(0.002)  # so threads don't tie for newest
+            return self.msg("POST", user, sid, tid, ch, body=body)
+        inbox = lambda user: self.msg("GET", user, sid)[1]["threads"]  # noqa: E731
+        opened = lambda user, t: self.msg("GET", user, sid, t["team_id"], t["channel"], query={"thread": t["thread"]})  # noqa: E731
+        # Messages from before threads (no summary rows): one thread a channel, announcements one each.
+        table = self.tables["Messages"]
+        for n, (ch, author, text) in enumerate((("team", BOB, "Old one"), ("team", DAN, "Old two"), ("announcements", BOB, "A"), ("announcements", BOB, "B"))):
+            mid = f"{1000 + n:013d}-aaaaaaaa"
+            table.put_item(Item={"site_id": sid, "msg_key": f"m#{tid}#{ch}#{mid}", "team_id": tid, "channel": ch, "message_id": mid,
+                                 "at": 1000 + n, "body": text, "author": author, "author_name": author[:3]})
+        old = inbox(ERIN)
+        self.assertEqual([(t["channel"], t["snippet"], t["count"]) for t in old], [("announcements", "B", 1), ("announcements", "A", 1), ("team", "Old two", 2)])
+        self.assertEqual(old[2]["thread"], "earlier")
+        # A subject starts a thread; a reply stays under it; another subject is another thread.
+        first = post(BOB, "team", subject=" Snack  duty ", body="Who can bring oranges?")[1]
+        self.assertEqual(post(DAN, "team", thread=first["thread"], body="I can")[0], 201)
+        post(BOB, "team", subject="Carpool", body="Two seats")
+        self.assertEqual(post(ERIN, "team", thread="earlier", body="Late answer")[1]["thread"], "earlier")
+        rows = {t["subject"]: t for t in inbox(ERIN) if t["channel"] == "team"}
+        self.assertEqual({k: (v["count"], v["unread"], v["snippet"]) for k, v in rows.items()},
+                         {"Snack duty": (2, True, "I can"), "Carpool": (1, True, "Two seats"), "": (3, False, "Late answer")})
+        self.assertEqual(rows["Snack duty"]["names"], ["Coach", "Dan Lee"])
+        self.assertEqual(next(t for t in inbox(DAN) if t["subject"] == "Snack duty")["names"], ["Coach", "You"])
+        self.assertNotIn("@", json.dumps(self.msg("GET", ERIN, sid)[1]))
+        status, page = opened(ERIN, rows["Snack duty"])
+        self.assertEqual((status, [m["body"] for m in page["messages"]], page["read_to"]), (200, ["Who can bring oranges?", "I can"], ""))
+        self.assertEqual({t["subject"]: t["unread"] for t in inbox(ERIN) if t["channel"] == "team"}, {"Snack duty": False, "Carpool": True, "": False})
+        self.assertEqual(self.msg("GET", ERIN, sid, query={"summary": "1"})[1], {"unread": 3})  # Carpool, A and B
+        post(DAN, "team", thread=first["thread"], body="And water")
+        self.assertEqual(inbox(ERIN)[0]["subject"], "Snack duty")  # back on top, unread
+        self.assertTrue(inbox(ERIN)[0]["unread"])
+        # Nobody answers an announcement, a thread that isn't there, or one they can't read.
+        self.assertEqual(post(BOB, "announcements", thread=old[0]["thread"], body="x")[0], 404)
+        self.assertEqual(post(BOB, "team", thread="nope", body="x")[0], 404)
+        private = post(DAN, "parents", subject="Gift for coach", body="Chip in?")[1]
+        self.assertEqual(self.msg("GET", BOB, sid, tid, "parents", query={"thread": private["thread"]})[0], 404)
+        self.assertEqual(self.msg("GET", BOB, sid, tid, "team", query={"thread": private["thread"]})[0], 404)
+        self.assertNotIn("Gift for coach", json.dumps(inbox(BOB)))
+        self.assertFalse(next(t for t in inbox(ALICE) if t["subject"] == "Gift for coach")["unread"])  # an admin reading along
+        # Removing: the inbox stops showing the words; the subject goes with the last one.
+        self.msg("DELETE", BOB, sid, tid, "team", first["message"]["message_id"])
+        self.assertEqual(next(t for t in inbox(ERIN) if t["thread"] == first["thread"])["subject"], "Snack duty")
+        self.msg("DELETE", DAN, sid, tid, "parents", private["message"]["message_id"])
+        gone = next(t for t in inbox(DAN) if t["thread"] == private["thread"])
+        self.assertEqual((gone["subject"], gone["snippet"], gone["removed"]), ("", "", True))
+        # One person: a subject is a thread there too.
+        coach = next(p["id"] for p in self.team_view(DAN, sid, tid)["people"] if p["role"] == "Coach")
+        for subject in ("Sam's knee", "Uniform size"):
+            post(DAN, "direct", to=coach, subject=subject, body="Hi")
+        self.assertEqual({t["subject"] for t in inbox(BOB) if t["channel"].startswith("dm-")}, {"Sam's knee", "Uniform size"})
+        self.assertNotIn("Sam's knee", json.dumps(inbox(ERIN)))
+
+    def test_a_message_to_several_people(self):
+        sid, team, _other, _sam = self.family_club()
+        tid = team["team_id"]
+        ids = {p["name"]: p["id"] for p in self.team_view(DAN, sid, tid)["people"]}
+        post = lambda user, ch, **body: self.msg("POST", user, sid, tid, ch, body=body)  # noqa: E731
+        inbox = lambda user: [t for t in self.msg("GET", user, sid)[1]["threads"] if t["channel"].startswith("dm-")]  # noqa: E731
+        both = [ids["Coach"], ids["Erin"]]
+        status, sent = post(DAN, "direct", to=both, subject="Carpool", body="Room for two")
+        self.assertEqual(status, 201, sent)
+        dm = sent["channel"]
+        # One thread they all share; nobody else (but an admin) has it.
+        self.assertEqual(post(BOB, dm, thread=sent["thread"], body="Me please")[0], 201)
+        self.assertEqual(post(ERIN, dm, thread=sent["thread"], body="Me too")[0], 201)
+        for user in (DAN, BOB, ERIN):
+            self.assertEqual([(t["subject"], t["count"]) for t in inbox(user)], [("Carpool", 3)])
+        self.assertEqual(inbox(FRAN), [])
+        self.assertEqual(self.msg("GET", FRAN, sid, tid, dm, query={"thread": sent["thread"]})[0], 404)
+        label = lambda user: next(c["label"] for c in self.team_view(user, sid, tid)["channels"] if c["id"] == dm)  # noqa: E731
+        self.assertEqual((label(DAN), label(BOB), label(ALICE)), ("Coach & Erin", "Dan Lee & Erin", "Coach, Dan Lee & Erin"))
+        # The same people are the same thread list, whoever writes and in any order; a pair is another.
+        me = {p["name"]: p["id"] for p in self.team_view(BOB, sid, tid)["people"]}
+        self.assertEqual(post(BOB, "direct", to=[me["Erin"], me["Dan Lee"], me["Erin"]], subject="Again", body="x")[1]["channel"], dm)
+        self.assertNotEqual(post(DAN, "direct", to=[ids["Coach"]], subject="Just us", body="x")[1]["channel"], dm)
+        # Everyone named must be another adult on the team.
+        for to in ([], [ids["Coach"], "nobody"], [ids["Coach"], None], [ids["Coach"], ["x"]]):
+            self.assertEqual(post(DAN, "direct", to=to, body="x")[0], 403, to)
+        self.assertEqual(post(DAN, "direct", to=["x"] * 51, body="x")[0], 400)
+        # One of them leaves: out of it; the others go on.
+        self.assertEqual(self.set_access(sid, ERIN, True)[0], 200)
+        self.assertEqual(self.msg("GET", ERIN, sid, tid, dm)[0], 404)
+        self.assertEqual(post(DAN, dm, thread=sent["thread"], body="Still on")[0], 201)
+
     def test_messages_posting_reading_and_unread(self):
         sid, team, _other, sam = self.family_club()
         tid = team["team_id"]
@@ -2346,7 +2644,7 @@ class HandlerTest(unittest.TestCase):
         # The same pair always lands in the same conversation.
         self.assertEqual(self.msg("POST", DAN, sid, tid, "direct", body={"to": people["Coach"], "body": "Thanks"})[1]["channel"], dm)
         bob_dm = next(c for c in self.team_view(BOB, sid, tid)["channels"] if c["id"] == dm)
-        self.assertEqual((bob_dm["kind"], bob_dm["label"], bob_dm["unread"], bob_dm["can_post"]), ("direct", "Dan Lee", 2, True))
+        self.assertEqual((bob_dm["kind"], bob_dm["label"], bob_dm["unread"], bob_dm["can_post"]), ("direct", "Dan Lee", 1, True))
         self.assertEqual(self.msg("POST", BOB, sid, tid, dm, body={"body": "Sure"})[0], 201)
         self.assertEqual(self.msg("GET", FRAN, sid, tid, dm)[0], 404)
         self.assertNotIn(dm, [c["id"] for c in self.team_view(FRAN, sid, tid)["channels"]])
@@ -2455,7 +2753,7 @@ class HandlerTest(unittest.TestCase):
         self.assertIn("players", {c["id"] for c in self.team_view(ALICE, sid, tid)["channels"]})
         self.assertEqual(self.msg("GET", ALICE, sid, tid, "players")[0], 200)
 
-    def test_messages_no_players_group_under_14(self):
+    def test_messages_no_players_group_for_13u_and_younger(self):
         from common import division_age
         for division, age in (("14U", 14), ("u12", 12), ("U-10", 10), ("Under 14", 14), ("12 & Under", 12),
                               ("10 and under", 10), ("Girls 16U", 16), ("Varsity", None), ("", None), ("2014", None)):
@@ -2464,25 +2762,25 @@ class HandlerTest(unittest.TestCase):
         tid = team["team_id"]
         self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
         chans = lambda user: {c["id"] for c in self.team_view(user, sid, tid)["channels"]}  # noqa: E731
-        # An Under-14 division can't turn it on, in one save or two.
-        status, body = call(self.teams, "PUT", body={"division": "14U", "players_group": True}, site_id=sid, team_id=tid)
-        self.assertEqual((status, "Under-14" in body["error"]), (400, True))
+        # A 13U division can't turn it on, in one save or two.
+        status, body = call(self.teams, "PUT", body={"division": "13U", "players_group": True}, site_id=sid, team_id=tid)
+        self.assertEqual((status, "13U and younger" in body["error"]), (400, True))
         self.assertEqual(call(self.teams, "PUT", body={"division": "12U"}, site_id=sid, team_id=tid)[0], 200)
         self.assertEqual(call(self.teams, "PUT", body={"players_group": True}, site_id=sid, team_id=tid)[0], 400)
-        # 15U and up may.
-        self.assertEqual(call(self.teams, "PUT", body={"division": "15U", "players_group": True}, site_id=sid, team_id=tid)[0], 200)
+        # 14U and up may.
+        self.assertEqual(call(self.teams, "PUT", body={"division": "14U", "players_group": True}, site_id=sid, team_id=tid)[0], 200)
         self.assertIn("players", chans(KID))
         self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "Bus at 7"})[0], 201)
-        # Moving to Under-14 with the group on is refused...
-        self.assertEqual(call(self.teams, "PUT", body={"division": "U14"}, site_id=sid, team_id=tid)[0], 400)
+        # Moving to 13U with the group on is refused...
+        self.assertEqual(call(self.teams, "PUT", body={"division": "U13"}, site_id=sid, team_id=tid)[0], 400)
         # ...and a flag left on from before counts as off: members lose it,
         # admins still read what's there.
-        self.tables["Teams"].items[(sid, tid)]["division"] = "U14"
+        self.tables["Teams"].items[(sid, tid)]["division"] = "U13"
         self.assertNotIn("players", chans(KID))
         self.assertNotIn("players", chans(BOB))
         self.assertEqual(self.msg("POST", BOB, sid, tid, "players", body={"body": "x"})[0], 403)
         self.assertEqual(self.msg("GET", ALICE, sid, tid, "players")[0], 200)
-        # Turning it off works on an Under-14 team.
+        # Turning it off works on a 13U team.
         self.assertEqual(call(self.teams, "PUT", body={"players_group": False}, site_id=sid, team_id=tid)[0], 200)
 
     def signup(self, method, user, sid, sheet_id=None, slot_id=None, body=None, query=None):
@@ -2709,6 +3007,10 @@ class HandlerTest(unittest.TestCase):
         status, credit = self.bill_code(sid, {"family_id": fid, "code": "half"})
         self.assertEqual((status, credit["amount_cents"], credit["kind"]), (201, owed // 2, "credit"), credit)
         self.assertEqual(self.bill_code(sid, {"family_id": fid, "code": "HALF"})[0], 400)
+        # One for another family is refused.
+        table = self.tables["Discounts"].items
+        table[(sid, "THEIRS")] = {**table[(sid, "HALF")], "code": "THEIRS", "family_id": "other", "uses": 0}
+        self.assertIn("another family", self.bill_code(sid, {"family_id": fid, "code": "THEIRS"})[1]["error"])
 
     def registrations_handler(self):
         return load_handler("registrations")
@@ -2768,6 +3070,35 @@ class HandlerTest(unittest.TestCase):
         self.give("POST", stranger, sid, order["payment_id"], {"card_number": "4242424242424242"}, "/pay")
         [sale] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == order["payment_id"]]
         self.assertEqual((sale["kind"], sale["description"], sale["note"]), ("sale", "Store: 2 × Team shirt", "Size M"))
+        # Sizes and colors: kept once each, picked per line, on the sale and the receipt.
+        kit = {"name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", " ym ", "AL", "", 3], "colors": ["Navy", "White"]}
+        call(self.sites, "PUT", body={"info": {"store": [{**shirt, "item_id": shirt_id}, kit], "nonprofit": "on"}}, site_id=sid)
+        jersey = self.give("GET", stranger, sid)[1]["store"][1]
+        self.assertEqual((jersey["sizes"], jersey["colors"]), (["YM", "AL"], ["Navy", "White"]))
+        line = {"item_id": jersey["item_id"], "quantity": 1}
+        for bad in ({}, {"size": "YM"}, {"size": "XXL", "color": "Navy"}, {"color": "Navy"}):
+            status, refused = self.give("POST", stranger, sid, body={"gift": "store", "items": [{**line, **bad}]})
+            self.assertEqual(status, 400, bad)
+            self.assertIn("Jersey: pick a", refused["error"])
+        status, order = self.give("POST", stranger, sid, body={"gift": "store", "items": [
+            {**line, "size": "YM", "color": "Navy"}, {**line, "quantity": 2, "size": "AL", "color": "White"}, {"item_id": shirt_id, "quantity": 1, "size": "x"}]})
+        self.assertEqual((status, order["amount_cents"]), (201, 14500), order)
+        self.give("POST", stranger, sid, order["payment_id"], {"card_number": "4242424242424242"}, "/pay")
+        [sale] = [e for e in self.tables["Ledger"].items.values() if e.get("payment_id") == order["payment_id"]]
+        self.assertEqual(sale["description"], "Store: 1 × Jersey (YM, Navy), 2 × Jersey (AL, White), 1 × Team shirt")
+        self.assertIn("Jersey (AL, White)", SNS.sent[-1]["message"])
+        # Dates: on sale from the first day through the last, refused outside them.
+        day = lambda n: (datetime.now(ZoneInfo("America/Los_Angeles")).date() + timedelta(days=n)).isoformat()  # noqa: E731
+        for start, end, there in ((day(0), day(0), True), (day(1), "", False), ("", day(-1), False), (day(-3), day(3), True), ("", "", True)):
+            dated = {**shirt, "item_id": shirt_id, "start_date": start, "end_date": end}
+            self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [dated, {**kit, "item_id": jersey["item_id"]}], "nonprofit": "on"}}, site_id=sid)[0], 200)
+            self.assertEqual("Team shirt" in [i["name"] for i in self.give("GET", stranger, sid)[1]["store"]], there, (start, end))
+            status = self.give("POST", stranger, sid, body={"gift": "store", "items": [{"item_id": shirt_id, "quantity": 1}]})[0]
+            self.assertEqual(status, 201 if there else 400, (start, end))
+        for start, end in ((day(2), day(1)), ("soon", ""), ("", "2026-02-30"), ("2026-1-5", "")):
+            self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [{**shirt, "start_date": start, "end_date": end}]}}, site_id=sid)[0], 400)
+        many = {**kit, "sizes": [str(n) for n in range(25)]}
+        self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [many]}}, site_id=sid)[0], 400)
         # Staff see both; no family's balance changes.
         view = self.bill("GET", ALICE, sid)[1]
         self.assertEqual({e["kind"] for e in view["entries"] if e.get("donor_email")}, {"donation", "sale"})
@@ -2807,6 +3138,20 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.pay("POST", DAN, sid, pid, {"card_number": "4242424242424242"}, "/pay")[1]["status"], "paid")
         [entry] = ledger()
         self.assertEqual((entry["amount_cents"], entry["method"], entry["payment_id"], entry["family_id"]), (5000, "card", pid, fid))
+        # The Activity log has the decline and the second try, without card numbers.
+        failed = lambda: sorted(((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
+                                 if r.get("outcome")))
+        self.assertEqual(failed(), [("declined", "0002", 5000, DAN), ("stopped", "", 5000, DAN)])
+        self.assertNotIn("4242424242424242", json.dumps(list(self.tables["AuditLog"].items.values()), default=str))
+        self.assertNotIn("audit", body)
+        # Billing lists them for staff, outside every total; families don't get them.
+        books = self.bill("GET", ALICE, sid)[1]
+        self.assertEqual([(f["kind"], f["outcome"], f["last4"], f["amount_cents"], f["family_id"]) for f in books["failed"]],
+                         [("failed", "declined", "0002", 5000, fid), ("failed", "stopped", "", 5000, fid)])
+        self.assertEqual(books["totals"]["received_month_cents"], 5000)
+        self.assertFalse([e for e in books["entries"] if e["kind"] == "failed"])
+        self.assertNotIn("failed", self.bill("GET", DAN, sid, family=True)[1])
+        self.assertNotIn("tries", json.dumps([paid, self.pay("GET", DAN, sid, pid)[1]]))
         self.assertIn("Test mode", entry["reference"])
         statement = self.bill("GET", DAN, sid, family=True)[1]["families"][0]
         self.assertEqual(statement["balance_cents"], 7000)
@@ -2817,6 +3162,7 @@ class HandlerTest(unittest.TestCase):
         self.bill("POST", ALICE, sid, body={"kind": "payment", "family_id": fid, "amount_cents": 7000, "method": "check"})
         status, body = self.pay("POST", DAN, sid, second["payment_id"], {"card_number": "4242424242424242"}, "/pay")
         self.assertEqual((status, self.pay("GET", DAN, sid, second["payment_id"])[1]["status"]), (400, "canceled"))
+        self.assertEqual(failed()[-1], ("stopped", "", 7000, DAN))  # the family had paid by check
         self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": fid, "amount_cents": 3000, "description": "Fee"})
         third = self.pay("POST", DAN, sid, body={"family_id": fid, "amount_cents": 3000})[1]
         self.tables["Payments"].items[(sid, third["payment_id"])]["expires_at"] = 1
@@ -2933,7 +3279,7 @@ class HandlerTest(unittest.TestCase):
         self.assertIsNone(self.team_view(ALICE, sid, tid))
         self.assertEqual(self.msg("GET", DAN, sid, tid, "announcements")[0], 404)
         self.assertTrue(any(k[0] == sid for k in self.tables["Messages"].items))
-        self.assertEqual(self.messages.handler({"cleanup": True}, None)["deleted"], 3)  # message + two read markers
+        self.assertEqual(self.messages.handler({"cleanup": True}, None)["deleted"], 5)  # message, two read markers, its thread and the team's list of them
         self.assertFalse(any(k[0] == sid for k in self.tables["Messages"].items))
         # A cleanup call can't come through the API.
         e = event("GET", user=ALICE, site_id=sid)
@@ -2942,24 +3288,25 @@ class HandlerTest(unittest.TestCase):
 
     def test_sponsor_levels_and_messages(self):
         sid = self.published_club()
-        gold = {"name": " Gold ", "price_cents": 100000, "start_date": "2027-01-01", "end_date": " 2027-06-30 ", "description": "Our top level", "benefits": ["Large logo", " ", "3 events"],
+        gold = {"name": " Gold ", "price_cents": 100000, "start_date": "2026-12-01", "end_date": " 2027-06-30 ", "description": "Our top level", "benefits": ["Large logo", " ", "3 events"],
                 "event_limit": 2, "message_limit": 20, "junk": "x"}
         for bad in ([{"name": "A", "price_cents": -1}], [{"name": "A", "event_limit": "3"}], [{"name": "A", "message_limit": True}],
-                    [{"name": "A", "benefits": "x"}], [{"name": "A", "benefits": ["b"] * 13}], [{"name": str(i)} for i in range(11)],
+                    [{"name": "A", "benefits": "x"}], [{"name": "A", "benefits": ["b"] * 13}], [{"name": str(i)} for i in range(31)],
                     [{"name": "A", "start_date": "2027-02-30"}], [{"name": "A", "end_date": "1/1/2027"}],
                     [{"name": "A", "start_date": "2027-06-01", "end_date": "2027-01-01"}]):
             self.assertEqual(self.set_levels(sid, bad)[0], 400, bad)
-        status, saved = self.set_levels(sid, [gold, "Friend", {"name": "Gold"}, {"name": ""}])
+        status, saved = self.set_levels(sid, [gold, "Friend", {"name": ""}])
         self.assertEqual(status, 200)
         self.assertEqual(saved["sponsor_tiers"], ["Gold", "Friend"])
+        self.assertTrue(saved["sponsor_levels"][0].pop("level_id"))
         self.assertEqual(saved["sponsor_levels"][0], {"name": "Gold", "price_cents": 100000, "description": "Our top level",
                                                        "benefits": ["Large logo", "3 events"], "event_limit": 2, "message_limit": 20,
-                                                       "start_date": "2027-01-01", "end_date": "2027-06-30"})
+                                                       "start_date": "2026-12-01", "end_date": "2027-06-30"})
         # The older names-only save keeps the details of levels it keeps.
         e = event("PUT", body={"tiers": ["Friend", "Gold"]}, site_id=sid)
         e["routeKey"] = "PUT /sites/{site_id}/sponsor-tiers"
         levels = json.loads(self.sponsors.handler(e, None)["body"])["sponsor_levels"]
-        self.assertEqual((levels[0], levels[1]["event_limit"]), ({"name": "Friend"}, 2))
+        self.assertEqual((levels[0]["name"], levels[1]["event_limit"]), ("Friend", 2))
         # Messages: up to the level's limit (none for Friend).
         post = lambda body: call(self.sponsors, "POST", site_id=sid, body=body)
         self.assertEqual(post({"name": "Long", "tier": "Gold", "message": "x" * 21})[0], 400)
@@ -2991,9 +3338,8 @@ class HandlerTest(unittest.TestCase):
         status, game = call(self.schedule, "PUT", site_id=sid, game_id=first["game_id"], body={"kind": "game", "opponent": "X", "team_id": team_id})
         self.assertEqual((status, game["sponsor_id"]), (200, ""))
         self.assertEqual(ev()[0], 201)  # a slot opened
-        # Outside the sponsorship's dates: not counted.
-        call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"end_date": "2027-03-31"})
-        self.assertEqual(ev(date="2027-05-01")[0], 201)
+        # Outside its level's dates: not counted.
+        self.assertEqual(ev(date="2027-07-01")[0], 201)
         # Friend has no limit set.
         for _ in range(3):
             self.assertEqual(ev(sponsor_id=friend["sponsor_id"])[0], 201)
@@ -3009,23 +3355,74 @@ class HandlerTest(unittest.TestCase):
         call(self.sponsors, "PUT", site_id=sid, sponsor_id=smiles["sponsor_id"], body={"message": "New"})
         self.assertEqual(self.refresh(sid), "republished")
 
-        # Sponsor packages: levels offered today, live like the sponsors.
+        # Sponsor packages: levels that haven't ended, live like the sponsors.
         call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
              body={"blocks": [{"id": "k", "type": "packages", "props": {"buttonText": "Join", "buttonUrl": "mailto:{{club.email}}"}}]})
         call(self.publish, "POST", site_id=sid)
         html = self.s3.objects["my-club/index.html"].decode()
         self.assertIn('<h3>Friend</h3>', html)
-        self.assertNotIn('<h3>Gold</h3>', html)  # offered from 2027-01-01; today is 2026-12-10
+        self.assertIn('<h3>Gold</h3><p class="sb-package-when">Dec 1, 2026 – Jun 30, 2027</p>', html)
         self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}])
         self.assertEqual(self.refresh(sid), "republished")
         self.assertIn("$150", self.s3.objects["my-club/index.html"].decode())
-        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}, {"name": "Spring", "start_date": "2027-01-01"}])
-        self.refresh(sid)  # the level names changed (Sponsors blocks list by them)
-        self.assertNotIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())  # not offered yet
+        self.set_levels(sid, [{"name": "Friend", "price_cents": 15000}, {"name": "Spring", "end_date": "2026-12-31"}])
+        self.refresh(sid)
+        self.assertIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())
         self.assertEqual(self.refresh(sid), "unchanged")
         self.at("2027-01-01")
         self.assertEqual(self.refresh(sid), "republished")
-        self.assertIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())
+        self.assertNotIn("<h3>Spring</h3>", self.s3.objects["my-club/index.html"].decode())  # ended
+
+    def test_sponsor_levels_with_timeframes(self):
+        sid = self.published_club()  # today: 2026-12-10
+        post = lambda **body: call(self.sponsors, "POST", site_id=sid, body=body)[1]
+        rows = lambda: {s["name"]: s for s in call(self.sites, "GET", site_id=sid)[1]["sponsors"]}
+        # A club from before level ids: names only on the sponsors and levels.
+        self.tables["Sites"].items[(sid,)].update(sponsor_tiers=["Banner", "Court"], sponsor_levels=[{"name": "Banner", "event_limit": 1}, {"name": "Court"}])
+        for name, extra in (("Old", {}), ("Older", {}), ("Courtside", {"tier": "Court"})):
+            row = post(name=name, **dict({"tier": "Banner"}, **extra))
+            self.assertNotIn("level_id", row)
+        # New dates and a new name: its sponsors follow. One whose own dates,
+        # from before, end sooner keeps them.
+        self.tables["Sponsors"].items[(sid, rows()["Older"]["sponsor_id"])].update(start_date="", end_date="2026-10-01")
+        now = {"level_id": "Banner", "name": "Gym Banner", "period": "2026-27 season", "start_date": "2026-09-01", "end_date": "2027-06-30", "event_limit": 1}
+        status, saved = self.set_levels(sid, [now, {"level_id": "Court", "name": "Court"}])
+        self.assertEqual((status, {s["name"] for s in saved["sponsors"]}), (200, {"Old", "Older"}))
+        self.assertEqual((rows()["Old"]["tier"], rows()["Old"]["level_id"], "end_date" in rows()["Old"]), ("Gym Banner", "Banner", False))
+        self.assertEqual((rows()["Older"]["tier"], rows()["Older"]["end_date"]), ("Gym Banner", "2026-10-01"))
+        self.assertEqual(rows()["Courtside"]["tier"], "Court")
+        # The same name again needs another timeframe.
+        self.assertIn("same timeframe", self.set_levels(sid, [now, dict(now, level_id="x", name="gym banner")])[1]["error"])
+        self.assertEqual(self.set_levels(sid, [now, dict(now, name="Other")])[0], 400)  # one id twice
+        later = {"name": "Gym Banner", "period": "2027-28 season", "start_date": "2027-09-01", "end_date": "2028-06-30", "event_limit": 5, "message_limit": 3}
+        saved = self.set_levels(sid, [now, later, {"level_id": "Court", "name": "Court"}])[1]
+        self.assertEqual(saved["sponsor_tiers"], ["Gym Banner", "Court"])
+        later_id = saved["sponsor_levels"][1]["level_id"]
+        self.assertNotIn(later_id, ("Banner", "Gym Banner"))
+        # Bought ahead: that level's limits, not its namesake's.
+        self.assertEqual(call(self.sponsors, "POST", site_id=sid, body={"name": "X", "level_id": later_id, "message": "Hello"})[0], 400)
+        self.assertEqual(call(self.sponsors, "POST", site_id=sid, body={"name": "X", "level_id": "gone"})[0], 400)
+        ahead = post(name="Ahead", level_id=later_id)
+        self.assertEqual((ahead["tier"], ahead["level_id"]), ("Gym Banner", later_id))
+        ev = lambda sponsor, date: call(self.schedule, "POST", site_id=sid, body={"kind": "event", "title": "E", "date": date, "sponsor_id": sponsor["sponsor_id"]})[0]
+        self.assertEqual([ev(ahead, "2027-10-01"), ev(ahead, "2027-10-02")], [201, 201])
+        self.assertEqual([ev(rows()["Old"], "2027-01-05"), ev(rows()["Old"], "2027-01-06")], [201, 400])
+        self.set_levels(sid, [now, dict(later, level_id=later_id, end_date="2028-05-31"), {"level_id": "Court", "name": "Court"}])
+        # On the website: both to buy, the sponsor bought ahead not shown yet.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"],
+             body={"blocks": [{"id": "s", "type": "sponsors", "props": {}}, {"id": "k", "type": "packages", "props": {"show": ["price"]}}]})
+        call(self.publish, "POST", site_id=sid)
+        page = lambda: self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("2026-27 season · Sep 1, 2026 – Jun 30, 2027", page())
+        self.assertIn("2027-28 season · Sep 1, 2027 – May 31, 2028", page())
+        self.assertIn(">Old<", page())
+        self.assertNotIn(">Ahead<", page())
+        self.at("2027-09-01")
+        self.assertEqual(self.refresh(sid), "republished")
+        self.assertIn(">Ahead<", page())
+        self.assertNotIn(">Old<", page())  # expired
+        self.assertNotIn("2026-27 season", page())
+        self.assertEqual(page().count('<h3 class="sb-sponsor-group">Gym Banner</h3>'), 1)
 
     # Club Info
 
@@ -3096,13 +3493,15 @@ class HandlerTest(unittest.TestCase):
         info = {"email": "hello@club.example", "phone": "555-0100", "address": "1 Court St", "website": "https://club.example",
                 "instagram": "https://www.instagram.com/rowdy", "x": "https://twitter.com/rowdy", "evil": "x"}
         bad = [dict(info, email="nope"), dict(info, instagram="https://evil.example/rowdy"), dict(info, website="javascript:alert(1)"),
-               dict(info, youtube="https://notyoutube.com/x"), "junk"]
+               dict(info, youtube="https://notyoutube.com/x"), dict(info, sport="quidditch"), dict(info, sport=["soccer"]), "junk"]
         for body in bad:
             self.assertEqual(call(self.sites, "PUT", body={"info": body}, site_id=sid)[0], 400, body)
         self.assertEqual(call(self.sites, "PUT", user=CAROL, body={"info": info}, site_id=sid)[0], 403)  # admins only
         self.lambda_client.invocations.clear()
         status, site = call(self.sites, "PUT", body={"info": info}, site_id=sid)
         self.assertEqual(status, 200)
+        self.assertEqual(site["info"]["sport"], "")  # not set
+        self.assertEqual(call(self.sites, "PUT", body={"info": dict(info, sport="volleyball")}, site_id=sid)[1]["info"]["sport"], "volleyball")
         self.assertNotIn("evil", site["info"])
         self.assertEqual(site["info"]["instagram"], "https://www.instagram.com/rowdy")
         self.assertEqual(self.lambda_client.invocations[0][2], {"site_id": sid})  # live data: refresh the site
@@ -3755,6 +4154,45 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.refresh(sid), "not published")
 
     # News
+
+    def test_location_address_parts(self):
+        sid = self.published_club()
+        status, gym = call(self.locations, "POST", site_id=sid, body={"name": "Gym", "street": " 200 Arena Dr ", "city": "Springfield", "state": "IL", "zip": "62701", "address": "ignored"})
+        self.assertEqual((status, gym["address"], gym["street"]), (201, "200 Arena Dr, Springfield, IL 62701", "200 Arena Dr"))
+        put = lambda body: call(self.locations, "PUT", site_id=sid, location_id=gym["location_id"], body=body)[1]
+        self.assertEqual(put({"zip": ""})["address"], "200 Arena Dr, Springfield, IL")
+        self.assertEqual(put({"name": "Big Gym"})["city"], "Springfield")
+        # An editor from before the parts sends one line: they go.
+        old = put({"name": "Big Gym", "address": "5 Main St, Waco, TX"})
+        self.assertEqual((old["address"], "city" in old), ("5 Main St, Waco, TX", False))
+        self.assertEqual(put({"street": "", "city": "", "state": "", "zip": ""})["address"], "")
+
+    def test_labels_on_events_stories_and_albums(self):
+        sid = self.published_club()
+        rows = (
+            (self.schedule, "game_id", {"kind": "event", "title": "Car wash", "date": "2026-12-20"}),
+            (self.news, "post_id", {"title": "Big win", "date": "2026-12-01"}),
+            (self.albums, "album_id", {"title": "Opening night", "photos": [{"src": "https://sites.example/uploads/u/a.jpg"}]}),
+        )
+        for lam, key, body in rows:
+            status, row = call(lam, "POST", site_id=sid, body=dict(body, tags=[" Fundraiser ", "fundraiser", ""]))
+            self.assertEqual((status, row["tags"], row["title"]), (201, ["Fundraiser"], body["title"]))  # its name stays
+            at = {"site_id": sid, key: row[key]}
+            for bad in ("Fundraiser", list("abcdefg")):
+                self.assertEqual(call(lam, "PUT", body={"tags": bad}, **at)[0], 400)
+            self.assertEqual(call(lam, "PUT", body={"title": "New name"}, **at)[1]["tags"], ["Fundraiser"])
+            self.assertEqual(call(lam, "PUT", body={"tags": []}, **at)[1]["tags"], [])
+            self.assertEqual(call(lam, "POST", site_id=sid, body=body)[1]["tags"], [])
+            call(lam, "PUT", body={"tags": ["Zebra label"]}, **at)
+        # On the website: the event, the story and the album.
+        call(self.pages, "PUT", site_id=sid, page_id=self.home_page(sid)["page_id"], body={"blocks": [{"id": "f", "type": "feed", "props": {}}, {"id": "a", "type": "albums", "props": {}}]})
+        call(self.publish, "POST", site_id=sid)
+        html = self.s3.objects["my-club/index.html"].decode()
+        self.assertIn("New name", html)
+        self.assertEqual(html.count('<span class="sb-game-label">Zebra label</span>'), 5)  # the event's and story's popups too
+        album = [a for a in call(self.sites, "GET", site_id=sid)[1]["albums"] if a["tags"]][0]
+        call(self.albums, "PUT", site_id=sid, album_id=album["album_id"], body={"tags": ["Other"]})
+        self.assertEqual(self.refresh(sid), "republished")
 
     def test_news_validation_and_access(self):
         sid, _ = self.create_club()

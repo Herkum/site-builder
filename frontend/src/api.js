@@ -11,7 +11,9 @@ async function apiFetch(path, { method = "GET", body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (response.status === 401) {
+  // 403 "Forbidden" is our authorizer's no (infra/signin.tf), like API
+  // Gateway's own 401; the handlers' 403s come with an `error`.
+  if (response.status === 401 || (response.status === 403 && (await response.clone().json().catch(() => ({}))).message === "Forbidden")) {
     logout();
     throw new Error("Your session has ended.");
   }
@@ -153,16 +155,18 @@ export const api = {
       method: joining ? "POST" : "DELETE",
     }),
   unreadMessages: (siteId) => apiFetch(`/sites/${siteId}/messages?summary=1`),
+  // One mail thread, whole; opening it reads it.
+  getMail: (siteId, teamId, channel, thread) => apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}?thread=${encodeURIComponent(thread)}`),
   getChannel: (siteId, teamId, channel, before) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  postMessage: (siteId, teamId, channel, body, to, attachments, also) =>
+  postMessage: (siteId, teamId, channel, body, to, attachments, extra) =>
     apiFetch(`/sites/${siteId}/messages/${teamId}/${channel}`, {
       method: "POST",
-      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}), ...(also ? { also } : {}) },
+      body: { body, ...(to ? { to } : {}), ...(attachments?.length ? { attachments } : {}), ...extra },
     }),
-  // Send email/text (messages Lambda, outbox.py): to the whole club or a
+  // Announcements (messages Lambda, outbox.py): to the whole club or a
   // team's parents, coaches, players (club: staff too), now or at send_at
-  // (epoch ms). Scheduled ones can be edited or canceled until they go.
+  // (epoch ms), each person the way they chose. Scheduled ones can be edited or canceled until they go.
   saveSendLists: (siteId, lists) => apiFetch(`/sites/${siteId}/outbox-lists`, { method: "PUT", body: { lists } }),
   // Platform admins only (404 for everyone else).
   getPlatformClubs: () => apiFetch("/platform/clubs"),
@@ -229,6 +233,11 @@ export const api = {
       method: "POST",
       body: { registration_id: registrationId, donation_cents: donationCents || 0 },
     }),
+  // The signed-in parent's own cart, the same on every device: { cart: { registrations, items, version } }.
+  getCart: (siteId) => apiFetch(`/sites/${siteId}/family/billing/cart`),
+  saveCart: (siteId, cart) => apiFetch(`/sites/${siteId}/family/billing/cart`, { method: "PUT", body: cart }),
+  // A parent's cart: { registrations: [{ registration_id, donation_cents }], items, note }, one payment.
+  startCart: (siteId, cart) => apiFetch(`/sites/${siteId}/family/billing/checkout`, { method: "POST", body: { cart } }),
   // Discount codes (registrations Lambda; admins and Accounting).
   createDiscount: (siteId, fields) => apiFetch(`/sites/${siteId}/discounts`, { method: "POST", body: fields }),
   updateDiscount: (siteId, code, fields) => apiFetch(`/sites/${siteId}/discounts/${encodeURIComponent(code)}`, { method: "PUT", body: fields }),

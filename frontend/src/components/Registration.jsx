@@ -1,14 +1,21 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
-import { money, personName, priceText, statusClass, statusLabel, toCents } from "../registration.js";
-import { formatDate } from "./ClubSections.jsx";
-import { Modal } from "./Modal.jsx";
+import { money, personName, priceText, statusClass, statusLabel, termLines } from "../registration.js";
+import { lastFirst } from "../mail.js";
+import { NoteIcon, dateRange, formatDate } from "./ClubSections.jsx";
+import { BandTabs, some } from "./HomeLook.jsx";
+import { IconButton } from "./Icons.jsx";
+import { ConfirmModal, Modal } from "./Modal.jsx";
+import { usePages } from "./Pager.jsx";
+import RecordSection from "./RecordSection.jsx";
+import { DonationPick, cartHref } from "./Cart.jsx";
+import { addRegistration, changeCart, useCart } from "../cart.js";
 
 // Parents' Registration (registrations Lambda). A program may have waivers
 // to sign, questions to answer and a discount code; once submitted, the fee
-// (plus a donation, when a non-profit club asks) can be paid right away
-// through the online checkout (PayModal; billing Lambda), else it's billed
-// when the club accepts.
+// goes in the family's cart (Cart.jsx), to pay with anything else at once;
+// unpaid, it's billed when the club accepts. PayModal pays one by itself: a
+// donation with a free program, or any fee on a backend without the cart.
 
 // One entry per child (the family has a player row per team).
 function uniqueChildren(children) {
@@ -29,15 +36,18 @@ const isActive = (r) => ACTIVE.includes(r.status);
 const isChild = (r, c) => r.family_id === c.family_id && (r.player_id === c.player_id || personName(r).toLowerCase() === personName(c).toLowerCase());
 const taken = (registrations, divisionId, c) => registrations.some((r) => isActive(r) && r.division_id === divisionId && isChild(r, c));
 
-// Registers a child (`preset`, or one picked here, or a new one) for one of
-// the program's divisions (`division`, or one picked here).
-function RegisterModal({ siteId, data, program, division: first, preset, onClose, onDone }) {
+// Registers a child (one of the family's, or a new one) for one of the
+// program's divisions they aren't registered in yet.
+function RegisterModal({ siteId, data, program, onClose, onDone }) {
   const children = uniqueChildren(data.children);
-  const [familyId, setFamilyId] = useState(preset?.family_id || data.families[0]?.family_id || "");
-  const [divisionId, setDivisionId] = useState(first?.division_id || program.divisions[0]?.division_id || "");
-  const division = program.divisions.find((d) => d.division_id === divisionId) || program.divisions[0];
-  const mine = children.filter((c) => c.family_id === familyId && !taken(data.registrations, divisionId, c));
-  const [playerId, setPlayerId] = useState(preset?.player_id || (first ? mine[0]?.player_id : "") || "new");
+  const [familyId, setFamilyId] = useState(data.families[0]?.family_id || "");
+  const divisionsFor = (c) => program.divisions.filter((d) => !c || !taken(data.registrations, d.division_id, c));
+  const mine = children.filter((c) => c.family_id === familyId && divisionsFor(c).length);
+  const [picked, setPlayerId] = useState("");
+  const playerId = picked === "new" || mine.some((c) => c.player_id === picked) ? picked : mine[0]?.player_id || "new";
+  const divisions = divisionsFor(mine.find((c) => c.player_id === playerId));
+  const [divisionId, setDivisionId] = useState("");
+  const division = divisions.find((d) => d.division_id === divisionId) || divisions[0];
   const [child, setChild] = useState({ first_name: "", last_name: "", birth_date: "" });
   const [note, setNote] = useState("");
   const [answers, setAnswers] = useState({});
@@ -95,30 +105,19 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
         <strong>
           {program.name} · {division.name}
         </strong>
-        {division.schedule && <span>{division.schedule}</span>}
+        {(division.schedule || program.schedule) && <span>{division.schedule || program.schedule}</span>}
         {program.location && <span>{program.location}</span>}
+        {program.summary && <span>{program.summary}</span>}
       </div>
       <div className="stack">
-        {!first && program.divisions.length > 1 && (
-          <label className="field">
-            Division
-            <select value={divisionId} onChange={(e) => setDivisionId(e.target.value)}>
-              {program.divisions.map((d) => (
-                <option key={d.division_id} value={d.division_id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {data.families.length > 1 && !preset && (
+        {data.families.length > 1 && (
           <label className="field">
             Family
             <select
               value={familyId}
               onChange={(e) => {
                 setFamilyId(e.target.value);
-                setPlayerId("new");
+                setPlayerId("");
               }}
             >
               {data.families.map((f) => (
@@ -129,7 +128,6 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
             </select>
           </label>
         )}
-        {!preset && (
         <label className="field">
           Child
           <select value={playerId} onChange={(e) => setPlayerId(e.target.value)}>
@@ -142,7 +140,6 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
             <option value="new">Add a child…</option>
           </select>
         </label>
-        )}
         {playerId === "new" && (
           <div className="field-grid">
             <label className="field half">
@@ -158,6 +155,18 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
               <input type="date" value={child.birth_date} onChange={(e) => setChild({ ...child, birth_date: e.target.value })} />
             </label>
           </div>
+        )}
+        {program.divisions.length > 1 && (
+          <label className="field">
+            Division
+            <select value={division.division_id} onChange={(e) => setDivisionId(e.target.value)}>
+              {divisions.map((d) => (
+                <option key={d.division_id} value={d.division_id}>
+                  {[d.name, d.team, programPrice({ divisions: program.divisions }).startsWith("From") && priceText(d, true), d.full && "full: waitlist"].filter(Boolean).join(" · ")}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {(program.questions || []).map((q) => (
           <label className="field" key={q.question_id}>
@@ -233,14 +242,45 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
           </div>
         )}
       </div>
+      <PaymentTerms fees={{ ...division, fee_cents: discount ? discount.fee_cents : division.fee_cents }} terms={data.terms} />
       <p className="muted small">
         {division.full
-          ? "This division is full: you'll join the waitlist, and the club will let you know if a spot opens."
+          ? "It's full: you'll join the waitlist, and the club will let you know if a spot opens."
           : data.online
-            ? "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
+            ? data.cart
+              ? "The club reviews each registration. The registration fee goes in your cart, to pay now or later."
+              : "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
             : "The club reviews each registration. The registration fee is billed when the club accepts it."}
       </p>
     </Modal>
+  );
+}
+
+// When each fee is due, and by when the club must receive it (the club's
+// payment terms).
+function PaymentTerms({ fees, terms }) {
+  const lines = termLines(fees, terms);
+  if (!lines.length) return null;
+  const dated = lines.some((l) => l.received);
+  return (
+    <section className="reg-terms">
+      <h3>Payment terms</h3>
+      <table>
+        <thead>
+          <tr><th>Fee</th><th>Due</th>{dated && <th>Received by</th>}</tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.fee}><td>{l.fee}</td><td>{l.due}</td>{dated && <td>{l.received || "—"}</td>}</tr>
+          ))}
+        </tbody>
+      </table>
+      {fees.monthly_cents > 0 && (
+        <p className="muted small">
+          Monthly fees start the month your child is accepted, or when the season starts if that&apos;s later, and are added to Billing on the due day.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -250,17 +290,9 @@ function RegisterModal({ siteId, data, program, division: first, preset, onClose
 function PayModal({ siteId, registration, program, onClose }) {
   const donation = program?.donation;
   const fee = registration.fee_cents || 0;
-  const [pick, setPick] = useState(""); // "", a suggested amount in cents, or "other"
-  const [other, setOther] = useState("");
+  const [gift, setGift] = useState(0); // null while what's typed isn't an amount
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  let gift = 0;
-  let giftError = "";
-  try {
-    gift = pick === "other" ? (other.trim() ? toCents(other, "Donation") : 0) : Number(pick) || 0;
-  } catch (e) {
-    giftError = e.message;
-  }
   const total = fee + gift;
 
   async function pay() {
@@ -283,7 +315,7 @@ function PayModal({ siteId, registration, program, onClose }) {
         <>
           {error && <span className="modal-footer-error">{error}</span>}
           <button className="btn" onClick={onClose} disabled={busy}>{fee ? "Pay later" : "No thanks"}</button>
-          <button className="btn btn-primary" onClick={pay} disabled={busy || !!giftError || total < 100}>
+          <button className="btn btn-primary" onClick={pay} disabled={busy || gift === null || total < 100}>
             {busy ? "Opening checkout…" : `Pay ${money(total)}`}
           </button>
         </>
@@ -303,178 +335,61 @@ function PayModal({ siteId, registration, program, onClose }) {
           </div>
         )}
       </div>
-      {donation && (
-        <fieldset className="reg-donation">
-          <legend>Add a donation?</legend>
-          {donation.message && <p>{donation.message}</p>}
-          <div className="chips">
-            {[["", "No donation"], ...donation.amounts.map((a) => [String(a), money(a)]), ["other", "Other amount"]].map(([v, l]) => (
-              <button key={v} type="button" className={pick === v ? "chip on" : "chip"} aria-pressed={pick === v} onClick={() => setPick(v)}>
-                {l}
-              </button>
-            ))}
-          </div>
-          {pick === "other" && (
-            <label className="field">
-              Donation ($)
-              <input inputMode="decimal" value={other} onChange={(e) => setOther(e.target.value)} />
-            </label>
-          )}
-          {giftError && <p className="error-text">{giftError}</p>}
-          <p className="muted small">The club is a non-profit. A donation is optional and doesn't affect the registration.</p>
-        </fieldset>
-      )}
+      {donation && <DonationPick donation={donation} onChange={setGift} />}
       <p className="muted small">If the club declines the registration, the fee stays as credit on your family's account until the club refunds it.</p>
     </Modal>
   );
 }
 
-const programStatus = (program) =>
-  program.state === "open" ? "Open" : program.state === "upcoming" ? `Opens ${formatDate(program.registration_opens)}` : "Closed";
-
-// The selected program: per child, their active registrations and the
-// divisions still open to them (several per program, each once).
-function ProgramProfile({ siteId, program, data, setData, onRegister, onPay }) {
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const open = program.state === "open";
-  const status = programStatus(program);
-  const active = data.registrations.filter((r) => r.program_id === program.program_id && isActive(r));
-  const children = uniqueChildren(data.children);
-  // Registrations for a child the portal no longer lists still show.
-  const others = active.filter((r) => !children.some((c) => isChild(r, c)));
-  const groups = [
-    ...children.map((c) => ({ key: c.player_id, child: c, name: personName(c), teams: c.teams.filter(Boolean), regs: active.filter((r) => isChild(r, c)) })),
-    ...others.map((r) => ({ key: r.registration_id, name: personName(r), teams: [], regs: [r] })),
-  ];
-
-  async function withdraw(r) {
-    setBusy(r.registration_id);
-    setError("");
-    try {
-      const saved = await api.withdrawRegistration(siteId, r.registration_id);
-      setData((d) => ({ ...d, registrations: d.registrations.map((x) => (x.registration_id === saved.registration_id ? saved : x)) }));
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  const price = (d) => (
-    <div className="reg-price">
-      <strong>{d.fee_cents || !d.monthly_cents ? money(d.fee_cents) : `${money(d.monthly_cents)}/month`}</strong>
-      <span className="muted small">
-        {d.fee_cents > 0 && d.monthly_cents > 0 && `+ ${money(d.monthly_cents)}/month${d.months ? ` × ${d.months}` : ""} · `}
-        {d.full ? "Full · waitlist" : "Per player"}
-      </span>
-    </div>
-  );
-
-  return (
-    <article className="player-profile">
-      <div className="players-heading">
-        <div>
-          <h2>{program.name}</h2>
-          <span className="muted">{program.season || "Program"}</span>
-        </div>
-        <span className={open ? "pill reg-open" : "pill"}>{status}</span>
-      </div>
-      <dl className="player-stats">
-        <div><dt>Dates</dt><dd>{program.start_date || program.end_date ? `${formatDate(program.start_date)} – ${formatDate(program.end_date)}` : "—"}</dd></div>
-        <div><dt>Location</dt><dd>{program.location || "—"}</dd></div>
-        <div><dt>Register by</dt><dd>{program.registration_closes ? formatDate(program.registration_closes) : "—"}</dd></div>
-        <div><dt>Divisions</dt><dd>{program.divisions.length}</dd></div>
-      </dl>
-      {program.summary && <p>{program.summary}</p>}
-      <section>
-        <div className="players-heading">
-          <h3>Your registrations</h3>
-          {open && program.divisions.length > 0 && (
-            <button className="btn btn-sm" onClick={() => onRegister({ program })}>+ Register another child</button>
-          )}
-        </div>
-        {groups.map((g) => {
-          const available = open && g.child ? program.divisions.filter((d) => !g.regs.some((r) => r.division_id === d.division_id)) : [];
-          if (!g.regs.length && !available.length) return null;
-          return (
-            <div className="reg-child" key={g.key}>
-              <h4>
-                {g.name}
-                {g.teams.length > 0 && <span className="muted small"> · {g.teams.join(", ")}</span>}
-              </h4>
-              {g.regs.map((r) => {
-                const division = program.divisions.find((d) => d.division_id === r.division_id);
-                return (
-                  <div className="reg-division reg-mine" key={r.registration_id}>
-                    <strong>{division?.name || "Division"}</strong>
-                    <span>{division?.schedule || ""}</span>
-                    <div className="reg-price">
-                      <strong>{priceText(r, true)}</strong>
-                      <span className="muted small">
-                        {r.paid_ahead
-                          ? "Paid"
-                          : r.fee_cents
-                            ? r.status === "accepted"
-                              ? "Registration fee: see Billing"
-                              : "Billed when the club accepts"
-                            : ""}
-                        {r.discount_code ? ` · code ${r.discount_code}` : ""}
-                      </span>
-                    </div>
-                    <span className="reg-actions">
-                      <span className={statusClass(r.status)}>{statusLabel(r.status)}</span>
-                      {r.pay_now && (
-                        <button className="btn btn-sm btn-primary" onClick={() => onPay({ registration: r, program })}>
-                          {r.fee_cents ? "Pay now" : "Donate"}
-                        </button>
-                      )}
-                      {r.status !== "accepted" && (
-                        <button className="btn btn-sm btn-ghost" disabled={busy === r.registration_id} onClick={() => withdraw(r)}>
-                          Withdraw
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-              {available.map((d) => (
-                <div className="reg-division" key={d.division_id}>
-                  <strong>{d.name}</strong>
-                  <span>{[d.team, d.schedule].filter(Boolean).join(" · ")}</span>
-                  {price(d)}
-                  <button className="btn btn-primary btn-sm" aria-label={`Register ${g.name} for ${program.name} ${d.name}`}
-                    onClick={() => onRegister({ program, division: d, preset: g.child })}>
-                    {d.full ? "Waitlist" : "Register"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          );
-        })}
-        {!active.length && !open && <p className="muted small">{status === "Closed" ? "Registration is closed." : `Registration ${status.toLowerCase()}.`}</p>}
-        {!groups.length && open && <p className="muted small">Register a child to get started.</p>}
-        {error && <p className="error-text">{error}</p>}
-      </section>
-    </article>
-  );
+// "$150 + $90/mo", or "From …" when the divisions differ.
+function programPrice(program) {
+  const prices = [...new Set(program.divisions.map((d) => priceText(d, true)))];
+  if (prices.length < 2) return prices[0] || "—";
+  const cheapest = [...program.divisions].sort((a, b) => a.fee_cents - b.fee_cents || a.monthly_cents - b.monthly_cents)[0];
+  return `From ${priceText(cheapest, true)}`;
 }
+const uniqueText = (values) => [...new Set(values.filter(Boolean))].join(", ");
+const nameOf = (r) => lastFirst({ name: personName(r) });
+
+// What's left to pay for a registration, in a word or two.
+const paymentText = (r, inCart) =>
+  r.paid_ahead ? "Paid" : !r.fee_cents || !isActive(r) ? "—" : inCart ? "In your cart" : r.status === "accepted" ? "See Billing" : "Billed when accepted";
 
 // `onFamilyChanged`: a child added here changed the family (its revision and
 // children), so the portal reloads it before My Family or Players save.
-export default function Registration({ siteId, onFamilyChanged }) {
+export default function Registration({ site, onFamilyChanged }) {
+  const siteId = site.site_id;
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [view, setView] = useState("");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
-  const [registering, setRegistering] = useState(null);
+  const [registering, setRegistering] = useState(null); // a program
   const [paying, setPaying] = useState(null); // { registration, program }
+  const [withdrawing, setWithdrawing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [withdrawError, setWithdrawError] = useState("");
   const [notice, setNotice] = useState("");
+  const cart = useCart(siteId);
 
   useEffect(() => {
     api.getMyRegistrations(siteId).then(setData, (e) => setError(e.message));
   }, [siteId]);
+
+  const programOf = (r) => data.programs.find((p) => p.program_id === r.program_id);
+  const divisionOf = (r) => programOf(r)?.divisions.find((d) => d.division_id === r.division_id);
+  const q = search.trim().toLowerCase();
+  const found = (...texts) => !q || texts.filter(Boolean).join(" ").toLowerCase().includes(q);
+  // Closed programs come only for registrations' names.
+  const open = (data?.programs || []).filter((p) => p.state !== "closed");
+  const mine = data ? data.registrations.filter(isActive) : [];
+  const shownView = view || (open.length || !mine.length ? "open" : "mine");
+  const programs = open.filter((p) => found(p.name, p.season, p.location));
+  // Withdrawn and declined ones last, in gray.
+  const registrations = data
+    ? [...data.registrations].sort((a, b) => isActive(b) - isActive(a) || (b.created_at || 0) - (a.created_at || 0)).filter((r) => found(personName(r), programOf(r)?.name, divisionOf(r)?.name))
+    : [];
+  const [programRows, programPager] = usePages(programs, q);
+  const [mineRows, minePager] = usePages(registrations, q);
 
   function done({ players, ...saved }, program) {
     // Offer to pay right away (the fee, and a donation if asked).
@@ -492,66 +407,134 @@ export default function Registration({ siteId, onFamilyChanged }) {
         : `${personName(saved)}'s registration was sent. The club will review it.`
     );
     setRegistering(null);
-    setSelected(saved.program_id);
-    if (payable) setPaying({ registration: row, program });
+    // A waitlisted child's fee waits too: the cart button is there for it.
+    if (payable && data.cart && saved.fee_cents > 0) {
+      if (saved.status !== "waitlisted") changeCart(siteId, (c) => addRegistration(c, saved.registration_id));
+    } else if (payable) setPaying({ registration: row, program });
     if (players?.length) onFamilyChanged?.();
+  }
+
+  async function withdraw() {
+    setBusy(true);
+    setWithdrawError("");
+    try {
+      const saved = await api.withdrawRegistration(siteId, withdrawing.registration_id);
+      setData((d) => ({ ...d, registrations: d.registrations.map((x) => (x.registration_id === saved.registration_id ? saved : x)) }));
+      changeCart(siteId, (c) => ({ ...c, registrations: c.registrations.filter((id) => id !== saved.registration_id) }));
+      setNotice(`${personName(saved)}'s registration was withdrawn.`);
+      setWithdrawing(null);
+    } catch (e) {
+      setWithdrawError(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (error) return <p className="error-text">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
 
-  const mineBy = (id) => data.registrations.filter((r) => r.program_id === id && isActive(r));
-  const available = data.programs.filter((p) => p.state !== "closed");
-  // Closed programs come only for registrations' names, so show them under
-  // My registrations.
-  const shownView = view || (available.length || !data.registrations.some(isActive) ? "open" : "mine");
-  const programs = (shownView === "mine" ? data.programs.filter((p) => mineBy(p.program_id).length) : available)
-    .filter((p) => [p.name, p.season, p.location].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
-  const program = programs.find((p) => p.program_id === selected) || programs[0];
-
-  return (
-    <div className="players-page">
-      <div className="players-heading">
-        <h1>Registration</h1>
-      </div>
-      <p className="muted">
-        Register your children for the club's programs. The club reviews each registration
-        {data.online ? "; you can pay the fee when you register or later from Billing." : "; the fee is billed when it's accepted."}
-      </p>
-      {notice && (
+  const shared = {
+    title: "Registration",
+    intro: `Register your children for the club's programs. The club reviews each registration${
+      data.online ? (data.cart ? "; fees go in your cart, so you can pay for everything at once." : "; you can pay the fee when you register or later from Billing.") : "; the fee is billed when it's accepted."}`,
+    band: {
+      site,
+      note: open.some((p) => p.state === "open") ? `${some(open.filter((p) => p.state === "open").length, "program")} open.` : "No programs are open right now.",
+      below: (
+        <BandTabs label="Registration" value={shownView} onChange={(v) => { setView(v); setSearch(""); }}
+          tabs={[["open", "Programs", "clipboard", open.length], ["mine", "My registrations", "users", mine.length]]} />
+      ),
+      notice: notice && (
         <p className="reg-notice" role="status">
           {notice}
+          {data.cart && cart.registrations.length > 0 && <> <a href={cartHref(siteId)}>Go to your cart</a></>}
         </p>
-      )}
-      <div className="player-layout">
-        <aside className="player-directory">
-          <input type="search" aria-label="Search programs" placeholder="Program, season or location" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <select aria-label="Show" value={shownView} onChange={(e) => setView(e.target.value)}>
-            <option value="open">Open programs</option>
-            <option value="mine">My registrations ({data.registrations.filter(isActive).length})</option>
-          </select>
-          <div className="player-list" aria-label="Programs">
-            {programs.map((p) => {
-              const count = mineBy(p.program_id).length;
-              return (
-                <button key={p.program_id} aria-pressed={program === p} onClick={() => setSelected(p.program_id)}>
-                  <strong>{p.name}</strong>
-                  <span>{[p.season, programStatus(p), count && `${count} registered`].filter(Boolean).join(" · ")}</span>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-        {program ? (
-          <ProgramProfile key={program.program_id} siteId={siteId} program={program} data={data} setData={setData} onRegister={setRegistering} onPay={setPaying} />
-        ) : (
-          <p className="muted">
-            {search ? "No programs match this search." : shownView === "mine" ? "No registrations yet. Pick an open program to register a child." : "No programs are open for registration right now."}
-          </p>
-        )}
+      ),
+    },
+    compact: true,
+    canAdd: false,
+    canEdit: () => false,
+    canDelete: () => false,
+    toolbar: (
+      <div className="list-filters">
+        <input type="search" aria-label="Search" placeholder={shownView === "open" ? "Program, season or location" : "Child or program"} value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
-      {registering && <RegisterModal siteId={siteId} data={data} {...registering} onClose={() => setRegistering(null)} onDone={done} />}
+    ),
+  };
+
+  return (
+    <>
+      {shownView === "open" ? (
+        <RecordSection
+          {...shared}
+          listTitle="Programs"
+          items={programRows}
+          rowKey={(p) => p.program_id}
+          rowClass={(p) => (p.state === "open" ? "" : "past")}
+          onOpen={(p) => p.state === "open" && p.divisions.length && setRegistering(p)}
+          emptyText={q ? "No programs match." : "No programs are open for registration right now."}
+          footer={programPager}
+          columns={[
+            {
+              label: "Program", lead: true,
+              render: (p) => <span className="game-name"><strong>{p.name}</strong>{(p.summary || p.season) && <NoteIcon text={[p.season, p.summary].filter(Boolean).join("\n")} />}</span>,
+            },
+            { label: "Dates", render: (p) => <span className="one-line">{dateRange(p.start_date, p.end_date)}</span> },
+            { label: "Divisions", render: (p) => <span className="clip">{uniqueText(p.divisions.map((d) => (d.full ? `${d.name} (full)` : d.name))) || "—"}</span> },
+            { label: "Schedule", render: (p) => <span className="clip">{uniqueText([p.schedule, ...p.divisions.map((d) => d.schedule)]) || "—"}</span> },
+            { label: "Where", render: (p) => <span className="clip">{p.location || "—"}</span> },
+            { label: "Price", num: true, hint: "For each child.", render: (p) => <span className="one-line">{programPrice(p)}</span> },
+            {
+              label: "Register by",
+              render: (p) => p.state === "upcoming" ? <span className="one-line pill">Opens {formatDate(p.registration_opens)}</span>
+                : <span className="one-line">{p.registration_closes ? formatDate(p.registration_closes) : "—"}</span>,
+            },
+          ]}
+          rowActions={(p) => p.state === "open" && p.divisions.length > 0 && (
+            <button className="btn btn-sm btn-primary" aria-label={`${p.divisions.every((d) => d.full) ? "Join the waitlist" : "Register"} for ${p.name}`} onClick={() => setRegistering(p)}>{p.divisions.every((d) => d.full) ? "Waitlist" : "Register"}</button>
+          )}
+        />
+      ) : (
+        <RecordSection
+          {...shared}
+          listTitle="My registrations"
+          items={mineRows}
+          rowKey={(r) => r.registration_id}
+          rowClass={(r) => (isActive(r) ? "" : "past")}
+          emptyText={q ? "No registrations match." : "No registrations yet. Pick an open program to register a child."}
+          footer={minePager}
+          columns={[
+            { label: "Child", lead: true, render: (r) => <span className="game-name"><strong>{nameOf(r)}</strong></span> },
+            { label: "Program", render: (r) => <span className="clip">{programOf(r)?.name || "—"}</span> },
+            { label: "Division", render: (r) => <span className="clip">{divisionOf(r)?.name || "—"}</span> },
+            { label: "Schedule", render: (r) => <span className="clip">{divisionOf(r)?.schedule || programOf(r)?.schedule || "—"}</span> },
+            { label: "Price", num: true, render: (r) => <span className="one-line" title={r.discount_code ? `Code ${r.discount_code}` : undefined}>{priceText(r, true)}</span> },
+            { label: "Fee", hint: "The registration fee. Monthly fees are billed as they come due.", render: (r) => <span className="one-line">{paymentText(r, cart.registrations.includes(r.registration_id))}</span> },
+            { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
+          ]}
+          rowActions={(r) => (
+            <>
+              {isActive(r) && r.pay_now && (r.fee_cents > 0 && data.cart ? (
+                !cart.registrations.includes(r.registration_id) && (
+                  <button className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>
+                )
+              ) : (
+                <button className="btn btn-sm btn-primary" onClick={() => setPaying({ registration: r, program: programOf(r) })}>{r.fee_cents ? "Pay now" : "Donate"}</button>
+              ))}
+              {["pending", "waitlisted"].includes(r.status) && (
+                <IconButton icon="trash" label="Withdraw" className="danger" onClick={() => { setWithdrawError(""); setWithdrawing(r); }} />
+              )}
+            </>
+          )}
+        />
+      )}
+      {registering && <RegisterModal siteId={siteId} data={data} program={registering} onClose={() => setRegistering(null)} onDone={done} />}
       {paying && <PayModal siteId={siteId} {...paying} onClose={() => setPaying(null)} />}
-    </div>
+      {withdrawing && (
+        <ConfirmModal title="Withdraw registration?" confirmLabel="Withdraw" busy={busy} error={withdrawError}
+          message={`${personName(withdrawing)} will be taken off ${[programOf(withdrawing)?.name, divisionOf(withdrawing)?.name].filter(Boolean).join(", ") || "the program"}. You can register again while it's open.`}
+          onConfirm={withdraw} onClose={() => setWithdrawing(null)} />
+      )}
+    </>
   );
 }

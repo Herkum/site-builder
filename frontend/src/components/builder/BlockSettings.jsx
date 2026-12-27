@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { isBanner } from "../../render/render.js";
 import { BLOCK_TYPES } from "../../blockTypes.js";
 import { FieldList } from "../Fields.jsx";
-import { blockLayoutFields } from "../WebsiteStyleSections.jsx";
+import { Icon } from "../Icons.jsx";
+import { blockLayoutFields, cardFields } from "../WebsiteStyleSections.jsx";
 import { changedKeys } from "./useEditHistory.js";
 
 // The form a block edits with: its own, or for a retired block the one
@@ -31,192 +33,152 @@ function shown(fields, values, clubData) {
     .map((f) => (typeof f.options === "function" ? { ...f, options: f.options(clubData) } : f));
 }
 
-// The Button section's header: the button's words, or that there's none.
+// The button's note: the button's words, or that there's none.
 function buttonSummary(values) {
   const words = "moreText" in values ? values.moreText : values.buttonText;
   const text = "show_button" in values ? (values.show_button === true ? words || "Button" : "") : words;
   return text ? `“${text}”` : "None";
 }
 
-// A choice's label, short enough for a section header: "Cards: date
-// tiles" -> "Cards", "Normal (a section heading)" -> "Normal".
-function shortChoice(field, value) {
-  const options = Array.isArray(field.options) ? field.options : [];
-  const option = options.find(([v]) => v === (value ?? "")) || options[0];
-  return option ? option[1].split(/: | \(|, /)[0] : "";
-}
+// Settings under "Background and button": the button's, what goes
+// under the block's items, and (unless it is one) the banner's.
+const MORE_FIELDS = ["show_button", "buttonText", "buttonUrl", "moreText", "moreUrl", "note"];
+const BUTTON_FIELDS = MORE_FIELDS.slice(0, 5);
 
-// A section's note when it has no note of its own: what its first choice
-// is set to.
-function choiceNote(fields, values) {
-  const field = fields.find((f) => f.type === "select");
-  return field ? shortChoice(field, values[field.name]) : "";
-}
+// Another block that opens a page: its heading in the club-color banner
+// (render.js isHeaded).
+const OPENING_BANNER = {
+  name: "banner",
+  label: "Club-color heading",
+  type: "select",
+  onOff: ["", "off"],
+  hint: "The heading of a page's first block sits on your primary color, edge to edge, with your sport's field or court.",
+};
 
-// Settings sections in order (Layout last); a field's `group` picks one,
-// default Content.
-const SETTINGS_GROUPS = [
-  { id: "content", title: "Content" },
-  { id: "cards", title: "Cards", note: (v) => `${(v.items || []).length} cards` },
-  { id: "photos", title: "Photos", note: (v, f) => choiceNote(f, v) },
-  { id: "show", title: "What to show", note: (v, f) => allChoicesNote(f, v) },
-  { id: "people", title: "People", note: (v, f) => choiceNote(f, v) },
-  { id: "players", title: "Teams", note: (v) => {
-    const n = Array.isArray(v.teams) ? v.teams.length : 0;
-    return n ? `${n} team${n === 1 ? "" : "s"}` : "None chosen";
-  } },
-  { id: "display", title: "Display", note: (v, f) => choiceNote(f, v) },
-  { id: "button", title: "Button", note: (v) => buttonSummary(v) },
-];
+// Heading first, then how it's displayed with what that choice needs (a
+// carousel's controls, say), then the rest as listed.
+const rank = (field) => ({ heading: 0, heading_size: 1, layout: 2, arrows: 3, seconds: 3, calendar: 3 })[field.name] ?? 4;
 
-// Every choice in a section, e.g. "All teams · Upcoming", with a
-// checklist as how many of its items are on ("4 shown").
-function allChoicesNote(fields, values) {
-  return fields
-    .map((f) => (f.type === "select" ? shortChoice(f, values[f.name]) : f.type === "checklist" ? `${(values[f.name] || []).length} shown` : ""))
-    .filter(Boolean)
-    .join(" · ");
-}
-
-// A box with an on/off switch in its title (Background, Border): `toggle` is
-// the switch, the rest show below while showIf allows. No switch, no box.
+// Settings with a switch of their own (Background, Border): `toggle` is the
+// switch, the rest show under it while showIf allows. No switch, nothing.
 function ToggleBox({ fields, props, onChange }) {
   const toggle = fields.find((f) => f.toggle);
   if (!toggle) return null;
   const rest = fields.filter((f) => f !== toggle);
   return (
-    <fieldset className="settings-box">
-      <legend>
-        <label className="checkbox switch">
+    <div className={rest.length ? "settings-box on" : "settings-box"}>
+      <label className="switch-row">
+        <span>{toggle.label}</span>
+        <span className="checkbox switch">
           <input type="checkbox" checked={props[toggle.name] === true} onChange={(e) => onChange({ ...props, [toggle.name]: e.target.checked })} />
-          {toggle.label}
-        </label>
-      </legend>
+        </span>
+      </label>
       {rest.length > 0 && <FieldList visual fields={rest} values={props} onChange={onChange} />}
-    </fieldset>
+    </div>
   );
 }
 
-// One of the settings' sections: a header that opens and closes it, with a
-// short note of what's set inside.
-export function Section({ id, title, note, open, onToggle, children }) {
+// A section that folds: its title (and, folded, a note of what's set).
+function Fold({ id, title, note, open, onToggle, children }) {
   return (
-    <section className={open ? "settings-section open" : "settings-section"}>
-      <h3>
-        <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-          <span className="settings-caret" aria-hidden="true">
-            {open ? "▾" : "▸"}
-          </span>
-          {title}
-          {note && <span className="summary-note">{note}</span>}
-        </button>
-      </h3>
-      <div id={id} hidden={!open}>
-        {children}
-      </div>
+    <section className="block-fold">
+      <button type="button" className="more-toggle" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+        {title}
+        {note && !open && <span className="summary-note">{note}</span>}
+        <Icon name="chevron" size={18} />
+      </button>
+      {open && (
+        <div id={id} className="block-more">
+          {children}
+        </div>
+      )}
     </section>
   );
 }
 
-// The selected block's settings in sections, each opening and closing on
-// its own (the first starts open for each block), so opening one never
-// folds another and moves the panel under the pointer. onChange(nextBlock,
-// undoKey).
-export default function BlockSettings({ block, theme, clubData, onChange }) {
+// The selected block's settings: heading, display and options, then the Layout section (alignment, width, spacing; starts
+// open) and the background and button (starts folded).
+// onChange(nextBlock, undoKey). `opens`: "home" or "page" for a page's first block.
+export default function BlockSettings({ block, opens = "", theme, clubData, onChange }) {
   const { type, values } = blockForm(block);
-  // [id, section] pairs in the block's own order (its `sectionOrder` in
-  // blockTypes.js: ids first, in that order), else as listed (Layout last).
-  const sectionOrder = BLOCK_TYPES[type].sectionOrder || [];
-  const rank = (id) => (sectionOrder.includes(id) ? sectionOrder.indexOf(id) : sectionOrder.length);
-  const orderSections = (pairs) =>
-    pairs
-      .map((pair, i) => [...pair, i])
-      .sort((a, b) => rank(a[0]) - rank(b[0]) || a[2] - b[2])
-      .map(([, section]) => section);
-  const all = BLOCK_TYPES[type].fields;
+  const def = BLOCK_TYPES[type];
   const props = block.props || {};
-  // The layout fields of the block it is (or becomes, for an older one).
+  const [layoutOpen, setLayoutOpen] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => setMoreOpen(false), [block.id]);
+
+  // The layout fields of the block it is (or becomes, for an older one):
+  // text alignment, width and spacing, and the background and border boxes.
   const layoutAll = blockLayoutFields(type, theme).filter((f) => !f.showIf || f.showIf(props));
-  // The block's background and border (Layout props) are set in its Content
-  // section, each in its own box (ToggleBox).
-  const backgroundFields = layoutAll.filter((f) => f.background);
-  const contentFields = layoutAll.filter((f) => f.content);
+  const alignFields = layoutAll.filter((f) => f.content);
   const layoutFields = layoutAll.filter((f) => !f.background && !f.content);
   // Text alignment: a block from before it shows its older Layout
-  // alignment, which the first change replaces.
-  const alignView = { ...props, content_align: props.content_align || props.layout_align || "" };
+  // alignment, which the first change replaces (a banner ignores that one).
+  const banner = type === "content" && isBanner(values, { opens });
+  const older = banner ? "" : props.layout_align;
+  const alignView = { ...props, content_align: props.content_align || older || "" };
+
+  // An older block becomes its new block on its first edit.
+  // The banner switch shows whether it is one: unset, that goes by where the
+  // block is, and stays unset until it's switched. A Background color or photo
+  // takes its place, so switching it on switches that off.
+  const seen = type === "content" ? { ...values, banner: banner ? "on" : "off" } : values;
+  const edit = (next) => {
+    let saved = next;
+    if (type === "content") {
+      if (next.banner === seen.banner) saved = { ...next, banner: values.banner };
+      else if (next.banner === "on" && !isBanner(next, { opens })) saved = { ...next, layout_bg_on: false };
+      if (saved.banner === undefined) delete saved.banner;
+    }
+    onChange({ ...block, type, props: saved }, `block:${block.id}:${changedKeys(values, saved)}`);
+  };
+  const editLayout = (next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`);
   const editAlign = (next) => {
     const { layout_align, ...rest } = next; // eslint-disable-line no-unused-vars
     editLayout(rest);
   };
-  const sections = SETTINGS_GROUPS.map((group) => ({
-    ...group,
-    fields: shown(
-      all.filter((f) => (f.group || "content") === group.id),
-      values,
-      clubData,
-    ),
-  })).filter((group) => group.fields.length > 0 || group.id === "content");
-  const first = sections[0]?.id || "layout";
-  const [openSections, setOpenSections] = useState(() => new Set([first]));
-  useEffect(() => setOpenSections(new Set([first])), [block.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const customLayout = layoutFields.some((f) => props[f.name]);
-  // An older block becomes its new block on its first edit.
-  const edit = (next) => onChange({ ...block, type, props: next }, `block:${block.id}:${changedKeys(values, next)}`);
-  const editLayout = (next) => onChange({ ...block, props: next }, `layout:${block.id}:${changedKeys(props, next)}`);
-  const toggle = (id) => () =>
-    setOpenSections((was) => {
-      const next = new Set(was);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
+
+  // No banner in a column (unless its row opens the page), and the next game
+  // shows on Home's and on ones further down a page.
+  const fields = shown(def.fields, seen, clubData).filter(
+    (f) => !(f.name === "banner" && props.layout_span && !opens) && !(f.name === "next_game" && (opens === "page" || !banner))
+  );
+  // Switched off here, the banner setting stays put rather than jump away.
+  const isMore = (f) => MORE_FIELDS.includes(f.name) || (f.group === "banner" && !banner && values.banner !== "off");
+  const main = fields.filter((f) => !isMore(f)).sort((a, b) => rank(a) - rank(b));
+  const more = fields.filter(isMore);
+  const hasButton = more.some((f) => BUTTON_FIELDS.includes(f.name));
+  const cards = cardFields(type, values, theme);
+  const boxes = [
+    ...["background", "border"].map((box) => (
+      <ToggleBox key={box} fields={layoutAll.filter((f) => f.background === box)} props={props} onChange={editLayout} />
+    )),
+    cards.length > 0 && <FieldList key="cards" visual fields={cards} values={props} onChange={editLayout} />,
+  ];
+  const moreTitle = ["Background", cards.length > 0 && "cards", hasButton && "button"].filter(Boolean).join(", ").replace(/, (\w+)$/, " and $1");
   return (
-    <div className="stack">
-      <p className="muted small block-description">{BLOCK_TYPES[type].description}</p>
-      <div className="settings-sections">
-        {orderSections([
-          ...sections.map((group) => [
-            group.id,
-          <Section
-            key={group.id}
-            id={`block-${group.id}`}
-            title={group.title}
-            note={group.note ? group.note(values, group.fields) : null}
-            open={openSections.has(group.id)}
-            onToggle={toggle(group.id)}
-          >
-            {group.id !== "content" ? (
-              <FieldList visual fields={group.fields} values={values} onChange={edit} />
-            ) : (
-              <>
-                {(group.fields.length > 0 || contentFields.length > 0) && (
-                  <fieldset className="settings-box">
-                    {group.fields.length > 0 && <FieldList visual fields={group.fields} values={values} onChange={edit} />}
-                    {contentFields.length > 0 && <FieldList visual fields={contentFields} values={alignView} onChange={editAlign} />}
-                  </fieldset>
-                )}
-                {["background", "border"].map((box) => (
-                  <ToggleBox key={box} fields={backgroundFields.filter((f) => f.background === box)} props={props} onChange={editLayout} />
-                ))}
-              </>
-            )}
-          </Section>,
-          ]),
-          [
-            "layout",
-            <Section
-              key="layout"
-              id="block-layout"
-              title="Layout"
-              note={customLayout ? "Custom" : "Site default"}
-              open={openSections.has("layout")}
-              onToggle={toggle("layout")}
-            >
-              <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
-            </Section>,
-          ],
-        ])}
-      </div>
+    <div className="block-form">
+      {main.length > 0 && <FieldList visual fields={main} values={seen} onChange={edit} />}
+      <Fold id="block-layout" title="Layout" open={layoutOpen} onToggle={() => setLayoutOpen(!layoutOpen)}>
+        {alignFields.length > 0 && <FieldList visual fields={alignFields} values={alignView} onChange={editAlign} />}
+        <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
+        {opens === "page" && type !== "content" && type !== "html" && values.heading && <FieldList visual fields={[OPENING_BANNER]} values={props} onChange={editLayout} />}
+      </Fold>
+      {/* Nothing but the background to set: no need to fold it. */}
+      {more.length === 0 ? (
+        <div className="block-more block-background">{boxes}</div>
+      ) : (
+        <Fold
+          id="block-more"
+          title={moreTitle}
+          note={hasButton && buttonSummary(values)}
+          open={moreOpen}
+          onToggle={() => setMoreOpen(!moreOpen)}
+        >
+          {boxes}
+          <FieldList visual fields={more} values={seen} onChange={edit} />
+        </Fold>
+      )}
     </div>
   );
 }

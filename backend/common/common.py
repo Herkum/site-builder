@@ -22,6 +22,9 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 PACIFIC = "America/Los_Angeles"
+# Club Info's sport (Sport in Club Info; labels in frontend/src/clubSports.js).
+CLUB_SPORTS = ("", "baseball", "basketball", "bowling", "cheer", "cross_country", "dance", "field_hockey", "flag_football", "football", "golf", "gymnastics", "ice_hockey", "lacrosse", "rugby", "skiing", "soccer", "softball", "swimming", "tennis", "track", "volleyball", "beach_volleyball", "water_polo", "wrestling", "multi", "other")
+
 CLUB_TIME_ZONES = (
     "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
     PACIFIC, "America/Anchorage", "America/Adak", "Pacific/Honolulu",
@@ -87,10 +90,17 @@ def json_body(event):
     return json.loads(event.get("body") or "{}", parse_float=Decimal)
 
 
+def caller_claims(event):
+    """The signed-in person's sub, email and email_verified: from our own
+    authorizer (functions/authorizer) or API Gateway's Cognito one (api.tf)."""
+    authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
+    return (authorizer.get("jwt") or {}).get("claims") or authorizer.get("lambda") or {}
+
+
 def caller_email(event):
     # Access is granted by email, so only a verified one counts (claims arrive
     # as strings).
-    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt", {}).get("claims", {})
+    claims = caller_claims(event)
     email = (claims.get("email") or "").strip().lower()
     if not email or str(claims.get("email_verified")).lower() != "true":
         return None
@@ -132,6 +142,14 @@ def _lower(value):
 def club_today(site):
     """Today's date (ISO) in the club's time zone."""
     return datetime.now(timezone.utc).astimezone(ZoneInfo(club_timezone(site))).date().isoformat()
+
+
+def store_for_sale(site, today):
+    """The store's items on sale: switched on, and between their start and
+    end dates (both days included; either may be empty). Mirrors `_store` in
+    renderer.py and `forSale` in home.js."""
+    return [i for i in (site.get("info") or {}).get("store") or []
+            if i.get("on") == "on" and (i.get("start_date") or "") <= today <= (i.get("end_date") or "9999")]
 
 
 def family_sign_in_emails(family):
@@ -216,13 +234,47 @@ def player_may_sign_in(player, today):
 DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
 
 
+def sponsor_levels(site):
+    """The club's levels with details, each with its `level_id` (levels
+    saved before ids go by their name). Two may share a name: the same level
+    for different dates."""
+    levels = site.get("sponsor_levels")
+    rows = [lv for lv in levels if isinstance(lv, dict) and lv.get("name")] if isinstance(levels, list) else []
+    return [dict(lv, level_id=lv.get("level_id") or lv["name"]) for lv in rows]
+
+
+def sponsor_level(levels, sponsor):
+    """A sponsor's level among sponsor_levels(), or None: by its `level_id`,
+    or by name for sponsors saved before ids."""
+    wanted = sponsor.get("level_id")
+    if wanted:
+        return next((lv for lv in levels if lv["level_id"] == wanted), None)
+    tier = sponsor.get("tier")
+    return next((lv for lv in levels if lv["level_id"] == tier), None) or next((lv for lv in levels if lv["name"] == tier), None)
+
+
+def with_level_dates(site, sponsors):
+    """Sponsors with the dates they show on the website: their level's.
+    Dates of a sponsor's own, from before levels had them all, can only
+    shorten that (the later start, the earlier end), so one that had ended
+    stays ended."""
+    levels = sponsor_levels(site)
+    rows = []
+    for s in sponsors:
+        level = sponsor_level(levels, s) or {}
+        starts = [d for d in (level.get("start_date"), s.get("start_date")) if d]
+        ends = [d for d in (level.get("end_date"), s.get("end_date")) if d]
+        rows.append(dict(s, start_date=max(starts, default=""), end_date=min(ends, default="")))
+    return rows
+
+
 MAX_TEAM_PARENTS = 6
 
-# No Players + Coaches group (messages Lambda) for Under-14 teams: a
-# division naming an age of 14 or younger ("14U", "U12", "U-10",
-# "Under 14", "12 & Under") never has one. Divisions without an age
+# No Players + Coaches group (messages Lambda) for teams of 13U and
+# younger: a division naming such an age ("13U", "U12", "U-10",
+# "Under 13", "12 & Under") never has one. Divisions without an age
 # ("Varsity", "") may. Same patterns in frontend/src/teams.js.
-PLAYERS_GROUP_MIN_AGE = 15
+PLAYERS_GROUP_MIN_AGE = 14
 _DIVISION_AGE_RES = [re.compile(p, re.IGNORECASE | re.ASCII) for p in (
     r"\b(\d{1,2})[ -]?u\b",
     r"\bu[ -]?(\d{1,2})\b",
@@ -327,6 +379,24 @@ def keep_preview(row, field):
     photo, preview = str(row.get(field) or ""), str(row.get(f"{field}_preview") or "")
     stem = photo.rsplit(".", 1)[0] if "." in photo.rsplit("/", 1)[-1] else ""
     row[f"{field}_preview"] = preview if stem and preview == f"{stem}.preview.jpg" else ""
+
+
+MAX_TAGS, TAG_LIMIT = 6, 30
+
+
+def clean_tags(value):
+    """The labels on a game, event, story or album, each once whatever its
+    case: (tags, error)."""
+    if not isinstance(value or [], list):
+        return None, "Invalid labels."
+    cleaned = []
+    for tag in value or []:
+        tag = str(tag).strip()[:TAG_LIMIT]
+        if tag and tag.lower() not in {t.lower() for t in cleaned}:
+            cleaned.append(tag)
+    if len(cleaned) > MAX_TAGS:
+        return None, f"Up to {MAX_TAGS} labels."
+    return cleaned, None
 
 
 def query_all(table, site_id, **extra):
@@ -568,6 +638,7 @@ def public_programs(programs, seasons):
             "name": str(p.get("name") or ""),
             "summary": str(p.get("summary") or ""),
             "location": str(p.get("location") or ""),
+            "schedule": str(p.get("schedule") or ""),
             "season": str(season.get("name") or ""),
             "status": p["status"],
             "opens": str(p.get("registration_opens") or season.get("registration_opens") or ""),
@@ -582,6 +653,15 @@ def public_programs(programs, seasons):
 
 
 # Billing (billing and tasks Lambdas).
+def payment_terms(site):
+    """The club's payment terms (Billing; site.billing_settings): monthly
+    fees are due on `due_day` and must be received by `received_day` (0 = no
+    date set, so never overdue); a registration fee is due when the child is
+    accepted and must be received within `fee_days` (0 = no date set)."""
+    s = (site or {}).get("billing_settings") or {}
+    return {"due_day": int(s.get("due_day") or 1), "received_day": int(s.get("received_day") or 0), "fee_days": int(s.get("fee_days") or 0)}
+
+
 def statement(entries, today):
     """Per-family figures from its live entries: balance, overdue amount,
     and each charge's paid amount and status (paid, partial, due,
@@ -607,6 +687,19 @@ def statement(entries, today):
             "charges": status}
 
 
+def billed_and_paid_into(entries, registration, today):
+    """Whether an accepted registration's fee is on the family's statement
+    and other payments have gone toward it (a check, say). The rest is paid
+    from Billing: its whole fee again would be too much."""
+    mine = [e for e in entries if e.get("family_id") == registration.get("family_id")]
+    # Another registration paid ahead, not billed yet: that money is for it.
+    billed = {e.get("registration_id") for e in mine if e.get("kind") == "charge" and not e.get("voided_at")}
+    mine = [e for e in mine if e.get("kind") == "charge" or not e.get("registration_id") or e["registration_id"] in billed]
+    charge = next((e for e in mine if e.get("kind") == "charge" and not e.get("voided_at")
+                   and e.get("registration_id") == registration["registration_id"]), None)
+    return bool(charge) and statement(mine, today)["charges"][charge["entry_id"]]["paid_cents"] > 0
+
+
 # Email (test mode). No SES yet: every email goes to one SNS topic
 # (EMAIL_TOPIC_ARN, Terraform `email_test_to`) whose only subscriber is the
 # test inbox, whoever it was meant for; the body says who that was. Unset =
@@ -623,8 +716,12 @@ def app_link(hash_route=""):
 
 # Email and text rules (docs/architecture.md, Email and texts):
 # - ContactPrefs (`site_id` + address) holds each address's choices: email
-#   `email_opt_out` (optional emails only), text `sms_opt_in` with its
-#   `sms_consent` record. Rows under site_id "*" are platform-wide: an
+#   `email_opt_out` (announcements and other optional emails: on unless
+#   turned off) and `email_chat` (team conversations: off unless turned on);
+#   text `sms_opt_in` with its `sms_consent` record, then `sms_updates`
+#   (announcements: on once agreed, unless turned off) and `sms_chat`.
+#   Reminders: `remind_game`, `remind_practice`, `remind_event` ("" off,
+#   day, hours or both), sent by `email_remind` and/or `sms_remind`. Rows under site_id "*" are platform-wide: an
 #   email address that bounced or complained (`email_suppressed`), a phone
 #   that texted STOP (`sms_stopped`; one shared number, so every club).
 # - Account emails (invites, registrations, receipts) always send, except
@@ -708,16 +805,19 @@ def _publish(subject, message):
         return False
 
 
-def send_email(to, subject, body, *, site=None, optional=False):
+def send_email(to, subject, body, *, site=None, optional=False, kind="updates"):
     """Sends an email to the addresses in `to` (in test mode: the test
     inbox). `optional`: not about the person's own account, so opted-out
-    addresses are skipped and each copy carries an unsubscribe link.
+    addresses are skipped and each copy carries an unsubscribe link; `kind`
+    "chat" (conversations) and "remind" (reminders) go only to
+    addresses that asked for them.
     Returns how many addresses it went to."""
     recipients = sorted({str(e).strip().lower() for e in (to or []) if str(e or "").strip()})
     site_id = (site or {}).get("site_id")
     recipients = [r for r in recipients if not contact_pref(PLATFORM, r).get("email_suppressed")]
     if optional:
-        recipients = [r for r in recipients if site_id and not contact_pref(site_id, r).get("email_opt_out")]
+        wants = (lambda p: not p.get("email_opt_out")) if kind == "updates" else (lambda p: p.get(f"email_{kind}") is True)
+        recipients = [r for r in recipients if site_id and wants(contact_pref(site_id, r))]
     if not recipients:
         return 0
     # SNS subjects: printable ASCII, no newlines, up to 100 characters.
@@ -757,12 +857,19 @@ def sms_quiet_warning(site, when=None):
             "consider scheduling it for the morning.")
 
 
-def send_sms_bulk(site, phones, body):
-    """Texts every allowed phone (test mode: one email to the test inbox
-    listing them). Returns (sent phones, {reason: count} skipped)."""
+def sms_wanted(site, phone, kind):
+    """Whether a phone that agreed to texts wants this kind of them."""
+    pref = contact_pref(site["site_id"], normalize_phone(phone))
+    return pref.get("sms_updates") is not False if kind == "updates" else pref.get(f"sms_{kind}") is True
+
+
+def send_sms_bulk(site, phones, body, kind="updates"):
+    """Texts every allowed phone that wants this `kind` (test mode: one
+    email to the test inbox listing them). Returns (sent phones,
+    {reason: count} skipped)."""
     sent, skipped = [], {}
     for phone in sorted({normalize_phone(p) or str(p) for p in phones if p}):
-        why = sms_allowed(site, phone)
+        why = sms_allowed(site, phone) or ("" if sms_wanted(site, phone, kind) else "chose not to get these by text")
         if why:
             skipped[why] = skipped.get(why, 0) + 1
         else:
@@ -816,6 +923,10 @@ def club_staff_emails(site_id, roles):
 # fields sent, never their values. One decorator on each handler, so a new
 # route is covered without remembering to log it. Written after the change
 # (best effort: a failed log write is printed, not raised).
+#
+# Something that didn't go through but matters (a declined card, a second try
+# at paying the same thing) is logged when the handler's response has `audit`:
+# {outcome, reason, ...}, kept on the row. It never reaches the caller.
 AUDIT_METHODS = ("POST", "PUT", "DELETE")
 
 
@@ -823,21 +934,24 @@ def audited(handler):
     @functools.wraps(handler)
     def wrapper(event, context):
         response = handler(event, context)
+        note = response.pop("audit", None) if isinstance(response, dict) else None
         try:
-            _audit(event, response, handler.__module__)
+            _audit(event, response, handler.__module__, note)
         except Exception as e:  # noqa: BLE001 - logging never fails the request
             print(json.dumps({"audit_failed": repr(e)}))
         return response
     return wrapper
 
 
-def _audit(event, response, module):
+def _audit(event, response, module, note=None):
     http = ((event or {}).get("requestContext") or {}).get("http") or {}
     params = dict((event or {}).get("pathParameters") or {})
     site_id = params.pop("site_id", None)
     status = (response or {}).get("statusCode", 0)
-    if http.get("method") not in AUDIT_METHODS or not site_id or not 200 <= status < 300 or not os.environ.get("AUDIT_TABLE_NAME"):
+    if http.get("method") not in AUDIT_METHODS or not site_id or not (note or 200 <= status < 300) or not os.environ.get("AUDIT_TABLE_NAME"):
         return
+    if str(event.get("routeKey") or "").endswith("/family/billing/cart"):
+        return  # saved with every change to it: only paying is worth a line
     if http.get("method") == "DELETE" and not params and (event.get("routeKey") == "DELETE /sites/{site_id}"
                                                           or module.startswith("sites")):
         return  # club deletion: its log was archived to S3 and deleted with it
@@ -858,4 +972,5 @@ def _audit(event, response, module):
         "targets": {k: str(v) for k, v in params.items() if v},
         "fields": sorted(str(k) for k in body)[:50] if isinstance(body, dict) else [],
         "status": status,
+        **(note or {}),
     })

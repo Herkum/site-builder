@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import (keep_preview, ROSTER_FIELDS, access_blocked, app_link, apply_roster, audited, caller_email, caller_families, club_staff_emails, club_today, family_guardians, family_pending, family_player_ids, family_players, family_sign_in_emails, family_signs_in, guardian_extras, json_body, json_response, query_all, refresh_site, save_family, save_player, send_email, sync_person, valid_date)
+from common import (keep_preview, ROSTER_FIELDS, access_blocked, app_link, apply_roster, audited, caller_claims, caller_email, caller_families, club_staff_emails, club_today, family_guardians, family_pending, family_player_ids, family_players, family_sign_in_emails, family_signs_in, guardian_extras, json_body, json_response, query_all, refresh_site, save_family, save_player, send_email, sync_person, valid_date)
 
 dynamodb = boto3.resource("dynamodb")
 sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
@@ -122,6 +122,7 @@ def _family_view(family):
 def _mark_seen(site_id, email, today):
     """Records the day a family email last opened the portal (on its Family
     index rows for this club), so admins can spot emails nobody uses."""
+    today = today.isoformat()  # DynamoDB has no date type
     try:
         for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
             if link.get("site_id") == site_id and link.get("last_seen") != today:
@@ -484,7 +485,7 @@ def handler(event, context):
             player = next((p for p in access["player"] if p["player_id"] == player_id), None)
         if player is None:
             return json_response(404, {"error": "not found"})
-        sub = event["requestContext"]["authorizer"]["jwt"]["claims"].get("sub")
+        sub = caller_claims(event).get("sub")
         return _update_child(site_id, player, json_body(event), email, sub, parent=parent)
 
     return json_response(400, {"error": "unsupported request"})

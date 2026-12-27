@@ -6,16 +6,36 @@
   `us-west-2`; every resource is prefixed `site-builder-`. Override
   `aws_profile` for another account.
 - `aws sso login --profile basketball-website` when the session expires.
-- Optional `infra/terraform.tfvars` (gitignored): `google_client_id` /
-  `google_client_secret` add "Sign in with Google"; then register the
-  `google_idp_redirect_uri_to_register_in_google_console` output on the
-  Google OAuth client. `email_test_to` sends every email to that one
+- Optional `infra/terraform.tfvars` (gitignored): sign-in providers (below).
+  `email_test_to` sends every email to that one
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
 - `platform_admins` (terraform.tfvars, list of emails): who approves new
   clubs and takes sites down at `#/platform`. Unset = new clubs publish
   without approval. `max_clubs_per_account` (default 3).
+
+## Sign in with Google, Microsoft or Amazon
+
+Straight with each, not through Cognito, which keeps email + password
+(docs/architecture.md, "Signing in"). Each is off until both of its values
+are in `infra/terraform.tfvars`. Deploy this code once with none set, then
+add them and `terraform apply` again: that switches every API route from API
+Gateway's Cognito check to our `authorizer` Lambda.
+
+All three need the same redirect address: the `signin_redirect_uri` output
+(the app's own address, with the `/` at the end).
+
+| | Where to register | Settings | tfvars |
+| --- | --- | --- | --- |
+| Google | Google Cloud Console: OAuth client, Web application | Authorized redirect URI. Publish the consent screen, or only its test users get in | `google_client_id`, `google_client_secret` |
+| Microsoft | Azure, Entra ID, App registrations | Accounts: "any organizational directory and personal Microsoft accounts". Redirect URI as **Web**. A client secret: it expires, note the date. Token configuration, optional claims on the **ID** token: `email` and `xms_edov` (if it isn't in the list, add it to `optionalClaims.idToken` in the Manifest) | `microsoft_client_id`, `microsoft_client_secret` |
+| Amazon | developer.amazon.com, Login with Amazon: security profile | Allowed Return URLs, under Web Settings | `amazon_client_id`, `amazon_client_secret` |
+
+When one fails, the `signin` Lambda's log has the provider's own reason.
+
+Local dev has no such buttons: sign in with email (switching accounts needs
+that anyway).
 
 ## Terraform state in S3 (prepared, not migrated)
 

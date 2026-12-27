@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FILE_TYPES, api, playerFiles } from "../api.js";
+import { FILE_TYPES, api } from "../api.js";
 import { IconButton } from "./Icons.jsx";
 import { Modal } from "./Modal.jsx";
 
@@ -83,21 +83,6 @@ export function FilesList({ siteId, owner, files, actions, emptyText = "No files
   );
 }
 
-export function PlayerFilesModal({ siteId, player, isAdmin, onClose }) {
-  const name = [player.first_name, player.last_name].filter(Boolean).join(" ") || "Player";
-  return (
-    <FilesModal
-      siteId={siteId}
-      owner={playerFiles(player.player_id)}
-      title={name}
-      isAdmin={isAdmin}
-      onClose={onClose}
-      who={`only club admins, ${name}'s coaches, and the parents of families ${name} is linked to (Parents) can download these.`}
-      emptyText="No files yet. Add a contract, medical form, or anything else for this player."
-    />
-  );
-}
-
 // The files of one owner in a dialog: `who` says who can download them.
 export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, canAdd, onClose }) {
   return (
@@ -171,7 +156,7 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
   return (
     <>
       <p className="muted small">
-        Private: {who} {isAdmin ? "Every change and download is logged below." : "Downloads are logged."}
+        Private: {who} {isAdmin ? `Every change and download is logged ${showLog ? "below" : "in Access/Logs"}.` : "Downloads are logged."}
       </p>
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (

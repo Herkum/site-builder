@@ -37,4 +37,21 @@ export function priceText({ fee_cents: fee = 0, monthly_cents: monthly = 0, mont
   return per || money(fee);
 }
 
+export const ordinal = (n) => `${n}${n > 10 && n < 14 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+
+// The club's payment terms for a division's fees, a line each:
+// { fee, due, received }. `received` is "" while the club has set no
+// date (Billing, Payment terms). Nothing from a server without terms.
+export function termLines({ fee_cents: fee = 0, monthly_cents: monthly = 0 }, terms) {
+  if (!terms) return [];
+  return [
+    fee > 0 && { fee: "Registration fee", due: "When the club accepts", received: terms.fee_days ? `Within ${terms.fee_days} days` : "" },
+    monthly > 0 && {
+      fee: "Monthly fee",
+      due: `${ordinal(terms.due_day)} of each month`,
+      received: terms.received_day ? `${ordinal(terms.received_day)} of the month` : "",
+    },
+  ].filter(Boolean);
+}
+
 export const personName = (p) => [p?.first_name, p?.last_name].filter(Boolean).join(" ") || "Child";

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../api.js";
 import { logout } from "../auth.js";
 import { workspaceHref } from "../workspaces.js";
+import { IconButton } from "./Icons.jsx";
 
 // Joining a club online (family Lambda, /family/join): someone signed in with
 // an email the club doesn't have yet adds their family (them as the parent,
@@ -74,9 +75,7 @@ export default function JoinClub({ siteId, email, club }) {
                 <input type="date" value={c.birth_date} required onChange={(e) => setChild(i, { birth_date: e.target.value })} />
               </label>
               {children.length > 1 && (
-                <button type="button" className="btn btn-sm btn-ghost join-remove" onClick={() => setChildren((list) => list.filter((_, j) => j !== i))}>
-                  Remove
-                </button>
+                <IconButton icon="trash" label="Remove child" className="danger outline join-remove" onClick={() => setChildren((list) => list.filter((_, j) => j !== i))} />
               )}
             </div>
           ))}

@@ -180,6 +180,44 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid)[0], 400)
         self.assertEqual(len(th.call(self.sites, "GET", site_id=sid)[1]["registrations"]), 5)
 
+    def test_program_capacity_schedule_and_teams(self):
+        """A program's own capacity and schedule, and the team staff pick for
+        an accepted child (`team_id`)."""
+        self.registrations = th.load_handler("registrations")
+        sid, team, other, sam = self.family_club()
+        self.assertEqual(self.program(sid, name="X", capacity=-1)[0], 400)
+        status, program = self.program(sid, name="Fall", status="open", capacity=1, schedule="Mon & Wed",
+                                       divisions=[{"name": "14U"}, {"name": "16U"}])
+        self.assertEqual((status, program["capacity"], program["schedule"]), (201, 1, "Mon & Wed"))
+        d14, d16 = (d["division_id"] for d in program["divisions"])
+        pid = program["program_id"]
+        full = lambda: [d["full"] for d in self.call("GET", "/sites/{site_id}/family/registrations", user=DAN,  # noqa: E731
+                                                     site_id=sid)[1]["programs"][0]["divisions"]]
+        self.assertEqual(full(), [False, False])
+        first = self.register(sid, program_id=pid, division_id=d16, player_id=sam["player_id"])[1]["registration_id"]
+        self.assertEqual(self.decide(sid, first, status="accepted", team_id="nope")[0], 400)
+        reg = self.decide(sid, first, status="accepted", team_id=other["team_id"])[1]
+        self.assertEqual(self.tables["Players"].items[(sid, reg["roster_player_id"])]["team_id"], other["team_id"])
+        # One spot over both divisions: now the program is full.
+        self.assertEqual(full(), [True, True])
+        ava = self.register(sid, program_id=pid, division_id=d14,
+                            child={"first_name": "Ava", "last_name": "Lee", "birth_date": "2014-03-02"})[1]
+        self.assertEqual(ava["status"], "waitlisted")
+        status, error = self.decide(sid, ava["registration_id"], status="accepted")
+        self.assertEqual((status, "Fall is full (1 of 1)" in error["error"]), (400, True), error)
+        self.assertEqual(self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid, program_id=pid, body={"capacity": 0})[0], 200)
+        self.assertEqual(self.decide(sid, ava["registration_id"], status="accepted", team_id="")[1]["roster_player_id"], "")
+
+    def test_accounting_saves_an_older_programs_form(self):
+        """Settings an older program lacks, sent as their defaults, aren't a change."""
+        sid, team, other, sam, program, *_ = self.club()
+        self.add_staff(sid, th.CAROL, "accounting")
+        body = dict(capacity=0, schedule="", divisions=program["divisions"], fee_cents=20000)
+        put = lambda b: self.call("PUT", "/sites/{site_id}/programs/{program_id}", user=th.CAROL, site_id=sid,  # noqa: E731
+                                  program_id=program["program_id"], body=b)
+        self.assertEqual(put(body)[0], 200)
+        self.assertEqual(put({**body, "capacity": 5})[0], 403)
+
     def test_accounting_sets_fees_only_in_registration(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         self.add_staff(sid, th.CAROL, "accounting")
@@ -319,6 +357,42 @@ class RegistrationTest(unittest.TestCase):
         r.club_today = lambda site: "2027-04-02"
         self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 0})
 
+    def test_payment_terms_date_the_fees(self):
+        """The club's terms (Billing): due and received-by days on registration
+        and monthly fees, in the parents' view and the family's email."""
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        r, billing = self.registrations, th.load_handler("billing")
+        site = lambda: self.tables["Sites"].items[(sid,)]  # noqa: E731
+        save = lambda **b: billing._save_settings(site(), th.CAROL, b)  # noqa: E731
+        self.assertEqual(billing._settings(site())["due_day"], 1)
+        for bad in ({"due_day": 0}, {"due_day": 29}, {"received_day": "x"}, {"due_day": 10, "received_day": 5}, {"fee_days": 61}):
+            self.assertEqual(save(**bad)["statusCode"], 400, bad)
+        self.assertEqual(save(due_day=5, received_day=15, fee_days=14, overdue_reminders="on")["statusCode"], 200)
+        self.assertEqual(save(overdue_reminders="on", every_days=7)["statusCode"], 200)  # an older editor keeps the terms
+        terms = {"due_day": 5, "received_day": 15, "fee_days": 14}
+        view = self.call("GET", "/sites/{site_id}/family/registrations", user=DAN, site_id=sid)[1]
+        self.assertEqual({k: int(v) for k, v in view["terms"].items()}, terms)
+        sent = []
+        r.send_email = lambda to, subject, body, **_k: sent.append(body)
+        r.club_today = lambda _site: "2027-01-20"
+        rid = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]["registration_id"]
+        self.assertIn("due when the club accepts; the club must receive it within 14 days of accepting", sent[-1])
+        self.assertIn("due on the 5th of each month; the club must receive it by the 15th", sent[-1])
+        self.decide(sid, rid, status="accepted")
+        entries = self.tables["Ledger"].items.values()
+        fee = next(e for e in entries if e.get("registration_id") == rid)
+        self.assertEqual((fee["date"], fee["due_date"], fee["program_id"]), ("2027-01-20", "2027-02-03", program["program_id"]))
+        # Accepted after the due day: the first month has as many days as any
+        # other; the next bills on its due day, not before.
+        r.club_today = lambda _site: "2027-02-04"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
+        r.club_today = lambda _site: "2027-02-05"
+        self.assertEqual(r.handler({"monthly_fees": True}, None), {"billed": 1})
+        monthly = sorted((e["date"], e["due_date"], e["program_id"]) for e in entries if e.get("monthly_registration_id") == rid)
+        self.assertEqual(monthly, [("2027-01-20", "2027-01-30", program["program_id"]), ("2027-02-05", "2027-02-15", program["program_id"])])
+        self.decide(sid, rid, status="declined")
+        self.assertNotIn("Payment:", sent[-1])
+
     def test_waivers_questions_codes_donations_and_paying_at_registration(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         pid = program["program_id"]
@@ -340,8 +414,24 @@ class RegistrationTest(unittest.TestCase):
         code = lambda user, **b: self.call("POST", "/sites/{site_id}/discounts", user=user, site_id=sid, body=b)  # noqa: E731
         self.assertEqual(code("mgr@example.com", code="SIB10", kind="percent", percent=10)[0], 403)
         self.assertEqual(code(th.CAROL, code="x", kind="percent", percent=10)[0], 400)
-        self.assertEqual(code(th.CAROL, code="sib10", kind="percent", percent=10, max_uses=1)[1]["code"], "SIB10")
-        self.assertEqual(code(th.ALICE, code="OLD", kind="amount", amount_cents=500, expires="2020-01-01")[0], 201)
+        self.assertEqual(code(th.CAROL, code="sib10", kind="percent", percent=10, max_uses=1, program_ids=[pid])[1]["code"], "SIB10")
+        self.assertEqual(code(th.ALICE, code="OLD", kind="amount", amount_cents=500, expires="2020-01-01", program_ids=[pid])[0], 201)
+        # A registration code names its program; one for a single family is refused to others.
+        self.assertIn("Pick the program", code(th.CAROL, code="ANY", kind="percent", percent=10)[1]["error"])
+        self.assertEqual(code(th.CAROL, code="LOST", kind="percent", percent=10, program_ids=[pid], family_id="nope")[0], 400)
+        families = {f["parent"]["email"].lower(): f["family_id"] for f in self.tables["Families"].items.values()}
+        for name, owner in (("ERINS", th.ERIN), ("DANS", th.DAN)):
+            self.assertEqual(code(th.CAROL, code=name, kind="percent", percent=10, program_ids=[pid], family_id=families[owner.lower()])[0], 201)
+        check = lambda c: self.call("POST", "/sites/{site_id}/family/registrations/code", user=th.DAN, site_id=sid,  # noqa: E731
+                                    body={"code": c, "program_id": pid, "division_id": u14})
+        self.assertIn("another family", check("ERINS")[1]["error"])
+        self.assertEqual(check("DANS")[0], 200)
+        # An older code for every program still works, and can be turned off as it is.
+        self.tables["Discounts"].items[(sid, "EVERY")] = {"site_id": sid, "code": "EVERY", "kind": "percent", "percent": 5, "active": True,
+                                                          "uses": 0, "program_ids": [], "created_at": 1}
+        self.assertEqual(check("EVERY")[0], 200)
+        put = lambda **b: self.call("PUT", "/sites/{site_id}/discounts/{code}", user=th.CAROL, site_id=sid, code="EVERY", body=b)[0]  # noqa: E731
+        self.assertEqual((put(program_ids=[], active=True), put(program_ids=[], active=False)), (400, 200))
         # The parent view: waivers, questions; no donation until the club is a non-profit.
         view = self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]
         mine = next(p for p in view["programs"] if p["program_id"] == pid)
@@ -399,6 +489,150 @@ class RegistrationTest(unittest.TestCase):
         statement = th.HandlerTest.bill(self, "GET", th.DAN, sid, family=True)[1]["families"][0]
         self.assertEqual(statement["balance_cents"], 0)  # the donation is outside the balance
         self.assertEqual(th.HandlerTest.bill(self, "GET", th.ALICE, sid)[1]["totals"]["donations_month_cents"], 2500)
+
+    def test_cart_pays_registrations_and_store_items_at_once(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        self.billing = th.load_handler("billing")
+        site = self.tables["Sites"].items[(sid,)]
+        site["info"] = {**(site.get("info") or {}), "store": [
+            {"item_id": "a1b2c3d4e5f6", "name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", "AL"], "colors": []},
+            {"item_id": "b1b2c3d4e5f6", "name": "Old hat", "price_cents": 900, "on": ""}]}
+        pay = lambda cart, user=th.DAN: th.HandlerTest.pay(self, "POST", user, sid, body={"cart": cart})  # noqa: E731
+        card = lambda pid, number="4242424242424242": th.HandlerTest.pay(self, "POST", th.DAN, sid, pid, {"card_number": number}, "/pay")  # noqa: E731
+        first = self.register(sid, program_id=program["program_id"], division_id=u14, player_id=sam["player_id"])[1]
+        second = self.register(sid, program_id=program["program_id"], division_id=clinic, player_id=sam["player_id"])[1]
+        regs = [{"registration_id": r["registration_id"]} for r in (first, second)]
+        jersey = {"item_id": "a1b2c3d4e5f6", "quantity": 2, "size": "YM", "price_cents": 1}
+        view = self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]
+        self.assertTrue(view["cart"])
+        # Refused: nothing in it, the same registration twice, someone else's, not for sale, no size.
+        for bad in ({}, "x", {"registrations": [], "items": []}, {"registrations": regs + regs[:1]},
+                    {"items": [{"item_id": "b1b2c3d4e5f6", "quantity": 1}]}, {"items": [{**jersey, "size": ""}]},
+                    {"registrations": [{**regs[0], "donation_cents": 500}]}):
+            self.assertEqual(pay(bad)[0], 400, bad)
+        self.assertEqual(pay({"registrations": [{"registration_id": "nope"}]})[0], 404)
+        self.assertEqual(pay({"registrations": regs}, th.ERIN)[0], 404)
+        self.assertEqual(self.tables["Payments"].items, {})
+        # One payment for all of it, at the club's prices.
+        fees = first["fee_cents"] + second["fee_cents"]
+        status, checkout = pay({"registrations": regs, "items": [jersey], "note": "For #7"})
+        self.assertEqual((status, checkout["amount_cents"], checkout["cart"], len(checkout["lines"])), (201, fees + 8000, True, 2), checkout)
+        tab = pay({"registrations": regs[:1]})[1]  # another tab, before this one is paid
+        self.assertEqual(card(checkout["payment_id"], "4000000000000002")[0], 402)
+        self.assertEqual(self.tables["Ledger"].items, {})
+        th.SNS.sent.clear()
+        status, paid = card(checkout["payment_id"])
+        self.assertEqual((status, paid["status"]), (200, "paid"), paid)
+        entries = sorted((e["kind"], e["amount_cents"], bool(e["family_id"]), e.get("registration_id", "")) for e in self.tables["Ledger"].items.values())
+        self.assertEqual(entries, sorted([("payment", first["fee_cents"], True, first["registration_id"]),
+                                          ("payment", second["fee_cents"], True, second["registration_id"]), ("sale", 8000, False, "")]))
+        sale = next(e for e in self.tables["Ledger"].items.values() if e["kind"] == "sale")
+        self.assertEqual((sale["description"], sale["note"], sale["items"][0]["size"]), ("Store: 2 × Jersey (YM)", "For #7", "YM"))
+        # One receipt, with every line.
+        [mail] = [m for m in th.SNS.sent if "payment received" in m["message"] or "payment received" in m.get("subject", "")]
+        for text in ("2 × Jersey (YM): $80", "registration", "For #7"):
+            self.assertIn(text, mail["message"])
+        # Paying again charges nothing: this checkout, the other tab, or a new cart.
+        card(checkout["payment_id"])
+        self.assertEqual(card(tab["payment_id"])[0], 400)
+        self.assertEqual(self.tables["Payments"].items[(sid, tab["payment_id"])]["status"], "canceled")
+        self.assertEqual(pay({"registrations": regs[:1]})[0], 400)
+        self.assertEqual(len(self.tables["Ledger"].items), 3)
+        # The two race past the check: the second records nothing at all.
+        for e in self.tables["Ledger"].items.values():
+            if e.get("registration_id") == first["registration_id"]:
+                e["voided_at"] = 1  # voided by staff: it can be paid online again
+        one, two = (pay({"registrations": regs[:1], "items": [jersey]})[1] for _ in range(2))
+        self.assertEqual(card(one["payment_id"])[1]["status"], "paid")
+        row = self.tables["Payments"].items[(sid, two["payment_id"])]
+        self.assertEqual(self.billing.record_payment(site, row, "4242", th.DAN)["status"], "canceled")
+        self.assertEqual(len(self.tables["Ledger"].items), 5)
+        # Accepted, billed and paid some other way: not offered or taken again.
+        third = self.register(sid, program_id=program["program_id"], division_id=u12, player_id=sam["player_id"])[1]
+        row = [{"registration_id": third["registration_id"]}]
+        offered = lambda: next(r for r in self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]["registrations"]  # noqa: E731
+                               if r["registration_id"] == third["registration_id"])["pay_now"]
+        self.assertTrue(offered())
+        keep = dict(self.tables["Ledger"].items)
+        if third["fee_cents"]:
+            self.decide(sid, third["registration_id"], status="accepted")
+            self.assertEqual((offered(), pay({"registrations": row})[0]), (True, 201))
+            self.tables["Ledger"].items[(sid, "check")] = {"site_id": sid, "entry_id": "check", "family_id": third["family_id"], "kind": "payment",
+                                                           "method": "check", "amount_cents": 10_000_000, "date": "2026-01-01", "created_at": 1}
+            self.assertFalse(offered())
+            self.assertIn("on your statement", pay({"registrations": row})[1]["error"])
+        self.tables["Ledger"].items = keep
+        # Store items alone; accepting then leaves nothing owed.
+        alone = pay({"items": [{**jersey, "quantity": 1}]})[1]
+        self.assertEqual((card(alone["payment_id"])[1]["status"], alone["amount_cents"]), ("paid", 4000))
+        for r in regs:
+            self.decide(sid, r["registration_id"], status="accepted")
+        self.assertEqual(th.HandlerTest.bill(self, "GET", th.DAN, sid, family=True)[1]["families"][0]["balance_cents"], 0)
+
+    def test_each_persons_cart_is_saved_and_staff_see_it(self):
+        sid, team, other, sam, program, u12, u14, clinic = self.club()
+        self.billing = th.load_handler("billing")
+        site = self.tables["Sites"].items[(sid,)]
+        hat = {"item_id": "b1b2c3d4e5f6", "name": "Hat", "price_cents": 900, "on": "on"}
+        site["info"] = {**(site.get("info") or {}), "store": [
+            {"item_id": "a1b2c3d4e5f6", "name": "Jersey", "price_cents": 4000, "on": "on", "sizes": ["YM", "AL"], "colors": []}, hat]}
+
+        def cart(method="GET", user=th.DAN, body=None):
+            e = th.event(method, user=user, body=body, site_id=sid)
+            e["routeKey"] = f"{method} /sites/{{site_id}}/family/billing/cart"
+            result = self.billing.handler(e, None)
+            return result["statusCode"], json.loads(result["body"])
+
+        carts = lambda: th.HandlerTest.bill(self, "GET", th.ALICE, sid)[1]["carts"]  # noqa: E731
+        reg = self.register(sid, program_id=program["program_id"], division_id=u14, player_id=sam["player_id"])[1]
+        rid = reg["registration_id"]
+        empty = {"registrations": [], "items": [], "version": ""}
+        self.assertEqual(cart(), (200, {"cart": empty}))
+        self.assertEqual((cart(user=th.CAROL)[0], cart("PUT", th.CAROL, empty)[0], carts()), (404, 404, []))
+        jersey = {"item_id": "a1b2c3d4e5f6", "quantity": 2, "size": "YM", "price_cents": 1}
+        logged = len(self.tables["AuditLog"].items)
+        status, saved = cart("PUT", body={"registrations": [rid, rid, 5, "someone-elses"], "version": "", "items": [
+            jersey, {"item_id": hat["item_id"], "quantity": 1}, {"item_id": "gone", "quantity": 1}, {**jersey, "quantity": 99}, "x"]})
+        self.assertEqual(status, 200, saved)
+        saved = saved["cart"]
+        self.assertEqual((saved["registrations"], [(i["name"], i["price_cents"], i["quantity"]) for i in saved["items"]]),
+                         ([rid, "someone-elses"], [("Jersey", 4000, 2), ("Hat", 900, 1)]))
+        self.assertEqual(cart()[1]["cart"], saved)
+        self.assertEqual(len(self.tables["AuditLog"].items), logged)  # no line per change
+        self.assertEqual(cart(user=th.ERIN)[1]["cart"], empty)
+        # The family's other parent has a cart of their own, and is named.
+        family = next(f for f in self.tables["Families"].items.values() if f["family_id"] == reg["family_id"])
+        contacts = [*(family.get("contacts") or []), {"name": "Pat Lee", "email": "Pat@Example.com", "can_sign_in": True}]
+        self.assertEqual(th.call(self.families, "PUT", body={"contacts": contacts}, site_id=sid, family_id=family["family_id"])[0], 200)
+        self.assertEqual(cart(user="pat@example.com")[1]["cart"], empty)
+        self.assertEqual(cart("PUT", "pat@example.com", {**empty, "items": [{"item_id": hat["item_id"], "quantity": 3}]})[0], 200)
+        self.assertEqual(cart()[1]["cart"], saved)
+        self.assertEqual({(c["email"], c["name"], c["total_cents"]) for c in carts()},
+                         {("pat@example.com", "Pat Lee", 2700), (th.DAN, family["parent"]["name"], reg["fee_cents"] + 8900)})
+        mine = cart(user="pat@example.com")[1]["cart"]
+        self.assertEqual(cart("PUT", "pat@example.com", {**empty, "version": mine["version"]})[0], 200)
+        for bad in ({}, {"registrations": "x", "items": []}, {"registrations": [], "items": [jersey] * 31}):
+            self.assertEqual(cart("PUT", body=bad)[0], 400, bad)
+        # An older copy doesn't overwrite it: it gets the newer one back.
+        for seen in ("", "old"):
+            status, newer = cart("PUT", body={**empty, "version": seen})
+            self.assertEqual((status, newer["cart"]), (409, saved))
+        # Staff see what could be paid for now, at today's prices.
+        [row] = carts()
+        self.assertEqual((row["total_cents"], len(row["lines"]), len(row["items"]), row["email"]), (reg["fee_cents"] + 8900, 1, 2, th.DAN), row)
+        self.assertIn("registration", row["lines"][0]["label"])
+        hat["on"] = ""
+        self.assertEqual([i["name"] for i in carts()[0]["items"]], ["Jersey"])
+        hat["on"] = "on"
+        # Paying takes out what was paid; what was added meanwhile stays.
+        bought = {"registrations": [{"registration_id": rid}], "items": [{**jersey, "quantity": 1}]}
+        checkout = th.HandlerTest.pay(self, "POST", th.DAN, sid, body={"cart": bought})[1]
+        self.assertEqual(th.HandlerTest.pay(self, "POST", th.DAN, sid, checkout["payment_id"], {"card_number": "4242424242424242"}, "/pay")[1]["status"], "paid")
+        now = cart()[1]["cart"]
+        self.assertEqual((now["registrations"], [(i["name"], i["quantity"]) for i in now["items"]]), (["someone-elses"], [("Jersey", 1), ("Hat", 1)]))
+        self.assertNotEqual(now["version"], saved["version"])
+        self.assertEqual(cart("PUT", body={**empty, "version": now["version"]})[0], 200)
+        self.assertEqual(carts(), [])
 
     def test_new_families_join_online_then_register(self):
         sid, team, other, sam, program, u12, u14, clinic = self.club()

@@ -11,14 +11,25 @@ locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
 schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 
 # Saved venues: schedule rows point at one by location_id, resolved at render
-# time, so a rename updates every row.
+# time, so a rename updates every row. `address` is the whole line (maps, the
+# website); `street`, `city`, `state` and `zip` are its parts, and make it
+# when they're sent. Locations from before the parts have the line only.
 TEXT_LIMITS = {"name": 100, "address": 200}
+PART_LIMITS = {"street": 100, "city": 60, "state": 20, "zip": 12}
 
 
 def _apply_fields(location, body):
     for field, limit in TEXT_LIMITS.items():
         if field in body:
             location[field] = str(body.get(field) or "").strip()[:limit]
+    if any(part in body for part in PART_LIMITS):
+        for part, limit in PART_LIMITS.items():
+            location[part] = str(body.get(part, location.get(part)) or "").strip()[:limit]
+        state_zip = " ".join(filter(None, (location["state"], location["zip"])))
+        location["address"] = ", ".join(filter(None, (location["street"], location["city"], state_zip)))
+    elif "address" in body:
+        for part in PART_LIMITS:  # typed as one line: its old parts are wrong now
+            location.pop(part, None)
     if not location.get("name"):
         return "Give the location a name."
     return None

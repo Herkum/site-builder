@@ -2,29 +2,53 @@ import { useCallback, useEffect, useState } from "react";
 import { api, familyFiles, playerFiles } from "../api.js";
 import { currentEmail } from "../auth.js";
 import ContactPreferences from "./ContactPreferences.jsx";
-import { ACTIONS, FAMILY_ROLES, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
+import { ACTIONS, FAMILY_ROLES, WORKSPACES, currentAction, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { formatDate, gameMatchup, gameResult, replaceIn, timeRange, todayIso } from "./ClubSections.jsx";
 import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./PlayersPage.jsx";
 import Registration from "./Registration.jsx";
 import Messages from "./Messages.jsx";
-import SendMessage from "./SendMessage.jsx";
 import Signups from "./Signups.jsx";
+import { StoreSection } from "./StoreOrder.jsx";
+import { CartSection } from "./Cart.jsx";
+import { cartCount, useCart } from "../cart.js";
+import { pullCart } from "../cartSync.js";
 import { FamilyBilling } from "./Billing.jsx";
 import { FilesModal } from "./PlayerFiles.jsx";
 import { FieldList } from "./Fields.jsx";
 import { ConfirmModal } from "./Modal.jsx";
 import { guardianExtraFields, prefersLabel, teamLabel } from "../teams.js";
-import { Icon } from "./Icons.jsx";
 import RecordSection from "./RecordSection.jsx";
+import { ScreenBar } from "./TopBar.jsx";
+import { IconButton } from "./Icons.jsx";
 
 // The family portal (Parents and Players), served by the family
 // Lambda, in the Editor's shell.
 
 const fullName = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 
+// Where a game, practice or event is: a link to Google Maps when it has an
+// address, as on the website.
+function Place({ row, places }) {
+  const saved = places[row.location_id];
+  const name = saved?.name || row.location;
+  const address = saved ? saved.address : row.address;
+  if (!name && !address) return null;
+  return (
+    <div className="muted small">
+      {address ? (
+        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
+          {name || address}
+        </a>
+      ) : (
+        name
+      )}
+    </div>
+  );
+}
+
 function ScheduleList({ schedule, teamId, locations, limit = 12 }) {
   const today = todayIso();
-  const places = Object.fromEntries((locations || []).map((l) => [l.location_id, l.name]));
+  const places = Object.fromEntries((locations || []).map((l) => [l.location_id, l]));
   const rows = schedule
     .filter((g) => g.team_id === teamId || (g.kind === "event" && !g.team_id))
     .filter((g) => (g.end_date || g.date) >= today)
@@ -43,7 +67,7 @@ function ScheduleList({ schedule, teamId, locations, limit = 12 }) {
             {gameMatchup(g)}
             {g.kind === "event" && !g.team_id && <span className="muted small"> · every team</span>}
             {gameResult(g) !== "—" && <span className="pill">{gameResult(g)}</span>}
-            {(places[g.location_id] || g.location) && <div className="muted small">{places[g.location_id] || g.location}</div>}
+            <Place row={g} places={places} />
           </span>
         </li>
       ))}
@@ -93,7 +117,7 @@ function PersonModal({ person, index, onSave, onClose }) {
     <EditDetails title={person.name || (index ? "Contact" : "Parent")} onClose={onClose}
       onSave={() => onSave(index === 0 ? { parent: values } : { contacts: { [index - 1]: values } })}>
       <p className="muted small">
-        {signsIn(person, index) ? `Signs in with ${person.email || "—"}. Ask a club admin to change a sign-in email.` : "Gets club updates; doesn't sign in."}
+        {signsIn(person, index) ? `Signs in with ${person.email || "—"}. Ask a Club Manager to change a sign-in email.` : "Gets club updates; doesn't sign in."}
       </p>
       <FieldList fields={personFields(person.email)} values={values} onChange={setValues} />
     </EditDetails>
@@ -141,8 +165,8 @@ function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFi
           </span>
         </div>
         <span className="players-actions">
-          {index > 0 && onRemove && <button className="btn btn-ghost" onClick={onRemove}>Remove</button>}
-          {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit contact</button> : <span className="pill">They manage their own details</span>}
+          {index > 0 && onRemove && <IconButton icon="trash" label="Remove contact" className="danger outline" onClick={onRemove} />}
+          {onEdit ? <IconButton icon="edit" label="Edit contact" className="outline" onClick={onEdit} /> : <span className="pill">They manage their own details</span>}
         </span>
       </div>
       <dl className="player-stats">
@@ -156,7 +180,7 @@ function PersonProfile({ person, index, family, multiple, onEdit, onRemove, onFi
       {family.access_until && <p className="muted small">Your family's access runs through {formatDate(family.access_until)}.</p>}
       <section>
         <h3>Family files</h3>
-        <p className="muted small">Club admins and this family can download these files.</p>
+        <p className="muted small">Club Managers, Admins and this family can download these files.</p>
         <button className="btn" onClick={onFiles}>Family files</button>
       </section>
     </article>
@@ -191,7 +215,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
           <h2>{fullName(child)}</h2>
           <span className="muted">{team ? teamLabel(team) : "No team yet"}</span>
         </div>
-        {onEdit ? <button className="btn btn-primary" onClick={onEdit}>Edit player</button> : <span className="pill">The main parent manages this</span>}
+        {onEdit ? <IconButton icon="edit" label="Edit player" className="outline" onClick={onEdit} /> : <span className="pill">The main parent manages this</span>}
       </div>
       <dl className="player-stats">
         {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{child[key] || "—"}</dd></div>)}
@@ -212,7 +236,7 @@ function ChildProfile({ siteId, child, team, data, onSaved, onEdit, onFiles }) {
             </label>
           ) : (
             <p className="muted small">
-              {first} is under 13 (or has no birth date on file). To let them sign in, add their sign-in email with Edit player, then allow it here.
+              {first} is under 13 (or has no birth date on file). To let them sign in, add their sign-in email with the pencil above, then allow it here.
             </p>
           )}
           {message && <p className="muted small">{message}</p>}
@@ -332,17 +356,17 @@ function FamilySection({ siteId, data, setData }) {
           )}
         </aside>
         {!entry ? (
-          <p className="muted">{entries.length ? "No one matches this search." : "Your family isn't set up yet. Ask a club admin."}</p>
+          <p className="muted">{entries.length ? "No one matches this search." : "Your family isn't set up yet. Ask a Club Manager."}</p>
         ) : entry.kind === "person" ? (
           <PersonProfile person={entry.person} index={entry.index} family={entry.family} multiple={multiple}
             onEdit={mayEdit(entry.family, entry.index) ? () => setModal({ person: entry.person, index: entry.index, family: entry.family }) : null}
             onRemove={isHead(entry.family) || lower(entry.person.email) === me ? () => { setRemoveError(""); setRemoving(entry); } : null}
-            onFiles={() => setFiles({ owner: familyFiles(entry.family.family_id), title: "Family", who: "Club admins and this family can download these files." })} />
+            onFiles={() => setFiles({ owner: familyFiles(entry.family.family_id), title: "Family", who: "Club Managers, Admins and this family can download these files." })} />
         ) : (
           <ChildProfile siteId={siteId} child={entry.child} team={teamById[entry.child.team_id]} data={data}
             onSaved={(saved) => setData((d) => ({ ...d, children: replaceIn(d.children, "player_id", saved) }))}
             onEdit={isHead(entry.family) ? () => setModal({ child: entry.child }) : null}
-            onFiles={() => setFiles({ owner: playerFiles(entry.child.player_id), title: fullName(entry.child), who: "Club admins, assigned coaches and linked families can download these files." })} />
+            onFiles={() => setFiles({ owner: playerFiles(entry.child.player_id), title: fullName(entry.child), who: "Club Managers, Admins, assigned coaches and linked families can download these files." })} />
         )}
       </div>
       {modal?.person && (
@@ -376,7 +400,7 @@ function PlayerSection({ data, setData }) {
           <div className="players-heading">
             {p.photo && <img className="image-thumb" src={p.photo} alt="" />}
             <h2>{fullName(p)}</h2>
-            <button className="btn btn-primary" onClick={() => setEditing(p)}>Edit player</button>
+            <IconButton icon="edit" label="Edit player" className="outline" onClick={() => setEditing(p)} />
           </div>
           <PlayerFacts player={p} team={teamById[p.team_id]} />
           <p>{[p.height, p.weight && p.weight + " lb", p.contact_email || p.email, p.phone].filter(Boolean).join(" · ")}</p>
@@ -516,6 +540,10 @@ function TeamParentSection({ siteId, data, setData }) {
 export default function FamilyPortal({ siteId, workspace, action }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const inCart = cartCount(useCart(siteId));
+  useEffect(() => {
+    pullCart(siteId); // they may have filled it on another device
+  }, [siteId]);
 
   const load = useCallback(
     () => api.getFamily(siteId).then(setData, (e) => setError(e.message === "not found" ? "This club isn't linked to your email." : e.message)),
@@ -529,7 +557,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
   const asked = workspaceBySlug(workspace);
   const role = roles.includes(asked) ? asked : roles[0];
   const actions = openActions(role, data?.teams.some((team) => team.team_parent), data?.pending === true);
-  const section = actions.includes(action) ? action : actions[0];
+  const section = actions.includes(currentAction(action)) ? currentAction(action) : actions[0];
 
   // Keep the URL on what's shown, so reloads and links land here.
   useEffect(() => {
@@ -540,7 +568,7 @@ export default function FamilyPortal({ siteId, workspace, action }) {
     return (
       <div className="centered-page">
         <div className="login-card">
-          <p className="error-text">{error || "Ask a club admin to check your family sign-in and player links in Parents."}</p>
+          <p className="error-text">{error || "Ask a Club Manager to check your family sign-in and player links in Parents."}</p>
           <a className="btn" href="#/">
             Home
           </a>
@@ -552,27 +580,14 @@ export default function FamilyPortal({ siteId, workspace, action }) {
 
   return (
     <div className="editor">
-      <header className="topbar">
-        <div className="topbar-left">
-          <a className="btn home-button" href="#/">
-            <Icon name="home" />
-            Home
-          </a>
-          <div className="task-title">
-            <strong>
-              {data.site.name} · {ACTIONS[section]?.label || ""}
-            </strong>
-            {role && <span className="muted small">{WORKSPACES[role].label}</span>}
-          </div>
-        </div>
-      </header>
+      <ScreenBar site={data.site} name={ACTIONS[section]?.label || ""} role={WORKSPACES[role].label} />
       <main className="club-section">
         {role === "parent" && (
           <nav className="parent-sections" aria-label="Parent sections">
-            {actions.map((key) => (
+            {actions.filter((key) => key !== "cart" || inCart || section === key).map((key) => (
               <a key={key} href={workspaceHref(siteId, role, key)} aria-current={section === key ? "page" : undefined}
                 className={section === key ? "btn btn-sm btn-primary" : "btn btn-sm"}>
-                {ACTIONS[key].label}
+                {ACTIONS[key].label}{key === "cart" && inCart ? ` (${inCart})` : ""}
               </a>
             ))}
           </nav>
@@ -583,16 +598,17 @@ export default function FamilyPortal({ siteId, workspace, action }) {
             registrations; messages, sign-ups and the rest open once you're approved.
           </p>
         )}
-        {section === "registration" && <Registration siteId={siteId} onFamilyChanged={load} />}
+        {section === "registration" && <Registration site={data.site} onFamilyChanged={load} />}
         {section === "players" && <PlayersPage club={data} setClub={setData} role="parent" />}
         {section === "family" && <FamilySection siteId={siteId} data={data} setData={setData} />}
         {section === "family" && <ContactPreferences siteId={siteId} />}
         {section === "me" && <PlayerSection data={data} setData={setData} />}
         {section === "team" && <TeamParentSection siteId={siteId} data={data} setData={setData} />}
-        {section === "messages" && <Messages siteId={siteId} />}
-        {section === "send" && <SendMessage siteId={siteId} />}
-        {section === "signups" && <Signups siteId={siteId} />}
-        {section === "billing" && <FamilyBilling siteId={siteId} />}
+        {section === "messages" && <Messages siteId={siteId} site={data.site} startTab={action === "send" ? "sent" : undefined} />}
+        {section === "signups" && <Signups site={data.site} />}
+        {section === "billing" && <FamilyBilling site={data.site} />}
+        {section === "cart" && <CartSection site={data.site} />}
+        {section === "store" && <StoreSection site={data.site} />}
       </main>
     </div>
   );

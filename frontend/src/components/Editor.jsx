@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, publishedUrl } from "../api.js";
-import { BLOCK_TYPES, blockSummary, newBlock } from "../blockTypes.js";
+import { BLOCK_TYPES, blockSummary } from "../blockTypes.js";
 import { externalLink, resolveTheme, sortPages } from "../render/render.js";
 import { currentEmail } from "../auth.js";
-import { ACTIONS, ROLE_ORDER, WORKSPACES, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
+import { ACTIONS, ROLE_ORDER, WORKSPACES, currentAction, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
 import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
 import RegistrationAdmin from "./RegistrationAdmin.jsx";
 import Messages from "./Messages.jsx";
-import SendMessage from "./SendMessage.jsx";
 import StaffProfile from "./StaffProfile.jsx";
 import Signups from "./Signups.jsx";
 import Billing from "./Billing.jsx";
@@ -18,6 +17,7 @@ import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from 
 import { SponsorsSection } from "./Sponsors.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
 import { ConfirmModal } from "./Modal.jsx";
+import { ScreenBar } from "./TopBar.jsx";
 import Preview from "./Preview.jsx";
 import PublishReview from "./PublishReview.jsx";
 import BlockMenu from "./BlockMenu.jsx";
@@ -25,7 +25,8 @@ import BlockMenu from "./BlockMenu.jsx";
 import { recreatedPage, restoredFields } from "./builder/autosave.js";
 import { SAVE_LABELS, useAutosave } from "./builder/useAutosave.js";
 import { pickFields, useEditHistory } from "./builder/useEditHistory.js";
-import { publishStatus } from "./builder/publishStatus.js";
+import { publishLabel, publishStatus } from "./builder/publishStatus.js";
+import { blockKind, blockName, newBlockOf } from "./builder/blockKinds.js";
 import { applyInlineEdit, startInlineEdit } from "./builder/inlineEdit.js";
 import BlockSettings from "./builder/BlockSettings.jsx";
 import NewPageModal from "./builder/NewPageModal.jsx";
@@ -51,8 +52,8 @@ export default function Editor({ siteId, workspace, action }) {
   // Web Builder's two modes: "build" (pages and blocks) or "style" (the
   // website's default style and other site-wide settings).
   const [mode, setMode] = useState("build");
-  // The side panel is the outline; a block's settings open under it, a page's
-  // under the page when this is on (its ⋯ button).
+  // A block's settings open under it in the side panel; the page's, under its
+  // name, when this is on.
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
   // Anything saved since this editor opened, for the "not live" status
   // when the changes list isn't available.
@@ -155,7 +156,7 @@ export default function Editor({ siteId, workspace, action }) {
         const current = held.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : held[0];
         // Open at the action in the URL if this role has it, else its first.
         const actions = openActions(current);
-        const opened = actions.includes(action) ? action : actions[0] || null;
+        const opened = actions.includes(currentAction(action)) ? currentAction(action) : actions[0] || null;
         if (current && (workspaceBySlug(workspace) !== current || action !== opened)) {
           window.history.replaceState(null, "", workspaceHref(siteId, current, opened));
         }
@@ -192,7 +193,7 @@ export default function Editor({ siteId, workspace, action }) {
 
   // Back/forward between actions of the same role.
   useEffect(() => {
-    if (action && openActions(role).includes(action)) setSection(action);
+    if (action && openActions(role).includes(currentAction(action))) setSection(currentAction(action));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [action]);
 
@@ -232,8 +233,9 @@ export default function Editor({ siteId, workspace, action }) {
     setModal("addBlock");
   }
 
-  function addBlock(type) {
-    const created = newBlock(type);
+  // `kind`: one of BLOCK_KINDS (blockKinds.js).
+  function addBlock(kind) {
+    const created = newBlockOf(kind, site, pages);
     const at = insertAt ?? (block ? blocks.indexOf(block) + 1 : blocks.length);
     setBlocks([...blocks.slice(0, at), created, ...blocks.slice(at)]);
     setBlockId(created.id);
@@ -256,8 +258,7 @@ export default function Editor({ siteId, workspace, action }) {
     moveBlockTo(index, delta > 0 ? index + delta + 1 : index + delta);
   }
 
-  // A block dropped on another page's row moves to the end of that page (one
-  // undo step).
+  // Move a block to the end of another page (one undo step).
   function moveBlockToPage(index, targetId) {
     const from = latest.current.pages.find((p) => p.page_id === pageId);
     const target = latest.current.pages.find((p) => p.page_id === targetId);
@@ -268,7 +269,7 @@ export default function Editor({ siteId, workspace, action }) {
     applyPage(pageId, { blocks: from.blocks.filter((_, i) => i !== index) });
     applyPage(targetId, { blocks: [...(target.blocks || []), moved] });
     if (moved.id === blockId) setBlockId(null);
-    const name = blockSummary(moved) || BLOCK_TYPES[moved.type]?.label || "block";
+    const name = blockName(moved);
     history.setToast({ message: `Moved “${name}” to the end of ${target.title || "Untitled"}`, id: Date.now(), undo: true });
   }
 
@@ -283,7 +284,7 @@ export default function Editor({ siteId, workspace, action }) {
     const removed = blocks[index];
     if (removed.id === blockId) setBlockId(null);
     setBlocks(blocks.filter((_, i) => i !== index));
-    const name = blockSummary(removed) || BLOCK_TYPES[removed.type]?.label || "block";
+    const name = blockName(removed);
     history.setToast({ message: `Deleted “${name}”`, id: Date.now(), undo: true });
   }
 
@@ -351,10 +352,10 @@ export default function Editor({ siteId, workspace, action }) {
     selectPage(id);
   }, [selectPage]);
 
-  // The selected page's own settings (title, address, ...).
-  // Its ⋯ button opens them under the page in the outline, or closes them.
-  function openPageSettings(id) {
-    const open = id === pageId && pageSettingsOpen && !editingBlock;
+  // A page's own settings (title, address, ...), under its name in the side
+  // panel. The button by the name also closes them; `keep` only opens.
+  function openPageSettings(id, keep = false) {
+    const open = !keep && id === pageId && pageSettingsOpen && !editingBlock;
     selectPage(id);
     setPageSettingsOpen(!open);
   }
@@ -421,7 +422,7 @@ export default function Editor({ siteId, workspace, action }) {
     }
   }
 
-  // Ask before deleting a page (from its trash icon in the Outline).
+  // Ask before deleting a page (from its ⋯).
   function askDeletePage(id) {
     setDeleteId(id);
     openModal("deletePage");
@@ -591,82 +592,61 @@ export default function Editor({ siteId, workspace, action }) {
       return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations, discounts, public_programs };
     });
 
+  // insertAt can be left from a longer page.
   const where = (() => {
-    const at = insertAt ?? (block ? blocks.indexOf(block) + 1 : blocks.length);
+    const at = Math.min(insertAt ?? (block ? blocks.indexOf(block) + 1 : blocks.length), blocks.length);
     const name = page?.title || "this page";
     if (!blocks.length) return `It's the first block on ${name}.`;
     if (at === 0) return `It goes at the top of ${name}.`;
     const before = blocks[at - 1];
-    return `It goes after “${blockSummary(before) || BLOCK_TYPES[before.type]?.label || "the block above"}” on ${name}.`;
+    return `It goes after “${blockName(before)}” on ${name}.`;
   })();
 
   return (
     <div className="editor">
-      <header className="topbar">
-        {/* Only the current task: Home, where you are, and (Web Builder only)
-            its tools. Other tasks are reached from the home screen. */}
-        <div className="topbar-left">
-          <a className="btn home-button" href="#/">
-            <Icon name="home" />
-            Home
-          </a>
-          <div className="task-title">
-            <strong>
-              {site.name} · {ACTIONS[section]?.label || ""}
-            </strong>
-            {role && <span className="muted small">{WORKSPACES[role].label}</span>}
-          </div>
-          {section === "pages" && (
+      {section !== "pages" ? (
+        <ScreenBar site={site} name={ACTIONS[section]?.label || ""} role={role && WORKSPACES[role].label} />
+      ) : (
+        <header className="topbar">
+          {/* Web Builder: Home, and its tools. */}
+          <div className="topbar-left">
+            <a className="icon-button home-icon" href="#/" aria-label="Home" title="Home">
+              <Icon name="home" size={20} />
+            </a>
+            <strong className="builder-title">{site.name} website</strong>
             <div className="segmented builder-mode" role="tablist" aria-label="Web Builder">
               {[
-                ["style", "Style"],
                 ["build", "Pages"],
+                ["style", "Style"],
               ].map(([key, label]) => (
                 <button key={key} role="tab" aria-selected={mode === key} className={mode === key ? "active" : ""} onClick={() => setMode(key)}>
                   {label}
                 </button>
               ))}
             </div>
-          )}
-        </div>
-        <div className="topbar-right">
-          {section === "pages" && (
-            <button type="button" className="btn btn-ghost" onClick={() => openModal("help")}>
-              Help
-            </button>
-          )}
-          {section === "pages" && (
+          </div>
+          <div className="topbar-right">
             <span className="undo-buttons">
               <IconButton icon="undo" label="Undo (⌘Z)" disabled={!history.canUndo} onClick={history.undo} />
               <IconButton icon="undo" label="Redo (⇧⌘Z)" className="redo-button" disabled={!history.canRedo} onClick={history.redo} />
             </span>
-          )}
-          {section === "pages" && (
-            <button
-              type="button"
-              className={`publish-status status-${statusKind}`}
-              aria-live="polite"
-              title={autosave.error || (ws.publish ? "Review what's changed" : SAVE_LABELS[autosave.state])}
-              onClick={openReview}
-              disabled={!ws.publish}
-            >
-              <span className="status-dot" aria-hidden="true" />
+            <span className={`publish-status status-${statusKind}`} role="status" title={autosave.error || SAVE_LABELS[autosave.state]}>
               {statusLabel}
-            </button>
-          )}
-          {section === "pages" && site.published_at && (
-            <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
-              View live ↗
-            </a>
-          )}
-          {ws.publish && section === "pages" && (
-            <button className="btn btn-primary" onClick={openReview} disabled={publishing}>
-              {publishing ? "Publishing…" : "Publish"}
-            </button>
-          )}
-          {ws.publish && section === "pages" && <PublishMenu site={site} onUnpublish={() => openModal("unpublish")} />}
-        </div>
-      </header>
+            </span>
+            {site.published_at && (
+              <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
+                View live site
+              </a>
+            )}
+            {ws.publish && (
+              <button className="btn btn-primary" onClick={openReview} disabled={publishing}>
+                {publishing ? "Publishing…" : publishLabel({ site, changes })}
+              </button>
+            )}
+            <PublishMenu site={site} canPublish={!!ws.publish} onHelp={() => openModal("help")} onUnpublish={() => openModal("unpublish")} />
+          </div>
+        </header>
+      )}
       {(publishError || autosave.error) && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
       {section === "pages" && conflict && (
         <div className="banner-conflict" role="alert">
@@ -711,13 +691,12 @@ export default function Editor({ siteId, workspace, action }) {
               canManage={roles.includes("admin") || roles.includes("club_manager")}
               canSetFees={roles.includes("admin") || roles.includes("accounting")}
             />}
-          {section === "messages" && <Messages siteId={siteId} />}
-          {section === "send" && <SendMessage siteId={siteId} />}
+          {section === "messages" && <Messages siteId={siteId} site={site} startTab={action === "send" ? "sent" : undefined} />}
           {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
-          {section === "signups" && <Signups siteId={siteId} />}
-          {section === "billing" && <Billing siteId={siteId} />}
-          {section === "tasks" && <Tasks siteId={siteId} roles={roles} />}
-          {section === "activity" && <Activity siteId={siteId} />}
+          {section === "signups" && <Signups site={site} />}
+          {section === "billing" && <Billing club={club} />}
+          {section === "tasks" && <Tasks site={site} roles={roles} />}
+          {section === "activity" && <Activity site={site} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
           {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}
           {section === "info" && (
@@ -741,11 +720,12 @@ export default function Editor({ siteId, workspace, action }) {
           </aside>
         )}
         <aside className="panel panel-left builder-panel" hidden={mode === "style"} aria-label="Pages and blocks">
-          {/* The outline of pages and blocks. A selected block's settings
-              open right under it, a page's under the page (its ⋯ button). */}
+          {/* The page being edited and its blocks. A selected block's
+              settings open right under it, the page's under its name. */}
           <PageOutline
             pages={pages}
             pageId={pageId}
+            siteName={site.name}
             blocks={blocks}
             selectedBlockId={editingBlock ? blockId : null}
             pageSettingsOpen={pageSettingsOpen && !editingBlock}
@@ -773,8 +753,8 @@ export default function Editor({ siteId, workspace, action }) {
               editingBlock && (
                 <BlockSettings
                   block={block}
+                  opens={blocks[0]?.id !== block.id ? "" : !page.path ? "home" : theme.page_title || page.path.includes("/") ? "" : "page"}
                   theme={theme}
-                  site={site}
                   clubData={clubData}
                   onChange={(next, key) => setBlocks(blocks.map((b) => (b.id === block.id ? next : b)), key)}
                 />
@@ -787,17 +767,17 @@ export default function Editor({ siteId, workspace, action }) {
         <main className="preview-pane">
           <div className="preview-toolbar">
             <div className="preview-toolbar-left">
-              <select className="page-picker" aria-label="Page to preview" value={pageId || ""} onChange={(e) => selectPage(e.target.value)}>
-                {sortedPages.map((p) => (
-                  <option key={p.page_id} value={p.page_id}>
-                    {p.title || "Untitled"} · /{p.path}
-                  </option>
-                ))}
-              </select>
-              {mode === "build" && (
-                <button className="btn btn-sm" onClick={() => setModal("addPage")}>
-                  + Page
-                </button>
+              {/* Pages mode picks the page in the side panel. */}
+              {mode === "style" ? (
+                <select className="page-picker" aria-label="Page to preview" value={pageId || ""} onChange={(e) => selectPage(e.target.value)}>
+                  {sortedPages.map((p) => (
+                    <option key={p.page_id} value={p.page_id}>
+                      {p.title || "Untitled"} · /{p.path}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="preview-hint">{page?.link ? "" : "Click a block to edit it"}</span>
               )}
             </div>
             <div className="device-toggle" role="group" aria-label="Preview size">
@@ -827,7 +807,7 @@ export default function Editor({ siteId, workspace, action }) {
               selectedBlockId={mode === "style" ? null : blockId}
               selectedLabel={
                 mode === "build" && block && BLOCK_TYPES[block.type]
-                  ? [BLOCK_TYPES[block.type].becomes ? "Content" : BLOCK_TYPES[block.type].label, blockSummary(block)].filter(Boolean).join(" · ")
+                  ? [blockKind(block), blockSummary(block)].filter(Boolean).join(" · ")
                   : ""
               }
               device={device}
@@ -882,7 +862,7 @@ export default function Editor({ siteId, workspace, action }) {
           }}
         />
       )}
-      {modal === "addBlock" && <BlockMenu where={where} onAdd={addBlock} onClose={() => setModal(null)} />}
+      {modal === "addBlock" && <BlockMenu where={where} theme={theme} onAdd={addBlock} onClose={() => setModal(null)} />}
       {modal === "help" && <HelpModal site={site} onClose={() => setModal(null)} />}
       {modal === "deletePage" && (
         <ConfirmModal

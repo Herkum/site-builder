@@ -29,14 +29,39 @@ variable "email_test_to" {
 }
 
 variable "google_client_id" {
-  description = "OAuth 2.0 Client ID from Google Cloud Console. Optional: without it, users sign up with email + password on the Cognito Hosted UI."
+  description = "Client ID of the Google OAuth client. Optional: with its secret, adds \"Continue with Google\" (docs/aws-and-deploy.md)."
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Client secret for google_client_id."
   type        = string
   sensitive   = true
   default     = ""
 }
 
-variable "google_client_secret" {
-  description = "OAuth 2.0 Client Secret from Google Cloud Console. Optional - see google_client_id."
+variable "microsoft_client_id" {
+  description = "Application (client) ID of the Azure app registration. Optional: with its secret, adds \"Continue with Microsoft\" (docs/aws-and-deploy.md)."
+  type        = string
+  default     = ""
+}
+
+variable "microsoft_client_secret" {
+  description = "Client secret for microsoft_client_id."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "amazon_client_id" {
+  description = "Client ID of the Login with Amazon security profile. Optional: with its secret, adds \"Continue with Amazon\" (docs/aws-and-deploy.md)."
+  type        = string
+  default     = ""
+}
+
+variable "amazon_client_secret" {
+  description = "Client secret for amazon_client_id."
   type        = string
   sensitive   = true
   default     = ""

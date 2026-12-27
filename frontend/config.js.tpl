@@ -5,4 +5,5 @@ window.APP_CONFIG = {
   redirectUri: "${redirect_uri}",
   logoutUri: "${logout_uri}",
   sitesOrigin: "${sites_origin}",
+  signInProviders: ${sign_in_providers},
 };

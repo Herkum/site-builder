@@ -4,8 +4,9 @@ Shared by frontend and backend (their own CLAUDE.md load in their folders).
 
 ```
 Editor (React SPA) --> CloudFront "app" --> S3 app bucket
-Editor --> Cognito Hosted UI (email/password, optional Google) --> id_token
-Editor --> API Gateway (JWT on every route) --> Lambda (Python) --> DynamoDB
+Editor --> Cognito Hosted UI (email/password) --> id_token
+Editor --> Google, Microsoft or Amazon (optional) --> signin Lambda --> our own id_token
+Editor --> API Gateway (sign-in on every route) --> Lambda (Python) --> DynamoDB
 Editor --> uploads Lambda (presigned POST) --> browser uploads to S3 sites bucket
 Publish Lambda --> renders HTML --> S3 sites bucket
 Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
@@ -14,10 +15,29 @@ Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
 ## Two origins
 
 Editor and published sites have **separate CloudFront distributions and
-buckets**: pages are user-authored, and the editor keeps its Cognito token
+buckets**: pages are user-authored, and the editor keeps its sign-in token
 in `localStorage` (`auth.js`), readable by any same-origin page. For the
 same reason the preview iframe is `sandbox="allow-scripts"` only. Don't
 merge them or loosen the sandbox.
+
+## Signing in
+
+- **Email + password**: Cognito (`infra/cognito.tf`).
+- **Google, Microsoft, Amazon** (`infra/signin.tf`; keys in
+  aws-and-deploy.md): the app sends the person there (`auth.js`, PKCE and
+  `state`), and posts the code to `POST /signin`. The `signin` Lambda trades
+  it for who they are and answers with our own pass: a JWT signed with a
+  secret in SSM (`common/session.py`), 8 hours, like Cognito's.
+- **Who's calling**: with no provider on, API Gateway checks Cognito's token
+  by itself. With one on, every route asks the `authorizer` Lambda, which
+  takes either. Handlers read it with `common.caller_claims` /
+  `caller_email`, never from the event.
+- **Access is by verified email**, so someone has the same clubs however they
+  sign in; nothing is linked. An email the provider hasn't checked never gets
+  a pass: Google says so; a work or school Microsoft account needs `xms_edov`
+  (its organization owns the email's domain), since its administrators can
+  give an account anyone's email. Personal Microsoft accounts and Amazon don't
+  say: we rely on them making people prove an address.
 
 ## Clubs, staff, and roles
 
@@ -101,11 +121,11 @@ the **family** Lambda (`FamilyPortal.jsx`, workspaces with `family: true`).
   own roster fields, phone, contact email and photo (uploads from their own
   folder; the sites distribution serves photos publicly).
 - **Team parent flag** (`team_parent_emails`, up to 6 per team): set in
-  Parents (family modal, Access/Logs) or Edit Teams. Active only while the
+  Parents (family modal, Access/Logs) or Teams. Active only while the
   email is an active parent with a child on that team; then **My Team**
   shows the team's shared contacts and lets them manage team events (not
   games, practices or club-wide events). Grants no other access. A stale
-  flag stays (admins remove it in Edit Teams) and works again if
+  flag stays (admins remove it in Teams) and works again if
   eligibility returns. The club list returns `family_roles` and a
   `team_parent` boolean; the portal checks each team. Old
   `team-parent/team` bookmarks resolve to `parent/team` or another family
@@ -152,13 +172,18 @@ workspace; the coach workspace stays read-only.
 
 **Club Info** (admins): `name`, `description`, `logo` (header, favicon),
 `info`: `email`, `phone`, `street_address`, `mailing_address`, `website`,
-`timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), social
+`timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), `sport`
+(`CLUB_SPORTS` in common.py = `clubSports.js`: high-school sports, `multi`,
+`other`; "" = not set; stored only for now), social
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
 checked against its domain), `terms` (Markdown, 30,000 chars; published
 at `legal/terms/` by `legal_pages()`, linked from every footer),
 `analytics_ga` (`G-…`)/`analytics_pixel` (digits: published pages only,
 listed in the cookie policy), `store` (up to 30 `{item_id, name,
-price_cents, description, image, on}`; admin-only like payment methods).
+price_cents, description, image, sizes, colors, start_date, end_date, on}`; an
+order's line needs a `size`/`color` from those lists; sold and shown only while
+`on` and between its dates, both included, in the club's time zone
+(`store_for_sale`; the hourly check republishes when one starts or ends); admin-only like payment methods).
 Every site gets Site Builder's **Privacy policy** (`PRIVACY_POLICY` +
 `privacy_policy`/`privacyPolicy`: the club's email and mailing, else
 street, address appended; `legal/privacy/`) and **Cookie policy**
@@ -228,14 +253,29 @@ Emails: Email, below.
   registrations skip waivers (shown as "None: ask the family to sign").
 - **Discount codes** (Discounts table; **admins and Accounting**, Club
   Managers read them): percent or amount off the **registration fee**,
-  some programs or all, last day (club time zone), total uses, uses per
-  family, on/off. Checked before submitting (`POST
+  of one program (and/or family bills), any family or one, last day (club
+  time zone), total uses, uses per family, on/off. Checked before submitting (`POST
   .../family/registrations/code`); submitting counts a use in the same
   transaction (conditional on the count read). The registration keeps
   `list_fee_cents`, `discount_code`, `discount_cents` (and the discount's
   terms, re-applied when the child moves division). A used code can't be
   deleted, only turned off; withdrawn or declined registrations don't
   give the use back.
+- **Cart** (`POST .../family/billing/checkout` with `cart`:
+  `{registrations: [{registration_id, donation_cents}], items, note}`,
+  `_cart_checkout`): one checkout for several registrations and a store
+  order. The payment row holds `parts` and `items`; paying writes them all in
+  one transaction or none: each registration's own `payment`/`donation`, and
+  one `sale` outside every balance. One receipt. An accepted registration
+  whose fee other payments have gone toward isn't taken
+  (`billed_and_paid_into`): the rest is paid from Billing.
+  The cart itself is kept per person (**Carts**; `GET/PUT
+  .../family/billing/cart`), the same on all their devices; a family's
+  parents each have their own. A save names
+  the `version` it changes; an older one gets a 409 with the newer cart, and
+  the app puts the two together. Paying takes out what was paid. Saves aren't
+  in the activity log. Staff see everyone's cart in Billing › Carts
+  (`carts` in `GET .../billing`): what could be paid for now, at today's prices.
 - **Pay at registration** (when online payments are on): after
   submitting, parents can pay the fee right away (`PayModal` ->
   billing checkout with `registration_id`; once per registration). It
@@ -260,7 +300,8 @@ Emails: Email, below.
 
 **Messages** tile for admins, coaches, parents and players (`Messages.jsx`,
 its own GET; the **messages** Lambda; full role matrix in
-`docs/messaging.md`). In-app; an Announcement can also go by email or text (Send email/text, below). Team
+`docs/messaging.md`). Everything shows in the app; each person picks
+what they also get by email or text (Announcements, below). Team
 membership is worked out from club data on every request (`_club`), never
 stored: coaches (Coach-role staff in `coach_emails`), parents (sign-in
 emails of open families with a child on the team), the Team Parent (a
@@ -274,13 +315,24 @@ approved). Disabled people (Edit Access) are in no team.
 | Parents | parents | same |
 | Coaches & Team Parents | coaches, Team Parent | same |
 | Players + Coaches (`players`) | the team's players and coaches (no parents) | same; only coaches attach files |
-| One-to-one (`dm-<id>`) | the two adults (coach or parent) | same, while both are still on the team |
+| Chosen people (`dm-<id>`) | the two or more adults picked (coach or parent) | same, while at least two are still on the team |
 
+- **An inbox of mail threads**, not a running chat (`mail.js`): every new
+  message has a subject and starts a thread; replies (`thread` on the POST,
+  `thread_id` on the row = the first message's id) stay under it. Each
+  Announcement is a thread by itself that nobody answers, and so is each of
+  a person's own club announcements. Messages from before subjects are one
+  thread a channel, "Earlier messages" (`earlier`).
+  `GET .../messages` returns the `threads` from a summary row each
+  (`h#<team>#<channel>#<thread>`: subject, last message, authors, count;
+  made from the team's messages the first time, `h#<team>#` marks that);
+  `GET .../messages/{team}/{channel}?thread=` returns one whole and reads
+  it. Without `thread` it pages the channel, as before threads.
 - **Never a message to a single player**: players read Announcements and
   talk only in Players + Coaches.
 - **Players + Coaches** is off until an admin turns it on for the team
-  (`players_group`, Edit Teams; meant for high-school teams). **Never for
-  Under-14 teams**: a division of 14 or younger (`14U`, `U12`, `Under 14`;
+  (`players_group`, Teams; for 14U and older). **Never for
+  13U and younger**: a division naming such an age (`13U`, `U12`, `Under 13`;
   `players_group_allowed`) can't have it, and an old flag counts as off. Switched off,
   members lose it; admins still read what's there.
 - **Files** (coaches, Players + Coaches): PDF, JPEG, PNG up to 10 MB, 5 per
@@ -299,25 +351,39 @@ approved). Disabled people (Edit Access) are in no team.
   hidden and deleted `RETENTION_DAYS` (90) later by a daily cleanup
   (EventBridge, `{"cleanup": true}`), with teams that no longer exist,
   their files included.
-- Unread counts come from read markers (the last message id seen; your own
-  posts count as read); Home's "Needs you" shows the club total
+- Unread counts are threads, from read markers (the last message id seen,
+  per thread or for the whole channel; your own posts count as read);
+  Home's "Needs you" shows the club total
   (`?summary=1`). The screen refreshes every 30-60s while visible.
 
-### Send email/text (now or scheduled)
+### Announcements (now or scheduled)
 
-**Send email/text** tile (`SendMessage.jsx`; the messages Lambda's
-`outbox.py`, `GET/POST .../outbox`, `PUT/DELETE .../outbox/{id}`): admins
-and Club Managers to the **whole club** or **any team**; a team's coaches
-and Team Parent to **that team** (the people who post its
-Announcements). Posting an **Announcement** can also send it by email
-and/or text (`also` on the POST; `source` "announcement").
+Part of **Messages** (`SendMessage.jsx`: + New announcement, the
+Announcements tab, Lists; the messages Lambda's `outbox.py`, `GET/POST .../outbox`,
+`PUT/DELETE .../outbox/{id}`; it was its own Send email/text screen, whose
+old links open Messages): admins and Club Managers to the **whole club** or
+**any team**; a team's coaches and Team Parent to **that team**.
 
+- **The sender picks who and when; each person picks how** (ContactPrefs,
+  Email and texts). No sender can force an email or a text. `channels` on a
+  row is only from an editor or a schedule from before that, and limits it.
+- **In the app** (`_in_app`), whatever they picked: to a whole team (its
+  parents, coaches and players), in that team's Announcements; to anyone
+  else, in each signed-in person's own **club** channel (rows
+  `m#club#in-<person id>#<message_id>`, read at `.../messages/club/inbox`,
+  deleted after `RETENTION_DAYS`). All staff have Messages for this.
+- A post in a team's Announcements goes out the same way (`notify`;
+  `source` "announcement").
+- **Conversations** (every other channel) email or text only the people who
+  turned that on (`_notify_chat`): who wrote and where, never the text; not
+  the writer; one a thread until they open it (`notified` on the read
+  marker).
 - Groups: `parents` (each open family's parent and contacts who sign in or
   get club updates, `notify`), `coaches`, `players` (signing in: 13+ or
   approved), and club-wide `staff`; whole club only (admins, Club
   Managers): `unpaid` (balance > 0), `overdue` (from the ledger then) and
   saved lists `list:<id>` (Sites `send_lists`: up to 30 of chosen
-  families and staff, `PUT .../outbox-lists`, Send email/text › Lists).
+  families and staff, `PUT .../outbox-lists`, Messages › Lists).
   **Worked out when it goes out**; each address once.
 - **Now** sends in the request; **Schedule** (up to 90 days) queues it
   (`queue` "due", the sparse `due` index); a **one-minute EventBridge
@@ -329,9 +395,29 @@ and/or text (`also` on the POST; `source` "announcement").
   never re-sent. Edit or cancel until then; sent and canceled rows stay
   listed with counts.
 - Emails are **optional** (opt-outs skipped, unsubscribe link); texts only
-  with consent, never after STOP (`send_sms_bulk`), up to 480 characters
-  (an optional shorter text version). Late or early texts warn
+  with consent, never after STOP (`send_sms_bulk`), up to 480 characters:
+  an optional short version, else the message, else its start
+  (`short_text`). Late or early texts warn
   (`sms_quiet_warning`; the screen warns as the time is picked).
+
+### Reminders (upcoming games, practices and events)
+
+The messages Lambda's `reminders.py`, every 15 minutes (EventBridge
+`{"event_reminders": true}`). **Each person picks for themselves** (the
+Reminders box in Messages › Notifications and My Family), for games,
+practices and events each: off (to start), the **day before** (from 5pm
+club time), **2 hours before**, or both times; and to send them by email,
+text or both. Without a start time, the day before.
+
+- A team's go to its parents, coaches and players (a child who doesn't
+  sign in too, when a parent turned theirs on); the club's events to every
+  family, player and staff member who asked. An event of several days: before its first.
+- Each game's reminder is claimed first (Messages rows
+  `e#<game>#<day or hours>#<date and time>`, deleted after
+  `RETENTION_DAYS`), so it goes once; one moved to another time gets a new
+  one. One email or text per person lists all that are due.
+- Optional email (unsubscribe link, which turns reminders off too); texts
+  need consent, never after STOP. People whose access is off get none.
 
 ### Billing
 
@@ -362,7 +448,7 @@ moves).
   back, up to the family's credit; it reduces what was paid, so the
   balance goes back toward zero. Every entry has a printable **receipt**
   (Billing › Receipt, `window.print`).
-- **Recurring bills** (Billing › Recurring & reminders; BillSchedules):
+- **Recurring bills** (Billing › Recurring & terms; BillSchedules):
   a description and amount to one family, a team's families (one per
   player) or every family, on day 1-28 of each month from `start_month`
   to `end_month`, due `due_days` later. The daily run (`{"billing_daily":
@@ -387,7 +473,13 @@ moves).
   posts one charge per month due for each accepted registration with
   `monthly_cents` (from the month of `accepted_at`, never before 2027-01,
   up to `months`, within the season), id `monthly-<registration>-<YYYY-MM>`
-  so never twice; withdrawn or declined stops it.
+  so never twice; withdrawn or declined stops it. **Payment terms**
+  (`payment_terms`, `billing_settings` `due_day`, `received_day`,
+  `fee_days`; Billing › Recurring & terms) are the whole club's: the day
+  monthly fees bill, the day they must be received by, and the days a
+  registration fee has from acceptance. They set the charges' `due_date`
+  (overdue after it; 0 = none), and families see them when they register
+  and in registration emails. Program charges carry `program_id`.
   Registration's Billing column shows each fee's status from the ledger;
   its old `paid` flag is no longer set (`post_registration_fees.py` moved
   older accepted fees, and their Paid marks, into the ledger).
@@ -458,7 +550,9 @@ Moving to SES changes only `send_email` and `email.tf`.
 | You're signed up / Reminder: … tomorrow | the volunteer (the reminder is optional) | signups Lambda (take a spot; daily `{"reminders": true}`) |
 | Message to a sign-up's volunteers | its volunteers (optional) | signups Lambda (`POST .../signups/{id}/message`) |
 
-| Club or team message (Send email/text, Announcement copies) | the chosen groups (optional: opt-outs skipped) | messages Lambda (`outbox.py`, now or the sweep) |
+| Club or team announcement | the chosen groups (optional: opt-outs skipped) | messages Lambda (`outbox.py`, now or the sweep) |
+| Reminder of a game, practice or event | people who turned reminders on (optional) | messages Lambda (`reminders.py`, every 15 minutes) |
+| New message in a conversation | its other members who turned that on (optional) | messages Lambda (`_notify_chat`) |
 | You're invited to register | families newly invited to an open invite-only program | registrations Lambda (program save) |
 | Overdue balance reminder | families with an overdue amount (when the club turns it on) | billing Lambda (daily `billing_daily`) |
 | New club to approve | platform admins | sites Lambda (club created) |
@@ -489,7 +583,9 @@ the **contacts** Lambda; legal follow-ups in docs/legal.md):
   (`{"inbound_sms": {from, text}}`, for the provider's webhook), returning
   the reply. Before 8am or from 9pm club time texts still go, but the
   sender gets a warning (`sms_quiet_warning`, `SMS_HOURS`).
-- **Choices per contact** (My Family: `ContactPreferences.jsx`, `GET/PUT
+- **Choices per contact** (Messages › Notifications and My Family:
+  `ContactPreferences.jsx`: announcements, conversations and reminders, each by email
+  and/or text; staff their own too; `GET/PUT
   .../family/preferences`, by `key`): **each adult manages their own**;
   the original parent also the children's (agreeing to texts for a
   child's phone: source "parent for child") and those of contacts who
@@ -504,7 +600,11 @@ Every successful change through the API (POST/PUT/DELETE with a club in
 the path) is logged by the `common.audited` decorator on each handler:
 **AuditLog** row with who, when, the Lambda and route, the ids in the
 path, and the **names** of the fields sent (never values). Best effort
-after the change. Admins read it in **Activity** (`Activity.jsx`, the
+after the change. A payment that didn't happen is logged too (billing's
+`_not_paid`, the response's `audit`): `outcome` `declined` (the card) or
+`stopped` (already paid, so not charged again), with the reason, amount,
+what for and the card's last 4 (also on the checkout's `tries`, which
+Billing lists for staff as `failed`, outside every total). Admins read it in **Activity** (`Activity.jsx`, the
 read-only **audit** Lambda, `GET .../audit`, 100 a page, newest first).
 **Deleting a club archives its log first**: gzipped JSON Lines with a final
 row naming who deleted it, at `archives/<site_id>/audit-<time>.jsonl.gz`
@@ -545,7 +645,7 @@ dismiss. Each kind only for roles that can act on it:
 | --- | --- | --- |
 | Families to approve | `approval` "pending" (joined online); Approve right there | admin, club manager |
 | Registrations to review | `status` pending (flags a family not approved yet) | admin, club manager |
-| Waitlisted with room | waitlisted while the division is under capacity (or has none) | admin, club manager |
+| Waitlisted with room | waitlisted while the program (and division) is under capacity (or has none) | admin, club manager |
 | Refunds to decide | a payment made at registration, then declined/withdrawn, while the family has credit | admin, accounting |
 | Overdue balances | `statement` overdue > 0 (common.py) | admin, accounting |
 
@@ -681,15 +781,17 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `registration_opens`/`_closes`. Not deletable with teams. New seasons
   can't have past dates ("today" is UTC-12, `_earliest_today`).
 - **Teams** - `site_id` + `team_id`. `name`, `season_id`, `division`,
-  `players_group` (Players + Coaches messaging; admins; not Under-14 divisions), `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
+  `players_group` (Players + Coaches messaging; admins; not 13U and younger), `coach_emails` (staff), `team_parent_emails` (up to 6; an active parent
   with a child on the team when assigned), `photo`, `description`, `order`.
 - **News** - `site_id` + `post_id`. `title`, `date`, `end_date`, `image` (+ `image_preview`),
-  `body` (plain text), `album_id`. Shown `date`..`end_date` by `ctx.today`
+  `body` (plain text), `album_id`, `tags` (labels, up to 6, `clean_tags`). Shown `date`..`end_date` by `ctx.today`
   (published pages: the last publish day). Events are Schedule rows.
-- **Locations** - `site_id` + `location_id`. `name`, `address` (map link).
+- **Locations** - `site_id` + `location_id`. `name`, `address` (one line, map link)
+  and its parts `street`, `city`, `state`, `zip`, which make it (rows from
+  before them are split on screen, `src/address.js`).
   Schedule rows reference one (`place()`/`_place()`); in-use ones stay.
 - **Albums** - `site_id` + `album_id`. `title`, `date`, `description`,
-  `photos` (up to 200 `{src, caption, type image/video, preview}`).
+  `tags` (labels), `photos` (up to 200 `{src, caption, type image/video, preview}`).
   - `preview`: an 800px JPEG made by the editor (`media.js`),
     `<uuid>.preview.jpg`; grids show it, else the original.
   - **Videos are converted** to H.264 MP4 (MediaConvert): saving starts a
@@ -706,18 +808,22 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `tier`, `logo`, `message` (plain text, up to the level's
   `message_limit`), `order`, `start_date`/`end_date` (shown only between,
   `sponsor_active`; the fingerprint counts active ones). Tiers: the site's
-  `sponsor_tiers` (names, what renderers read; default Banner / Court /
-  Friend of the Program) and `sponsor_levels` (`{name, price_cents,
-  description, benefits, event_limit, message_limit, start_date,
-  end_date}`, written together by
+  `sponsor_tiers` (names once each, what renderers group by; default
+  Banner / Court / Friend of the Program) and `sponsor_levels`
+  (`{level_id, name, period, price_cents, description, benefits,
+  event_limit, message_limit, start_date, end_date}`, written together by
   `PUT .../sponsor-tiers`; names-only saves keep kept levels' details).
-  Unset limits = none. Price and benefits are a record only.
-  New clubs start with the default names only;
+  A name can be there more than once for different dates (`period` names
+  the timeframe), so a sponsor has its level's `level_id` beside `tier`;
+  rows from before ids go by name (common.py `sponsor_level`). Renaming a
+  level moves its sponsors. Unset limits = none. Price and benefits are a
+  record only. New clubs start with the default names only;
   `backend/scripts/sample_sponsor_levels.py` gives clubs without details
-  sample ones. `Sponsors.jsx` edits levels. A
-  level's dates (when it's offered) are copied onto a sponsor when it's
-  put at that level unless its dates were set by hand (`adjustValues`);
-  only the sponsor's own dates decide what shows. Drag
+  sample ones. `Sponsors.jsx`: a tab each for sponsors and levels. A
+  sponsor shows for its level's dates (`with_level_dates`); it has none of
+  its own. Ones stored from before can only shorten that, until cleared in
+  the form or by another level; removing a level leaves its dates on its
+  sponsors the same way, so none that ended comes back. Drag
   ☰ to reorder within a tier.
 - **Schedule** - `site_id` + `game_id`. `kind` game/practice/event,
   `team_id`, `date`, `time` (`HH:MM`, `clock()`/`_clock()`; old text
@@ -726,7 +832,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   - game: `opponent`, `home_away` (vs/at/vs), `tags` (up to 6; old `title`
     when none), `our_score`/`opponent_score` (digits), `notes`, `album_id`.
   - practice: `end_time`, `notes`.
-  - event: `title`, `end_time`, `end_date`, `details`, `link`, `album_id`,
+  - event: `title`, `tags`, `end_time`, `end_date`, `details`, `link`, `album_id`,
     `sponsor_id` (admins and content editors; others' saves ignore it);
     `team_id` `""` = club-wide (admins and content editors). Past after its last day.
     A sponsor's events dated within its sponsorship count against its
@@ -763,21 +869,28 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `invited_families`, `invited_teams`), `status` draft (hidden) /
   open / closed, `registration_opens`/`_closes` (unset = the season's),
   `fee_cents` (once), `monthly_cents` for `months` (0 = until withdrawn),
-  `divisions` (up to 20 `{division_id, name, team_id ("" = camp or
-  clinic), capacity (0 = none), schedule}`, own `fee_cents`/
-  `monthly_cents` only when set; `_fees`). `accept_rev` changes with every
+  `capacity` (accepted, over all divisions; 0 = none), `schedule`,
+  `divisions` (`{division_id, name}`, picked from 7U-17U; older programs'
+  may hold a `team_id` and their own `capacity`, `schedule`, `fee_cents`,
+  `monthly_cents`, honored until the program is next saved in the form:
+  `_full`, `_fees`).
+  `accept_rev` changes with every
   accept, in the same transaction, so concurrent accepts can't overfill a
-  division; program saves check it. Divisions or programs with
+  program; program saves check it. Divisions or programs with
   registrations can't be removed. Also `waivers` (up to 5 `{waiver_id,
   title, text}`), `questions` (up to 10 `{question_id, label, kind
   text/choice/yes_no, options, required}`), `donation` `{on, amounts,
   message}` (non-profit clubs). Public fields reach pages through
   `common.public_programs` (open/closed only; dates from the season).
 - **Discounts** - `site_id` + `code` (uppercase). `kind` percent/amount,
-  `percent` or `amount_cents`, `program_ids` ([] = all), `expires`,
+  `percent` or `amount_cents`, `program_ids` (one; older codes: several, or
+  [] = all), `family_id` ("" = any), `expires`,
   `max_uses`/`per_family` (0 = no limit), `uses`, `active`, `note`,
   `applies` (`registration`, `bills`; unset = registration),
   created/updated at/by. Deleted with the club.
+- **Carts** - `site_id` + `email`: what a parent picked and hasn't paid
+  for. `registrations` (ids), `items` (store lines), `version`,
+  `updated_at`. Emptied when paid; deleted with the club.
 - **BillSchedules** - `site_id` + `schedule_id`: recurring bills.
   `description`, `amount_cents`, `family_id`/`team_id`/`all`, `day`,
   `due_days`, `start_month`/`end_month`, `active`, `last_month`,
@@ -793,8 +906,9 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   `list_fee_cents`/`discount_code`/`discount_cents` (a code). Parents submit while the
   program is open (existing child, or a new one added on no team); one
   active registration per child per division (`_duplicate`, across
-  families); a full division waitlists; withdraw until accepted.
-  **Accepting** (`_place`) puts the child on the division's team: their
+  families); a full program (or division) waitlists; withdraw until accepted.
+  **Accepting** (`_team_for`, `_place`) puts the child on the team
+  staff pick (`team_id`, "" = none; unset = an older division's own): their
   row on it, else their no-team row moved, else a new linked row (one
   transaction with the family) and bills the registration fee (a Ledger
   charge in the same transaction). Declining leaves the roster and the
@@ -817,7 +931,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **Payments** - `site_id` + `payment_id`: an online checkout.
   `family_id`, `amount_cents`, `status` open/paid/expired/canceled,
   `provider` (mock), `created_by`, `created_at`/`updated_at`,
-  `expires_at`, `attempts`, `error` (last decline), `last4`, `paid_at`,
+  `expires_at`, `attempts`, `error` (last decline), `tries` (payments that
+  didn't happen: `outcome`, `reason`, `last4`, `at`), `last4`, `paid_at`,
   `entry_id` (its Ledger payment); public-site ones `gift`
   (donation/support/store), `donor_email`/`donor_name`, `items`, `note`.
   Deleted with the club.
@@ -861,18 +976,24 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   updated/deleted at/by. GSIs `by_player`, `by_family`.
 - **AuditLog** - `site_id` + `log_id` (`<ISO time>#<8 hex>`). `at`,
   `actor`, `function`, `route`, `method`, `targets` (path ids), `fields`
-  (names only), `status`. Append-only (every function PutItem); archived
+  (names only), `status`; a failed payment also `outcome`, `reason`,
+  `amount_cents`, `about`, `last4`. Append-only (every function PutItem); archived
   to S3 and deleted with the club.
 - **ContactPrefs** - `site_id` + `address` (email, or E.164 phone).
+  Announcements: `email_opt_out` (on unless set), `sms_updates` (on once
+  `sms_opt_in`, unless false). Conversations: `email_chat`, `sms_chat`
+  (off unless true). Reminders: `remind_game`, `remind_practice`,
+  `remind_event` ""/day/hours/both (on both addresses), sent by
+  `email_remind`, `sms_remind`.
   `email_opt_out` (+ `_at`, `_source`), `sms_opt_in`, `sms_consent` {at,
   by, source, text, note}, `sms_opt_out_at`/`_by`; platform rows
   (`site_id` "*"): `email_suppressed`, `sms_stopped`. Deleted with the
   club (platform rows stay).
 - **Outbox** - `site_id` + `outbox_id` (13-digit ms + `-` + 8 hex).
-  `channels` email/sms, `team_id` (`""` = whole club), `groups`,
+  `channels` email/sms (older rows; none = each person's choice), `team_id` (`""` = whole club), `groups`,
   `subject`, `body`, `text`, `send_at`, `status`
   scheduled/sending/sent/canceled/failed, `queue` "due" while scheduled
-  (GSI `due`: `queue` + `send_at`), `results` {emails, texts, skipped},
+  (GSI `due`: `queue` + `send_at`), `results` {people (in Messages), emails, texts, skipped},
   `source` compose/announcement (+ `message_id`), created/updated/
   canceled at/by, `sent_at`. Deleted with the club.
 - **Uploads** - `site_id` + `upload_key` (`uploads/<site_id>/<file>`).
@@ -936,6 +1057,7 @@ The **media** Lambda has no routes (EventBridge).
 | `PUT .../billing/settings`, `POST .../billing/schedules`, `PUT/DELETE .../billing/schedules/{schedule_id}` | billing | admin, accounting (overdue reminders, recurring bills) |
 | `POST .../family/billing/code` | billing | parents (a discount code on their bill) |
 | `GET .../tasks` | tasks | admin, club manager, accounting (each sees the kinds they can act on) |
+| `GET .../family/billing/cart`, `PUT .../family/billing/cart` | billing | parents (their own cart) |
 | `GET .../family/billing` | billing | parents (their families' statements) |
 | `POST .../family/billing/checkout`, `GET .../checkout/{payment_id}`, `POST .../checkout/{payment_id}/pay` | billing | parents (their families; `pay` only with the mock provider) |
 | `GET .../give`, `POST .../give/checkout`, `GET .../give/checkout/{payment_id}`, `POST .../{payment_id}/pay` | billing | anyone signed in (not disabled): gifts and store orders; a checkout only by its giver |
@@ -944,6 +1066,6 @@ The **media** Lambda has no routes (EventBridge).
 | `GET/POST .../signups`, `PUT/DELETE .../signups/{sheet_id}`, `POST/DELETE .../signups/{sheet_id}/slots/{slot_id}` | signups | admins and Team Parents manage; the team's parents take or give up a spot (managers remove one with `?person=`); its coaches read; `POST .../signups/{sheet_id}/message`: managers email its volunteers |
 | `POST /uploads` | uploads | the club's staff and families (`site_id`; images 10 MB; `video: true` 30 MB; `preview: true` adds a JPEG) |
 | `GET .../audit` | audit | admin |
-| `GET/PUT .../family/preferences` | contacts | parents (their families' people) |
+| `GET/PUT .../family/preferences` | contacts | parents (their families' people), staff (their own) |
 | `GET/POST .../preferences` | contacts | admin, club manager (POST: record written text consent) |
 | `POST /unsubscribe` | contacts | anyone with a signed unsubscribe link (no sign-in) |
