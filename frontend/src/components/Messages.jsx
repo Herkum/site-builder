@@ -96,6 +96,33 @@ function addressBook(teams) {
   })).filter((t) => t.groups.length);
 }
 
+// Where a new message goes: one thread per team for picked people, else
+// each group (or the one group).
+function sendTargets({ all, book, place, people, channel, picked }) {
+  const names = (ids) => people.filter((p) => ids.includes(p.id)).map((p) => p.name).join(", ");
+  if (picked) {
+    return sharedBy(all ? book : [{ ...place, people }], picked).map(({ team, ids }) => ({ team, channel: "direct", to: ids.length > 1 ? ids : ids[0], label: names(ids) }));
+  }
+  return (all ? allGroups(book) : [place && { team: place.team, channel }]).map(({ team, channel: c }) => ({ team, channel: c.id, label: c.label }));
+}
+
+// Posts to each target not already in `done` (so trying again sends only
+// the rest); the last one posted.
+async function postAll(targets, done, post) {
+  let sent;
+  for (const { team, channel: id, to, label } of targets) {
+    const key = `${team.team_id}/${id}`;
+    if (done.has(key)) continue;
+    try {
+      sent = { team_id: team.team_id, ...(await post(team, id, to)) };
+    } catch (e) {
+      throw targets.length === 1 ? e : new Error(`${done.size ? `Sent ${done.size} of ${targets.length}. ` : ""}${team.name}, ${label}: ${e.message}`);
+    }
+    done.add(key);
+  }
+  return sent;
+}
+
 function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
   // A group (or all of them), then everyone in it (null) or the people picked.
   const [group, setGroup] = useState(() => (book.length === 1 && book[0].groups.length === 1 ? `${book[0].team.team_id}/${book[0].groups[0].id}` : ""));
@@ -118,22 +145,12 @@ function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
     setError("");
     try {
       const mail = withSubject(threads, subject.trim(), body.trim());
-      const names = (ids) => people.filter((p) => ids.includes(p.id)).map((p) => p.name).join(", ");
-      const targets = picked
-        ? sharedBy(all ? book : [{ ...place, people }], picked).map(({ team, ids }) => ({ team, channel: "direct", to: ids.length > 1 ? ids : ids[0], label: names(ids) }))
-        : (all ? allGroups(book) : [place && { team: place.team, channel }]).map(({ team, channel: c }) => ({ team, channel: c.id, label: c.label }));
-      let sent;
-      for (const { team, channel: id, to, label } of targets) {
-        const key = `${team.team_id}/${id}`;
-        if (done.current.has(key)) continue; // it has it: trying again sends only the rest
-        try {
-          sent = { team_id: team.team_id, ...(await api.postMessage(siteId, team.team_id, id, mail.body, to || null, canAttach ? files.ids : [], mail.extra)) };
-        } catch (e) {
-          throw targets.length === 1 ? e : new Error(`${done.current.size ? `Sent ${done.current.size} of ${targets.length}. ` : ""}${team.name}, ${label}: ${e.message}`);
-        }
-        done.current.add(key);
+      const targets = sendTargets({ all, book, place, people, channel, picked });
+      const sent = await postAll(targets, done.current, (team, id, to) => api.postMessage(siteId, team.team_id, id, mail.body, to || null, canAttach ? files.ids : [], mail.extra));
+      if (targets.length > 1) {
+        onSent(null, `Sent to ${targets.map(({ team, label }) => `${team.name} · ${label}`).join("; ")}.`);
+        return;
       }
-      if (targets.length > 1) return onSent(null, `Sent to ${targets.map(({ team, label }) => `${team.name} · ${label}`).join("; ")}.`);
       onSent(`${sent.team_id}/${sent.channel}/${sent.thread || ""}`);
     } catch (e) {
       setError(e.message);
@@ -351,7 +368,7 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
             <span>Reply to {channel.label}</span>
             <textarea rows={4} maxLength={MAX_BODY} value={draft} onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) reply(e);
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void reply(e);
               }} />
           </label>
           <div className="message-compose-bar">
@@ -421,19 +438,25 @@ function Inbox({ rows, teams, admin, view, setView, onOpen }) {
 
 const isSender = (t) => t.roles?.some((r) => r === "coach" || r === "team_parent");
 
-// `site`: for the band; `startTab`: "sent" from an old Send email/text link.
-export default function Messages({ siteId, site, startTab }) {
+// Who has no choices of their own: players (a parent picks), and on an
+// older backend staff without a family.
+const noChoicesText = (data) => (data.by_preference || data.teams.some((t) => t.roles?.includes("player"))
+  ? "Your parent picks how you hear from the club, in My Family."
+  : "Choosing your own notifications needs the latest backend deploy.");
+
+function SentTab({ siteId, outbox, onEdit, onChanged }) {
+  return outbox ? <Announcements siteId={siteId} data={outbox} onEdit={onEdit} onChanged={onChanged} /> : <p className="muted">Loading…</p>;
+}
+
+function InboxTab({ siteId, data, rows, open, view, setView, go, load }) {
+  if (open) return <Thread key={open.key} siteId={siteId} row={open} admin={data.admin} onBack={() => go("inbox")} onChanged={load} />;
+  return <Inbox rows={rows} teams={data.teams} admin={data.admin} view={view} setView={setView} onOpen={(r) => go("inbox", r.key)} />;
+}
+
+// The messages, refreshed every minute or two while the screen is visible.
+function useMessages(siteId, site) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState(startTab || "inbox");
-  const [openKey, setOpenKey] = useState(null); // the thread that's open
-  const [view, setView] = useState({ show: "", find: "" });
-  const [writing, setWriting] = useState(false);
-  const [outbox, setOutbox] = useState(null); // sent and scheduled announcements, for who may send
-  const [composing, setComposing] = useState(null); // { row | null }
-  const [lists, setLists] = useState(false);
-  const [notice, setNotice] = useState("");
-
   const load = useCallback(
     () =>
       api.getMessages(siteId).then((found) => {
@@ -451,6 +474,47 @@ export default function Messages({ siteId, site, startTab }) {
     const id = setInterval(() => document.visibilityState === "visible" && load(), REFRESH_MS * 2);
     return () => clearInterval(id);
   }, [load]);
+
+  return { data, error, load };
+}
+
+// New message, the announcement composer and Lists, each when open.
+function MessageModals({ m }) {
+  const { siteId, data, book, outbox, put, load, loadOutbox, go, setNotice, writing, setWriting, composing, setComposing, lists, setLists } = m;
+  return (
+    <>
+    {writing ? <NewMessage siteId={siteId} book={book} threads={!!data.threads} maxRecipients={data.max_recipients || 1} onClose={() => setWriting(false)}
+        onSent={async (key, said = "") => {
+          setWriting(false);
+          await load();
+          go("inbox", key);
+          setNotice(said);
+        }} /> : null}
+    {composing ? <Composer siteId={siteId} data={outbox} row={composing.row} onClose={() => setComposing(null)}
+        onSaved={(row) => {
+          put(row);
+          setComposing(null);
+          go("sent");
+          setNotice(row.status === "sent" ? `Sent: ${results(row)}.` : `Scheduled for ${whenLabel(row.send_at)}.`);
+          load();
+        }} /> : null}
+    {lists ? <ListsModal siteId={siteId} data={outbox} onClose={() => setLists(false)} onSaved={() => { setLists(false); loadOutbox(); }} /> : null}
+    </>
+  );
+}
+
+// `site`: for the band; `startTab`: "sent" from an old Send email/text link.
+export default function Messages({ siteId, site, startTab }) {
+  const [tab, setTab] = useState(startTab || "inbox");
+  const [openKey, setOpenKey] = useState(null); // the thread that's open
+  const [view, setView] = useState({ show: "", find: "" });
+  const [writing, setWriting] = useState(false);
+  const [outbox, setOutbox] = useState(null); // sent and scheduled announcements, for who may send
+  const [composing, setComposing] = useState(null); // { row | null }
+  const [lists, setLists] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const { data, error, load } = useMessages(siteId, site);
 
   const canSend = !!data && (data.can_send ?? (data.admin || data.teams.some(isSender)));
   const loadOutbox = useCallback(() => api.getOutbox(siteId).then(setOutbox, (e) => setNotice(e.message)), [siteId]);
@@ -473,11 +537,7 @@ export default function Messages({ siteId, site, startTab }) {
     ["notify", "Notifications", "bell", null],
   ];
   const shown = tabs.some(([key]) => key === tab) ? tab : "inbox";
-  // Who has no choices of their own: players (a parent picks), and on an
-  // older backend staff without a family.
-  const noChoices = data.by_preference || data.teams.some((t) => t.roles?.includes("player"))
-    ? "Your parent picks how you hear from the club, in My Family."
-    : "Choosing your own notifications needs the latest backend deploy.";
+  const noChoices = noChoicesText(data);
   const go = (next, key = null) => {
     setNotice("");
     setTab(next);
@@ -492,35 +552,16 @@ export default function Messages({ siteId, site, startTab }) {
           <>
             {canSend && outbox?.club ? <button type="button" className="home-band-button" onClick={() => setLists(true)}>Lists</button> : null}
             {canSend && outbox ? <button type="button" className="home-band-button" onClick={() => { setNotice(""); setComposing({ row: null }); }}>+ New announcement</button> : null}
-            {book.length > 0 && <button type="button" className="home-band-button solid" onClick={() => { setNotice(""); setWriting(true); }}>+ New message</button>}
+            {book.length > 0 ? <button type="button" className="home-band-button solid" onClick={() => { setNotice(""); setWriting(true); }}>+ New message</button> : null}
           </>
         }>
         <BandTabs label="Messages" value={shown} onChange={(t) => go(t)} tabs={tabs} />
       </SectionBand>
       {notice ? <p className="muted" role="status">{notice}</p> : null}
-      {shown === "notify" && <ContactPreferences siteId={siteId} missing={noChoices} />}
-      {shown === "sent" && (outbox
-        ? <Announcements siteId={siteId} data={outbox} onEdit={(row) => { setNotice(""); setComposing({ row }); }} onChanged={put} />
-        : <p className="muted">Loading…</p>)}
-      {shown === "inbox" && (open
-        ? <Thread key={open.key} siteId={siteId} row={open} admin={data.admin} onBack={() => go("inbox")} onChanged={load} />
-        : <Inbox rows={rows} teams={data.teams} admin={data.admin} view={view} setView={setView} onOpen={(r) => go("inbox", r.key)} />)}
-      {writing ? <NewMessage siteId={siteId} book={book} threads={!!data.threads} maxRecipients={data.max_recipients || 1} onClose={() => setWriting(false)}
-          onSent={async (key, said = "") => {
-            setWriting(false);
-            await load();
-            go("inbox", key);
-            setNotice(said);
-          }} /> : null}
-      {composing ? <Composer siteId={siteId} data={outbox} row={composing.row} onClose={() => setComposing(null)}
-          onSaved={(row) => {
-            put(row);
-            setComposing(null);
-            go("sent");
-            setNotice(row.status === "sent" ? `Sent: ${results(row)}.` : `Scheduled for ${whenLabel(row.send_at)}.`);
-            load();
-          }} /> : null}
-      {lists ? <ListsModal siteId={siteId} data={outbox} onClose={() => setLists(false)} onSaved={() => { setLists(false); loadOutbox(); }} /> : null}
+      {shown === "notify" ? <ContactPreferences siteId={siteId} missing={noChoices} /> : null}
+      {shown === "sent" ? <SentTab siteId={siteId} outbox={outbox} onEdit={(row) => { setNotice(""); setComposing({ row }); }} onChanged={put} /> : null}
+      {shown === "inbox" ? <InboxTab siteId={siteId} data={data} rows={rows} open={open} view={view} setView={setView} go={go} load={load} /> : null}
+      <MessageModals m={{ siteId, data, book, outbox, put, load, loadOutbox, go, setNotice, writing, setWriting, composing, setComposing, lists, setLists }} />
     </div>
   );
 }

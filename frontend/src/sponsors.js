@@ -36,8 +36,8 @@ export function levelStatus(level, today) {
 export function withLevelDates(club, sponsors) {
   return (sponsors || []).map((s) => {
     const level = levelOf(club, s) || {};
-    const starts = [level.start_date, s.start_date].filter(Boolean).sort();
-    const ends = [level.end_date, s.end_date].filter(Boolean).sort();
+    const starts = [level.start_date, s.start_date].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const ends = [level.end_date, s.end_date].filter(Boolean).sort((a, b) => a.localeCompare(b));
     return { ...s, start_date: starts.at(-1) || "", end_date: ends[0] || "" };
   });
 }

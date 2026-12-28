@@ -9,9 +9,8 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
   const [find, setFind] = useState("");
   const ref = useRef(null);
   useEffect(() => {
-    if (!open) return ;
     const outside = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    document.addEventListener("mousedown", outside);
+    if (open) document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);
   }, [open]);
 
@@ -23,7 +22,10 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
 
   // Ticks or unticks them all; in the list's order.
   function tick(list, on) {
-    if (max === 1) return onChange(on ? [list[0].id] : []);
+    if (max === 1) {
+      onChange(on ? [list[0].id] : []);
+      return;
+    }
     const next = new Set(picked);
     for (const p of list) {
       if (on) next.add(p.id);

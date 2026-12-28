@@ -94,8 +94,18 @@ def contacts_of(club, wanted):
 def recipients(club, team_id, groups):
     """[(email, phone, sign-in email or "")] for an audience, from club data
     as it is now."""
+    out = _family_audience(club, team_id, groups) + _list_audience(club, team_id, groups) + _team_audience(club, team_id, groups)
+    unique, seen = [], set()
+    for person in out:  # one copy each, however many groups name them
+        if any(person) and person not in seen:
+            seen.add(person)
+            unique.append(person)
+    return unique
+
+
+def _family_audience(club, team_id, groups):
+    """Parents (of the team), and families who owe or are overdue (whole club)."""
     out = []
-    members = club["members"]
     players = club["players"]
     if "parents" in groups:
         for family in club["families"]:
@@ -110,9 +120,17 @@ def recipients(club, team_id, groups):
             figures = common.statement([e for e in ledger if e.get("family_id") == family["family_id"]], today)
             if ("unpaid" in groups and figures["balance_cents"] > 0) or ("overdue" in groups and figures["overdue_cents"] > 0):
                 out += _family_people(family)
+    return out
+
+
+def _list_audience(club, team_id, groups):
+    """Saved lists (`list:<id>`, whole club only)."""
+    out = []
+    if team_id:
+        return out
     lists = _lists(club)
     for group in groups:
-        lst = lists.get(group[5:]) if group.startswith("list:") and not team_id else None
+        lst = lists.get(group[5:]) if group.startswith("list:") else None
         if not lst:
             continue
         wanted = set(lst.get("family_ids") or [])
@@ -120,6 +138,13 @@ def recipients(club, team_id, groups):
             if family["family_id"] in wanted:
                 out += _family_people(family)
         out += [_staff_person(club, e) for e in lst.get("staff_emails") or [] if e in club["staff"]]
+    return out
+
+
+def _team_audience(club, team_id, groups):
+    """Coaches, players who sign in, and all staff (whole club only)."""
+    out = []
+    members = club["members"]
     if "coaches" in groups:
         coaches = ({e for e, m in members.get(team_id, {}).items() if "coach" in m["roles"]} if team_id else
                    {e for e, m in club["staff"].items() if "coach" in common.staff_roles(m)})
@@ -127,17 +152,12 @@ def recipients(club, team_id, groups):
     if "players" in groups:
         team_ids = [team_id] if team_id else list(members)
         signing_in = {e for t in team_ids for e, m in members.get(t, {}).items() if "player" in m["roles"]}
-        for player in players.values():
+        for player in club["players"].values():
             if common.lower(player.get("email")) in signing_in and (not team_id or player.get("team_id") == team_id):
                 out.append((common.lower(player.get("contact_email") or player.get("email")), player.get("phone"), common.lower(player.get("email"))))
     if "staff" in groups and not team_id:
         out += [_staff_person(club, e) for e in club["staff"]]
-    unique, seen = [], set()
-    for person in out:  # one copy each, however many groups name them
-        if any(person) and person not in seen:
-            seen.add(person)
-            unique.append(person)
-    return unique
+    return out
 
 
 def _team_label(club, team_id):

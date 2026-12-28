@@ -28,27 +28,45 @@ function place(sheet, locations) {
   return saved ? { name: saved.name, address: saved.address } : { name: sheet.location, address: "" };
 }
 
+// The form's values: the sheet's, or a new one for the first team.
+function sheetValues(sheet, managed) {
+  if (sheet) return { ...sheet, slots: sheet.slots.map((x) => ({ slot_id: x.slot_id, task: x.task, needed: x.needed, filled: x.filled })) };
+  return {
+    team_id: (managed.find((t) => t.team_id) || managed[0])?.team_id || "",
+    title: "",
+    date: todayIso(),
+    start_time: "",
+    end_time: "",
+    location_id: "",
+    location: "",
+    notes: "",
+    game_id: "",
+    slots: [{ task: "", needed: 1, filled: 0 }],
+  };
+}
+
+// What saving sends, with the times in the club's zone.
+function sheetBody(values, sheet) {
+  const when = clubRow({ date: values.date, start_time: values.start_time, end_time: values.end_time, zoned: values.zoned }, START, END);
+  return {
+    team_id: values.team_id,
+    title: values.title,
+    date: when.date,
+    start_time: when.start_time,
+    end_time: when.end_time,
+    location_id: values.location_id,
+    location: values.location_id ? "" : values.location,
+    game_id: values.game_id || "",
+    notes: values.notes,
+    slots: values.slots.map(({ slot_id, task, needed }) => ({ ...(slot_id ? { slot_id } : {}), task, needed: Number(needed) })),
+    ...(sheet ? { revision: sheet.revision } : {}),
+  };
+}
+
 function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
   const managed = data.teams.filter((t) => t.can_manage);
   // Times in the browser's zone while editing; saved in the club's (clubRow).
-  const [values, setValues] = useState(() => localRow(
-    sheet
-      ? { ...sheet, slots: sheet.slots.map((s) => ({ slot_id: s.slot_id, task: s.task, needed: s.needed, filled: s.filled })) }
-      : {
-          team_id: (managed.find((t) => t.team_id) || managed[0])?.team_id || "",
-          title: "",
-          date: todayIso(),
-          start_time: "",
-          end_time: "",
-          location_id: "",
-          location: "",
-          notes: "",
-          game_id: "",
-          slots: [{ task: "", needed: 1, filled: 0 }],
-        },
-    START,
-    END
-  ));
+  const [values, setValues] = useState(() => localRow(sheetValues(sheet, managed), START, END));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (patch) => setValues((v) => ({ ...v, ...patch }));
@@ -58,7 +76,10 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
   const games = (data.games || []).filter((g) => g.team_id === values.team_id || g.team_id === "");
   function pickGame(gameId) {
     const game = games.find((g) => g.game_id === gameId);
-    if (!game) return set({ game_id: "" });
+    if (!game) {
+      set({ game_id: "" });
+      return;
+    }
     const when = localRow(game); // saved in the club's zone, like the sheet
     set({ game_id: gameId, date: when.date, ...(TIME_RE.test(when.time || "") ? { start_time: when.time } : {}),
       title: values.title || game.label });
@@ -68,20 +89,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
     setBusy(true);
     setError("");
     try {
-      const when = clubRow({ date: values.date, start_time: values.start_time, end_time: values.end_time, zoned: values.zoned }, START, END);
-      const body = {
-        team_id: values.team_id,
-        title: values.title,
-        date: when.date,
-        start_time: when.start_time,
-        end_time: when.end_time,
-        location_id: values.location_id,
-        location: values.location_id ? "" : values.location,
-        game_id: values.game_id || "",
-        notes: values.notes,
-        slots: values.slots.map(({ slot_id, task, needed }) => ({ ...(slot_id ? { slot_id } : {}), task, needed: Number(needed) })),
-        ...(sheet ? { revision: sheet.revision } : {}),
-      };
+      const body = sheetBody(values, sheet);
       onSaved(await api.saveSignup(siteId, sheet?.sheet_id, body));
     } catch (e) {
       setBusy(false);

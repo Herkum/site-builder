@@ -107,7 +107,8 @@ export async function exchangeCodeForTokens(code, state) {
   sessionStorage.removeItem("provider_signin");
   if (provider || state) {
     if (!provider || state !== sent) throw new Error("Sign-in didn't finish. Please try again.");
-    return providerTokens(provider, code);
+    await providerTokens(provider, code);
+    return;
   }
   const body = new URLSearchParams({
     grant_type: "authorization_code",

@@ -50,6 +50,70 @@ function PaidBanner({ purchase, onOpen }) {
   );
 }
 
+function clubsNote(clubs, selling, toPay) {
+  if (!clubs.length) return "No clubs yet.";
+  if (!selling) return `${some(clubs.length, "club")}.`;
+  return toPay ? `${some(toPay, "club")} to pay for.` : "Everything is paid.";
+}
+
+function ClubsTable({ shared, rows, pager, selling, price, busy, renew, open }) {
+  return (
+    <RecordSection
+      {...shared}
+      listTitle="Clubs"
+      items={rows}
+      rowKey={(c) => c.site_id}
+      onOpen={(c) => open(c.site_id)}
+      emptyText={selling ? `Buy your first club: ${price} for a year.` : "You aren't any club's Club Manager."}
+      footer={pager}
+      columns={[
+        { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
+        { label: "Address", render: (c) => <span className="clip">/{c.slug}/</span> },
+        { label: "Paid through", render: (c) => <span className="one-line">{c.paid_through ? formatDate(c.paid_through) : "—"}</span> },
+        { label: "Status", render: (c) => <span className={`one-line ${CLUB_STATUS[c.status][1]}`}>{CLUB_STATUS[c.status][0]}</span> },
+      ]}
+      rowActions={(c) => (
+        <>
+          {selling && c.payable ? <button type="button" className="btn btn-sm btn-primary" aria-label={`Pay for ${c.name}`} disabled={!!busy} onClick={() => renew(c)}>Pay {price}</button> : null}
+          <IconButton icon="open" label="Open the club" onClick={() => open(c.site_id)} />
+        </>
+      )}
+    />
+  );
+}
+
+function PaymentsTable({ shared, rows, pager, setReceipt }) {
+  return (
+    <RecordSection
+      {...shared}
+      listTitle="Payments"
+      items={rows}
+      rowKey={(p) => p.purchase_id}
+      onOpen={setReceipt}
+      emptyText="No payments yet."
+      footer={pager}
+      columns={[
+        { label: "Paid", render: (p) => <DateCell date={localDay(p.paid_at)} /> },
+        { label: "Club", lead: true, render: (p) => <span className="game-name"><strong>{p.club}</strong></span> },
+        { label: "For", render: (p) => <span className="one-line">{boughtText(p)}</span> },
+        { label: "Year", render: (p) => <span className="one-line">{p.starts ? `${formatDate(p.starts)} – ${formatDate(p.through)}` : "—"}</span> },
+        { label: "Card", render: (p) => <span className="one-line">···· {p.last4}</span> },
+        { label: "Amount", num: true, render: (p) => <strong>{dollars(p.amount_cents)}</strong> },
+      ]}
+      rowActions={(p) => <IconButton icon="file" label="Receipt" onClick={() => setReceipt(p)} />}
+    />
+  );
+}
+
+function PurchaseReceipt({ receipt, email, onClose }) {
+  const entry = {
+    entry_id: receipt.purchase_id, kind: "payment", date: localDay(receipt.paid_at),
+    description: `${receipt.club}: ${boughtText(receipt).toLowerCase()}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`,
+    method: "card", reference: `ends ${receipt.last4}`, amount_cents: receipt.amount_cents,
+  };
+  return <ReceiptModal club="Site Builder" who={email} onClose={onClose} entry={entry} />;
+}
+
 // Club Managers (sites/purchases.py): buy a club, pay for another year of the
 // ones they manage, and what they've paid. Anyone signed in can buy one.
 export default function MyClubs({ step, purchaseId, email }) {
@@ -99,7 +163,7 @@ export default function MyClubs({ step, purchaseId, email }) {
     intro: `The clubs you're Club Manager of, and what you've paid Site Builder for them.${selling ? ` A club is ${price} a year; you can pay for the next one up to 60 days early.` : ""}`,
     band: {
       site: {},
-      note: !clubs.length ? "No clubs yet." : !selling ? `${some(clubs.length, "club")}.` : toPay ? `${some(toPay, "club")} to pay for.` : "Everything is paid.",
+      note: clubsNote(clubs, selling, toPay),
       actions: selling && <a className="home-band-button solid" href={`${MY_CLUBS}/buy`}>+ Buy a club</a>,
       below: (
         <BandTabs label="My Clubs" value={tab} onChange={setTab}
@@ -118,58 +182,19 @@ export default function MyClubs({ step, purchaseId, email }) {
     <div className="dashboard">
       <ScreenBar name="My Clubs" role="Club Manager" />
       <main className="club-section">
-        {step === "pay" ? <Checkout key={purchaseId} purchaseId={purchaseId} /> : !data ? (
-          error ? <p className="error-text" role="alert">{error}</p> : <p className="muted">Loading…</p>
-        ) : tab === "clubs" ? (
-          <RecordSection
-            {...shared}
-            listTitle="Clubs"
-            items={clubRows}
-            rowKey={(c) => c.site_id}
-            onOpen={(c) => open(c.site_id)}
-            emptyText={selling ? `Buy your first club: ${price} for a year.` : "You aren't any club's Club Manager."}
-            footer={clubPager}
-            columns={[
-              { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
-              { label: "Address", render: (c) => <span className="clip">/{c.slug}/</span> },
-              { label: "Paid through", render: (c) => <span className="one-line">{c.paid_through ? formatDate(c.paid_through) : "—"}</span> },
-              { label: "Status", render: (c) => <span className={`one-line ${CLUB_STATUS[c.status][1]}`}>{CLUB_STATUS[c.status][0]}</span> },
-            ]}
-            rowActions={(c) => (
-              <>
-                {selling && c.payable ? <button type="button" className="btn btn-sm btn-primary" aria-label={`Pay for ${c.name}`} disabled={!!busy} onClick={() => renew(c)}>Pay {price}</button> : null}
-                <IconButton icon="open" label="Open the club" onClick={() => open(c.site_id)} />
-              </>
-            )}
-          />
-        ) : (
-          <RecordSection
-            {...shared}
-            listTitle="Payments"
-            items={paidRows}
-            rowKey={(p) => p.purchase_id}
-            onOpen={setReceipt}
-            emptyText="No payments yet."
-            footer={paidPager}
-            columns={[
-              { label: "Paid", render: (p) => <DateCell date={localDay(p.paid_at)} /> },
-              { label: "Club", lead: true, render: (p) => <span className="game-name"><strong>{p.club}</strong></span> },
-              { label: "For", render: (p) => <span className="one-line">{boughtText(p)}</span> },
-              { label: "Year", render: (p) => <span className="one-line">{p.starts ? `${formatDate(p.starts)} – ${formatDate(p.through)}` : "—"}</span> },
-              { label: "Card", render: (p) => <span className="one-line">···· {p.last4}</span> },
-              { label: "Amount", num: true, render: (p) => <strong>{dollars(p.amount_cents)}</strong> },
-            ]}
-            rowActions={(p) => <IconButton icon="file" label="Receipt" onClick={() => setReceipt(p)} />}
-          />
-        )}
+        {step === "pay" ? <Checkout key={purchaseId} purchaseId={purchaseId} /> : null}
+        {step !== "pay" && !data ? (error ? <p className="error-text" role="alert">{error}</p> : <p className="muted">Loading…</p>) : null}
+        {step !== "pay" && data && tab === "clubs" ? (
+          <ClubsTable shared={shared} rows={clubRows} pager={clubPager} selling={selling} price={price} busy={busy} renew={renew} open={open} />
+        ) : null}
+        {step !== "pay" && data && tab !== "clubs" ? <PaymentsTable shared={shared} rows={paidRows} pager={paidPager} setReceipt={setReceipt} /> : null}
       </main>
-      {step === "buy" && selling && (
+      {step === "buy" && selling ? (
         <ClubForm title="Buy a club" submitLabel={`Continue to pay ${price}`} busyLabel="Opening checkout…"
           note={`${price} for a year. You'll be its Club Manager and Admin.`}
           onSubmit={start} onClose={() => go(MY_CLUBS)} />
-      )}
-      {receipt ? <ReceiptModal club="Site Builder" who={email} onClose={() => setReceipt(null)}
-          entry={{ entry_id: receipt.purchase_id, kind: "payment", date: localDay(receipt.paid_at), description: `${receipt.club}: ${boughtText(receipt).toLowerCase()}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`, method: "card", reference: `ends ${receipt.last4}`, amount_cents: receipt.amount_cents }} /> : null}
+      ) : null}
+      {receipt ? <PurchaseReceipt receipt={receipt} email={email} onClose={() => setReceipt(null)} /> : null}
     </div>
   );
 }

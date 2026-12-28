@@ -23,7 +23,7 @@ test("every staff action is on Home: a tool, the Tasks panel or the account menu
   for (const role of ROLE_ORDER) {
     const shown = toolGroups(homeTools({ roles: [role] })).flatMap((g) => g.tools.map((t) => t.action));
     const wanted = WORKSPACES[role].actions.filter((a) => a !== "tasks" && a !== "profile");
-    assert.deepEqual([...shown].sort(), [...wanted].sort(), role);
+    assert.deepEqual([...shown].sort((a, b) => a.localeCompare(b)), [...wanted].sort((a, b) => a.localeCompare(b)), role);
   }
 });
 

@@ -90,6 +90,23 @@ PAYMENT_NAMES = {
 }
 
 
+def _zelle(method, account, item):
+    """Zelle: the email or US phone registered with it, and optionally the
+    link from its QR code. Returns an error or None."""
+    digits = re.sub(r"[^0-9]", "", account)
+    if not (common.EMAIL_RE.fullmatch(account) or (len(digits) in (10, 11) and re.fullmatch(r"[0-9 ()+.-]+", account))):
+        return "Zelle needs the email or US phone number the club registered with Zelle."
+    method["account"] = account
+    url = str(item.get("url") or "").strip()[:1000]
+    if url:
+        link = LINK_RE.fullmatch(url)
+        host = link.group(1).lower() if link else ""
+        if not (link and url.lower().startswith("https://") and any(host == h or host.endswith("." + h) for h in ZELLE_HOSTS)):
+            return "The Zelle link should be the https://enroll.zellepay.com/… link from the club's Zelle QR code."
+        method["url"] = url
+    return None
+
+
 def _clean_payment(item, n):
     """One payment method: (method, error)."""
     if not isinstance(item, dict):
@@ -113,17 +130,9 @@ def _clean_payment(item, n):
             return None, error
         method["account"] = m.group(1)
     elif kind == "zelle":
-        digits = re.sub(r"[^0-9]", "", account)
-        if not (common.EMAIL_RE.fullmatch(account) or (len(digits) in (10, 11) and re.fullmatch(r"[0-9 ()+.-]+", account))):
-            return None, "Zelle needs the email or US phone number the club registered with Zelle."
-        method["account"] = account
-        url = str(item.get("url") or "").strip()[:1000]
-        if url:
-            link = LINK_RE.fullmatch(url)
-            host = link.group(1).lower() if link else ""
-            if not (link and url.lower().startswith("https://") and any(host == h or host.endswith("." + h) for h in ZELLE_HOSTS)):
-                return None, "The Zelle link should be the https://enroll.zellepay.com/… link from the club's Zelle QR code."
-            method["url"] = url
+        error = _zelle(method, account, item)
+        if error:
+            return None, error
     elif kind == "check":
         method["account"] = account[:120]
         if not method["account"]:
@@ -218,6 +227,36 @@ def _clean_store(value):
     return items, None
 
 
+def _clean_settings(body, info):
+    """Non-profit and EIN, analytics IDs, sport and file retention onto
+    info. Returns an error or None."""
+    # Non-profit status: Registration can then ask for donations; the EIN
+    # (tax ID) shows with donation receipts.
+    info["nonprofit"] = "on" if body.get("nonprofit") == "on" else ""
+    ein = str(body.get("ein") or "").strip()
+    if ein and not re.fullmatch(r"\d{2}-?\d{7}", ein):
+        return "The EIN looks like 12-3456789."
+    info["ein"] = ein
+    # Visitor analytics on published pages (renderers re-check both).
+    ga = str(body.get("analytics_ga") or "").strip().upper()
+    if ga and not re.fullmatch(r"G-[A-Z0-9]{4,12}", ga):
+        return "The Google Analytics ID looks like G-XXXXXXXXXX."
+    pixel = str(body.get("analytics_pixel") or "").strip()
+    if pixel and not re.fullmatch(r"[0-9]{6,20}", pixel):
+        return "The Meta Pixel ID is a number, like 123456789012345."
+    info["analytics_ga"], info["analytics_pixel"] = ga, pixel
+    # What the club plays (one of CLUB_SPORTS; "" = not set).
+    sport = str(body.get("sport") or "")
+    if sport not in common.CLUB_SPORTS:
+        return "Pick the club's sport from the list."
+    info["sport"] = sport
+    retention = str(body.get("file_retention_days") or "")
+    if retention and retention not in common.FILE_RETENTION_DAYS:
+        return "Pick how long deleted files are kept."
+    info["file_retention_days"] = retention
+    return None
+
+
 def _clean_info(body):
     """Club Info from a request: (info, error)."""
     if not isinstance(body, dict):
@@ -250,30 +289,9 @@ def _clean_info(body):
     if error:
         return None, error
     info["store"] = store
-    # Non-profit status: Registration can then ask for donations; the EIN
-    # (tax ID) shows with donation receipts.
-    info["nonprofit"] = "on" if body.get("nonprofit") == "on" else ""
-    ein = str(body.get("ein") or "").strip()
-    if ein and not re.fullmatch(r"\d{2}-?\d{7}", ein):
-        return None, "The EIN looks like 12-3456789."
-    info["ein"] = ein
-    # Visitor analytics on published pages (renderers re-check both).
-    ga = str(body.get("analytics_ga") or "").strip().upper()
-    if ga and not re.fullmatch(r"G-[A-Z0-9]{4,12}", ga):
-        return None, "The Google Analytics ID looks like G-XXXXXXXXXX."
-    pixel = str(body.get("analytics_pixel") or "").strip()
-    if pixel and not re.fullmatch(r"[0-9]{6,20}", pixel):
-        return None, "The Meta Pixel ID is a number, like 123456789012345."
-    info["analytics_ga"], info["analytics_pixel"] = ga, pixel
-    # What the club plays (one of CLUB_SPORTS; "" = not set).
-    sport = str(body.get("sport") or "")
-    if sport not in common.CLUB_SPORTS:
-        return None, "Pick the club's sport from the list."
-    info["sport"] = sport
-    retention = str(body.get("file_retention_days") or "")
-    if retention and retention not in common.FILE_RETENTION_DAYS:
-        return None, "Pick how long deleted files are kept."
-    info["file_retention_days"] = retention
+    error = _clean_settings(body, info)
+    if error:
+        return None, error
     return info, None
 
 
@@ -579,18 +597,14 @@ def _version_conflict(site, group):
     })
 
 
-def _update_club(site, body, email=""):
-    groups = [g for g, fields in (("theme", ("theme",)), ("info", CLUB_INFO_FIELDS)) if set(fields) & set(body)]
-    for group in groups:
-        at, _by, base, _what = VERSIONS[group]
-        if base in body and body.get(base) != site.get(at):
-            return _version_conflict(site, group)
+def _club_changes(site, body):
+    """(the club's fields from body, error). The slug is fixed at creation:
+    changing it would move every published URL."""
     changes = {}
-    # slug is fixed at creation: changing it would move every published URL.
     if "name" in body:
         name = str(body.get("name") or "").strip()[:100]
         if not name:
-            return common.json_response(400, {"error": "Give your club a name."})
+            return None, "Give your club a name."
         changes["name"] = name
     if "description" in body:
         changes["description"] = str(body.get("description") or "")[:300]
@@ -601,9 +615,21 @@ def _update_club(site, body, email=""):
     if "info" in body:
         info, error = _clean_info(body.get("info"))
         if error:
-            return common.json_response(400, {"error": error})
+            return None, error
         info.setdefault("timezone", common.club_timezone(site))
         changes["info"] = info
+    return changes, None
+
+
+def _update_club(site, body, email=""):
+    groups = [g for g, fields in (("theme", ("theme",)), ("info", CLUB_INFO_FIELDS)) if set(fields) & set(body)]
+    for group in groups:
+        at, _by, base, _what = VERSIONS[group]
+        if base in body and body.get(base) != site.get(at):
+            return _version_conflict(site, group)
+    changes, error = _club_changes(site, body)
+    if error:
+        return common.json_response(400, {"error": error})
     now = common.now_ms()
     conditions, values = [], {}
     for i, group in enumerate(groups):

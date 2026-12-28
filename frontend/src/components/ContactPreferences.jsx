@@ -66,8 +66,8 @@ export default function ContactPreferences({ siteId, missing = "" }) {
         aria-label={`${p.name}: ${KINDS.find(([k]) => k === kind)[1].toLowerCase()} by ${way === "sms" ? "text" : "email"}`}
         onChange={(e) => {
           const change = choiceChange(p, key, e.target.checked);
-          if (change) return save(p, change);
-          ask(p, { [key]: true });
+          if (change) void save(p, change);
+          else ask(p, { [key]: true });
         }} />
     );
   }
@@ -102,8 +102,8 @@ export default function ContactPreferences({ siteId, missing = "" }) {
         onChange={(e) => {
           const change = { [key]: e.target.value };
           const by = change.remind_by || p.remind_by || ways[0][0];
-          if (e.target.value && by !== "email" && !p.sms_opt_in) return ask(p, { ...change, remind_by: by });
-          save(p, change);
+          if (e.target.value && by !== "email" && !p.sms_opt_in) ask(p, { ...change, remind_by: by });
+          else void save(p, change);
         }}>
         {off ? <option value="">—</option> : null}
         {options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}

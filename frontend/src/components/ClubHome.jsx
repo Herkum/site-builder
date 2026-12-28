@@ -30,11 +30,12 @@ function useSchedule(site, email) {
   useEffect(() => {
     let current = true;
     const { staff, family, clubWide } = scheduleSources(site);
-    if (!staff && !family) return;
-    Promise.all([staff ? api.getSite(site.site_id) : null, family ? api.getFamily(site.site_id) : null]).then(
-      ([club, portal]) => current && setState({ schedule: mySchedule({ club, family: portal, email, clubWide }), error: "" }),
-      () => current && setState({ schedule: null, error: "Couldn't load the schedule. Reload the page to try again." })
-    );
+    if (staff || family) {
+      Promise.all([staff ? api.getSite(site.site_id) : null, family ? api.getFamily(site.site_id) : null]).then(
+        ([club, portal]) => current && setState({ schedule: mySchedule({ club, family: portal, email, clubWide }), error: "" }),
+        () => current && setState({ schedule: null, error: "Couldn't load the schedule. Reload the page to try again." })
+      );
+    }
     return () => {
       current = false;
     };
@@ -241,11 +242,47 @@ export default function ClubHome({ site, email }) {
   return site.stopped ? <StoppedClub site={site} /> : <ClubHomeLive site={site} email={email} />;
 }
 
-function ClubHomeLive({ site, email }) {
-  const { schedule, error } = useSchedule(site, email);
-  const tools = homeTools(site);
+// The band's heading for the week the arrows are on.
+function weekTitle(week, { clubWide, parentOnly, monday, from }) {
+  if (week === 0) return clubWide ? "This week" : parentOnly ? "Your family's week" : "Your week";
+  if (week === 1) return "Next week";
+  if (week === -1) return "Last week";
+  return `Week of ${longDay(clubWide ? monday : from)}`;
+}
+
+function WeekNav({ week, setWeek, clubWide, fullHref }) {
+  return (
+    <div className="home-week-nav">
+      {fullHref ? <a href={fullHref}>Full schedule</a> : null}
+      <button type="button" className="home-week-arrow" aria-label="Previous week" onClick={() => setWeek(week - 1)}>
+        <span aria-hidden="true">‹</span>
+      </button>
+      {week !== 0 ? (
+        <button type="button" className="home-week-today" onClick={() => setWeek(0)}>
+          {clubWide ? "This week" : "Today"}
+        </button>
+      ) : null}
+      <button type="button" className="home-week-arrow" aria-label="Next week" onClick={() => setWeek(week + 1)}>
+        <span aria-hidden="true">›</span>
+      </button>
+    </div>
+  );
+}
+
+function WeekEvents({ schedule, clubWide, today, from, monday, week }) {
+  if (!clubWide) return <EventCards events={schedule.events} today={today} from={from} limit={6} />;
+  return (
+    <>
+      <WeekStrip events={schedule.events} today={today} from={from} />
+      {/* Phones list the same week: from today, or from Monday of another week. */}
+      <EventCards className="phone-only" events={schedule.events} today={today} from={week === 0 ? today : monday} limit={4} />
+    </>
+  );
+}
+
+// The club-color band: the week's schedule.
+function ScheduleBand({ site, schedule, error, tools, clubWide }) {
   const roles = clubRoles(site);
-  const { clubWide, staff, family } = scheduleSources(site);
   // The browser's day, as the schedule's times are (format.js localRow).
   const today = todayIso();
   // Weeks the arrows moved: 0 = this one, 1 = next, -1 = last.
@@ -255,46 +292,32 @@ function ClubHomeLive({ site, email }) {
   const parentOnly = roles.length === 1 && roles[0] === "parent";
   // Club-wide roles see Monday to Sunday; everyone else their next 7 days.
   const monday = weekDays([], today, from)[0].date;
-  const title =
-    week === 0 ? (clubWide ? "This week" : parentOnly ? "Your family's week" : "Your week")
-      : week === 1 ? "Next week"
-        : week === -1 ? "Last week"
-          : `Week of ${longDay(clubWide ? monday : from)}`;
+  const fullHref = clubWide && fullSchedule ? workspaceHref(site.site_id, fullSchedule.role, "schedule") : null;
+  return (
+    <section className="home-band" style={bandColors(site.theme?.primary)}>
+      <div className="home-inner">
+        <div className="home-schedule">
+          <div className="home-schedule-head">
+            <h2>{weekTitle(week, { clubWide, parentOnly, monday, from })}</h2>
+            <WeekNav week={week} setWeek={setWeek} clubWide={clubWide} fullHref={fullHref} />
+          </div>
+          {site.family_pending ? <p>The club hasn't approved your family yet. You can register your children and pay until then.</p> : null}
+          {error ? <p role="alert">{error}</p> : null}
+          {!schedule && !error ? <p>Loading the schedule…</p> : null}
+          {schedule ? <WeekEvents schedule={schedule} clubWide={clubWide} today={today} from={from} monday={monday} week={week} /> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
 
+function ClubHomeLive({ site, email }) {
+  const { schedule, error } = useSchedule(site, email);
+  const tools = homeTools(site);
+  const { clubWide, staff, family } = scheduleSources(site);
   return (
     <>
-      {staff || family ? <section className="home-band" style={bandColors(site.theme?.primary)}>
-          <div className="home-inner">
-            <div className="home-schedule">
-              <div className="home-schedule-head">
-                <h2>{title}</h2>
-                <div className="home-week-nav">
-                  {clubWide && fullSchedule ? <a href={workspaceHref(site.site_id, fullSchedule.role, "schedule")}>Full schedule</a> : null}
-                  <button type="button" className="home-week-arrow" aria-label="Previous week" onClick={() => setWeek(week - 1)}>
-                    <span aria-hidden="true">‹</span>
-                  </button>
-                  {week !== 0 && (
-                    <button type="button" className="home-week-today" onClick={() => setWeek(0)}>
-                      {clubWide ? "This week" : "Today"}
-                    </button>
-                  )}
-                  <button type="button" className="home-week-arrow" aria-label="Next week" onClick={() => setWeek(week + 1)}>
-                    <span aria-hidden="true">›</span>
-                  </button>
-                </div>
-              </div>
-              {site.family_pending ? <p>The club hasn't approved your family yet. You can register your children and pay until then.</p> : null}
-              {error ? <p role="alert">{error}</p> : null}
-              {!schedule && !error && <p>Loading the schedule…</p>}
-              {schedule && clubWide ? <>
-                  <WeekStrip events={schedule.events} today={today} from={from} />
-                  {/* Phones list the same week: from today, or from Monday of another week. */}
-                  <EventCards className="phone-only" events={schedule.events} today={today} from={week === 0 ? today : monday} limit={4} />
-                </> : null}
-              {schedule && !clubWide && <EventCards events={schedule.events} today={today} from={from} limit={6} />}
-            </div>
-          </div>
-        </section> : null}
+      {staff || family ? <ScheduleBand site={site} schedule={schedule} error={error} tools={tools} clubWide={clubWide} /> : null}
       {/* Tasks on the left, the tools on the right (one column on phones, or without tasks). */}
       <div className="home-inner home-body">
         <NeedsYou site={site} tools={tools} />

@@ -60,7 +60,10 @@ export function videoStill(file) {
       video.currentTime = Math.min(1, duration / 2);
     });
     video.addEventListener("seeked", async () => {
-      if (!video.videoWidth) return finish(null);
+      if (!video.videoWidth) {
+        finish(null);
+        return;
+      }
       finish(await toJpeg(scaledCanvas(video, video.videoWidth, video.videoHeight)));
     });
     video.src = url;

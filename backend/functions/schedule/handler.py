@@ -45,6 +45,18 @@ SCORES_ONLY = "Scorekeepers enter the scores of scheduled games. The team's coac
 def _apply_fields(game, body):
     """Copies editable fields from body onto game, or raises Bad.
     team_id is checked by the routes, which know who may use which team (_Caller)."""
+    _apply_choices(game, body)
+    _apply_text(game, body)
+    _apply_links(game, body)
+    _apply_scores(game, body)
+    for field, blank in BLANKS.items():
+        if field not in KIND_FIELDS[game["kind"]]:
+            game[field] = list(blank) if isinstance(blank, list) else blank
+    _check_game(game)
+
+
+def _apply_choices(game, body):
+    """Kind, home/away and the dates."""
     if "kind" in body:
         if body.get("kind") not in KINDS:
             raise common.Bad("Choose game, practice, or event.")
@@ -62,6 +74,10 @@ def _apply_fields(game, body):
         if value and not common.valid_date(value):
             raise common.Bad("Choose an end date.")
         game["end_date"] = value
+
+
+def _apply_text(game, body):
+    """Free text (trimmed to its limit), times and labels."""
     for field, limit in TEXT_LIMITS.items():
         if field in body:
             game[field] = str(body.get(field) or "").strip()[:limit]
@@ -75,34 +91,43 @@ def _apply_fields(game, body):
         game["tags"] = cleaned
         if cleaned and game["kind"] == "game":
             game["title"] = ""  # tags replace the old single label
-    if "location_id" in body:
-        location_id = str(body.get("location_id") or "")
-        if location_id and not db.locations.get_item(Key={"site_id": game["site_id"], "location_id": location_id}).get("Item"):
-            raise common.Bad("That location doesn't exist.")
-        game["location_id"] = location_id
-        if location_id:
+
+
+# Fields naming another of the club's rows: (table, its key, the error when
+# it doesn't exist).
+LINKS = {
+    "location_id": ("locations", "That location doesn't exist."),
+    "album_id": ("albums", "That photo album doesn't exist."),
+    "sponsor_id": ("sponsors", "That sponsor doesn't exist."),
+}
+
+
+def _apply_links(game, body):
+    """A location, album or sponsor, each one the club has ("" = none)."""
+    for field, (table, missing) in LINKS.items():
+        if field not in body:
+            continue
+        value = str(body.get(field) or "")
+        if value and not getattr(db, table).get_item(Key={"site_id": game["site_id"], field: value}).get("Item"):
+            raise common.Bad(missing)
+        game[field] = value
+        if field == "location_id" and value:
             # The saved venue replaces any old free-text place.
             game["location"] = ""
             game["address"] = ""
-    if "album_id" in body:
-        album_id = str(body.get("album_id") or "")
-        if album_id and not db.albums.get_item(Key={"site_id": game["site_id"], "album_id": album_id}).get("Item"):
-            raise common.Bad("That photo album doesn't exist.")
-        game["album_id"] = album_id
-    if "sponsor_id" in body:
-        sponsor_id = str(body.get("sponsor_id") or "")
-        if sponsor_id and not db.sponsors.get_item(Key={"site_id": game["site_id"], "sponsor_id": sponsor_id}).get("Item"):
-            raise common.Bad("That sponsor doesn't exist.")
-        game["sponsor_id"] = sponsor_id
-    for field in ("our_score", "opponent_score"):
+
+
+def _apply_scores(game, body):
+    for field in SCORE_FIELDS:
         if field in body:
             value = str(body.get(field) if body.get(field) is not None else "").strip()
             if value and not SCORE_RE.fullmatch(value):
                 raise common.Bad("Scores must be whole numbers.")
             game[field] = value
-    for field, blank in BLANKS.items():
-        if field not in KIND_FIELDS[game["kind"]]:
-            game[field] = list(blank) if isinstance(blank, list) else blank
+
+
+def _check_game(game):
+    """What every saved row needs, by kind."""
     if not game.get("date"):
         raise common.Bad("Choose a date.")
     if game["kind"] == "game" and not game.get("opponent"):

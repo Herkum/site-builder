@@ -1,6 +1,6 @@
 // Admin (docs/workflows/admin.md).
 import { test, expect, homeToolLabels, shows } from "../fixtures.js";
-import { PEOPLE, api, must } from "../support.js";
+import { PEOPLE, api, must, byText } from "../support.js";
 
 test.describe("Admin", () => {
   test("Home: every club tool", async ({ as, page }) => {
@@ -8,7 +8,7 @@ test.describe("Admin", () => {
     expect(await homeToolLabels(page)).toEqual([
       "Activity", "Billing", "Club Info", "Content", "Edit Access", "Messages", "Parents", "Players", "Registration",
       "Sponsors", "Team Albums", "Teams", "Volunteer Sign-up", "Web Builder",
-    ].sort());
+    ].sort(byText));
   });
 
   test("04-07 Club Info", async ({ as, open, page }) => {

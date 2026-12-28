@@ -206,17 +206,17 @@ export function rolesOf(member) {
 // The actions a role offers, as [key, label, description, soon].
 // A family that joined online and isn't approved yet: Registration and
 // paying for it only (the Lambdas enforce it; common.family_pending).
-const PENDING_ACTIONS = ["registration", "billing", "cart"];
+const PENDING_ACTIONS = new Set(["registration", "billing", "cart"]);
 // The statement (Billing, Cart): a family's original parent, or a contact
 // who is its Spouse, Mother or Father (common.sees_statement).
-const STATEMENT_ACTIONS = ["billing", "cart"];
+const STATEMENT_ACTIONS = new Set(["billing", "cart"]);
 
 export function actionsFor(role, teamParent = false, pending = false, statement = true) {
   const ws = WORKSPACES[role];
   return ws.actions
     .filter((key) => key !== "team" || teamParent) // My Team: Team Parents only
-    .filter((key) => statement || role !== "parent" || !STATEMENT_ACTIONS.includes(key))
-    .filter((key) => !(pending && role === "parent") || PENDING_ACTIONS.includes(key))
+    .filter((key) => statement || role !== "parent" || !STATEMENT_ACTIONS.has(key))
+    .filter((key) => !(pending && role === "parent") || PENDING_ACTIONS.has(key))
     .map((key) => [key, ACTIONS[key].label, ws.describe?.[key] || ACTIONS[key].description, !!ACTIONS[key].soon]);
 }
 

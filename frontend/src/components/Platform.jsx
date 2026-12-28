@@ -128,7 +128,7 @@ function Purchases({ shared, band, words, setError, error }) {
       {granting ? <Modal title="Let someone set up a club free" onClose={() => setGranting(false)} busy={busy}>
           <form className="stack" onSubmit={(e) => {
             e.preventDefault();
-            run(async () => {
+            void run(async () => {
               const saved = await api.grantFreeClub(grantEmail);
               setData((d) => ({ ...d, grants: [saved, ...(d.grants || [])] }));
             });
@@ -197,6 +197,190 @@ function named(clubs) {
   return clubs?.map((c) => (c.managers ? { ...c, managers: c.managers.map((m) => ({ ...m, name: m.name || names.get(m.email) || "" })) } : c));
 }
 
+function clubState(c) {
+  if (c.takedown) return ["Taken down", "pill pill-danger"];
+  if (c.approval === "pending") return ["Waiting for approval", "pill pill-warn"];
+  return c.published_at ? ["Live", "pill pill-live"] : ["Draft", "pill"];
+}
+
+function PaidThrough({ c }) {
+  if (!c.subscription || c.subscription === "unpaid") return "—";
+  const [label, cls] = CLUB_STATUS[c.subscription] || ["", "pill"];
+  return (
+    <span className="game-name">
+      <span className="one-line">{c.paid_through}</span>
+      {c.subscription !== "paid" ? <span className={`one-line ${cls}`} title={label}>{label.split(":")[0]}</span> : null}
+      {c.subscription_canceled ? <><span className="pill">Canceled</span><NoteIcon text={c.subscription_canceled.reason} /></> : null}
+    </span>
+  );
+}
+
+function clubColumns(hasManagers, paying) {
+  const state = clubState;
+  return [
+    { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
+    { label: "Address", render: (c) => <span className="clip">/{c.slug}/</span> },
+    { label: "Created by", render: (c) => <span className="clip">{c.created_by || "—"}</span> },
+    ...(hasManagers ? [{
+      label: "Club Managers",
+      render: (c) => <span className="clip">{c.managers.map((m) => (m.name ? lastFirst(m) : m.email)).join("; ") || "—"}</span>,
+    }] : []),
+    { label: "Created", render: (c) => <span className="one-line">{day(c.created_at)}</span> },
+    ...(paying ? [{
+      label: "Paid through",
+      hint: "A year not renewed works 30 more days, then stops (offline, nobody in); a year after, the club is deleted.",
+      render: (c) => <PaidThrough c={c} />,
+    }] : []),
+    {
+      label: "Status",
+      render: (c) => {
+        const [label, cls] = state(c);
+        return <span className="game-name"><span className={`one-line ${cls}`}>{label}</span>{c.takedown ? <NoteIcon text={c.takedown.reason} /> : null}</span>;
+      },
+    },
+  ];
+}
+
+// A club's buttons: approve, add a Club Manager, the subscription, take down.
+function ClubActions({ c, busy, hasManagers, act, setError, setAdding, setCanceling, setTakingDown }) {
+  return (
+    <>
+      {c.approval === "pending" ? (
+        <button type="button" className="btn btn-sm btn-primary" aria-label={`Approve ${c.name}`} disabled={busy === c.site_id} onClick={() => act(c, { action: "approve" })}>Approve</button>
+      ) : null}
+      {hasManagers ? <IconButton icon="users" label="Add a Club Manager" onClick={() => { setError(""); setAdding(c.site_id); }} /> : null}
+      {c.paid_through ? c.subscription_canceled ? (
+        <IconButton icon="refresh" label="Allow renewing again" disabled={busy === c.site_id} onClick={() => act(c, { action: "resume_subscription" })} />
+      ) : (
+        <IconButton icon="x" label="Cancel the subscription" className="danger" disabled={busy === c.site_id} onClick={() => { setError(""); setCanceling(c); }} />
+      ) : null}
+      {c.takedown ? (
+        <IconButton icon="undo" label="Restore" disabled={busy === c.site_id} onClick={() => act(c, { action: "restore" })} />
+      ) : (
+        <IconButton icon="lock" label="Take down" className="danger" disabled={busy === c.site_id} onClick={() => { setError(""); setTakingDown(c); }} />
+      )}
+    </>
+  );
+}
+
+// Every club's Club Managers, a row for each of their clubs.
+function ManagersTable({ shared, band, people, shownPeople, words, busy, setError, setRemoving }) {
+  const [rows, pager] = usePages(shownPeople, words, 25);
+  return (
+    <RecordSection
+      {...shared}
+      title="Club Managers"
+      intro="Everyone who is a club's Club Manager, with a row for each of their clubs. Adding one makes them that club's Admin too."
+      band={band(people.length ? `${some(new Set(people.map((m) => m.email)).size, "person", "people")} across ${some(new Set(people.map((m) => m.club.site_id)).size, "club")}.` : "No Club Managers yet.")}
+      listTitle="Club Managers"
+      items={rows}
+      rowKey={(m) => `${m.club.site_id}/${m.email}`}
+      rowClass={(m) => (m.disabled ? "past" : "")}
+      emptyText={words ? "No Club Managers match." : "No Club Managers yet."}
+      footer={pager}
+      columns={[
+        { label: "Name", lead: true, render: (m) => <span className="game-name"><strong>{nameOf(m)}</strong></span> },
+        { label: "Email", render: (m) => <span className="clip">{m.email}</span> },
+        { label: "Club", render: (m) => <span className="clip">{m.club.name}</span> },
+        { label: "Address", render: (m) => <span className="clip">/{m.club.slug}/</span> },
+        { label: "Admin", hint: "Whether they're also the club's Admin.", render: (m) => (m.admin ? "Yes" : "No") },
+        { label: "Access", hint: "The club can disable someone's access, in Edit Access.", render: (m) => <span className={m.disabled ? "pill" : "pill pill-live"}>{m.disabled ? "Disabled" : "On"}</span> },
+      ]}
+      rowActions={(m) => (
+        <IconButton icon="trash" label="Remove as Club Manager" className="danger" disabled={busy === m.club.site_id} onClick={() => { setError(""); setRemoving(m); }} />
+      )}
+    />
+  );
+}
+
+// Club Managers matching the search, last name first.
+function matchingPeople(people, words) {
+  const last = (x) => (x.name ? lastFirst(x) : x.email).toLowerCase();
+  return people.filter((x) => !words || [x.name, x.email, x.club.name, x.club.slug].join(" ").toLowerCase().includes(words))
+    .sort((a, b) => last(a).localeCompare(last(b)) || a.email.localeCompare(b.email) || a.club.name.localeCompare(b.club.name));
+}
+
+function NotPlatformAdmin({ email }) {
+  return (
+    <div className="centered-page">
+      <div className="login-card club-missing">
+        <h1>Not a Platform Admin</h1>
+        <p>You're signed in as <strong>{email}</strong>, which isn't a Platform Admin's email. Sign out to use another one.</p>
+        <a className="btn" href="#/">Your clubs</a>
+        <button type="button" className="btn btn-ghost" onClick={logout}>Sign out</button>
+      </div>
+    </div>
+  );
+}
+
+function tabCount(a, clubs, people) {
+  if (a === "clubs") return clubs.length;
+  return a === "club_managers" ? new Set(people.map((x) => x.email)).size : undefined;
+}
+
+// The band over each tab: its note, + Club Manager, and the tabs.
+function platformBand({ note, hasManagers, tab, setTab, setFilter, setError, setAdding, clubs, people, notice }) {
+  return {
+    site: {},
+    note,
+    actions: hasManagers && tab !== "purchases" && <button type="button" className="home-band-button solid" onClick={() => { setError(""); setAdding(""); }}>+ Club Manager</button>,
+    below: hasManagers && (
+      <BandTabs label="Platform" value={tab} onChange={(t) => { setTab(t); setFilter(""); }}
+        tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, TABS[a], tabCount(a, clubs, people)])} />
+    ),
+    notice: notice ? <p className="error-text" role="alert">{notice}</p> : null,
+  };
+}
+
+function removeMessage(removing) {
+  let rest = "Their other roles there stay.";
+  if (removing.admin) rest = "They stay its Admin: another of the club's Admins can change that in Edit Access.";
+  else if (removing.only) rest = "It's their only role there, so they lose access to the club.";
+  return `${removing.name || removing.email} will no longer be ${removing.club.name}'s Club Manager. ${rest}`;
+}
+
+function TakeDown({ club, reason, setReason, busy, error, act, onClose }) {
+  return (
+    <Modal title={`Take down ${club.name}?`} onClose={onClose}
+      footer={
+        <>
+          {error ? <span className="modal-footer-error">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-danger" disabled={!reason.trim() || busy === club.site_id} onClick={() => act(club, { action: "takedown", reason })}>
+            Take down
+          </button>
+        </>
+      }>
+      <p>The published site is removed at once and the club can't publish until you restore it. Its data stays.</p>
+      <label className="field">
+        <span>Reason (emailed to the club's admins)</span>
+        <textarea rows={3} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+      </label>
+    </Modal>
+  );
+}
+
+// Cancel a subscription, add or remove a Club Manager, take a site down.
+function PlatformDialogs({ d }) {
+  const { clubs, busy, error, act, canceling, setCanceling, adding, setAdding, removing, setRemoving, takingDown, setTakingDown, reason, setReason } = d;
+  return (
+    <>
+    {canceling ? <ReasonModal title={`Cancel ${canceling.name}'s subscription?`} label="Reason (emailed to its Club Managers)" confirm="Cancel subscription" danger
+        busy={!!busy} error={error} onClose={() => setCanceling(null)}
+        text={`It can't be renewed. It keeps working until ${canceling.paid_through}, then 30 more days, then stops; a year later it's deleted. You can allow renewing again.`}
+        onSave={(why) => act(canceling, { action: "cancel_subscription", reason: why })} /> : null}
+    {adding === null ? null : (
+      <AddClubManager clubs={clubs} clubId={adding} busy={!!busy} error={error} onClose={() => setAdding(null)}
+        onSave={({ site_id, ...values }) => act({ site_id }, { action: "club_manager", ...values })} />
+    )}
+    {removing ? <ConfirmModal title="Remove this Club Manager?" confirmLabel="Remove" busy={!!busy} error={error}
+        message={removeMessage(removing)}
+        onConfirm={() => act(removing.club, { action: "remove_club_manager", email: removing.email })} onClose={() => setRemoving(null)} /> : null}
+    {takingDown ? <TakeDown club={takingDown} reason={reason} setReason={setReason} busy={busy} error={error} act={act} onClose={() => setTakingDown(null)} /> : null}
+    </>
+  );
+}
+
 export default function Platform({ email }) {
   const [loaded, setClubs] = useState(null);
   const clubs = named(loaded);
@@ -235,30 +419,13 @@ export default function Platform({ email }) {
 
   const waiting = (clubs || []).filter((c) => c.approval === "pending" && !c.takedown).length;
   const words = filter.trim().toLowerCase();
-  const shown = (clubs || []).filter((c) => !words || [c.name, c.slug, c.created_by, ...(c.managers || []).flatMap((m) => [m.name, m.email])].join(" ").toLowerCase().includes(words));
+  const shown = (clubs || []).filter((c) => !words || [c.name, c.slug, c.created_by, ...(c.managers || []).flatMap((x) => [x.name, x.email])].join(" ").toLowerCase().includes(words));
   const [rows, pager] = usePages(shown, words, 25);
   // An older backend has no `managers`: no Club Managers then.
   const hasManagers = !!clubs?.length && clubs.every((c) => c.managers);
-  const people = hasManagers ? clubs.flatMap((c) => c.managers.map((m) => ({ ...m, club: c }))) : [];
-  const last = (m) => (m.name ? lastFirst(m) : m.email).toLowerCase();
-  const shownPeople = people.filter((m) => !words || [m.name, m.email, m.club.name, m.club.slug].join(" ").toLowerCase().includes(words))
-    .sort((a, b) => last(a).localeCompare(last(b)) || a.email.localeCompare(b.email) || a.club.name.localeCompare(b.club.name));
-  const [managerRows, managerPager] = usePages(shownPeople, words, 25);
-  if (denied) {
-    return (
-      <div className="centered-page">
-        <div className="login-card club-missing">
-          <h1>Not a Platform Admin</h1>
-          <p>You're signed in as <strong>{email}</strong>, which isn't a Platform Admin's email. Sign out to use another one.</p>
-          <a className="btn" href="#/">Your clubs</a>
-          <button type="button" className="btn btn-ghost" onClick={logout}>Sign out</button>
-        </div>
-      </div>
-    );
-  }
-
-  const state = (c) => (c.takedown ? ["Taken down", "pill pill-danger"] : c.approval === "pending" ? ["Waiting for approval", "pill pill-warn"]
-    : c.published_at ? ["Live", "pill pill-live"] : ["Draft", "pill"]);
+  const people = hasManagers ? clubs.flatMap((c) => c.managers.map((x) => ({ ...x, club: c }))) : [];
+  const shownPeople = matchingPeople(people, words);
+  if (denied) return <NotPlatformAdmin email={email} />;
 
   const dialogOpen = takingDown || removing || canceling || adding !== null;
   // Clubs bought yearly (an older backend has no `subscription`).
@@ -274,23 +441,13 @@ export default function Platform({ email }) {
       </div>
     ),
   };
-  const band = (note) => ({
-    site: {},
-    note,
-    actions: hasManagers && tab !== "purchases" && <button type="button" className="home-band-button solid" onClick={() => { setError(""); setAdding(""); }}>+ Club Manager</button>,
-    below: hasManagers && (
-      <BandTabs label="Platform" value={tab} onChange={(t) => { setTab(t); setFilter(""); }}
-        tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, TABS[a],
-          a === "clubs" ? clubs.length : a === "club_managers" ? new Set(people.map((m) => m.email)).size : undefined])} />
-    ),
-    notice: error && !dialogOpen && <p className="error-text" role="alert">{error}</p>,
-  });
+  const band = (note) => platformBand({ note, hasManagers, tab, setTab, setFilter, setError, setAdding, clubs, people, notice: error && !dialogOpen ? error : "" });
 
   return (
     <div className="dashboard">
       <ScreenBar name="Platform" role={WORKSPACES.platform_admin.label} />
       <main className="club-section">
-        {!clubs && (error ? <p className="error-text" role="alert">{error}</p> : <p className="muted">Loading…</p>)}
+        {clubs ? null : <p className={error ? "error-text" : "muted"} role={error ? "alert" : undefined}>{error || "Loading…"}</p>}
         {clubs && tab === "clubs" && (
           <RecordSection
             {...shared}
@@ -303,114 +460,14 @@ export default function Platform({ email }) {
             rowClass={(c) => (c.takedown ? "past" : "")}
             emptyText={words ? "No clubs match." : "No clubs yet."}
             footer={pager}
-            columns={[
-              { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
-              { label: "Address", render: (c) => <span className="clip">/{c.slug}/</span> },
-              { label: "Created by", render: (c) => <span className="clip">{c.created_by || "—"}</span> },
-              ...(hasManagers ? [{
-                label: "Club Managers",
-                render: (c) => <span className="clip">{c.managers.map((m) => (m.name ? lastFirst(m) : m.email)).join("; ") || "—"}</span>,
-              }] : []),
-              { label: "Created", render: (c) => <span className="one-line">{day(c.created_at)}</span> },
-              ...(paying ? [{
-                label: "Paid through",
-                hint: "A year not renewed works 30 more days, then stops (offline, nobody in); a year after, the club is deleted.",
-                render: (c) => {
-                  if (!c.subscription || c.subscription === "unpaid") return "—";
-                  const [label, cls] = CLUB_STATUS[c.subscription] || ["", "pill"];
-                  return (
-                    <span className="game-name">
-                      <span className="one-line">{c.paid_through}</span>
-                      {c.subscription !== "paid" && <span className={`one-line ${cls}`} title={label}>{label.split(":")[0]}</span>}
-                      {c.subscription_canceled ? <><span className="pill">Canceled</span><NoteIcon text={c.subscription_canceled.reason} /></> : null}
-                    </span>
-                  );
-                },
-              }] : []),
-              {
-                label: "Status",
-                render: (c) => {
-                  const [label, cls] = state(c);
-                  return <span className="game-name"><span className={`one-line ${cls}`}>{label}</span>{c.takedown ? <NoteIcon text={c.takedown.reason} /> : null}</span>;
-                },
-              },
-            ]}
-            rowActions={(c) => (
-              <>
-                {c.approval === "pending" && (
-                  <button type="button" className="btn btn-sm btn-primary" aria-label={`Approve ${c.name}`} disabled={busy === c.site_id} onClick={() => act(c, { action: "approve" })}>Approve</button>
-                )}
-                {hasManagers ? <IconButton icon="users" label="Add a Club Manager" onClick={() => { setError(""); setAdding(c.site_id); }} /> : null}
-                {c.paid_through ? c.subscription_canceled ? (
-                  <IconButton icon="refresh" label="Allow renewing again" disabled={busy === c.site_id} onClick={() => act(c, { action: "resume_subscription" })} />
-                ) : (
-                  <IconButton icon="x" label="Cancel the subscription" className="danger" disabled={busy === c.site_id} onClick={() => { setError(""); setCanceling(c); }} />
-                ) : null}
-                {c.takedown ? (
-                  <IconButton icon="undo" label="Restore" disabled={busy === c.site_id} onClick={() => act(c, { action: "restore" })} />
-                ) : (
-                  <IconButton icon="lock" label="Take down" className="danger" disabled={busy === c.site_id} onClick={() => { setError(""); setTakingDown(c); }} />
-                )}
-              </>
-            )}
+            columns={clubColumns(hasManagers, paying)}
+            rowActions={(c) => <ClubActions c={c} busy={busy} hasManagers={hasManagers} act={act} setError={setError} setAdding={setAdding} setCanceling={setCanceling} setTakingDown={setTakingDown} />}
           />
         )}
-        {clubs && tab === "club_managers" && (
-          <RecordSection
-            {...shared}
-            title="Club Managers"
-            intro="Everyone who is a club's Club Manager, with a row for each of their clubs. Adding one makes them that club's Admin too."
-            band={band(people.length ? `${some(new Set(people.map((m) => m.email)).size, "person", "people")} across ${some(new Set(people.map((m) => m.club.site_id)).size, "club")}.` : "No Club Managers yet.")}
-            listTitle="Club Managers"
-            items={managerRows}
-            rowKey={(m) => `${m.club.site_id}/${m.email}`}
-            rowClass={(m) => (m.disabled ? "past" : "")}
-            emptyText={words ? "No Club Managers match." : "No Club Managers yet."}
-            footer={managerPager}
-            columns={[
-              { label: "Name", lead: true, render: (m) => <span className="game-name"><strong>{nameOf(m)}</strong></span> },
-              { label: "Email", render: (m) => <span className="clip">{m.email}</span> },
-              { label: "Club", render: (m) => <span className="clip">{m.club.name}</span> },
-              { label: "Address", render: (m) => <span className="clip">/{m.club.slug}/</span> },
-              { label: "Admin", hint: "Whether they're also the club's Admin.", render: (m) => (m.admin ? "Yes" : "No") },
-              { label: "Access", hint: "The club can disable someone's access, in Edit Access.", render: (m) => <span className={m.disabled ? "pill" : "pill pill-live"}>{m.disabled ? "Disabled" : "On"}</span> },
-            ]}
-            rowActions={(m) => (
-              <IconButton icon="trash" label="Remove as Club Manager" className="danger" disabled={busy === m.club.site_id} onClick={() => { setError(""); setRemoving(m); }} />
-            )}
-          />
-        )}
+        {clubs && tab === "club_managers" ? <ManagersTable shared={shared} band={band} people={people} shownPeople={shownPeople} words={words} busy={busy} setError={setError} setRemoving={setRemoving} /> : null}
         {clubs && tab === "purchases" && <Purchases shared={shared} band={band} words={words} setError={setError} error={error} />}
       </main>
-      {canceling ? <ReasonModal title={`Cancel ${canceling.name}'s subscription?`} label="Reason (emailed to its Club Managers)" confirm="Cancel subscription" danger
-          busy={!!busy} error={error} onClose={() => setCanceling(null)}
-          text={`It can't be renewed. It keeps working until ${canceling.paid_through}, then 30 more days, then stops; a year later it's deleted. You can allow renewing again.`}
-          onSave={(why) => act(canceling, { action: "cancel_subscription", reason: why })} /> : null}
-      {adding !== null && (
-        <AddClubManager clubs={clubs} clubId={adding} busy={!!busy} error={error} onClose={() => setAdding(null)}
-          onSave={({ site_id, ...values }) => act({ site_id }, { action: "club_manager", ...values })} />
-      )}
-      {removing ? <ConfirmModal title="Remove this Club Manager?" confirmLabel="Remove" busy={!!busy} error={error}
-          message={`${removing.name || removing.email} will no longer be ${removing.club.name}'s Club Manager. ${removing.admin
-            ? "They stay its Admin: another of the club's Admins can change that in Edit Access."
-            : removing.only ? "It's their only role there, so they lose access to the club." : "Their other roles there stay."}`}
-          onConfirm={() => act(removing.club, { action: "remove_club_manager", email: removing.email })} onClose={() => setRemoving(null)} /> : null}
-      {takingDown ? <Modal title={`Take down ${takingDown.name}?`} onClose={() => setTakingDown(null)}
-          footer={
-            <>
-              {error ? <span className="modal-footer-error">{error}</span> : null}
-              <button type="button" className="btn" onClick={() => setTakingDown(null)}>Cancel</button>
-              <button type="button" className="btn btn-danger" disabled={!reason.trim() || busy === takingDown.site_id} onClick={() => act(takingDown, { action: "takedown", reason })}>
-                Take down
-              </button>
-            </>
-          }>
-          <p>The published site is removed at once and the club can't publish until you restore it. Its data stays.</p>
-          <label className="field">
-            <span>Reason (emailed to the club's admins)</span>
-            <textarea rows={3} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-          </label>
-        </Modal> : null}
+      <PlatformDialogs d={{ clubs, busy, error, act, canceling, setCanceling, adding, setAdding, removing, setRemoving, takingDown, setTakingDown, reason, setReason }} />
     </div>
   );
 }

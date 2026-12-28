@@ -98,7 +98,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
       inputRef.current.value = "";
       setCropping(file);
     } else {
-      upload(file);
+      void upload(file);
     }
   }
 
@@ -133,7 +133,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
           onClose={() => setCropping(null)}
           onUse={(cropped) => {
             setCropping(null);
-            upload(cropped);
+            void upload(cropped);
           }}
         /> : null}
       {value ? <img src={value} alt="" className={field.whole ? "image-thumb whole" : "image-thumb"} /> : <div className="image-thumb empty">No image</div>}
@@ -443,9 +443,8 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
   const picker = useRef(null);
   const current = field.options.find(([v]) => v === value) || field.options[0];
   useEffect(() => {
-    if (!open) return ;
     const close = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
-    document.addEventListener("mousedown", close);
+    if (open) document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
   // No color: Custom's rainbow, or "none" crossed out.
@@ -509,7 +508,10 @@ function TypedEmails({ field, selected, onChange }) {
   function add() {
     const email = text.trim().toLowerCase();
     if (!email) return;
-    if (!EMAIL.test(email)) return setError("Enter an email address.");
+    if (!EMAIL.test(email)) {
+      setError("Enter an email address.");
+      return;
+    }
     if (!selected.includes(email)) onChange([...selected, email]);
     setText("");
     setError("");
@@ -629,158 +631,131 @@ const ICONS = {
   "align-right": [[4, 3, 14], [8, 7, 10], [6, 11, 12]],
 };
 
-export function ChoiceIcon({ kind }) {
-  const box = { width: 20, height: 16, viewBox: "0 0 20 16", "aria-hidden": true, className: "choice-icon" };
-  if (ICONS[kind]) {
-    return (
-      <svg {...box} aria-hidden="true">
-        {ICONS[kind].map(([x, y, w]) => (
-          <rect key={y} x={x} y={y} width={w} height="2" rx="1" fill="currentColor" />
-        ))}
-      </svg>
-    );
-  }
-  // A letter: heading sizes (H), text sizes (A, bigger for each), and
-  // weights (B, heavier for each). [letter, size, weight, outline]
-  const letters = {
-    "h-small": ["H", 9, 700],
-    "h-medium": ["H", 12, 700],
-    "h-large": ["H", 16, 700],
-    "size-s": ["A", 8, 600],
-    "size-m": ["A", 11, 600],
-    "size-l": ["A", 14, 600],
-    "size-xl": ["A", 17, 600],
-    // Weights are far apart (and bold is outlined too), so the three
-    // read differently at this size.
-    "weight-regular": ["B", 16, 300],
-    "weight-semibold": ["B", 16, 600],
-    "weight-bold": ["B", 16, 900, 0.5],
-  };
-  if (letters[kind]) {
-    const [letter, size, weight, stroke = 0] = letters[kind];
-    return (
-      <svg {...box} aria-hidden="true">
-        <text
-          x="10"
-          y="14"
-          textAnchor="middle"
-          fontSize={size}
-          fontWeight={weight}
-          fontFamily="system-ui, sans-serif"
-          fill="currentColor"
-          stroke={stroke ? "currentColor" : undefined}
-          strokeWidth={stroke || undefined}
-          strokeLinejoin="round"
-        >
-          {letter}
-        </text>
-      </svg>
-    );
-  }
-  // How round a panel's corners are: one corner, drawn rounder for each.
-  const radii = { "radius-small": 2, "radius-medium": 5, "radius-large": 9 };
-  if (radii[kind]) {
-    return (
-      <svg {...box} aria-hidden="true">
-        <path d={`M4 15 V${3 + radii[kind]} Q4 3 ${4 + radii[kind]} 3 H17`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  // Block width: the block's share of a row, from the left.
-  const spans = { "span-full": 16, "span-2-3": 10.5, "span-1-2": 8, "span-1-3": 5.5 };
-  if (spans[kind]) {
-    return (
-      <svg {...box} aria-hidden="true">
-        <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
-        <rect x="2" y="4" width={spans[kind]} height="8" rx="1" fill="currentColor" />
-      </svg>
-    );
-  }
-  // Icon sizes: a filled square, bigger for each.
-  const boxes = { "box-s": 6, "box-m": 10, "box-l": 14 };
-  if (boxes[kind]) {
-    const b = boxes[kind];
-    return (
-      <svg {...box} aria-hidden="true">
-        <rect x={10 - b / 2} y={8 - b / 2} width={b} height={b} rx="2" fill="currentColor" />
-      </svg>
-    );
-  }
-  // Image sizes: a picture (frame and mountain), bigger for each.
-  const pictures = { "img-small": 8, "img-medium": 12, "img-large": 16 };
-  if (pictures[kind]) {
-    const w = pictures[kind];
+// A letter: heading sizes (H), text sizes (A, bigger for each), and weights
+// (B, heavier for each). [letter, size, weight, outline]
+const LETTERS = {
+  "h-small": ["H", 9, 700],
+  "h-medium": ["H", 12, 700],
+  "h-large": ["H", 16, 700],
+  "size-s": ["A", 8, 600],
+  "size-m": ["A", 11, 600],
+  "size-l": ["A", 14, 600],
+  "size-xl": ["A", 17, 600],
+  // Weights are far apart (and bold is outlined too), so the three read
+  // differently at this size.
+  "weight-regular": ["B", 16, 300],
+  "weight-semibold": ["B", 16, 600],
+  "weight-bold": ["B", 16, 900, 0.5],
+};
+// How round a panel's corners are: one corner, drawn rounder for each.
+const RADII = { "radius-small": 2, "radius-medium": 5, "radius-large": 9 };
+// Block width: the block's share of a row, from the left.
+const SPANS = { "span-full": 16, "span-2-3": 10.5, "span-1-2": 8, "span-1-3": 5.5 };
+// Icon sizes: a filled square, bigger for each.
+const BOXES = { "box-s": 6, "box-m": 10, "box-l": 14 };
+// Image sizes: a picture (frame and mountain), bigger for each.
+const PICTURE_SIZES = { "img-small": 8, "img-medium": 12, "img-large": 16 };
+// Images & photos Display: a grid of small tiles, a grid of squares that
+// fills the box, or a row of pictures with ‹ › (the auto one with a play mark
+// under it). [x, y, w, h] tiles.
+const DISPLAYS = {
+  "display-all": [[1, 2, 5, 5], [7.5, 2, 5, 5], [14, 2, 5, 5], [1, 9, 5, 5]],
+  "display-fit": [[2, 1, 7, 6.5], [11, 1, 7, 6.5], [2, 8.5, 7, 6.5], [11, 8.5, 7, 6.5]],
+  "display-carousel": [[5, 4, 4.5, 8], [10.5, 4, 4.5, 8]],
+  "display-auto": [[5, 2, 4.5, 7], [10.5, 2, 4.5, 7]],
+};
+// Images & photos Scrolling: a picture, with ‹ › beside it and/or dots under it.
+const SCROLLS = { "scroll-off": [0, 0], "scroll-arrows": [1, 0], "scroll-dots": [0, 1], "scroll-both": [1, 1] };
+// Spacing: room above and below.
+const GAPS = { "spacing-compact": 1, "spacing-normal": 3, "spacing-roomy": 5 };
+
+const arrowsAt = (y) => (
+  <path d={`M3 ${y - 2} L1 ${y} L3 ${y + 2} M17 ${y - 2} L19 ${y} L17 ${y + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
+);
+
+// Each kind of drawing: its table, and what it draws for a value from it.
+const DRAWINGS = [
+  [ICONS, (bars) => bars.map(([x, y, w]) => <rect key={y} x={x} y={y} width={w} height="2" rx="1" fill="currentColor" />)],
+  [LETTERS, ([letter, size, weight, stroke = 0]) => (
+    <text
+      x="10"
+      y="14"
+      textAnchor="middle"
+      fontSize={size}
+      fontWeight={weight}
+      fontFamily="system-ui, sans-serif"
+      fill="currentColor"
+      stroke={stroke ? "currentColor" : undefined}
+      strokeWidth={stroke || undefined}
+      strokeLinejoin="round"
+    >
+      {letter}
+    </text>
+  )],
+  [RADII, (r) => <path d={`M4 15 V${3 + r} Q4 3 ${4 + r} 3 H17`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />],
+  [SPANS, (w) => (
+    <>
+      <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
+      <rect x="2" y="4" width={w} height="8" rx="1" fill="currentColor" />
+    </>
+  )],
+  [BOXES, (b) => <rect x={10 - b / 2} y={8 - b / 2} width={b} height={b} rx="2" fill="currentColor" />],
+  [PICTURE_SIZES, (w) => {
     const h = Math.round(w * 0.8);
     const x = 10 - w / 2;
     const y = 8 - h / 2;
     return (
-      <svg {...box} aria-hidden="true">
+      <>
         <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx="1.5" fill="none" stroke="currentColor" strokeWidth="1" />
         <path d={`M${x + 1.5} ${y + h - 1.5} L${x + w * 0.4} ${y + h * 0.45} L${x + w * 0.6} ${y + h * 0.7} L${x + w * 0.72} ${y + h * 0.55} L${x + w - 1.5} ${y + h - 1.5} Z`} fill="currentColor" />
-      </svg>
+      </>
     );
-  }
-  // Images & photos Display: a grid of small tiles, a grid of squares that
-  // fills the box, or a row of pictures with ‹ › (the auto one with a play
-  // mark under it). [x, y, w, h] tiles.
-  const displays = {
-    "display-all": [[1, 2, 5, 5], [7.5, 2, 5, 5], [14, 2, 5, 5], [1, 9, 5, 5]],
-    "display-fit": [[2, 1, 7, 6.5], [11, 1, 7, 6.5], [2, 8.5, 7, 6.5], [11, 8.5, 7, 6.5]],
-    "display-carousel": [[5, 4, 4.5, 8], [10.5, 4, 4.5, 8]],
-    "display-auto": [[5, 2, 4.5, 7], [10.5, 2, 4.5, 7]],
-  };
-  if (displays[kind]) {
+  }],
+  [DISPLAYS, (tiles, kind) => {
     const row = kind === "display-carousel" || kind === "display-auto";
     const y = kind === "display-auto" ? 5.5 : 8;
     return (
-      <svg {...box} aria-hidden="true">
-        {displays[kind].map(([x, ty, w, h]) => (
+      <>
+        {tiles.map(([x, ty, w, h]) => (
           <rect key={`${x}-${ty}`} x={x} y={ty} width={w} height={h} rx="1" fill="currentColor" />
         ))}
-        {row ? <path d={`M3 ${y - 2} L1 ${y} L3 ${y + 2} M17 ${y - 2} L19 ${y} L17 ${y + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /> : null}
-        {kind === "display-auto" && <path d="M8.5 11 L12.5 13 L8.5 15 Z" fill="currentColor" />}
-      </svg>
+        {row ? arrowsAt(y) : null}
+        {kind === "display-auto" ? <path d="M8.5 11 L12.5 13 L8.5 15 Z" fill="currentColor" /> : null}
+      </>
     );
-  }
-  // Images & photos Scrolling: a picture, with ‹ › beside it and/or dots
-  // under it.
-  const scrolls = { "scroll-off": [0, 0], "scroll-arrows": [1, 0], "scroll-dots": [0, 1], "scroll-both": [1, 1] };
-  if (scrolls[kind]) {
-    const [arrows, dots] = scrolls[kind];
+  }],
+  [SCROLLS, ([arrows, dots]) => {
     const h = dots ? 8 : 11;
     return (
-      <svg {...box} aria-hidden="true">
+      <>
         <rect x="5" y="1.5" width="10" height={h} rx="1" fill="currentColor" />
-        {arrows ? (
-          <path d={`M3 ${1.5 + h / 2 - 2} L1 ${1.5 + h / 2} L3 ${1.5 + h / 2 + 2} M17 ${1.5 + h / 2 - 2} L19 ${1.5 + h / 2} L17 ${1.5 + h / 2 + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-        ) : null}
+        {arrows ? arrowsAt(1.5 + h / 2) : null}
         {dots
           ? [7, 10, 13].map((cx) => <circle key={cx} cx={cx} cy="13.5" r="1.25" fill="currentColor" opacity={cx === 10 ? 1 : 0.45} />)
           : null}
-      </svg>
+      </>
     );
-  }
+  }],
   // The site default: a blank square.
-  if (kind === "default") {
-    return (
-      <svg {...box} aria-hidden="true">
-        <rect x="3.5" y="1.5" width="13" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      </svg>
-    );
-  }
-  // Spacing: room above and below.
-  const gaps = { "spacing-compact": 1, "spacing-normal": 3, "spacing-roomy": 5 };
-  if (gaps[kind] !== undefined) {
-    const g = gaps[kind];
-    return (
-      <svg {...box} aria-hidden="true">
-        <rect x="2" y="1" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
-        <rect x="2" y="13.5" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
-        <rect x="5" y={2.5 + g} width="10" height={11 - 2 * g} rx="1" fill="currentColor" />
-      </svg>
-    );
-  }
-  return null;
+  [{ default: true }, () => <rect x="3.5" y="1.5" width="13" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />],
+  [GAPS, (g) => (
+    <>
+      <rect x="2" y="1" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
+      <rect x="2" y="13.5" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
+      <rect x="5" y={2.5 + g} width="10" height={11 - 2 * g} rx="1" fill="currentColor" />
+    </>
+  )],
+];
+
+export function ChoiceIcon({ kind }) {
+  const found = DRAWINGS.find(([values]) => Object.hasOwn(values, kind));
+  if (!found) return null;
+  const [table, draw] = found;
+  return (
+    <svg width={20} height={16} viewBox="0 0 20 16" className="choice-icon" aria-hidden="true">
+      {draw(table[kind], kind)}
+    </svg>
+  );
 }
 
 // Shorter words where a row of buttons has little room (the full label is

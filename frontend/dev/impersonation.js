@@ -53,12 +53,88 @@ setInterval(async () => {
 }, 1000);
 </script>`;
 
-export default function impersonation(env) {
-  const impersonators = (env.DEV_IMPERSONATORS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  const profile = env.DEV_AWS_PROFILE || "basketball-website";
+// DynamoDB items as plain values (strings, lists of strings, maps).
+function plain(attr) {
+  if (!attr) return null;
+  if ("S" in attr) return attr.S;
+  if ("L" in attr) return attr.L.map(plain);
+  if ("M" in attr) return Object.fromEntries(Object.entries(attr.M).map(([k, v]) => [k, plain(v)]));
+  return null; // a type it doesn't read
+}
+
+// email -> [{club, roles}]. Staff roles from Staff rows (or a single `role`
+// on older rows); family roles from the Family index, which lists
+// candidates (a Player under 13 still needs a parent's approval).
+function rolesFrom(sites, staff, family) {
+  const clubName = Object.fromEntries(sites.map((s) => [s.site_id, s.name || s.slug]));
+  const found = {};
+  const add = (email, siteId, role) => {
+    const key = String(email).toLowerCase();
+    found[key] ||= {};
+    found[key][siteId] ||= new Set();
+    found[key][siteId].add(role);
+  };
+  for (const m of staff) for (const role of Array.isArray(m.roles) ? m.roles : [m.role]) if (role) add(m.email, m.site_id, role);
+  // The team flag never creates an account role.
+  for (const link of family) {
+    if (link.kind === "family") add(link.email, link.site_id, "parent");
+    if (link.kind === "player") add(link.email, link.site_id, "player");
+  }
+  return Object.fromEntries(
+    Object.entries(found).map(([email, clubs]) => [
+      email,
+      Object.entries(clubs).map(([siteId, roles]) => ({ club: clubName[siteId] || "Deleted club", roles: [...roles] })),
+    ])
+  );
+}
+
+// A pool user as the Switch account list shows them.
+function accountOf(u, roles) {
+  const attr = (name) => u.Attributes?.find((a) => a.Name === name)?.Value || "";
+  const email = attr("email").toLowerCase();
+  return {
+    // The pool matches emails case-sensitively; sign in by Username.
+    username: u.Username,
+    email,
+    verified: attr("email_verified") === "true",
+    status: u.UserStatus,
+    enabled: u.Enabled,
+    created: u.UserCreateDate,
+    clubs: roles[email] || [],
+  };
+}
+
+// The verified email in a Cognito id token, given the pool's keys, or null
+// (signature, issuer, audience, expiry).
+function tokenEmail(token, jwks, { issuer, clientId }) {
+  const [head, body, signature] = (token || "").split(".");
+  if (!signature) return null;
+  const header = JSON.parse(Buffer.from(head, "base64url"));
+  const jwk = jwks.find((k) => k.kid === header.kid);
+  if (!jwk || header.alg !== "RS256") return null;
+  const ok = verify("RSA-SHA256", Buffer.from(`${head}.${body}`), createPublicKey({ key: jwk, format: "jwk" }), Buffer.from(signature, "base64url"));
+  const claims = JSON.parse(Buffer.from(body, "base64url"));
+  const valid = ok && claims.iss === issuer && claims.aud === clientId && claims.token_use === "id" && claims.exp * 1000 > Date.now();
+  return valid && String(claims.email_verified) === "true" ? String(claims.email).toLowerCase() : null;
+}
+
+function send(res, status, body) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req) {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  return JSON.parse(raw || "{}");
+}
+
+const bearer = (req) => (req.headers.authorization || "").replace(BEARER_RE, "");
+
+// The deployed pool and Cognito calls, through the AWS CLI with `profile`.
+function cognito(profile) {
   let settings = null;
   let jwks = null;
 
@@ -80,29 +156,11 @@ export default function impersonation(env) {
     return settings;
   }
 
-  // Verifies a Cognito id token (signature, issuer, audience, expiry) and
-  // returns its verified email.
   async function verifiedEmail(token) {
     const { region, poolId, clientId } = await config();
     const issuer = `https://cognito-idp.${region}.amazonaws.com/${poolId}`;
     jwks ||= (await (await fetch(`${issuer}/.well-known/jwks.json`)).json()).keys;
-    const [head, body, signature] = (token || "").split(".");
-    if (!signature) return null;
-    const header = JSON.parse(Buffer.from(head, "base64url"));
-    const jwk = jwks.find((k) => k.kid === header.kid);
-    if (!jwk || header.alg !== "RS256") return null;
-    const ok = verify("RSA-SHA256", Buffer.from(`${head}.${body}`), createPublicKey({ key: jwk, format: "jwk" }), Buffer.from(signature, "base64url"));
-    const claims = JSON.parse(Buffer.from(body, "base64url"));
-    const valid = ok && claims.iss === issuer && claims.aud === clientId && claims.token_use === "id" && claims.exp * 1000 > Date.now();
-    return valid && String(claims.email_verified) === "true" ? String(claims.email).toLowerCase() : null;
-  }
-
-  // DynamoDB items as plain values (strings, lists of strings, maps).
-  function plain(attr) {
-    if (!attr) return ;
-    if ("S" in attr) return attr.S;
-    if ("L" in attr) return attr.L.map(plain);
-    if ("M" in attr) return Object.fromEntries(Object.entries(attr.M).map(([k, v]) => [k, plain(v)]));
+    return tokenEmail(token, jwks, { issuer, clientId });
   }
 
   async function scan(region, table) {
@@ -110,52 +168,13 @@ export default function impersonation(env) {
     return Items.map((item) => Object.fromEntries(Object.entries(item).map(([k, v]) => [k, plain(v)])));
   }
 
-  // email -> [{club, roles}]. Staff roles from Staff rows (or a single
-  // `role` on older rows); family roles from the Family index, which lists
-  // candidates (a Player under 13 still needs a parent's approval).
-  async function rolesByEmail(region) {
-    const [sites, staff, family] = await Promise.all(["Sites", "Staff", "Family"].map((t) => scan(region, t)));
-    const clubName = Object.fromEntries(sites.map((s) => [s.site_id, s.name || s.slug]));
-    const found = {};
-    const add = (email, siteId, role) => {
-      const key = String(email).toLowerCase();
-      found[key] ||= {};
-      found[key][siteId] ||= new Set();
-      found[key][siteId].add(role);
-    };
-    for (const m of staff) for (const role of Array.isArray(m.roles) ? m.roles : [m.role]) if (role) add(m.email, m.site_id, role);
-    // The team flag never creates an account role.
-    for (const link of family) {
-      if (link.kind === "family") add(link.email, link.site_id, "parent");
-      if (link.kind === "player") add(link.email, link.site_id, "player");
-    }
-    return Object.fromEntries(
-      Object.entries(found).map(([email, clubs]) => [
-        email,
-        Object.entries(clubs).map(([siteId, roles]) => ({ club: clubName[siteId] || "Deleted club", roles: [...roles] })),
-      ])
-    );
-  }
-
   async function accounts({ withRoles = false } = {}) {
     const { region, poolId } = await config();
     const [{ Users = [] }, roles] = await Promise.all([
       aws("cognito-idp", "list-users", "--region", region, "--user-pool-id", poolId),
-      withRoles ? rolesByEmail(region) : {},
+      withRoles ? Promise.all(["Sites", "Staff", "Family"].map((t) => scan(region, t))).then((tables) => rolesFrom(...tables)) : {},
     ]);
-    const attr = (u, name) => u.Attributes?.find((a) => a.Name === name)?.Value || "";
-    return Users.map((u) => ({
-      // The pool matches emails case-sensitively; sign in by Username.
-      username: u.Username,
-      email: attr(u, "email").toLowerCase(),
-      verified: attr(u, "email_verified") === "true",
-      status: u.UserStatus,
-      enabled: u.Enabled,
-      created: u.UserCreateDate,
-      clubs: roles[attr(u, "email").toLowerCase()] || [],
-    }))
-      .filter((u) => u.email)
-      .sort((a, b) => a.email.localeCompare(b.email));
+    return Users.map((u) => accountOf(u, roles)).filter((u) => u.email).sort((a, b) => a.email.localeCompare(b.email));
   }
 
   async function tokensFor(email) {
@@ -175,68 +194,76 @@ export default function impersonation(env) {
     return { id_token: done.AuthenticationResult.IdToken, expires_in: done.AuthenticationResult.ExpiresIn };
   }
 
-  function send(res, status, body) {
-    res.statusCode = status;
-    res.setHeader("Content-Type", "application/json");
-    res.setHeader("Cache-Control", "no-store");
-    res.end(JSON.stringify(body));
-  }
+  return { verifiedEmail, accounts, tokensFor };
+}
 
-  async function readJson(req) {
-    let raw = "";
-    for await (const chunk of req) raw += chunk;
-    return JSON.parse(raw || "{}");
+// The routes an impersonator (`me`, already checked) may call.
+function routes(pool, logger) {
+  return {
+    "GET /accounts": async (_req, res) => send(res, 200, await pool.accounts({ withRoles: true })),
+    "POST /e2e-auth": async (req, res, me) => {
+      const expires = Math.min(Number((await readJson(req)).expires_at) || 0, Date.now() + 3600 * 1000);
+      mkdirSync(new URL("./", E2E_AUTH), { recursive: true });
+      writeFileSync(E2E_AUTH, JSON.stringify({ cookies: [], origins: [{ origin: "http://127.0.0.1:5173", localStorage: [
+        { name: "id_token", value: bearer(req) }, { name: "expires_at", value: String(expires) }] }] }));
+      logger.info(`[impersonation] saved ${me}'s sign-in for the browser tests`, { timestamp: true });
+      send(res, 200, { saved: true });
+    },
+    "POST /impersonate": async (req, res, me) => {
+      if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON only" });
+      const email = String((await readJson(req)).email || "").trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return send(res, 400, { error: "Choose an account." });
+      const known = (await pool.accounts()).some((a) => a.email === email);
+      if (!known && !email.endsWith(TEST_DOMAIN)) {
+        return send(res, 404, { error: `No account for ${email}. Only ${TEST_DOMAIN} test accounts are created here.` });
+      }
+      const tokens = await pool.tokensFor(email);
+      logger.info(`[impersonation] ${me} -> ${email}`, { timestamp: true });
+      return send(res, 200, tokens);
+    },
+  };
+}
+
+export default function impersonation(env) {
+  const impersonators = (env.DEV_IMPERSONATORS || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  const pool = cognito(env.DEV_AWS_PROFILE || "basketball-website");
+
+  async function handle(req, res, handlers) {
+    // Only this dev server's own pages: not other sites in the browser
+    // (Origin), not DNS rebinding (Host).
+    if (!DEV_HOSTS.has(req.headers.host) || (req.headers.origin && !DEV_ORIGINS.has(req.headers.origin))) {
+      return send(res, 403, { error: "forbidden" });
+    }
+    if (!impersonators.length) return send(res, 404, { error: "Impersonation is off (DEV_IMPERSONATORS in frontend/.env.local)." });
+    // The path under /__dev (Vite 8 hands middleware the whole URL).
+    const route = new URL(req.originalUrl || req.url, "http://127.0.0.1:5173").pathname.replace(DEV_PREFIX_RE, "");
+    if (req.method === "GET" && route === "/e2e-auth") {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      return res.end(E2E_PAGE);
+    }
+    const me = await pool.verifiedEmail(bearer(req));
+    if (!me || !impersonators.includes(me)) return send(res, 403, { error: "Only impersonators can switch accounts." });
+    const key = `${req.method} ${route}`;
+    if (!Object.hasOwn(handlers, key)) return send(res, 404, { error: "not found" });
+    return handlers[key](req, res, me);
   }
 
   return {
     name: "site-builder-dev-impersonation",
     apply: "serve",
     configureServer(server) {
+      const handlers = routes(pool, server.config.logger);
       server.middlewares.use("/__dev", async (req, res) => {
         try {
-          // Only this dev server's own pages: not other sites in the
-          // browser (Origin), not DNS rebinding (Host).
-          if (!DEV_HOSTS.has(req.headers.host) || (req.headers.origin && !DEV_ORIGINS.has(req.headers.origin))) {
-            return send(res, 403, { error: "forbidden" });
-          }
-          if (!impersonators.length) return send(res, 404, { error: "Impersonation is off (DEV_IMPERSONATORS in frontend/.env.local)." });
-          // The path under /__dev (Vite 8 hands middleware the whole URL).
-          const route = new URL(req.originalUrl || req.url, "http://127.0.0.1:5173").pathname.replace(DEV_PREFIX_RE, "");
-          if (req.method === "GET" && route === "/e2e-auth") {
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "text/html; charset=utf-8");
-            res.setHeader("Cache-Control", "no-store");
-            return res.end(E2E_PAGE);
-          }
-          const me = await verifiedEmail((req.headers.authorization || "").replace(BEARER_RE, ""));
-          if (!me || !impersonators.includes(me)) return send(res, 403, { error: "Only impersonators can switch accounts." });
-
-          if (req.method === "GET" && route === "/accounts") return send(res, 200, await accounts({ withRoles: true }));
-          if (req.method === "POST" && route === "/e2e-auth") {
-            const token = (req.headers.authorization || "").replace(BEARER_RE, "");
-            const expires = Math.min(Number((await readJson(req)).expires_at) || 0, Date.now() + 3600 * 1000);
-            mkdirSync(new URL("./", E2E_AUTH), { recursive: true });
-            writeFileSync(E2E_AUTH, JSON.stringify({ cookies: [], origins: [{ origin: "http://127.0.0.1:5173", localStorage: [
-              { name: "id_token", value: token }, { name: "expires_at", value: String(expires) }] }] }));
-            server.config.logger.info(`[impersonation] saved ${me}'s sign-in for the browser tests`, { timestamp: true });
-            return send(res, 200, { saved: true });
-          }
-          if (req.method === "POST" && route === "/impersonate") {
-            if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON only" });
-            const email = String((await readJson(req)).email || "").trim().toLowerCase();
-            if (!EMAIL_RE.test(email)) return send(res, 400, { error: "Choose an account." });
-            const known = (await accounts()).some((a) => a.email === email);
-            if (!known && !email.endsWith(TEST_DOMAIN)) {
-              return send(res, 404, { error: `No account for ${email}. Only ${TEST_DOMAIN} test accounts are created here.` });
-            }
-            const tokens = await tokensFor(email);
-            server.config.logger.info(`[impersonation] ${me} -> ${email}`, { timestamp: true });
-            return send(res, 200, tokens);
-          }
-          return send(res, 404, { error: "not found" });
+          await handle(req, res, handlers);
         } catch (e) {
           server.config.logger.error(`[impersonation] ${e.stderr || e.message}`);
-          return send(res, 500, { error: String(e.stderr || e.message).trim().split("\n").pop() });
+          send(res, 500, { error: String(e.stderr || e.message).trim().split("\n").pop() });
         }
       });
     },

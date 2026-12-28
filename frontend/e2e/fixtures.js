@@ -6,8 +6,7 @@ import { PEOPLE, homeToolLabels, savedClub, screen, signIn } from "./support.js"
 
 export const test = base.extend({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a fixture's first parameter to destructure
-  // eslint-disable-next-line no-empty-pattern
-  club: async ({}, provide) => provide(savedClub()),
+  club: async ({}, provide) => provide(savedClub()), // eslint-disable-line no-empty-pattern
   as: async ({ page, club }, provide) => {
     await provide(async (who) => {
       await signIn(page, PEOPLE[who] || who, club.siteId);

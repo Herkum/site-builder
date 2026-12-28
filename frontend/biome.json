@@ -43,7 +43,12 @@
       "performance": "warn",
       "security": "warn",
       "suspicious": "warn",
-      "style": "warn"
+      "style": "warn",
+      "nursery": {
+        "noFloatingPromises": "warn",
+        "noMixedReturns": "warn",
+        "useSetHas": "warn"
+      }
     }
   },
   "overrides": [
@@ -89,7 +94,8 @@
             "noUselessStringConcat": "off",
             "useMaxParams": "off",
             "noImplicitCoercions": "off",
-            "noForEach": "off"
+            "noForEach": "off",
+            "noVoid": "off"
           },
           "correctness": {
             "noNodejsModules": "off",
@@ -138,6 +144,59 @@
         "rules": {
           "performance": {
             "useTopLevelRegex": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "src/**"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "warn",
+            "noProcessGlobal": "warn"
+          },
+          "suspicious": {
+            "noConsole": "warn"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "src/**",
+        "dev/**"
+      ],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "warn",
+              "options": {
+                "maxAllowedComplexity": 25
+              }
+            },
+            "noExcessiveLinesPerFunction": {
+              "level": "warn",
+              "options": {
+                "maxLines": 100
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "src/render/**"
+      ],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": "off",
+            "noExcessiveLinesPerFunction": "off"
           }
         }
       }

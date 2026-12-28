@@ -21,9 +21,9 @@ const BILLING_RETURN_RE = /\/billing\/(pay|paid)\/([\w-]+)/;
 // Donations are gifts: listed and totalled, but outside the balance.
 const KIND_LABELS = { charge: "Charge", payment: "Payment", credit: "Credit", donation: "Donation", sale: "Store sale", refund: "Refund" };
 // Entries with a method and reference (money in, or back out).
-const RECEIVED = ["payment", "donation", "sale", "refund"];
+const RECEIVED = new Set(["payment", "donation", "sale", "refund"]);
 // Entries with a receipt to print.
-const RECEIPTS = ["payment", "donation", "sale", "refund"];
+const RECEIPTS = new Set(["payment", "donation", "sale", "refund"]);
 const METHOD_LABELS = {
   check: "Check",
   cash: "Cash",
@@ -50,7 +50,7 @@ function entryText(entry) {
     return ["Online payment", entry.description !== "Online payment" && entry.description, entry.player_name, entry.last4 && `card ···· ${entry.last4}`]
       .filter(Boolean).join(" · ");
   }
-  if (RECEIVED.includes(entry.kind)) {
+  if (RECEIVED.has(entry.kind)) {
     const how = METHOD_LABELS[entry.method] || "Payment";
     const label = entry.kind === "donation"
       ? `${entry.purpose === "support" ? "Support payment" : "Donation"} (not part of the balance)`
@@ -82,6 +82,65 @@ function downloadCsv(name, rows) {
   URL.revokeObjectURL(a.href);
 }
 
+const ENTRY_TITLES = { charge: "New bill", payment: "Record a payment", donation: "Record a donation", refund: "Record a refund" };
+
+// A new entry's request body: who it's for (`target`), and its kind's fields.
+function entryBody(values, target) {
+  const body = { kind: values.kind, amount_cents: toCents(values.amount, "Amount"), date: values.date, description: values.description, note: values.note };
+  if (target === "family") body.family_id = values.family_id;
+  if (target === "player") body.player_id = values.player_id;
+  if (target === "team") body.team_id = values.team_id;
+  if (target === "all") body.all = true;
+  if (values.kind === "charge") body.due_date = values.due_date;
+  if (RECEIVED.has(values.kind)) Object.assign(body, { method: values.method, reference: values.reference });
+  return body;
+}
+
+// The family, player or team a new entry is for (none for every family).
+function TargetPicker({ target, values, set, data }) {
+  if (target === "family") {
+    return (
+      <label className="field half">
+        <span>Family</span>
+        <select value={values.family_id} onChange={(e) => set({ family_id: e.target.value })}>
+          <option value="">Choose a family</option>
+          {data.families.map((f) => (
+            <option key={f.family_id} value={f.family_id}>{f.name}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (target === "player") {
+    const players = data.families.flatMap((f) => f.children.map((c) => ({ ...c, family: f.name })));
+    return (
+      <label className="field half">
+        <span>Player</span>
+        <select value={values.player_id} onChange={(e) => set({ player_id: e.target.value })}>
+          <option value="">Choose a player</option>
+          {players.map((p) => (
+            <option key={p.player_id} value={p.player_id}>{`${p.name} (${p.family})`}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  if (target === "team") {
+    return (
+      <label className="field half">
+        <span>Team</span>
+        <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
+          <option value="">Choose a team</option>
+          {[...data.teams].sort((a, b) => (a.order || 0) - (b.order || 0)).map((t) => (
+            <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  return null;
+}
+
 // One new entry. `preset`: { kind, family_id } from a family's statement.
 function EntryModal({ siteId, data, preset, onDone, onClose }) {
   const [values, setValues] = useState({
@@ -103,22 +162,11 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
   const set = (patch) => setValues((v) => ({ ...v, ...patch }));
   const charge = values.kind === "charge";
   const target = charge ? values.target : "family";
-  const players = data.families.flatMap((f) => f.children.map((c) => ({ ...c, family: f.name })));
-  const sortedTeams = [...data.teams].sort((a, b) => (a.order || 0) - (b.order || 0));
-
   async function save() {
     setBusy(true);
     setError("");
     try {
-      const amount_cents = toCents(values.amount, "Amount");
-      const body = { kind: values.kind, amount_cents, date: values.date, description: values.description, note: values.note };
-      if (target === "family") body.family_id = values.family_id;
-      if (target === "player") body.player_id = values.player_id;
-      if (target === "team") body.team_id = values.team_id;
-      if (target === "all") body.all = true;
-      if (charge) body.due_date = values.due_date;
-      if (RECEIVED.includes(values.kind)) Object.assign(body, { method: values.method, reference: values.reference });
-      onDone(await api.addBillingEntry(siteId, body));
+      onDone(await api.addBillingEntry(siteId, entryBody(values, target)));
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -127,8 +175,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
 
   return (
     <Modal
-      title={charge ? "New bill" : values.kind === "payment" ? "Record a payment" : values.kind === "donation" ? "Record a donation"
-        : values.kind === "refund" ? "Record a refund" : "Give a credit"}
+      title={ENTRY_TITLES[values.kind] || "Give a credit"}
       onClose={onClose}
       footer={
         <>
@@ -160,39 +207,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
             </select>
           </label>
         )}
-        {target === "family" && (
-          <label className="field half">
-            <span>Family</span>
-            <select value={values.family_id} onChange={(e) => set({ family_id: e.target.value })}>
-              <option value="">Choose a family</option>
-              {data.families.map((f) => (
-                <option key={f.family_id} value={f.family_id}>{f.name}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {target === "player" && (
-          <label className="field half">
-            <span>Player</span>
-            <select value={values.player_id} onChange={(e) => set({ player_id: e.target.value })}>
-              <option value="">Choose a player</option>
-              {players.map((p) => (
-                <option key={p.player_id} value={p.player_id}>{`${p.name} (${p.family})`}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {target === "team" && (
-          <label className="field half">
-            <span>Team</span>
-            <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value })}>
-              <option value="">Choose a team</option>
-              {sortedTeams.map((t) => (
-                <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
-              ))}
-            </select>
-          </label>
-        )}
+        <TargetPicker target={target} values={values} set={set} data={data} />
         <label className="field half">
           <span>{charge ? "Amount each ($)" : "Amount ($)"}</span>
           <input inputMode="decimal" value={values.amount} placeholder="e.g. 120 or 85.50" onChange={(e) => set({ amount: e.target.value })} />
@@ -207,7 +222,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
             <input type="date" value={values.due_date} onChange={(e) => set({ due_date: e.target.value })} />
           </label>
         )}
-        {RECEIVED.includes(values.kind) && (
+        {RECEIVED.has(values.kind) && (
           <>
             <label className="field half">
               <span>Paid by</span>
@@ -225,7 +240,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
         )}
       </div>
       <label className="field">
-        <span>{RECEIVED.includes(values.kind) ? "Description (optional)" : "What it's for"}</span>
+        <span>{RECEIVED.has(values.kind) ? "Description (optional)" : "What it's for"}</span>
         <input
           value={values.description}
           maxLength={200}
@@ -287,7 +302,7 @@ function entryColumns(familyName) {
   const what = (e) => {
     if (order(e)) return order(e);
     const parts = e.kind === "failed" ? [e.description !== "Online payment" && e.description, e.player_name, e.last4 && `card ···· ${e.last4}`]
-      : RECEIVED.includes(e.kind) ? [!(e.reference || "").startsWith(METHOD_LABELS[e.method]) && METHOD_LABELS[e.method], e.reference, e.description, e.player_name]
+      : RECEIVED.has(e.kind) ? [!(e.reference || "").startsWith(METHOD_LABELS[e.method]) && METHOD_LABELS[e.method], e.reference, e.description, e.player_name]
         : [e.description, e.player_name];
     return parts.filter(Boolean).join(" · ") || "—";
   };
@@ -312,7 +327,7 @@ function entryColumns(familyName) {
 }
 const EntryActions = ({ entry: e, onVoid, onReceipt }) => (
   <>
-    {!e.voided_at && RECEIPTS.includes(e.kind) && <IconButton icon="file" label="Receipt" onClick={() => onReceipt(e)} />}
+    {!e.voided_at && RECEIPTS.has(e.kind) && <IconButton icon="file" label="Receipt" onClick={() => onReceipt(e)} />}
     {!e.voided_at && e.kind !== "failed" && onVoid && <IconButton icon="x" label="Void" className="danger" onClick={() => onVoid(e)} />}
   </>
 );
@@ -454,83 +469,75 @@ export default function Billing({ club, canChange = true }) {
 const cartLines = (cart) => [...cart.lines.map((l) => l.label), ...cart.items.map(orderLine)];
 const changedOn = (cart) => new Date(cart.updated_at).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 
-function BillingScreen({ club, data, load, canChange }) {
-  const { site, programs = [], registrations = [] } = club;
-  const siteId = site.site_id;
-  const [view, setView] = useState("attention");
-  const [search, setSearch] = useState("");
-  const [owing, setOwing] = useState("owing");
-  const [need, setNeed] = useState("");
-  const [period, setPeriod] = useState("year");
-  const [kind, setKind] = useState("");
-  const [adding, setAdding] = useState(null); // { kind, family_id } | {}
-  const [voiding, setVoiding] = useState(null);
-  const [openFamily, setOpenFamily] = useState(null);
-  const [openCart, setOpenCart] = useState(null);
-  const [notice, setNotice] = useState("");
-  const [receipt, setReceipt] = useState(null);
+const CSV_HEADERS = ["Date", "Family", "Type", "Child", "Description", "Method", "Reference", "Amount", "Received by", "Status", "Voided", "Void reason", "Note"];
 
+function csvStatus(e) {
+  if (e.kind === "failed") return `${OUTCOMES[e.outcome] || "Not paid"} (${dollars(e.amount_cents)} not charged): ${e.reason}`;
+  if (e.voided_at) return "voided";
+  return e.kind === "charge" ? STATUS_LABELS[e.status] || "" : "";
+}
+
+// One Activity entry as a CSV row.
+function csvRow(e, written) {
+  const failed = e.kind === "failed";
+  return [
+    e.date,
+    written(e.family_id, e),
+    failed ? "Payment not made" : KIND_LABELS[e.kind],
+    e.player_name || "",
+    e.description || "",
+    RECEIVED.has(e.kind) ? METHOD_LABELS[e.method] || e.method : "",
+    e.reference || "",
+    failed ? "" : (signed(e) / 100).toFixed(2), // blank, so a column still adds up
+    e.due_date || "",
+    csvStatus(e),
+    e.voided_at ? "yes" : "",
+    e.void_reason || "",
+    e.note || "",
+  ];
+}
+
+const BALANCE_FILTERS = {
+  overdue: (f) => f.overdue_cents > 0,
+  credit: (f) => f.balance_cents < 0,
+  owing: (f) => f.balance_cents > 0,
+};
+const byNewest = (a, b) => (a.date === b.date ? (b.created_at || 0) - (a.created_at || 0) : a.date < b.date ? 1 : -1);
+
+// What each Billing tab lists, filtered and paged.
+function useBillingLists(club, data, f) {
+  const { programs = [], registrations = [] } = club;
   // Gifts and store orders from the public site have no family: the giver.
   const nameOf = (field) => (id, e) => id
-    ? data.families.find((f) => f.family_id === id)?.[field] || "Deleted family"
+    ? data.families.find((x) => x.family_id === id)?.[field] || "Deleted family"
     : `${e?.donor_name || e?.donor_email || "Someone"} (online)`;
   const familyName = nameOf("name");
   const written = nameOf("written");
-  const family = openFamily && data.families.find((f) => f.family_id === openFamily);
-  const q = search.trim().toLowerCase();
+  const q = f.search.trim().toLowerCase();
   const found = (...names) => !q || names.some((name) => name.toLowerCase().includes(q));
-  const families = data.families.filter(
-    (f) => found(f.name, f.written, ...f.children.map((c) => c.name)) && (!owing || (owing === "overdue" ? f.overdue_cents > 0 : owing === "credit" ? f.balance_cents < 0 : f.balance_cents > 0))
-  );
-  const all = [...data.entries, ...(data.failed || [])].sort((a, b) => (a.date === b.date ? (b.created_at || 0) - (a.created_at || 0) : a.date < b.date ? 1 : -1));
-  const entries = all.filter((e) => (!kind || e.kind === kind) && found(familyName(e.family_id, e), written(e.family_id, e)));
-  const { totals } = data;
+  const families = data.families.filter((x) => found(x.name, x.written, ...x.children.map((c) => c.name)) && (!f.owing || BALANCE_FILTERS[f.owing](x)));
+  const all = [...data.entries, ...(data.failed || [])].sort(byNewest);
+  const entries = all.filter((e) => (!f.kind || e.kind === f.kind) && found(familyName(e.family_id, e), written(e.family_id, e)));
   const allNeeds = attention(data.entries, data.failed || [], data.today);
-  const needs = allNeeds.filter((r) => !need || r.kind === need);
-  const sources = revenue(data.entries, { programs, registrations, schedules: data.schedules }, periodDates(period, data.today));
-  const sum = (field) => sources.reduce((n, r) => n + r[field], 0);
-  const [needRows, needPager] = usePages(needs, need);
-  const [familyRows, familyPager] = usePages(families, `${owing}|${q}`);
+  const needs = allNeeds.filter((r) => !f.need || r.kind === f.need);
+  const sources = revenue(data.entries, { programs, registrations, schedules: data.schedules }, periodDates(f.period, data.today));
   const carts = (data.carts || []).filter((c) => found(c.name, lastFirst(c), c.email));
-  const [cartRows, cartPager] = usePages(carts, q);
-  const [entryRows, entryPager] = usePages(entries, `${kind}|${q}`);
   const terms = data.settings || {};
-  const noTerms = !terms.received_day && !terms.fee_days && programs.some((p) => p.status !== "draft" && [p, ...(p.divisions || [])].some((x) => x.fee_cents > 0 || x.monthly_cents > 0));
-
-  function exportRevenue() {
-    downloadCsv(`revenue-${period}-${data.today}.csv`, [
-      ["From", "Type", "Billed", "Credits", "Received", "Still owed"],
-      ...sources.map((r) => [r.name, r.type, ...["billed_cents", "credited_cents", "received_cents", "owed_cents"].map((k) => (r[k] / 100).toFixed(2))]),
-    ]);
-  }
-
-  function exportCsv() {
-    downloadCsv(`billing-${data.today}.csv`, [
-      ["Date", "Family", "Type", "Child", "Description", "Method", "Reference", "Amount", "Received by", "Status", "Voided", "Void reason", "Note"],
-      ...entries.map((e) => [
-        e.date,
-        written(e.family_id, e),
-        e.kind === "failed" ? "Payment not made" : KIND_LABELS[e.kind],
-        e.player_name || "",
-        e.description || "",
-        RECEIVED.includes(e.kind) ? METHOD_LABELS[e.method] || e.method : "",
-        e.reference || "",
-        e.kind === "failed" ? "" : (signed(e) / 100).toFixed(2), // blank, so a column still adds up
-        e.due_date || "",
-        e.kind === "failed" ? `${OUTCOMES[e.outcome] || "Not paid"} (${dollars(e.amount_cents)} not charged): ${e.reason}` : e.voided_at ? "voided" : e.kind === "charge" ? STATUS_LABELS[e.status] || "" : "",
-        e.voided_at ? "yes" : "",
-        e.void_reason || "",
-        e.note || "",
-      ]),
-    ]);
-  }
-
-  const owe = data.families.filter((f) => f.balance_cents > 0).length;
-  const changeView = (next) => {
-    setView(next);
-    setSearch("");
-    setNotice("");
+  return {
+    q, familyName, written, all, entries, allNeeds, sources, carts,
+    sum: (field) => sources.reduce((n, r) => n + r[field], 0),
+    needPages: usePages(needs, f.need),
+    familyPages: usePages(families, `${f.owing}|${q}`),
+    cartPages: usePages(carts, q),
+    entryPages: usePages(entries, `${f.kind}|${q}`),
+    owe: data.families.filter((x) => x.balance_cents > 0).length,
+    noTerms: !terms.received_day && !terms.fee_days && programs.some((p) => p.status !== "draft" && [p, ...(p.divisions || [])].some((x) => x.fee_cents > 0 || x.monthly_cents > 0)),
   };
+}
+
+// The club-color band: who owes, the add buttons, the tabs, and notices.
+function billingBand({ site, data, l, view, changeView, canChange, setAdding, notice }) {
+  const { totals } = data;
   const figures = [
     ["Outstanding", totals.outstanding_cents],
     ["Overdue", totals.overdue_cents, totals.overdue_cents > 0],
@@ -539,9 +546,9 @@ function BillingScreen({ club, data, load, canChange }) {
     ...(totals.sales_month_cents > 0 ? [["Store sales this month", totals.sales_month_cents]] : []),
     ...(totals.donations_month_cents > 0 ? [["Donations this month", totals.donations_month_cents]] : []),
   ];
-  const band = {
+  return {
     site,
-    note: (owe ? `${some(owe, "family owes", "families owe")} money.` : "Everyone is paid up.")
+    note: (l.owe ? `${some(l.owe, "family owes", "families owe")} money.` : "Everyone is paid up.")
       + (canChange ? "" : " Read only: Billing changes are Accounting's (add the role in Edit Access)."),
     actions: canChange && view !== "recurring" && (
       <>
@@ -551,8 +558,8 @@ function BillingScreen({ club, data, load, canChange }) {
     ),
     below: (
       <BandTabs label="Billing" value={view} onChange={changeView} tabs={[
-        ["attention", "Needs attention", "bell", allNeeds.length],
-        ["families", "Families", "users", owe ? `${owe} owe` : null],
+        ["attention", "Needs attention", "bell", l.allNeeds.length],
+        ["families", "Families", "users", l.owe ? `${l.owe} owe` : null],
         ...(data.carts && data.online ? [["carts", "Carts", "cart", data.carts.length || null]] : []),
         ["activity", "Activity", "card", null],
         ["revenue", "Revenue", "chart", null],
@@ -565,174 +572,248 @@ function BillingScreen({ club, data, load, canChange }) {
             Online payments are in <strong>test mode</strong>: no money moves.{" "}
             <InfoTip>Parents can try paying with test cards. Those payments show here with “Test mode” in the reference: void them when you&apos;re done testing.</InfoTip>
           </p> : null}
-        {noTerms && view === "attention" && (
+        {l.noTerms && view === "attention" ? (
           <p className="billing-test-banner">
             Fees have no received-by date, so they never become overdue.{" "}
             <button type="button" className="btn btn-sm" onClick={() => changeView("recurring")}>Set payment terms</button>
           </p>
-        )}
-        {view === "attention" && <Figures figures={figures} />}
-        {view === "revenue" && (
-          <Figures figures={[["Received", sum("received_cents")], ["Billed", sum("billed_cents")], ["Credits", sum("credited_cents")], ["Still owed", sum("owed_cents")]]} />
-        )}
+        ) : null}
+        {view === "attention" ? <Figures figures={figures} /> : null}
+        {view === "revenue" ? (
+          <Figures figures={[["Received", l.sum("received_cents")], ["Billed", l.sum("billed_cents")], ["Credits", l.sum("credited_cents")], ["Still owed", l.sum("owed_cents")]]} />
+        ) : null}
         {notice ? <p className="muted" role="status">{notice}</p> : null}
       </>
     ),
   };
+}
+
+const READ_ONLY = { canAdd: false, canEdit: () => false, canDelete: () => false };
+
+function CartsView({ v }) {
+  const [rows, pager] = v.l.cartPages;
+  return (
+    <RecordSection
+      {...v.shared}
+      {...READ_ONLY}
+      listTitle="Carts"
+      toolbar={<div className="list-filters">{v.searchBox}</div>}
+      items={rows}
+      rowKey={(c) => c.email}
+      onOpen={v.setOpenCart}
+      emptyText={v.l.q ? "No carts match." : "Nobody has anything in a cart."}
+      footer={pager}
+      columns={[
+        { label: "Person", lead: true, render: (c) => <strong>{lastFirst(c)}</strong> },
+        { label: "In the cart", hint: "What they picked and haven't paid for. Only what could be paid for today.", render: (c) => <span className="clip">{cartLines(c).join("; ")}</span> },
+        { label: "Total", num: true, render: (c) => <strong>{dollars(c.total_cents)}</strong> },
+        { label: "Last changed", render: (c) => <span className="one-line">{changedOn(c)}</span> },
+      ]}
+    />
+  );
+}
+
+function AttentionView({ v }) {
+  const [rows, pager] = v.l.needPages;
+  return (
+    <RecordSection
+      {...v.shared}
+      {...READ_ONLY}
+      listTitle="Needs attention"
+      toolbar={
+        <div className="list-filters">
+          <select aria-label="Show" value={v.f.need} onChange={(e) => v.f.setNeed(e.target.value)}>
+            <option value="">Everything</option>
+            {Object.entries(NEEDS).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+      }
+      items={rows}
+      rowKey={(r) => r.key}
+      onOpen={(r) => v.setOpenFamily(r.family_id)}
+      emptyText="Nothing needs attention right now."
+      columns={needsColumns(v.l.familyName)}
+      rowActions={(r) => <IconButton icon="card" label="Record a payment" onClick={() => v.setAdding({ kind: "payment", family_id: r.family_id })} />}
+      footer={pager}
+    />
+  );
+}
+
+function RevenueView({ v, data }) {
+  const { sources } = v.l;
+  function exportRevenue() {
+    downloadCsv(`revenue-${v.f.period}-${data.today}.csv`, [
+      ["From", "Type", "Billed", "Credits", "Received", "Still owed"],
+      ...sources.map((r) => [r.name, r.type, ...["billed_cents", "credited_cents", "received_cents", "owed_cents"].map((k) => (r[k] / 100).toFixed(2))]),
+    ]);
+  }
+  return (
+    <RecordSection
+      {...v.shared}
+      {...READ_ONLY}
+      listTitle="Revenue"
+      toolbar={
+        <div className="list-filters">
+          <select aria-label="Period" value={v.f.period} onChange={(e) => v.f.setPeriod(e.target.value)}>
+            {PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+          <IconButton icon="download" label="Download this table (CSV)" onClick={exportRevenue} disabled={!sources.length} />
+        </div>
+      }
+      items={sources}
+      rowKey={(r) => r.key}
+      emptyText="Nothing billed or received in this period."
+      columns={revenueColumns(v.l.sum("received_cents"))}
+    />
+  );
+}
+
+const FAMILY_COLUMNS = [
+  { label: "Family", lead: true, render: (f) => <span className="game-name"><strong>{f.name}</strong></span> },
+  { label: "Children", render: (f) => <span className="clip">{f.children.map((c) => c.name).join(", ") || "—"}</span> },
+  { label: "Billed", named: true, num: true, render: (f) => dollars(f.billed_cents) },
+  { label: "Paid", named: true, num: true, render: (f) => dollars(f.received_cents) },
+  { label: "Overdue", named: true, num: true, render: (f) => (f.overdue_cents > 0 ? dollars(f.overdue_cents) : "—") },
+  { label: "Balance", named: true, num: true, render: (f) => <strong>{dollars(f.balance_cents)}</strong> },
+  {
+    label: "Status",
+    render: (f) => {
+      const [status, cls] = balanceStatus(f);
+      return <span className={cls}>{status}</span>;
+    },
+  },
+];
+
+function FamiliesView({ v, data }) {
+  const [rows, pager] = v.l.familyPages;
+  const { owing } = v.f;
+  const empty = owing === "owing" && !v.l.q ? "Everyone is paid up." : "No families match.";
+  return (
+    <RecordSection
+      {...v.shared}
+      {...READ_ONLY}
+      listTitle="Families"
+      toolbar={
+        <div className="list-filters">
+          <select aria-label="Balance" value={owing} onChange={(e) => v.f.setOwing(e.target.value)}>
+            <option value="owing">Owes money</option>
+            <option value="overdue">Overdue</option>
+            <option value="credit">Has credit</option>
+            <option value="">All families</option>
+          </select>
+          {v.searchBox}
+        </div>
+      }
+      items={rows}
+      footer={pager}
+      rowKey={(f) => f.family_id}
+      onOpen={(f) => v.setOpenFamily(f.family_id)}
+      emptyText={data.families.length ? empty : "No families yet. Add them in Parents first."}
+      columns={FAMILY_COLUMNS}
+      rowActions={(f) => <IconButton icon="card" label="Record a payment" onClick={() => v.setAdding({ kind: "payment", family_id: f.family_id })} />}
+    />
+  );
+}
+
+function ActivityView({ v, data, canChange }) {
+  const [rows, pager] = v.l.entryPages;
+  const { entries, written } = v.l;
+  const exportCsv = () => downloadCsv(`billing-${data.today}.csv`, [CSV_HEADERS, ...entries.map((e) => csvRow(e, written))]);
+  return (
+    <RecordSection
+      {...v.shared}
+      {...READ_ONLY}
+      listTitle="Activity"
+      toolbar={
+        <div className="list-filters">
+          <select aria-label="Type" value={v.f.kind} onChange={(e) => v.f.setKind(e.target.value)}>
+            <option value="">All entries</option>
+            <option value="charge">Charges</option>
+            <option value="payment">Payments</option>
+            <option value="credit">Credits</option>
+            <option value="refund">Refunds</option>
+            <option value="donation">Donations</option>
+            <option value="sale">Store sales</option>
+            <option value="failed">Declined and stopped</option>
+          </select>
+          {v.searchBox}
+          <IconButton icon="download" label="Download these entries (CSV)" onClick={exportCsv} disabled={!entries.length} />
+        </div>
+      }
+      items={rows}
+      footer={pager}
+      rowKey={(e) => e.entry_id}
+      rowClass={(e) => (e.voided_at ? "past" : "")}
+      emptyText={v.l.all.length ? "No entries match." : "Nothing billed or paid yet."}
+      columns={entryColumns(v.l.familyName)}
+      rowActions={(e) => <EntryActions entry={e} onVoid={canChange ? v.setVoiding : null} onReceipt={v.setReceipt} />}
+    />
+  );
+}
+
+function CartModal({ cart, onClose }) {
+  return (
+    <Modal title={`${lastFirst(cart)}: cart`} onClose={onClose}>
+      <OrderLines items={cart.items} lines={cart.lines} />
+      <div className="reg-line cart-total">
+        <span>Total</span>
+        <strong>{dollars(cart.total_cents)}</strong>
+      </div>
+      <p className="muted small">{cart.email} · Last changed {changedOn(cart)}</p>
+    </Modal>
+  );
+}
+
+// The tab's filters, kept while switching tabs.
+function useBillingFilters() {
+  const [search, setSearch] = useState("");
+  const [owing, setOwing] = useState("owing");
+  const [need, setNeed] = useState("");
+  const [period, setPeriod] = useState("year");
+  const [kind, setKind] = useState("");
+  return { search, setSearch, owing, setOwing, need, setNeed, period, setPeriod, kind, setKind };
+}
+
+const VIEWS = { carts: CartsView, attention: AttentionView, revenue: RevenueView, families: FamiliesView, activity: ActivityView };
+
+function BillingScreen({ club, data, load, canChange }) {
+  const { site } = club;
+  const siteId = site.site_id;
+  const [view, setView] = useState("attention");
+  const f = useBillingFilters();
+  const [adding, setAdding] = useState(null); // { kind, family_id } | {}
+  const [voiding, setVoiding] = useState(null);
+  const [openFamily, setOpenFamily] = useState(null);
+  const [openCart, setOpenCart] = useState(null);
+  const [notice, setNotice] = useState("");
+  const [receipt, setReceipt] = useState(null);
+  const l = useBillingLists(club, data, f);
+  const family = openFamily && data.families.find((x) => x.family_id === openFamily);
+  const changeView = (next) => {
+    setView(next);
+    f.setSearch("");
+    setNotice("");
+  };
   const shared = {
     title: "Billing",
     intro: `Bill families, record what they pay, and see who owes. Families pay the club directly (Club Info's payment methods) and you record it here${data.online ? ", or pay online from their statement (shown as Card payments)" : ""}.`,
-    band,
+    band: billingBand({ site, data, l, view, changeView, canChange, setAdding, notice }),
     compact: true,
   };
-  const readOnly = { canAdd: false, canEdit: () => false, canDelete: () => false };
-  const searchBox = <input type="search" aria-label="Search" placeholder={{ families: "Family or child", carts: "Name or email" }[view] || "Family"} value={search} onChange={(e) => setSearch(e.target.value)} />;
+  const searchBox = <input type="search" aria-label="Search" placeholder={{ families: "Family or child", carts: "Name or email" }[view] || "Family"} value={f.search} onChange={(e) => f.setSearch(e.target.value)} />;
+  const v = { l, f, shared, searchBox, setOpenCart, setOpenFamily, setAdding, setVoiding, setReceipt };
+  const View = VIEWS[view];
 
   return (
     <>
-      {view === "carts" && (
-        <RecordSection
-          {...shared}
-          {...readOnly}
-          listTitle="Carts"
-          toolbar={<div className="list-filters">{searchBox}</div>}
-          items={cartRows}
-          rowKey={(c) => c.email}
-          onOpen={setOpenCart}
-          emptyText={q ? "No carts match." : "Nobody has anything in a cart."}
-          footer={cartPager}
-          columns={[
-            { label: "Person", lead: true, render: (c) => <strong>{lastFirst(c)}</strong> },
-            { label: "In the cart", hint: "What they picked and haven't paid for. Only what could be paid for today.", render: (c) => <span className="clip">{cartLines(c).join("; ")}</span> },
-            { label: "Total", num: true, render: (c) => <strong>{dollars(c.total_cents)}</strong> },
-            { label: "Last changed", render: (c) => <span className="one-line">{changedOn(c)}</span> },
-          ]}
-        />
-      )}
-      {openCart ? <Modal title={`${lastFirst(openCart)}: cart`} onClose={() => setOpenCart(null)}>
-          <OrderLines items={openCart.items} lines={openCart.lines} />
-          <div className="reg-line cart-total">
-            <span>Total</span>
-            <strong>{dollars(openCart.total_cents)}</strong>
-          </div>
-          <p className="muted small">{openCart.email} · Last changed {changedOn(openCart)}</p>
-        </Modal> : null}
-      {view === "attention" && (
-        <RecordSection
-          {...shared}
-          {...readOnly}
-          listTitle="Needs attention"
-          toolbar={
-            <div className="list-filters">
-              <select aria-label="Show" value={need} onChange={(e) => setNeed(e.target.value)}>
-                <option value="">Everything</option>
-                {Object.entries(NEEDS).map(([key, [label]]) => <option key={key} value={key}>{label}</option>)}
-              </select>
-            </div>
-          }
-          items={needRows}
-          rowKey={(r) => r.key}
-          onOpen={(r) => setOpenFamily(r.family_id)}
-          emptyText="Nothing needs attention right now."
-          columns={needsColumns(familyName)}
-          rowActions={(r) => <IconButton icon="card" label="Record a payment" onClick={() => setAdding({ kind: "payment", family_id: r.family_id })} />}
-          footer={needPager}
-        />
-      )}
-      {view === "revenue" && (
-        <RecordSection
-          {...shared}
-          {...readOnly}
-          listTitle="Revenue"
-          toolbar={
-            <div className="list-filters">
-              <select aria-label="Period" value={period} onChange={(e) => setPeriod(e.target.value)}>
-                {PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-              </select>
-              <IconButton icon="download" label="Download this table (CSV)" onClick={exportRevenue} disabled={!sources.length} />
-            </div>
-          }
-          items={sources}
-          rowKey={(r) => r.key}
-          emptyText="Nothing billed or received in this period."
-          columns={revenueColumns(sum("received_cents"))}
-        />
-      )}
-      {view === "families" && (
-        <RecordSection
-          {...shared}
-          {...readOnly}
-          listTitle="Families"
-          toolbar={
-            <div className="list-filters">
-              <select aria-label="Balance" value={owing} onChange={(e) => setOwing(e.target.value)}>
-                <option value="owing">Owes money</option>
-                <option value="overdue">Overdue</option>
-                <option value="credit">Has credit</option>
-                <option value="">All families</option>
-              </select>
-              {searchBox}
-            </div>
-          }
-          items={familyRows}
-          footer={familyPager}
-          rowKey={(f) => f.family_id}
-          onOpen={(f) => setOpenFamily(f.family_id)}
-          emptyText={data.families.length ? (owing === "owing" && !q ? "Everyone is paid up." : "No families match.") : "No families yet. Add them in Parents first."}
-          columns={[
-            { label: "Family", lead: true, render: (f) => <span className="game-name"><strong>{f.name}</strong></span> },
-            { label: "Children", render: (f) => <span className="clip">{f.children.map((c) => c.name).join(", ") || "—"}</span> },
-            { label: "Billed", named: true, num: true, render: (f) => dollars(f.billed_cents) },
-            { label: "Paid", named: true, num: true, render: (f) => dollars(f.received_cents) },
-            { label: "Overdue", named: true, num: true, render: (f) => (f.overdue_cents > 0 ? dollars(f.overdue_cents) : "—") },
-            { label: "Balance", named: true, num: true, render: (f) => <strong>{dollars(f.balance_cents)}</strong> },
-            {
-              label: "Status",
-              render: (f) => {
-                const [status, cls] = balanceStatus(f);
-                return <span className={cls}>{status}</span>;
-              },
-            },
-          ]}
-          rowActions={(f) => <IconButton icon="card" label="Record a payment" onClick={() => setAdding({ kind: "payment", family_id: f.family_id })} />}
-        />
-      )}
-      {view === "activity" && (
-        <RecordSection
-          {...shared}
-          {...readOnly}
-          listTitle="Activity"
-          toolbar={
-            <div className="list-filters">
-              <select aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="">All entries</option>
-                <option value="charge">Charges</option>
-                <option value="payment">Payments</option>
-                <option value="credit">Credits</option>
-                <option value="refund">Refunds</option>
-                <option value="donation">Donations</option>
-                <option value="sale">Store sales</option>
-                <option value="failed">Declined and stopped</option>
-              </select>
-              {searchBox}
-              <IconButton icon="download" label="Download these entries (CSV)" onClick={exportCsv} disabled={!entries.length} />
-            </div>
-          }
-          items={entryRows}
-          footer={entryPager}
-          rowKey={(e) => e.entry_id}
-          rowClass={(e) => (e.voided_at ? "past" : "")}
-          emptyText={all.length ? "No entries match." : "Nothing billed or paid yet."}
-          columns={entryColumns(familyName)}
-          rowActions={(e) => <EntryActions entry={e} onVoid={canChange ? setVoiding : null} onReceipt={setReceipt} />}
-        />
-      )}
-      {view === "recurring" && <RecurringBills siteId={siteId} data={data} shared={canChange ? shared : { ...shared, ...readOnly }} onChanged={load} />}
+      {View ? <View v={v} data={data} canChange={canChange} /> : null}
+      {openCart ? <CartModal cart={openCart} onClose={() => setOpenCart(null)} /> : null}
+      {view === "recurring" ? <RecurringBills siteId={siteId} data={data} shared={canChange ? shared : { ...shared, ...READ_ONLY }} onChanged={load} /> : null}
 
-      {receipt ? <ReceiptModal club={data.club} who={written(receipt.family_id, receipt)} entry={receipt} onClose={() => setReceipt(null)} /> : null}
+      {receipt ? <ReceiptModal club={data.club} who={l.written(receipt.family_id, receipt)} entry={receipt} onClose={() => setReceipt(null)} /> : null}
       {family ? <FamilyModal
           family={family}
-          entries={all.filter((e) => e.family_id === family.family_id)}
+          entries={l.all.filter((e) => e.family_id === family.family_id)}
           onAdd={canChange ? (k) => setAdding({ kind: k, family_id: family.family_id }) : null}
           onVoid={canChange ? setVoiding : null}
           onReceipt={setReceipt}
@@ -939,6 +1020,43 @@ export function TestCardForm({ amount, online, backHash, onPay }) {
   );
 }
 
+// Where a checkout's Back goes: the cart, Billing, the store or Give.
+function checkoutBack(siteId, payment, give) {
+  if (payment?.cart) return cartHref(siteId);
+  if (!give) return billingHash(siteId);
+  return payment?.gift === "store" ? storeHash(siteId) : `#/club/${siteId}/give`;
+}
+
+// A registration checkout with a donation: the fee and the donation.
+function DonationLines({ payment }) {
+  return (
+    <div className="reg-cost">
+      {payment.fee_cents > 0 ? (
+        <div className="reg-line">
+          <span>{payment.description || "Registration"}</span>
+          <strong>{dollars(payment.fee_cents)}</strong>
+        </div>
+      ) : null}
+      <div className="reg-line">
+        <span>Donation</span>
+        <strong>{dollars(payment.donation_cents)}</strong>
+      </div>
+    </div>
+  );
+}
+
+function ClosedCheckout({ payment, backHash, give }) {
+  const back = payment.cart ? "Back to your cart" : give ? "Back" : "Back to Billing";
+  return (
+    <>
+      <p className="error-text">
+        {payment.status === "expired" ? "This checkout expired." : payment.error || "This checkout was closed."} Start again.
+      </p>
+      <a className="btn" href={backHash}>{back}</a>
+    </>
+  );
+}
+
 // The mock provider's checkout, standing in for Stripe's hosted page: takes
 // only test card numbers (a real one is refused by the Lambda, never stored).
 // The mock provider's test checkout. `give`: a gift or store order from the
@@ -947,7 +1065,7 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
   const [payment, setPayment] = useState(null);
   const [error, setError] = useState("");
   const paidHash = give ? `#/club/${siteId}/give/paid/${paymentId}` : billingHash(siteId, `/paid/${paymentId}`);
-  const backHash = payment?.cart ? cartHref(siteId) : !give ? billingHash(siteId) : payment?.gift === "store" ? storeHash(siteId) : `#/club/${siteId}/give`;
+  const backHash = checkoutBack(siteId, payment, give);
   useEffect(() => {
     (give ? api.getGiveCheckout : api.getCheckout)(siteId, paymentId).then(setPayment, (e) => setError(e.message));
   }, [siteId, paymentId, give]);
@@ -969,30 +1087,12 @@ export function MockCheckout({ siteId, paymentId, give = false }) {
       <h1>Pay {payment.club}</h1>
       <p className="muted">{[payment.family_name, payment.player_name, payment.gift && payment.description].filter(Boolean).join(" · ")}</p>
       {(payment.items?.length > 0 || payment.lines?.length > 0) && <OrderLines items={payment.items || []} lines={payment.lines} />}
-      {payment.donation_cents > 0 && !payment.cart && (
-        <div className="reg-cost">
-          {payment.fee_cents > 0 && (
-            <div className="reg-line">
-              <span>{payment.description || "Registration"}</span>
-              <strong>{dollars(payment.fee_cents)}</strong>
-            </div>
-          )}
-          <div className="reg-line">
-            <span>Donation</span>
-            <strong>{dollars(payment.donation_cents)}</strong>
-          </div>
-        </div>
-      )}
+      {payment.donation_cents > 0 && !payment.cart ? <DonationLines payment={payment} /> : null}
       <p className="billing-checkout-amount">{dollars(payment.amount_cents)}</p>
       {open ? (
         <TestCardForm amount={payment.amount_cents} online={payment.online} backHash={backHash} onPay={pay} />
       ) : (
-        <>
-          <p className="error-text">
-            {payment.status === "expired" ? "This checkout expired." : payment.error || "This checkout was closed."} Start again.
-          </p>
-          <a className="btn" href={backHash}>{payment.cart ? "Back to your cart" : give ? "Back" : "Back to Billing"}</a>
-        </>
+        <ClosedCheckout payment={payment} backHash={backHash} give={give} />
       )}
     </div>
   );
@@ -1006,7 +1106,7 @@ function PaidBanner({ siteId, paymentId, testMode }) {
       setPayment(p);
       if (p.status === "paid") {
         finishCart(siteId, paymentId);
-        pullCart(siteId); // anything added on another device since
+        void pullCart(siteId); // anything added on another device since
       }
     }, () => {});
   }, [siteId, paymentId]);
@@ -1150,7 +1250,10 @@ function RecurringBills({ siteId, data, shared, onChanged }) {
     setTermsMessage("");
     try {
       const saved = await api.saveBillingSettings(siteId, next);
-      if (saved.due_day === undefined) return setTermsMessage("Not saved: the server needs this update deployed first.");
+      if (saved.due_day === undefined) {
+        setTermsMessage("Not saved: the server needs this update deployed first.");
+        return;
+      }
       setSettings(saved);
       setTermsMessage("Saved.");
       onChanged();

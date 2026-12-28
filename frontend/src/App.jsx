@@ -118,51 +118,68 @@ function ClubLink({ siteId, email, register }) {
   );
 }
 
-function SignIn({ registering, joining, giving, platform, manager, error }) {
+// The sign-in page's words, by why someone is signing in (only one applies:
+// each is a different address).
+const SIGN_IN = {
+  register: {
+    heading: "Register a new club",
+    text: "Sign in or create an account to set up your club website. You’ll be the club’s first administrator.",
+    button: "Continue to registration",
+  },
+  join: { heading: "Club member sign-in", text: "Sign in, or create an account if you're new to the club, to register your children." },
+  give: { heading: "Sign in to continue", text: "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email." },
+  platform: { heading: "Platform Admin sign-in", text: "For the people who run Site Builder. Use your Platform Admin email.", button: "Sign in" },
+  manager: { heading: "Club Manager sign-in", button: "Sign in" },
+  member: { heading: "Club member sign-in", text: "Use the email your club has on file for you as a player, parent, coach or staff member." },
+};
+
+// Links to the other kinds of sign-in.
+function SignInSwitch({ kind, price }) {
+  if (kind === "register") return <a href="#/members">Already part of a club? Sign in as a member</a>;
+  if (kind === "platform" || kind === "manager") return <a href="#/members">Club member sign-in</a>;
+  const member = kind === "member";
+  return (
+    <>
+      {price ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>}
+      {price && member ? <a className="small" href={MY_CLUBS}>Club Manager sign-in</a> : null}
+      {member ? <a className="small" href="#/platform">Platform Admin sign-in</a> : null}
+    </>
+  );
+}
+
+function SignIn({ kind, error }) {
   const providers = signInProviders();
   const price = clubPriceCents() > 0 && priceLabel(clubPriceCents());
+  const words = SIGN_IN[kind];
+  const text = kind === "manager" ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.` : words.text;
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
         <div className="logo-mark" aria-hidden="true" />
-        <h1>{registering ? "Register a new club" : giving ? "Sign in to continue" : platform ? "Platform Admin sign-in" : manager ? "Club Manager sign-in" : "Club member sign-in"}</h1>
-        <p>
-          {registering
-            ? "Sign in or create an account to set up your club website. You’ll be the club’s first administrator."
-            : joining
-              ? "Sign in, or create an account if you're new to the club, to register your children."
-              : giving
-                ? "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email."
-                : platform
-                  ? "For the people who run Site Builder. Use your Platform Admin email."
-                  : manager
-                    ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.`
-                    : "Use the email your club has on file for you as a player, parent, coach or staff member."}
-        </p>
+        <h1>{words.heading}</h1>
+        <p>{text}</p>
         {error ? <p className="error-text" role="alert">{error}</p> : null}
         <button type="button" className="btn btn-primary btn-lg" onClick={() => startLogin()}>
-          {providers.length ? "Continue with email" : registering ? "Continue to registration" : platform || manager ? "Sign in" : "Sign in to your club"}
+          {providers.length ? "Continue with email" : words.button || "Sign in to your club"}
         </button>
         {providers.map(({ key, name }) => (
           <button type="button" key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
         ))}
         <p className="small">First time here{providers.length > 0 && " with your email"}? Choose Sign up on the next screen and verify your email.</p>
         <div className="sign-in-switch">
-          {registering ? (
-            <a href="#/members">Already part of a club? Sign in as a member</a>
-          ) : platform || manager ? (
-            <a href="#/members">Club member sign-in</a>
-          ) : (
-            <>
-              {price ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>}
-              {price && !joining && !giving && <a className="small" href={MY_CLUBS}>Club Manager sign-in</a>}
-              {!joining && !giving && <a className="small" href="#/platform">Platform Admin sign-in</a>}
-            </>
-          )}
+          <SignInSwitch kind={kind} price={price} />
         </div>
       </div>
     </main>
   );
+}
+
+// Why someone signed out is signing in, from the address.
+function signInKind(route) {
+  if (route.name === "register") return "register";
+  if (route.name === "club" && route.register) return "join";
+  if (["give", "platform", "manager"].includes(route.name)) return route.name;
+  return "member";
 }
 
 export default function App() {
@@ -199,8 +216,7 @@ export default function App() {
   // The editor never reloads, so end the session the moment the token
   // expires instead of waiting for the next API call to fail.
   useEffect(() => {
-    if (auth !== "in") return;
-    const id = setTimeout(logout, Math.max(0, tokenExpiresAt() - Date.now()));
+    const id = auth === "in" ? setTimeout(logout, Math.max(0, tokenExpiresAt() - Date.now())) : null;
     return () => clearTimeout(id);
   }, [auth]);
 
@@ -221,8 +237,7 @@ export default function App() {
   if (auth === "pending") return <div className="centered-page">Signing in…</div>;
 
   if (auth === "out") {
-    return <SignIn registering={route.name === "register"} joining={route.name === "club" && route.register}
-      giving={route.name === "give"} platform={route.name === "platform"} manager={route.name === "manager"} error={authError} />;
+    return <SignIn kind={signInKind(route)} error={authError} />;
   }
 
   let screen;

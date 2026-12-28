@@ -29,14 +29,15 @@ export default function RowMenu({ label, items }) {
   }, [open, sub]);
 
   useEffect(() => {
-    if (!open) return;
     const close = () => setOpen(false);
     const away = (e) => !list.current?.contains(e.target) && !button.current?.contains(e.target) && close();
     const scrolled = (e) => !list.current?.contains(e.target) && close();
-    document.addEventListener("mousedown", away);
-    window.addEventListener("blur", close); // a click in the preview's frame
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", scrolled, true);
+    if (open) {
+      document.addEventListener("mousedown", away);
+      window.addEventListener("blur", close); // a click in the preview's frame
+      window.addEventListener("resize", close);
+      window.addEventListener("scroll", scrolled, true);
+    }
     return () => {
       document.removeEventListener("mousedown", away);
       window.removeEventListener("blur", close);
@@ -60,7 +61,10 @@ export default function RowMenu({ label, items }) {
   }
 
   function choose(item) {
-    if (item.items) return setSub(item);
+    if (item.items) {
+      setSub(item);
+      return;
+    }
     button.current?.focus({ preventScroll: true });
     setOpen(false);
     item.onClick();

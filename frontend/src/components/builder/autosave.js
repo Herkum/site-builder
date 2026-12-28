@@ -32,6 +32,29 @@ export function recreatedPage(page, created) {
   };
 }
 
+// What to save under `key`: the site, a page, or a page recreated before
+// React drew its new ID (`replacements`).
+function itemFor({ site, pages }, replacements, key) {
+  if (key === "site") return site;
+  const item = pages.find((p) => p.page_id === key);
+  if (item || !replacements.has(key)) return item;
+  const { oldId, created } = replacements.get(key);
+  const old = pages.find((p) => p.page_id === oldId);
+  return old ? recreatedPage(old, created) : undefined;
+}
+
+// A refused save that needs the person's decision (someone else saved, or
+// the page was deleted elsewhere), or null for any other error.
+function conflictOf(e, key, item) {
+  const site = key === "site";
+  const deleted = !site && e.status === 404 && e.data?.deleted;
+  if (!deleted && !(e.status === 409 && e.data?.conflict)) return null;
+  return {
+    kind: site ? "site" : deleted ? "deleted" : "page", id: site ? null : key,
+    by: e.data.updated_by || "", title: site ? "Website Style" : item.title || "Untitled",
+  };
+}
+
 // Serialize saves and conflict decisions. A conflicted item stays out of
 // automatic retries until the user chooses which version to keep.
 export function createAutosave(api, siteId, latest, onSaved, notify) {
@@ -65,12 +88,7 @@ export function createAutosave(api, siteId, latest, onSaved, notify) {
 
   async function save(key, force) {
     const site = key === "site";
-    let item = site ? latest.current.site : latest.current.pages.find((p) => p.page_id === key);
-    if (!item && replacements.has(key)) {
-      const { oldId, created } = replacements.get(key);
-      const old = latest.current.pages.find((p) => p.page_id === oldId);
-      if (old) item = recreatedPage(old, created);
-    }
+    const item = itemFor(latest.current, replacements, key);
     replacements.delete(key);
     if (!item) return;
     const field = site ? "theme_updated_at" : "updated_at";
@@ -83,12 +101,9 @@ export function createAutosave(api, siteId, latest, onSaved, notify) {
       onSaved(site ? "site" : "page", site ? null : key, saved);
       conflicts.delete(key);
     } catch (e) {
-      const deleted = !site && e.status === 404 && e.data?.deleted;
-      if (deleted || (e.status === 409 && e.data?.conflict)) {
-        conflicts.set(key, {
-          kind: site ? "site" : deleted ? "deleted" : "page", id: site ? null : key,
-          by: e.data.updated_by || "", title: site ? "Website Style" : item.title || "Untitled",
-        });
+      const conflict = conflictOf(e, key, item);
+      if (conflict) {
+        conflicts.set(key, conflict);
       } else {
         dirty.add(key);
         error = e.message;
@@ -109,7 +124,10 @@ export function createAutosave(api, siteId, latest, onSaved, notify) {
       forgetPage(key);
     } else if (conflict.kind === "deleted") {
       const page = latest.current.pages.find((p) => p.page_id === key);
-      if (!page) return forgetPage(key);
+      if (!page) {
+        forgetPage(key);
+        return;
+      }
       const created = await api.createPage(siteId, restoredFields(page));
       const edited = dirty.has(key);
       forgetPage(key);

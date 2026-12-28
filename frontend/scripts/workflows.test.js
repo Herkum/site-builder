@@ -16,7 +16,7 @@ import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspace
 // A step planned later is a skipped test ({ skip: "Planned: ..." }) holding
 // the assertion it should pass once built (none now: all built 2026-12-27).
 
-const sorted = (list) => [...list].sort();
+const sorted = (list) => [...list].sort((a, b) => a.localeCompare(b));
 const actions = (role, teamParent = false, pending = false) => sorted(openActions(role, teamParent, pending));
 const homeActions = (site) => sorted(homeTools({ site_id: "club1", ...site }).map((t) => t.action));
 
@@ -70,7 +70,7 @@ describe("Admin (admin.md)", () => {
       "messages", "staff", "signups", "team_albums", "billing", "activity", "profile",
     ]));
     const ws = WORKSPACES.admin;
-    assert.ok(ws.scheduleAll && ws.teamsAll && ws.pages && ws.publish);
+    for (const flag of ["scheduleAll", "teamsAll", "pages", "publish"]) assert.equal(ws[flag], true, flag);
   });
 
   test("Home groups the tools", () => {
@@ -93,7 +93,8 @@ describe("Admin (admin.md)", () => {
 describe("Web Builder (web-builder.md)", () => {
   test("02-11 the Web Builder only: pages, look, publishing", () => {
     assert.deepEqual(actions("site_builder"), sorted(["pages", "messages", "profile"]));
-    assert.ok(WORKSPACES.site_builder.pages && WORKSPACES.site_builder.publish);
+    assert.equal(WORKSPACES.site_builder.pages, true);
+    assert.equal(WORKSPACES.site_builder.publish, true);
     assert.ok(!WORKSPACES.site_builder.scheduleAll);
   });
 
@@ -134,7 +135,8 @@ describe("Accounting (accounting.md)", () => {
 describe("Scorekeeper (scorekeeper.md)", () => {
   test("02-05 only Scores: their teams' games, no other club screens", () => {
     assert.deepEqual(actions("scorekeeper"), ["scores"]);
-    assert.ok(WORKSPACES.scorekeeper.scores && !WORKSPACES.scorekeeper.scheduleAll);
+    assert.equal(WORKSPACES.scorekeeper.scores, true);
+    assert.ok(!WORKSPACES.scorekeeper.scheduleAll);
   });
 
   test("06 scores only", () => {

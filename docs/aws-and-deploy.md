@@ -103,10 +103,18 @@ cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
 
 Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);
 no rule that needs Python 3.10+ (`UP017`, `B905`), since the tests also run
-on the local 3.9. Biome turns on every rule in complexity, correctness,
+on the local 3.9. Size limits: `C901` complexity 15 and `PLR0915` 50
+statements per function (not in tests, scripts or `renderer.py`); Ruff has no
+warning level, so a function over them fails the check. Biome's match:
+cognitive complexity 25 and 100 lines per function in `src/` and `dev/`
+(not `render.js`), as warnings. Biome turns on every rule in complexity, correctness,
 performance, security, suspicious and style as warnings, minus (in
 `overrides`) pure preferences and rules for other frameworks (Solid, Qwik,
-React Native, Next.js).
+React Native, Next.js). From the experimental `nursery` group only
+`noFloatingPromises`, `noMixedReturns` and `useSetHas`; a promise left
+running on purpose (it catches its own errors) is marked `void`, so
+`noVoid` is off. `noFloatingPromises` makes Biome infer types across files,
+which some other rules use too.
 
 Handler tests use in-memory fakes (no boto3 or AWS); the parity test needs
 `node`. To test a deployed function: `aws lambda invoke --profile

@@ -111,7 +111,7 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
   const load = () => api.listFiles(siteId, owner).then(setData, (e) => setError(e.message));
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when the person or club changes (load is new every render)
   useEffect(() => {
-    load();
+    void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteId, owner]);
 

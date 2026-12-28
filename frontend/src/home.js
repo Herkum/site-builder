@@ -99,14 +99,14 @@ export function toolGroups(tools, coaching = "") {
 // Roles whose work covers every team's schedule; they see the club's whole
 // week. (Web Builder and Accounting don't use the schedule; Coaches, Team
 // Managers and Scorekeepers see their own teams'.)
-const CLUB_WIDE = ["admin", "content_editor"];
+const CLUB_WIDE = new Set(["admin", "content_editor"]);
 // A staff role and the team list that names its teams.
 const TEAM_LISTS = { coach: "coach_emails", team_manager: "manager_emails" };
 
 // What to load for the week: `staff` (the club) and/or `family` (the portal).
 export function scheduleSources(site) {
   const roles = clubRoles(site);
-  const clubWide = roles.some((r) => CLUB_WIDE.includes(r));
+  const clubWide = roles.some((r) => CLUB_WIDE.has(r));
   return {
     clubWide,
     staff: clubWide || roles.some((r) => r in TEAM_LISTS),

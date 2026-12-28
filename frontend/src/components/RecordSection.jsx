@@ -31,13 +31,214 @@ export function useFit() {
   useLayoutEffect(() => fitNames(ref.current));
   // Also when its tab opens, the window changes, or the font arrives.
   useEffect(() => {
-    if (!ref.current) return ;
-    const watch = new ResizeObserver(() => fitNames(ref.current));
-    watch.observe(ref.current.parentElement);
-    document.fonts?.ready.then(() => fitNames(ref.current));
-    return () => watch.disconnect();
+    const el = ref.current;
+    const watch = el ? new ResizeObserver(() => fitNames(ref.current)) : null;
+    if (el) {
+      watch.observe(el.parentElement);
+      document.fonts?.ready.then(() => fitNames(ref.current));
+    }
+    return () => watch?.disconnect();
   });
   return ref;
+}
+
+// What a row (tr) needs to open on a click and be dragged, and its class.
+function useRows({ items, rowKey, onOpen, rowOpens, canEdit, onMove, canMove, rowClass, run, open }) {
+  const [dragKey, setDragKey] = useState(null);
+  const dragged = dragKey === null ? null : items.find((item) => rowKey(item) === dragKey);
+  const opens = (item) => onOpen || (rowOpens && canEdit(item));
+  const drags = (item) => ({
+    onDragStart: (e) => {
+      e.dataTransfer.effectAllowed = "move";
+      setDragKey(rowKey(item));
+    },
+    onDragEnd: () => setDragKey(null),
+    onDragOver: (e) => {
+      if (dragged && dragged !== item && (!canMove || canMove(dragged, item))) e.preventDefault();
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      const from = dragged;
+      setDragKey(null);
+      if (from && from !== item) void run(() => onMove(from, item), () => null);
+    },
+  });
+  return {
+    rowProps: (item) => ({
+      // A click on the row edits it, unless it was on a button or link in it.
+      onClick: opens(item) ? (e) => !e.target.closest("button, a, input") && (onOpen || open)(item) : undefined,
+      draggable: !!onMove && canMove?.(item, item) !== false,
+      ...(onMove ? drags(item) : {}),
+    }),
+    rowClasses: (item) => [rowClass?.(item), opens(item) ? "row-opens" : "", dragKey === rowKey(item) ? "row-dragging" : ""].filter(Boolean).join(" "),
+  };
+}
+
+const sortState = (sort, key) => (sort?.key === key ? sort.dir : "");
+const ARIA_SORT = { asc: "ascending", desc: "descending", "": "none" };
+const SORT_ARROW = { asc: "▲", desc: "▼", "": "↕" };
+
+// A column's heading: a sort button for a `sortKey` column; `hint`: an ⓘ.
+function heading(c, sort, onSort) {
+  if (c.sortKey && onSort) {
+    const dir = sortState(sort, c.sortKey);
+    return (
+      <th key={c.label} aria-sort={ARIA_SORT[dir]}>
+        <button type="button" className="th-sort" onClick={() => onSort(c.sortKey)}>
+          {c.label}
+          <span className="th-sort-arrow" aria-hidden="true">{SORT_ARROW[dir]}</span>
+        </button>
+      </th>
+    );
+  }
+  return <th key={c.label} className={c.num ? "num" : undefined}>{c.hint ? <TipLabel hint={c.hint}>{c.label}</TipLabel> : c.label}</th>;
+}
+
+// Edit, copy, delete and the caller's own buttons for a row.
+function RowButtons({ t, item, copy }) {
+  return (
+    <>
+      {t.canEdit(item) ? <IconButton icon="edit" label="Edit" onClick={() => t.open(item)} /> : null}
+      {copy && t.duplicate && t.canAdd ? <IconButton icon="copy" label={t.duplicate.label} onClick={() => t.openCopy(item)} /> : null}
+      {t.canDelete(item) ? <IconButton icon="trash" label="Delete" className="danger" onClick={() => t.askDelete(item)} /> : null}
+      {t.rowActions?.(item)}
+    </>
+  );
+}
+
+const dragHandle = <td className="drag-handle" title="Drag to reorder" aria-hidden="true">☰</td>;
+
+// Home's look. On phones each row stacks: the `lead` column first, the rest
+// under it, with the column's name when it's `named` (true, or other words
+// for it). A column of amounts is `num` (right aligned).
+function HomeTable({ t }) {
+  const fitted = useFit();
+  const { items, columns, groupBy, onMove } = t;
+  return (
+    <table ref={fitted} className={t.compact ? "home-table home-table-compact" : "home-table"}>
+      <thead>
+        <tr>
+          {onMove ? <th aria-label="Reorder" /> : null}
+          {columns.map((c) => heading(c, t.sort, t.onSort))}
+          <th aria-label="Actions" />
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item, i) => {
+          const group = groupBy?.(item);
+          return (
+            <Fragment key={t.rowKey(item)}>
+              {groupBy && (i === 0 || groupBy(items[i - 1]) !== group) ? (
+                <tr className="home-table-group">
+                  <th colSpan={columns.length + (onMove ? 2 : 1)} scope="colgroup">{group}</th>
+                </tr>
+              ) : null}
+              <tr className={t.rowClasses(item)} {...t.rowProps(item)}>
+                {onMove ? dragHandle : null}
+                {columns.map((c) => (
+                  <td key={c.label} className={c.lead ? "home-table-lead" : c.num ? "num" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
+                    {c.render(item)}
+                  </td>
+                ))}
+                <td className="home-table-actions">
+                  <div className="home-list-actions">
+                    <RowButtons t={t} item={item} copy />
+                  </div>
+                </td>
+              </tr>
+            </Fragment>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// The older look (no band).
+function PlainTable({ t }) {
+  return (
+    <div className="table-wrap">
+      <table className={t.compact ? "record-table record-table-compact" : "record-table"}>
+        <thead>
+          <tr>
+            {t.onMove ? <th aria-label="Reorder" className="drag-col" /> : null}
+            {t.columns.map((c) => heading(c, t.sort, t.onSort))}
+            <th aria-label="Actions" />
+          </tr>
+        </thead>
+        <tbody>
+          {t.items.map((item) => (
+            <tr key={t.rowKey(item)} className={t.rowClasses(item)} {...t.rowProps(item)}>
+              {t.onMove ? dragHandle : null}
+              {t.columns.map((c) => (
+                <td key={c.label}>{c.render(item)}</td>
+              ))}
+              <td className="row-actions">
+                <RowButtons t={t} item={item} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// The add or edit dialog, in tabs when there are formTabs.
+function RecordForm({ form }) {
+  const { editing, setEditing, busy, error, run, addLabel, addAnother, adjustValues, onSave, fromForm } = form;
+  const tabs = form.formTabs?.(editing.values);
+  const tab = editing.tab || tabs?.[0][0];
+  const formFields = form.fields(editing.record, editing.values).filter((f) => !tabs || (f.tab || tabs[0][0]) === tab);
+  const close = () => setEditing(null);
+  return (
+    <Modal
+      title={editing.record ? `Edit ${addLabel.toLowerCase()}` : `Add ${addLabel.toLowerCase()}`}
+      onClose={close}
+      wide
+      className={tabs ? "modal-tabbed modal-tall" : ""}
+      footer={
+        <>
+          {/* With tabs, in the footer: it can be about another tab. */}
+          {tabs && error ? <p className="error-text modal-footer-error">{error}</p> : null}
+          <button type="button" className="btn" onClick={close} disabled={busy}>
+            Cancel
+          </button>
+          {addAnother && !editing.record ? (
+            <button type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => run(() => onSave(fromForm(editing.values), null), () => setEditing({ record: null, values: addAnother(editing.values), added: true }))}
+            >
+              Save and add another
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => onSave(fromForm(editing.values), editing.record), close)}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      {tabs ? <div className="tabs" role="tablist" aria-label={addLabel}>
+          {tabs.map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""}
+              onClick={() => setEditing((e) => ({ ...e, tab: key }))}>
+              {label}
+            </button>
+          ))}
+        </div> : null}
+      <div className="stack">
+        {editing.added ? <p className="muted" role="status">Saved. Now the next one.</p> : null}
+        <FieldList
+          key={tab}
+          fields={formFields}
+          values={editing.values}
+          onChange={(values) => setEditing((e) => ({ ...e, values: adjustValues ? adjustValues(values, e.values, e.record) : values }))}
+        />
+        {error && !tabs ? <p className="error-text">{error}</p> : null}
+      </div>
+    </Modal>
+  );
 }
 
 // List + form for club data screens: a table, an Add button, an edit/delete
@@ -108,8 +309,6 @@ export default function RecordSection({
   fromForm = (values) => values,
 }) {
   const [editing, setEditing] = useState(null); // { record | null, values }
-  const [dragKey, setDragKey] = useState(null);
-  const dragged = dragKey === null ? null : items.find((item) => rowKey(item) === dragKey);
   const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,102 +341,12 @@ export default function RecordSection({
     setError("");
     setDeleting(item);
   };
-  // What a row (tr or li) needs to open on a click and be dragged.
-  const rowProps = (item) => ({
-    // A click on the row edits it, unless it was on a button or link in it.
-    onClick: onOpen || (rowOpens && canEdit(item)) ? (e) => !e.target.closest("button, a, input") && (onOpen || open)(item) : undefined,
-    draggable: !!onMove && canMove?.(item, item) !== false,
-    onDragStart: onMove
-      ? (e) => {
-          e.dataTransfer.effectAllowed = "move";
-          setDragKey(rowKey(item));
-        }
-      : undefined,
-    onDragEnd: onMove ? () => setDragKey(null) : undefined,
-    onDragOver: onMove
-      ? (e) => {
-          if (dragged && dragged !== item && (!canMove || canMove(dragged, item))) e.preventDefault();
-        }
-      : undefined,
-    onDrop: onMove
-      ? (e) => {
-          e.preventDefault();
-          const from = dragged;
-          setDragKey(null);
-          if (from && from !== item) run(() => onMove(from, item), () => {});
-        }
-      : undefined,
-  });
-  const rowClasses = (item) =>
-    [rowClass?.(item), onOpen || (rowOpens && canEdit(item)) ? "row-opens" : "", dragKey === rowKey(item) ? "row-dragging" : ""].filter(Boolean).join(" ");
-
-  const heading = (c) =>
-    c.sortKey && onSort ? (
-      <th key={c.label} aria-sort={sort?.key === c.sortKey ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-        <button type="button" className="th-sort" onClick={() => onSort(c.sortKey)}>
-          {c.label}
-          <span className="th-sort-arrow" aria-hidden="true">
-            {sort?.key === c.sortKey ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
-          </span>
-        </button>
-      </th>
-    ) : (
-      <th key={c.label} className={c.num ? "num" : undefined}>{c.hint ? <TipLabel hint={c.hint}>{c.label}</TipLabel> : c.label}</th>
-    );
-
-  // On phones each row stacks: the `lead` column first, the rest under it,
-  // with the column's name when it's `named` (true, or other words for it).
-  // `hint`: an ⓘ beside the column's name.
-  const fitted = useFit();
-  const homeTable = () => (
-    <table ref={fitted} className={compact ? "home-table home-table-compact" : "home-table"}>
-      <thead>
-        <tr>
-          {onMove ? <th aria-label="Reorder" /> : null}
-          {columns.map(heading)}
-          <th aria-label="Actions" />
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((item, i) => {
-          const group = groupBy?.(item);
-          return (
-            <Fragment key={rowKey(item)}>
-              {groupBy && (i === 0 || groupBy(items[i - 1]) !== group) && (
-                <tr className="home-table-group">
-                  <th colSpan={columns.length + (onMove ? 2 : 1)} scope="colgroup">{group}</th>
-                </tr>
-              )}
-              <tr className={rowClasses(item)} {...rowProps(item)}>
-                {onMove ? <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
-                    ☰
-                  </td> : null}
-                {columns.map((c) => (
-                  <td key={c.label} className={c.lead ? "home-table-lead" : c.num ? "num" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
-                    {c.render(item)}
-                  </td>
-                ))}
-                <td className="home-table-actions">
-                  <div className="home-list-actions">
-                    {canEdit(item) && (
-                      <IconButton icon="edit" label="Edit" onClick={() => open(item)} />
-                    )}
-                    {duplicate && canAdd ? <IconButton icon="copy" label={duplicate.label} onClick={() => openCopy(item)} /> : null}
-                    {canDelete(item) && <IconButton icon="trash" label="Delete" className="danger" onClick={() => askDelete(item)} />}
-                    {rowActions?.(item)}
-                  </div>
-                </td>
-              </tr>
-            </Fragment>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-
-  const tabs = editing && formTabs?.(editing.values);
-  const tab = editing?.tab || tabs?.[0][0];
-  const formFields = !editing ? [] : fields(editing.record, editing.values).filter((f) => !tabs || (f.tab || tabs[0][0]) === tab);
+  const rows = useRows({ items, rowKey, onOpen, rowOpens, canEdit, onMove, canMove, rowClass, run, open });
+  const t = {
+    items, rowKey, columns, compact, onMove, groupBy, canEdit, canDelete, canAdd, duplicate, rowActions, sort, onSort, open, openCopy, askDelete, ...rows,
+  };
+  const form = { editing, setEditing, busy, error, run, fields, formTabs, addLabel, addAnother, adjustValues, onSave, fromForm };
+  const addButton = (className, text) => (canAdd ? <button type="button" className={className} onClick={() => open(null)}>{text}</button> : null);
 
   return (
     <div className={band ? "home-look" : "record-section"}>
@@ -251,9 +360,7 @@ export default function RecordSection({
             actions={
               <>
                 {band.actions}
-                {canAdd ? <button type="button" className="home-band-button solid" onClick={() => open(null)}>
-                    + {addLabel}
-                  </button> : null}
+                {addButton("home-band-button solid", `+ ${addLabel}`)}
               </>
             }
           >
@@ -264,9 +371,9 @@ export default function RecordSection({
             <header>
               <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
               {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
-              {band.bare && canAdd ? <button type="button" className="btn btn-primary" onClick={() => open(null)}>+ {addLabel}</button> : null}
+              {band.bare ? addButton("btn btn-primary", `+ ${addLabel}`) : null}
             </header>
-            {items.length === 0 ? <p className="muted">{emptyText}</p> : homeTable()}
+            {items.length === 0 ? <p className="muted">{emptyText}</p> : <HomeTable t={t} />}
           </section>
         </>
       ) : (
@@ -276,9 +383,7 @@ export default function RecordSection({
               <h1>{title}</h1>
               {intro ? <p className="muted">{intro}</p> : null}
             </div>
-            {canAdd ? <button type="button" className="btn btn-primary" onClick={() => open(null)}>
-                + {addLabel}
-              </button> : null}
+            {addButton("btn btn-primary", `+ ${addLabel}`)}
           </div>
 
           {toolbar ? <div className="record-toolbar">{toolbar}</div> : null}
@@ -288,98 +393,14 @@ export default function RecordSection({
               <p>{emptyText}</p>
             </div>
           ) : (
-            <div className="table-wrap">
-              <table className={compact ? "record-table record-table-compact" : "record-table"}>
-                <thead>
-                  <tr>
-                    {onMove ? <th aria-label="Reorder" className="drag-col" /> : null}
-                    {columns.map(heading)}
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr
-                      key={rowKey(item)}
-                      className={rowClasses(item)}
-                      {...rowProps(item)}
-                    >
-                      {onMove ? <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
-                          ☰
-                        </td> : null}
-                      {columns.map((c) => (
-                        <td key={c.label}>{c.render(item)}</td>
-                      ))}
-                      <td className="row-actions">
-                        {canEdit(item) && (
-                          <IconButton icon="edit" label="Edit" onClick={() => open(item)} />
-                        )}
-                        {canDelete(item) && (
-                          <IconButton icon="trash" label="Delete" className="danger" onClick={() => askDelete(item)} />
-                        )}
-                        {rowActions?.(item)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <PlainTable t={t} />
           )}
         </>
       )}
       {footer}
-      {error && !editing && !deleting && <p className="error-text">{error}</p>}
+      {error && !editing && !deleting ? <p className="error-text">{error}</p> : null}
 
-      {editing ? <Modal
-          title={editing.record ? `Edit ${addLabel.toLowerCase()}` : `Add ${addLabel.toLowerCase()}`}
-          onClose={() => setEditing(null)}
-          wide
-          className={tabs ? "modal-tabbed modal-tall" : ""}
-          footer={
-            <>
-              {/* With tabs, in the footer: it can be about another tab. */}
-              {tabs && error ? <p className="error-text modal-footer-error">{error}</p> : null}
-              <button type="button" className="btn" onClick={() => setEditing(null)} disabled={busy}>
-                Cancel
-              </button>
-              {addAnother && !editing.record && (
-                <button type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => run(() => onSave(fromForm(editing.values), null), () => setEditing({ record: null, values: addAnother(editing.values), added: true }))}
-                >
-                  Save and add another
-                </button>
-              )}
-              <button type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => run(() => onSave(fromForm(editing.values), editing.record), () => setEditing(null))}
-              >
-                {busy ? "Saving…" : "Save"}
-              </button>
-            </>
-          }
-        >
-          {tabs ? <div className="tabs" role="tablist" aria-label={addLabel}>
-              {tabs.map(([key, label]) => (
-                <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""}
-                  onClick={() => setEditing((e) => ({ ...e, tab: key }))}>
-                  {label}
-                </button>
-              ))}
-            </div> : null}
-          <div className="stack">
-            {editing.added ? <p className="muted" role="status">Saved. Now the next one.</p> : null}
-            <FieldList
-              key={tab}
-              fields={formFields}
-              values={editing.values}
-              onChange={(values) => setEditing((e) => ({ ...e, values: adjustValues ? adjustValues(values, e.values, e.record) : values }))}
-            />
-            {error && !tabs && <p className="error-text">{error}</p>}
-          </div>
-        </Modal> : null}
+      {editing ? <RecordForm form={form} /> : null}
 
       {deleting ? <ConfirmModal
           title={`Delete ${addLabel.toLowerCase()}?`}

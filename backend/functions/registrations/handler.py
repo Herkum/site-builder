@@ -149,7 +149,16 @@ def _fees(program, division):
 
 
 def _apply_program(program, body, site_id, registrations):
-    """Copies editable fields from body onto program; returns an error or None."""
+    """Copies editable fields from body onto program; returns an error or None.
+    Each part stops at its first error, in the form's order."""
+    return (_apply_program_basics(program, body, site_id) or _apply_invites(program, body, site_id)
+            or _apply_program_numbers(program, body) or _apply_program_forms(program, body)
+            or _check_registration_window(program)
+            or ("divisions" in body and _apply_divisions(program, body["divisions"], site_id, registrations)) or None)
+
+
+def _apply_program_basics(program, body, site_id):
+    """Text, name, season and status."""
     for field, limit in PROGRAM_TEXT.items():
         if field in body:
             program[field] = str(body.get(field) or "").strip()[:limit]
@@ -164,62 +173,69 @@ def _apply_program(program, body, site_id, registrations):
         if body.get("status") not in PROGRAM_STATUSES:
             return "Status is Draft, Open, or Closed."
         program["status"] = body["status"]
-    # Invite-only: only invited families (or families with a child on an
-    # invited team) see it and register; never on the public site.
+    return None
+
+
+def _apply_invites(program, body, site_id):
+    """Invite-only: only invited families (or families with a child on an
+    invited team) see it and register; never on the public site."""
     if "invite_only" in body:
         program["invite_only"] = body.get("invite_only") is True
     for field, table, key, label in (("invited_families", db.families, "family_id", "family"),
                                      ("invited_teams", db.teams, "team_id", "team")):
-        if field in body:
-            ids = body.get(field) or []
-            if not isinstance(ids, list) or len(ids) > 500:
-                return "Invite up to 500 of each."
-            known = {r[key] for r in common.query_all(table, site_id)}
-            if any(str(i) not in known for i in ids):
-                return f"An invited {label} no longer exists."
-            program[field] = list(dict.fromkeys(str(i) for i in ids))
+        if field not in body:
+            continue
+        ids = body.get(field) or []
+        if not isinstance(ids, list) or len(ids) > 500:
+            return "Invite up to 500 of each."
+        known = {r[key] for r in common.query_all(table, site_id)}
+        if any(str(i) not in known for i in ids):
+            return f"An invited {label} no longer exists."
+        program[field] = list(dict.fromkeys(str(i) for i in ids))
+    return None
+
+
+# Whole-number fields: (largest, the error when it isn't one).
+PROGRAM_NUMBERS = {
+    "fee_cents": (MAX_FEE_CENTS, "The registration fee is a dollar amount up to $100,000."),
+    "monthly_cents": (MAX_FEE_CENTS, "The monthly fee is a dollar amount up to $100,000."),
+    "months": (MAX_MONTHS, f"Months is a number up to {MAX_MONTHS} (blank = until they withdraw)."),
+    # How many registrations the program takes, over all its divisions.
+    "capacity": (MAX_CAPACITY, "Capacity is a number of players (blank = no limit)."),
+}
+
+
+def _apply_program_numbers(program, body):
+    """Registration dates, fees, months and capacity."""
     for field in ("registration_opens", "registration_closes"):
         if field in body:
             value = str(body.get(field) or "")
             if value and not common.valid_date(value):
                 return "Registration dates are YYYY-MM-DD."
             program[field] = value
-    for field, label in (("fee_cents", "The registration fee"), ("monthly_cents", "The monthly fee")):
+    for field, (most, error) in PROGRAM_NUMBERS.items():
         if field in body:
-            fee = _whole(body.get(field) or 0, MAX_FEE_CENTS)
-            if fee is None:
-                return f"{label} is a dollar amount up to $100,000."
-            program[field] = fee
-    if "months" in body:
-        months = _whole(body.get("months") or 0, MAX_MONTHS)
-        if months is None:
-            return f"Months is a number up to {MAX_MONTHS} (blank = until they withdraw)."
-        program["months"] = months
-    # How many registrations the program takes, over all its divisions.
-    if "capacity" in body:
-        capacity = _whole(body.get("capacity") or 0, MAX_CAPACITY)
-        if capacity is None:
-            return "Capacity is a number of players (blank = no limit)."
-        program["capacity"] = capacity
-    if "waivers" in body:
-        error = _apply_waivers(program, body["waivers"])
-        if error:
-            return error
-    if "questions" in body:
-        error = _apply_questions(program, body["questions"])
-        if error:
-            return error
-    if "donation" in body:
-        error = _apply_donation(program, body["donation"])
-        if error:
-            return error
+            number = _whole(body.get(field) or 0, most)
+            if number is None:
+                return error
+            program[field] = number
+    return None
+
+
+def _apply_program_forms(program, body):
+    """Waivers, questions and the donation ask."""
+    for field, apply in (("waivers", _apply_waivers), ("questions", _apply_questions), ("donation", _apply_donation)):
+        if field in body:
+            error = apply(program, body[field])
+            if error:
+                return error
+    return None
+
+
+def _check_registration_window(program):
     opens, closes = program.get("registration_opens"), program.get("registration_closes")
     if opens and closes and closes < opens:
         return "Registration can't close before it opens."
-    if "divisions" in body:
-        error = _apply_divisions(program, body["divisions"], site_id, registrations)
-        if error:
-            return error
     return None
 
 
@@ -400,6 +416,12 @@ def _clean_code(value):
 
 
 def _apply_discount(discount, body, site_id):
+    """Copies a discount code's fields from body; returns an error or None."""
+    return (_apply_discount_amount(discount, body) or _apply_discount_limits(discount, body, site_id)
+            or _apply_discount_scope(discount, body, site_id))
+
+
+def _apply_discount_amount(discount, body):
     kind = body.get("kind", discount.get("kind", "percent"))
     if kind not in ("percent", "amount"):
         return "A discount is a percent or an amount."
@@ -414,6 +436,11 @@ def _apply_discount(discount, body, site_id):
         if not amount:
             return "The amount off is a dollar amount."
         discount.update(amount_cents=amount, percent=0)
+    return None
+
+
+def _apply_discount_limits(discount, body, site_id):
+    """Programs, uses, last day, on/off and the note."""
     if "program_ids" in body:
         ids = body["program_ids"] if isinstance(body["program_ids"], list) else []
         known = {p["program_id"] for p in common.query_all(db.programs, site_id)}
@@ -435,8 +462,12 @@ def _apply_discount(discount, body, site_id):
     if "active" in body or "active" not in discount:
         discount["active"] = body.get("active", True) is not False
     discount["note"] = str(body.get("note", discount.get("note", "")) or "").strip()[:200]
-    # Where the code works: registration fees, family bills (Billing:
-    # a credit), or both.
+    return None
+
+
+def _apply_discount_scope(discount, body, site_id):
+    """Where the code works and for whom."""
+    # Registration fees, family bills (Billing: a credit), or both.
     if "applies" in body or "applies" not in discount:
         applies = body.get("applies") or ["registration"]
         if not isinstance(applies, list) or not applies or any(a not in ("registration", "bills") for a in applies):
@@ -684,83 +715,20 @@ def _submit(site_id, family, body, email, *, admin=False):
     """A new registration for one child of `family`: an existing child
     (player_id), or, from parents, a new one ({first_name, last_name,
     birth_date}), added to the family on no team."""
-    program = db.programs.get_item(Key={"site_id": site_id, "program_id": str(body.get("program_id") or "")}).get("Item")
-    if program is None or (not admin and program.get("status") == "draft"):
-        return common.json_response(400, {"error": "Pick a program."})
-    if not admin and not invited(program, family, site_id):
-        return common.json_response(400, {"error": f"{program['name']} is by invitation. Ask the club."})
-    if not admin:
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
-        seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
-        if _window(program, seasons, common.club_today(site)) != "open":
-            return common.json_response(400, {"error": f"Registration for {program['name']} isn't open."})
-    division = _division(program, str(body.get("division_id") or ""))
-    if division is None:
-        return common.json_response(400, {"error": "Pick a division."})
+    program, division = _open_division(site_id, family, body, admin)
     note = str(body.get("note") or "").strip()[:NOTE_LIMIT]
-
-    writes = []
-    player_id = str(body.get("player_id") or "")
-    if player_id:
-        if player_id not in common.family_players(family):
-            return common.json_response(400, {"error": "Pick one of the family's children."})
-        child = db.players.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item")
-        if not child:
-            return common.json_response(400, {"error": "That child was removed. Reload and try again."})
-    else:
-        new = body.get("child")
-        if admin or not isinstance(new, dict):
-            return common.json_response(400, {"error": "Pick a child."})
-        child = {"site_id": site_id, "player_id": str(uuid.uuid4()), "team_id": "", "number": "", "grade": "",
-                 "weight": "", "position": "", "height": "", "photo": "", "bio": "", "birth_date_public": False,
-                 "sign_in_allowed": False, "email": "", "phone": "",
-                 "first_name": str(new.get("first_name") or "").strip()[:50],
-                 "last_name": str(new.get("last_name") or "").strip()[:50],
-                 "birth_date": str(new.get("birth_date") or "")}
-        if not child["first_name"]:
-            return common.json_response(400, {"error": "Add the child's first name."})
-        if not common.valid_date(child["birth_date"]):
-            return common.json_response(400, {"error": "Add the child's birth date."})
-        # A child the family already has (same name) is that child, not a
-        # second one.
-        rows = [db.players.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") for pid in common.family_players(family)]
-        known = next((r for r in rows if r and _same_child(r, child)), None)
-        if known:
-            child = known
-        elif len(common.family_players(family)) >= common.MAX_PLAYERS:
-            return common.json_response(400, {"error": "Ask the club to add this child."})
-        else:
-            writes = [(child, {}, {"player": set()}, {})]
-
+    child, writes = _child_for(site_id, family, body, admin)
     registrations = common.query_all(db.registrations, site_id)
     # A child may take several divisions of a program, each once.
     if _duplicate(registrations, division["division_id"], family, child):
-        return common.json_response(400, {"error": f"{common.full_name(child)} is already registered for {program['name']} · {division['name']}."})
+        raise common.Bad(f"{common.full_name(child)} is already registered for {program['name']} · {division['name']}.")
     full = _full(program, division, registrations)
     status = body.get("status") if admin and body.get("status") in ACTIVE else "waitlisted" if full else "pending"
     if status == "accepted":
         status = "pending"  # admins accept with a PUT, which places the child
     registration = _new_registration(site_id, program, division, family, child, status, note, email)
     registration["_new"] = True
-    # Admins entering a registration skip waivers (the family signs) and
-    # required answers.
-    answers, error = _answers(program, body, required=not admin)
-    if error:
-        return common.json_response(400, {"error": error})
-    registration["answers"] = answers
-    if not admin:
-        waivers, error = _signed_waivers(program, body, email)
-        if error:
-            return common.json_response(400, {"error": error})
-        registration["waivers"] = waivers
-    extra = []
-    if str(body.get("code") or "").strip() and not admin:
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
-        discount, error = _discount_for(site, body["code"], program, family, registrations)
-        if error:
-            return common.json_response(400, {"error": error})
-        _apply_code(registration, discount)
-        extra.append(_use_action(discount))
+    extra = _fill_form(site_id, registration, program, family, body, email, registrations, admin)
     save_with, original = None, None
     if writes:
         original = dict(family)
@@ -772,6 +740,84 @@ def _submit(site_id, family, body, email, *, admin=False):
         return error
     _email_family(site_id, saved, save_with or family, submitted=True)
     return common.json_response(201, {**saved, "players": [w[0] for w in writes]})
+
+
+def _open_division(site_id, family, body, admin):
+    """The program and division picked, if this family may register now
+    (staff: any program but its open dates and invitations)."""
+    program = db.programs.get_item(Key={"site_id": site_id, "program_id": str(body.get("program_id") or "")}).get("Item")
+    if program is None or (not admin and program.get("status") == "draft"):
+        raise common.Bad("Pick a program.")
+    if not admin and not invited(program, family, site_id):
+        raise common.Bad(f"{program['name']} is by invitation. Ask the club.")
+    if not admin:
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
+        seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
+        if _window(program, seasons, common.club_today(site)) != "open":
+            raise common.Bad(f"Registration for {program['name']} isn't open.")
+    division = _division(program, str(body.get("division_id") or ""))
+    if division is None:
+        raise common.Bad("Pick a division.")
+    return program, division
+
+
+def _child_for(site_id, family, body, admin):
+    """(the child, roster writes): one of the family's, or a new one from a
+    parent (the same name as one they have is that one)."""
+    player_id = str(body.get("player_id") or "")
+    if player_id:
+        if player_id not in common.family_players(family):
+            raise common.Bad("Pick one of the family's children.")
+        child = db.players.get_item(Key={"site_id": site_id, "player_id": player_id}).get("Item")
+        if not child:
+            raise common.Bad("That child was removed. Reload and try again.")
+        return child, []
+    new = body.get("child")
+    if admin or not isinstance(new, dict):
+        raise common.Bad("Pick a child.")
+    child = {"site_id": site_id, "player_id": str(uuid.uuid4()), "team_id": "", "number": "", "grade": "",
+             "weight": "", "position": "", "height": "", "photo": "", "bio": "", "birth_date_public": False,
+             "sign_in_allowed": False, "email": "", "phone": "",
+             "first_name": str(new.get("first_name") or "").strip()[:50],
+             "last_name": str(new.get("last_name") or "").strip()[:50],
+             "birth_date": str(new.get("birth_date") or "")}
+    if not child["first_name"]:
+        raise common.Bad("Add the child's first name.")
+    if not common.valid_date(child["birth_date"]):
+        raise common.Bad("Add the child's birth date.")
+    # A child the family already has (same name) is that child, not a
+    # second one.
+    rows = [db.players.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") for pid in common.family_players(family)]
+    known = next((r for r in rows if r and _same_child(r, child)), None)
+    if known:
+        return known, []
+    if len(common.family_players(family)) >= common.MAX_PLAYERS:
+        raise common.Bad("Ask the club to add this child.")
+    return child, [(child, {}, {"player": set()}, {})]
+
+
+def _fill_form(site_id, registration, program, family, body, email, registrations, admin):
+    """Answers, signed waivers and a discount code onto the registration;
+    returns the code's use to commit with it. Admins entering one skip
+    waivers (the family signs), required answers and codes."""
+    answers, error = _answers(program, body, required=not admin)
+    if error:
+        raise common.Bad(error)
+    registration["answers"] = answers
+    if admin:
+        return []
+    waivers, error = _signed_waivers(program, body, email)
+    if error:
+        raise common.Bad(error)
+    registration["waivers"] = waivers
+    if not str(body.get("code") or "").strip():
+        return []
+    site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
+    discount, error = _discount_for(site, body["code"], program, family, registrations)
+    if error:
+        raise common.Bad(error)
+    _apply_code(registration, discount)
+    return [_use_action(discount)]
 
 
 # --- parents -----------------------------------------------------------------
@@ -1127,87 +1173,25 @@ def delete_registration(req):
 @api.route("PUT /sites/{site_id}/registrations/{registration_id}", who=MANAGERS)
 def update_registration(req):
     registration = _registration(req)
-    site_id, body, email, registration_id = req.site_id, req.body, req.email, registration["registration_id"]
+    site_id, body, email = req.site_id, req.body, req.email
     if body.get("revision", registration.get("revision")) != registration.get("revision"):
         raise common.Conflict("This registration changed. Reload and try again.")
     if _fees_only(req):
-        for key, value in body.items():
-            if key in ACCOUNTING_FIELDS:
-                continue
-            if key in FEES:
-                value = _whole(value or 0, MAX_FEE_CENTS)
-                if value != int(registration.get(key) or 0):
-                    raise common.Forbidden(FEES_ERROR)
-            elif value != registration.get(key):
-                raise common.Forbidden(FEES_ONLY_ERROR)
-
+        _check_fees_only(registration, body)
     program = db.programs.get_item(Key={"site_id": site_id, "program_id": registration["program_id"]}).get("Item")
     if program is None:
         raise common.Bad("This registration's program was deleted.")
-    moved = "division_id" in body and body["division_id"] != registration["division_id"]
-    if moved:
-        division = _division(program, str(body["division_id"] or ""))
-        if division is None:
-            raise common.Bad("Pick one of the program's divisions.")
-        owner = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item") or {
-            "family_id": registration["family_id"]}
-        if _duplicate(common.query_all(db.registrations, site_id), division["division_id"], owner, registration,
-                      skip=registration["registration_id"]):
-            raise common.Bad(f"{common.full_name(registration)} is already registered for {division['name']}.")
-        registration.update(division_id=division["division_id"], **_fees(program, division))
-        _reapply_code(registration)
+    moved = _move_division(site_id, program, registration, body)
     division = _division(program, registration["division_id"])
     if division is None:
         raise common.Bad("This registration's division was removed. Pick another.")
-    if "admin_note" in body:
-        registration["admin_note"] = str(body.get("admin_note") or "").strip()[:NOTE_LIMIT]
-    for field in FEES:
-        if field in body:
-            fee = _whole(body.get(field) or 0, MAX_FEE_CENTS)
-            if fee is None:
-                raise common.Bad("Fees are dollar amounts up to $100,000.")
-            if not _may_set_fees(req) and fee != int(registration.get(field) or 0) and not moved:
-                raise common.Forbidden(FEES_ERROR)
-            if (field == "fee_cents" and not moved and fee != int(registration.get("fee_cents") or 0)
-                    and _fee_charge(site_id, registration_id)):
-                raise common.Bad("This fee is in Billing now. To change it, void the charge there and bill the new amount.")
-            registration[field] = fee
-    if "paid" in body:
-        paid = body.get("paid") is True
-        if paid != registration.get("paid"):
-            registration.update(paid=paid, paid_at=common.now_ms() if paid else 0, paid_by=email if paid else "")
+    _apply_staff_edits(req, registration, moved)
 
-    family, original, writes, lock = None, None, [], []
     status = body.get("status", registration["status"])
     if status not in STATUSES:
         raise common.Bad("Unknown status.")
     accepting = status == "accepted" and (registration["status"] != "accepted" or moved)
-    if accepting and registration["status"] != "accepted":
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
-        registration["accepted_at"] = common.club_today(site) if site else time.strftime("%Y-%m-%d")  # monthly fees start this month
-    if accepting:
-        lock = [_accept_lock(program)]  # `program` was read before the count below
-        registrations = common.query_all(db.registrations, site_id)
-        full = _full(program, division, registrations, skip=registration["registration_id"])
-        if full:
-            return common.json_response(400, {"error": f"{full[0]} is full ({full[1]} of {full[2]}). "
-                                                "Raise its capacity first, or waitlist this registration."})
-        family = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item")
-        if family is None:
-            raise common.Bad("This registration's family was deleted.")
-        original = dict(family)
-        error, team_id = _team_for(site_id, division, str(body["team_id"] or "") if "team_id" in body else None)
-        if error:
-            raise common.Bad(error)
-        error, roster_id, writes = _place(site_id, registration, division, family, team_id)
-        if error:
-            raise common.Bad(error)
-        registration["roster_player_id"] = roster_id
-        lock += _fee_actions(registration, program, division, email, moved)
-        if not writes:
-            family = None
-        else:
-            family.update(updated_at=common.now_ms(), updated_by=email)
+    family, original, writes, lock = _accept(req, program, division, registration, moved) if accepting else (None, None, [], [])
     previous = registration["status"]
     registration.update(status=status, updated_at=common.now_ms(), updated_by=email)
     saved, error = _put(registration, family, writes, email, original, lock)
@@ -1218,6 +1202,90 @@ def update_registration(req):
     if status != previous:
         _email_family(site_id, saved, family)
     return 200, {**saved, "players": [w[0] for w in writes], **({"family": family} if family else {})}
+
+
+def _check_fees_only(registration, body):
+    """Accounting changes only ACCOUNTING_FIELDS: anything else sent must be
+    what's saved (fees above all)."""
+    for key, value in body.items():
+        if key in ACCOUNTING_FIELDS:
+            continue
+        if key in FEES:
+            if _whole(value or 0, MAX_FEE_CENTS) != int(registration.get(key) or 0):
+                raise common.Forbidden(FEES_ERROR)
+        elif value != registration.get(key):
+            raise common.Forbidden(FEES_ONLY_ERROR)
+
+
+def _move_division(site_id, program, registration, body):
+    """Moves the child to the division in `body`, if another, with its fees
+    (and any code re-applied). True when it moved."""
+    if "division_id" not in body or body["division_id"] == registration["division_id"]:
+        return False
+    division = _division(program, str(body["division_id"] or ""))
+    if division is None:
+        raise common.Bad("Pick one of the program's divisions.")
+    owner = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item") or {
+        "family_id": registration["family_id"]}
+    if _duplicate(common.query_all(db.registrations, site_id), division["division_id"], owner, registration,
+                  skip=registration["registration_id"]):
+        raise common.Bad(f"{common.full_name(registration)} is already registered for {division['name']}.")
+    registration.update(division_id=division["division_id"], **_fees(program, division))
+    _reapply_code(registration)
+    return True
+
+
+def _apply_staff_edits(req, registration, moved):
+    """The note, fees (only admins; not once billed) and the old Paid mark."""
+    body, site_id = req.body, req.site_id
+    if "admin_note" in body:
+        registration["admin_note"] = str(body.get("admin_note") or "").strip()[:NOTE_LIMIT]
+    for field in FEES:
+        if field not in body:
+            continue
+        fee = _whole(body.get(field) or 0, MAX_FEE_CENTS)
+        if fee is None:
+            raise common.Bad("Fees are dollar amounts up to $100,000.")
+        changed = fee != int(registration.get(field) or 0) and not moved
+        if changed and not _may_set_fees(req):
+            raise common.Forbidden(FEES_ERROR)
+        if field == "fee_cents" and changed and _fee_charge(site_id, registration["registration_id"]):
+            raise common.Bad("This fee is in Billing now. To change it, void the charge there and bill the new amount.")
+        registration[field] = fee
+    if "paid" in body:
+        paid = body.get("paid") is True
+        if paid != registration.get("paid"):
+            registration.update(paid=paid, paid_at=common.now_ms() if paid else 0, paid_by=req.email if paid else "")
+
+
+def _accept(req, program, division, registration, moved):
+    """Accepting (or moving an accepted child): room in the program, the
+    child on a team, the fee billed. (family to save or None, the family as
+    read, roster writes, extra transaction actions)."""
+    site_id, body, email = req.site_id, req.body, req.email
+    if registration["status"] != "accepted":
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
+        registration["accepted_at"] = common.club_today(site) if site else time.strftime("%Y-%m-%d")  # monthly fees start this month
+    lock = [_accept_lock(program)]  # `program` was read before the count below
+    full = _full(program, division, common.query_all(db.registrations, site_id), skip=registration["registration_id"])
+    if full:
+        raise common.Bad(f"{full[0]} is full ({full[1]} of {full[2]}). Raise its capacity first, or waitlist this registration.")
+    family = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item")
+    if family is None:
+        raise common.Bad("This registration's family was deleted.")
+    original = dict(family)
+    error, team_id = _team_for(site_id, division, str(body["team_id"] or "") if "team_id" in body else None)
+    if error:
+        raise common.Bad(error)
+    error, roster_id, writes = _place(site_id, registration, division, family, team_id)
+    if error:
+        raise common.Bad(error)
+    registration["roster_player_id"] = roster_id
+    lock += _fee_actions(registration, program, division, email, moved)
+    if not writes:
+        return None, original, writes, lock
+    family.update(updated_at=common.now_ms(), updated_by=email)
+    return family, original, writes, lock
 
 
 # --- a family's side ---

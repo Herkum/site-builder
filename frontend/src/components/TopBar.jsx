@@ -12,16 +12,17 @@ function Menu({ label, className = "", align = "left", children }) {
   const ref = useRef(null);
   const id = useId();
   useEffect(() => {
-    if (!open) return;
     const outside = (e) => !ref.current.contains(e.target) && setOpen(false);
     const onEscape = (e) => {
       if (e.key !== "Escape") return;
       setOpen(false);
       ref.current.querySelector("button").focus();
     };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", onEscape);
+    if (open) {
+      document.addEventListener("mousedown", outside);
+      document.addEventListener("focusin", outside);
+      document.addEventListener("keydown", onEscape);
+    }
     return () => {
       document.removeEventListener("mousedown", outside);
       document.removeEventListener("focusin", outside);

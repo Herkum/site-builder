@@ -8,11 +8,12 @@ export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
   const [copied, setCopied] = useState(false);
   const box = useRef(null);
   useEffect(() => {
-    if (!open) return;
     const close = (e) => box.current && !box.current.contains(e.target) && setOpen(false);
     const onEscape = (e) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", onEscape);
+    if (open) {
+      document.addEventListener("mousedown", close);
+      document.addEventListener("keydown", onEscape);
+    }
     return () => {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", onEscape);

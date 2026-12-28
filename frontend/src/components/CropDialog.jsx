@@ -13,25 +13,13 @@ const WINDOW = 0.82; // the crop window's longer side, as a share of FRAME
 const OUT = 1200; // the cropped image's longer side, in px
 const MAX_ZOOM = 6;
 
-export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title = "Crop photo", onUse, onClose }) {
+// The picked file as an <img>, once loaded. A load this effect already
+// cleaned up (React runs effects twice in dev) is ignored, so revoking its
+// URL isn't reported as unreadable.
+function useImage(file) {
   const [src, setSrc] = useState("");
   const [image, setImage] = useState(null); // the loaded <img>
   const [error, setError] = useState("");
-  const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
-  const [shape, setShape] = useState(0); // which of `shapes`
-  const frameRef = useRef(null);
-  const nw = image?.naturalWidth || 1;
-  const nh = image?.naturalHeight || 1;
-  const aspect = shapes ? shapes[shape][1] || nw / nh : fixedAspect;
-
-  // The crop window, centered in the frame.
-  const FW = aspect >= 1 ? FRAME * WINDOW : FRAME * WINDOW * aspect;
-  const FH = aspect >= 1 ? (FRAME * WINDOW) / aspect : FRAME * WINDOW;
-  const fx = (FRAME - FW) / 2;
-  const fy = (FRAME - FH) / 2;
-
-  // Ignore a load this effect already cleaned up (React runs effects twice in
-  // dev), so revoking its URL isn't reported as unreadable.
   useEffect(() => {
     const url = URL.createObjectURL(file);
     let live = true;
@@ -46,6 +34,80 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
       URL.revokeObjectURL(url);
     };
   }, [file]);
+  return { src, image, error, setError };
+}
+
+// Dragging the photo moves it under the window, until the pointer is let go.
+function dragPhoto(frame, e, start, setView, clamp) {
+  frame.setPointerCapture(e.pointerId);
+  frame.focus();
+  const move = (ev) => setView((v) => clamp({ ...v, ox: start.ox + ev.clientX - start.x, oy: start.oy + ev.clientY - start.y }));
+  const up = () => {
+    frame.removeEventListener("pointermove", move);
+    frame.removeEventListener("pointerup", up);
+    frame.removeEventListener("pointercancel", up);
+  };
+  frame.addEventListener("pointermove", move);
+  frame.addEventListener("pointerup", up);
+  frame.addEventListener("pointercancel", up);
+}
+
+// Draws exactly the window (`crop`, in the image's pixels) as a JPEG of
+// OUT px on its longer side, on white.
+function drawCrop(image, { sx, sy, sw, sh }, aspect, done) {
+  const outW = aspect >= 1 ? OUT : Math.round(OUT * aspect);
+  const outH = aspect >= 1 ? Math.round(OUT / aspect) : OUT;
+  const canvas = document.createElement("canvas");
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, outW, outH);
+  canvas.toBlob(done, "image/jpeg", 0.9);
+}
+
+// Arrows move the photo (Shift: further); + and - zoom.
+function cropKey(e, setView, clamp) {
+  const step = e.shiftKey ? 40 : 10;
+  const moves = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+  if (Object.hasOwn(moves, e.key)) {
+    e.preventDefault();
+    const [dx, dy] = moves[e.key];
+    setView((v) => clamp({ ...v, ox: v.ox + dx, oy: v.oy + dy }));
+  } else if (e.key === "+" || e.key === "=" || e.key === "-") {
+    e.preventDefault();
+    setView((v) => clamp({ ...v, zoom: v.zoom * (e.key === "-" ? 0.94 : 1.06) }));
+  }
+}
+
+function ShapePicker({ shapes, shape, setShape }) {
+  return (
+    <div className="segmented crop-shapes" role="radiogroup" aria-label="Shape">
+      {shapes.map(([label], i) => (
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
+        <button key={label} type="button" role="radio" aria-checked={shape === i} className={shape === i ? "active" : ""} onClick={() => setShape(i)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title = "Crop photo", onUse, onClose }) {
+  const { src, image, error, setError } = useImage(file);
+  const [view, setView] = useState({ zoom: 1, ox: 0, oy: 0 });
+  const [shape, setShape] = useState(0); // which of `shapes`
+  const frameRef = useRef(null);
+  const nw = image?.naturalWidth || 1;
+  const nh = image?.naturalHeight || 1;
+  const aspect = shapes ? shapes[shape][1] || nw / nh : fixedAspect;
+
+  // The crop window, centered in the frame.
+  const FW = aspect >= 1 ? FRAME * WINDOW : FRAME * WINDOW * aspect;
+  const FH = aspect >= 1 ? (FRAME * WINDOW) / aspect : FRAME * WINDOW;
+  const fx = (FRAME - FW) / 2;
+  const fy = (FRAME - FH) / 2;
 
   // Zoom 1 fits the whole image in the frame; the least zoom covers the window.
   const fit = Math.min(FRAME / nw, FRAME / nh);
@@ -79,63 +141,31 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
   // biome-ignore lint/correctness/useExhaustiveDependencies: the frame exists only once an image is loaded
   useEffect(() => {
     const frame = frameRef.current;
-    if (!frame) return;
     const onWheel = (e) => {
       e.preventDefault();
       const { view: v, clamp: c } = latest.current;
       setView(c({ ...v, zoom: v.zoom * (e.deltaY > 0 ? 0.94 : 1.06) }));
     };
-    frame.addEventListener("wheel", onWheel, { passive: false });
-    return () => frame.removeEventListener("wheel", onWheel);
+    frame?.addEventListener("wheel", onWheel, { passive: false });
+    return () => frame?.removeEventListener("wheel", onWheel);
   }, [image]);
 
   function startDrag(e) {
-    const frame = frameRef.current;
-    frame.setPointerCapture(e.pointerId);
-    frame.focus();
-    const start = { x: e.clientX, y: e.clientY, ox, oy };
-    const move = (ev) => setView((v) => clamp({ ...v, ox: start.ox + ev.clientX - start.x, oy: start.oy + ev.clientY - start.y }));
-    const up = () => {
-      frame.removeEventListener("pointermove", move);
-      frame.removeEventListener("pointerup", up);
-      frame.removeEventListener("pointercancel", up);
-    };
-    frame.addEventListener("pointermove", move);
-    frame.addEventListener("pointerup", up);
-    frame.addEventListener("pointercancel", up);
+    dragPhoto(frameRef.current, e, { x: e.clientX, y: e.clientY, ox, oy }, setView, clamp);
   }
 
-  function onKeyDown(e) {
-    const step = e.shiftKey ? 40 : 10;
-    const moves = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
-    if (moves[e.key]) {
-      e.preventDefault();
-      setView((v) => clamp({ ...v, ox: v.ox + moves[e.key][0], oy: v.oy + moves[e.key][1] }));
-    } else if (e.key === "+" || e.key === "=" || e.key === "-") {
-      e.preventDefault();
-      setView((v) => clamp({ ...v, zoom: v.zoom * (e.key === "-" ? 0.94 : 1.06) }));
-    }
-  }
+  const onKeyDown = (e) => cropKey(e, setView, clamp);
 
   function use() {
-    const outW = aspect >= 1 ? OUT : Math.round(OUT * aspect);
-    const outH = aspect >= 1 ? Math.round(OUT / aspect) : OUT;
-    const canvas = document.createElement("canvas");
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, outW, outH);
-    ctx.drawImage(image, (fx - left) / scale, (fy - top) / scale, FW / scale, FH / scale, 0, 0, outW, outH);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return setError("The cropped image couldn't be made. Try another file.");
-        const name = `${(file.name || "photo").replace(EXTENSION_RE, "")}.jpg`;
-        onUse(new File([blob], name, { type: "image/jpeg" }));
-      },
-      "image/jpeg",
-      0.9
-    );
+    const crop = { sx: (fx - left) / scale, sy: (fy - top) / scale, sw: FW / scale, sh: FH / scale };
+    drawCrop(image, crop, aspect, (blob) => {
+      if (!blob) {
+        setError("The cropped image couldn't be made. Try another file.");
+        return;
+      }
+      const name = `${(file.name || "photo").replace(EXTENSION_RE, "")}.jpg`;
+      onUse(new File([blob], name, { type: "image/jpeg" }));
+    });
   }
 
   return (
@@ -159,14 +189,7 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
       <p className="muted small">
         The bright window is what the website shows. Drag the photo to move it; scroll or use the slider to zoom.
       </p>
-      {shapes ? <div className="segmented crop-shapes" role="radiogroup" aria-label="Shape">
-          {shapes.map(([label], i) => (
-            // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
-            <button key={label} type="button" role="radio" aria-checked={shape === i} className={shape === i ? "active" : ""} onClick={() => setShape(i)}>
-              {label}
-            </button>
-          ))}
-        </div> : null}
+      {shapes ? <ShapePicker shapes={shapes} shape={shape} setShape={setShape} /> : null}
       {error ? (
         <p className="error-text">{error}</p>
       ) : (

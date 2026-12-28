@@ -30,6 +30,142 @@ const taken = (registrations, divisionId, c) => registrations.some((r) => isActi
 
 // Registers a child (one of the family's, or a new one) for one of the
 // program's divisions they aren't registered in yet.
+const submitLabel = (busy, division) => (busy ? "Submitting…" : division.full ? "Join the waitlist" : "Submit registration");
+
+function registerNote(division, data) {
+  if (division.full) return "It's full: you'll join the waitlist, and the club will let you know if a spot opens.";
+  if (!data.online) return "The club reviews each registration. The registration fee is billed when the club accepts it.";
+  return data.cart
+    ? "The club reviews each registration. The registration fee goes in your cart, to pay now or later."
+    : "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing.";
+}
+
+// Which family (when there are several) and child: one of theirs, or a new one.
+function ChildPicker({ data, familyId, setFamilyId, mine, playerId, setPlayerId, child, setChild }) {
+  return (
+    <>
+    {data.families.length > 1 ? (
+      <label className="field">
+        Family
+        <select
+          value={familyId}
+          onChange={(e) => {
+            setFamilyId(e.target.value);
+            setPlayerId("");
+          }}
+        >
+          {data.families.map((f) => (
+            <option key={f.family_id} value={f.family_id}>
+              {f.name || "Family"}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : null}
+    <label className="field">
+      Child
+      <select value={playerId} onChange={(e) => setPlayerId(e.target.value)}>
+        {mine.map((c) => (
+          <option key={c.player_id} value={c.player_id}>
+            {personName(c)}
+            {c.teams.filter(Boolean).length ? ` · ${c.teams.filter(Boolean).join(", ")}` : ""}
+          </option>
+        ))}
+        <option value="new">Add a child…</option>
+      </select>
+    </label>
+    {playerId === "new" ? (
+      <div className="field-grid">
+        <label className="field half">
+          First name
+          <input value={child.first_name} maxLength={50} onChange={(e) => setChild({ ...child, first_name: e.target.value })} />
+        </label>
+        <label className="field half">
+          Last name
+          <input value={child.last_name} maxLength={50} onChange={(e) => setChild({ ...child, last_name: e.target.value })} />
+        </label>
+        <label className="field half">
+          Birth date
+          <input type="date" value={child.birth_date} onChange={(e) => setChild({ ...child, birth_date: e.target.value })} />
+        </label>
+      </div>
+    ) : null}
+    </>
+  );
+}
+
+function QuestionFields({ questions, answers, setAnswers }) {
+  return questions.map((q) => (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the label holds an input or a select, picked by the question's kind
+    <label className="field" key={q.question_id}>
+      {q.label}
+      {q.required ? " *" : " (optional)"}
+      {q.kind === "text" ? (
+        <input value={answers[q.question_id] || ""} maxLength={500} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })} />
+      ) : (
+        <select value={answers[q.question_id] || ""} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })}>
+          <option value="">Choose…</option>
+          {(q.kind === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : q.options.map((o) => [o, o])).map(([v, l]) => (
+            <option key={v} value={v}>{l}</option>
+          ))}
+        </select>
+      )}
+    </label>
+  ));
+}
+
+// Each waiver: its text, "I agree", and a typed name.
+function WaiverFields({ waivers, signed, setSigned }) {
+  return waivers.map((w) => {
+    const s = signed[w.waiver_id] || {};
+    const set = (patch) => setSigned({ ...signed, [w.waiver_id]: { ...s, ...patch } });
+    return (
+      <fieldset className="reg-waiver" key={w.waiver_id}>
+        <legend>{w.title}</legend>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip */}
+        <div className="reg-waiver-text" tabIndex={0}>{w.text}</div>
+        <label className="check-row">
+          <input type="checkbox" checked={!!s.agreed} onChange={(e) => set({ agreed: e.target.checked })} />
+          I have read and agree to “{w.title}”.
+        </label>
+        <label className="field">
+          Type your full name to sign
+          <input value={s.signed_name || ""} maxLength={100} onChange={(e) => set({ signed_name: e.target.value })} />
+        </label>
+      </fieldset>
+    );
+  });
+}
+
+function CostLines({ division, discount }) {
+  return (
+    <div className="reg-cost">
+      <div className="reg-line">
+        <span>Registration fee</span>
+        <strong>{discount ? <><s className="muted">{money(discount.list_fee_cents)}</s> {money(discount.fee_cents)}</> : money(division.fee_cents)}</strong>
+      </div>
+      {discount ? <div className="reg-line">
+          <span>Code {discount.code}</span>
+          <strong>−{money(discount.discount_cents)}</strong>
+        </div> : null}
+      {division.monthly_cents > 0 ? (
+        <div className="reg-line">
+          <span>Monthly fee</span>
+          <strong>
+            {money(division.monthly_cents)}/month{division.months ? ` × ${division.months}` : ""}
+          </strong>
+        </div>
+      ) : null}
+      {division.monthly_cents > 0 && division.months > 0 ? (
+        <div className="reg-line">
+          <span>Total</span>
+          <strong>{money((discount ? discount.fee_cents : division.fee_cents) + division.monthly_cents * division.months)}</strong>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function RegisterModal({ siteId, data, program, onClose, onDone }) {
   const children = uniqueChildren(data.children);
   const [familyId, setFamilyId] = useState(data.families[0]?.family_id || "");
@@ -88,7 +224,7 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
             Cancel
           </button>
           <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>
-            {busy ? "Submitting…" : division.full ? "Join the waitlist" : "Submit registration"}
+            {submitLabel(busy, division)}
           </button>
         </>
       }
@@ -102,52 +238,7 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
         {program.summary ? <span>{program.summary}</span> : null}
       </div>
       <div className="stack">
-        {data.families.length > 1 && (
-          <label className="field">
-            Family
-            <select
-              value={familyId}
-              onChange={(e) => {
-                setFamilyId(e.target.value);
-                setPlayerId("");
-              }}
-            >
-              {data.families.map((f) => (
-                <option key={f.family_id} value={f.family_id}>
-                  {f.name || "Family"}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="field">
-          Child
-          <select value={playerId} onChange={(e) => setPlayerId(e.target.value)}>
-            {mine.map((c) => (
-              <option key={c.player_id} value={c.player_id}>
-                {personName(c)}
-                {c.teams.filter(Boolean).length ? ` · ${c.teams.filter(Boolean).join(", ")}` : ""}
-              </option>
-            ))}
-            <option value="new">Add a child…</option>
-          </select>
-        </label>
-        {playerId === "new" && (
-          <div className="field-grid">
-            <label className="field half">
-              First name
-              <input value={child.first_name} maxLength={50} onChange={(e) => setChild({ ...child, first_name: e.target.value })} />
-            </label>
-            <label className="field half">
-              Last name
-              <input value={child.last_name} maxLength={50} onChange={(e) => setChild({ ...child, last_name: e.target.value })} />
-            </label>
-            <label className="field half">
-              Birth date
-              <input type="date" value={child.birth_date} onChange={(e) => setChild({ ...child, birth_date: e.target.value })} />
-            </label>
-          </div>
-        )}
+        <ChildPicker data={data} familyId={familyId} setFamilyId={setFamilyId} mine={mine} playerId={playerId} setPlayerId={setPlayerId} child={child} setChild={setChild} />
         {program.divisions.length > 1 && (
           <label className="field">
             Division
@@ -160,47 +251,13 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
             </select>
           </label>
         )}
-        {(program.questions || []).map((q) => (
-          // biome-ignore lint/a11y/noLabelWithoutControl: the label holds an input or a select, picked by the question's kind
-          <label className="field" key={q.question_id}>
-            {q.label}
-            {q.required ? " *" : " (optional)"}
-            {q.kind === "text" ? (
-              <input value={answers[q.question_id] || ""} maxLength={500} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })} />
-            ) : (
-              <select value={answers[q.question_id] || ""} onChange={(e) => setAnswers({ ...answers, [q.question_id]: e.target.value })}>
-                <option value="">Choose…</option>
-                {(q.kind === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : q.options.map((o) => [o, o])).map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            )}
-          </label>
-        ))}
+        <QuestionFields questions={program.questions || []} answers={answers} setAnswers={setAnswers} />
         <label className="field">
           Note for the club (optional)
           <textarea rows={2} maxLength={500} value={note} placeholder="e.g. Plays up a year, needs a size M jersey" onChange={(e) => setNote(e.target.value)} />
         </label>
-        {(program.waivers || []).map((w) => {
-          const s = signed[w.waiver_id] || {};
-          const set = (patch) => setSigned({ ...signed, [w.waiver_id]: { ...s, ...patch } });
-          return (
-            <fieldset className="reg-waiver" key={w.waiver_id}>
-              <legend>{w.title}</legend>
-              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip */}
-              <div className="reg-waiver-text" tabIndex={0}>{w.text}</div>
-              <label className="check-row">
-                <input type="checkbox" checked={!!s.agreed} onChange={(e) => set({ agreed: e.target.checked })} />
-                I have read and agree to “{w.title}”.
-              </label>
-              <label className="field">
-                Type your full name to sign
-                <input value={s.signed_name || ""} maxLength={100} onChange={(e) => set({ signed_name: e.target.value })} />
-              </label>
-            </fieldset>
-          );
-        })}
-        {division.fee_cents > 0 && (
+        <WaiverFields waivers={program.waivers || []} signed={signed} setSigned={setSigned} />
+        {division.fee_cents > 0 ? (
           <div className="field">
             Discount code (optional)
             <div className="reg-code">
@@ -208,41 +265,12 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
               <button type="button" className="btn btn-sm" disabled={!code.trim()} onClick={applyCode}>Apply</button>
             </div>
           </div>
-        )}
+        ) : null}
       </div>
-      <div className="reg-cost">
-        <div className="reg-line">
-          <span>Registration fee</span>
-          <strong>{discount ? <><s className="muted">{money(discount.list_fee_cents)}</s> {money(discount.fee_cents)}</> : money(division.fee_cents)}</strong>
-        </div>
-        {discount ? <div className="reg-line">
-            <span>Code {discount.code}</span>
-            <strong>−{money(discount.discount_cents)}</strong>
-          </div> : null}
-        {division.monthly_cents > 0 && (
-          <div className="reg-line">
-            <span>Monthly fee</span>
-            <strong>
-              {money(division.monthly_cents)}/month{division.months ? ` × ${division.months}` : ""}
-            </strong>
-          </div>
-        )}
-        {division.monthly_cents > 0 && division.months > 0 && (
-          <div className="reg-line">
-            <span>Total</span>
-            <strong>{money((discount ? discount.fee_cents : division.fee_cents) + division.monthly_cents * division.months)}</strong>
-          </div>
-        )}
-      </div>
+      <CostLines division={division} discount={discount} />
       <PaymentTerms fees={{ ...division, fee_cents: discount ? discount.fee_cents : division.fee_cents }} terms={data.terms} />
       <p className="muted small">
-        {division.full
-          ? "It's full: you'll join the waitlist, and the club will let you know if a spot opens."
-          : data.online
-            ? data.cart
-              ? "The club reviews each registration. The registration fee goes in your cart, to pay now or later."
-              : "The club reviews each registration. You can pay the registration fee right after you submit, or later from Billing."
-            : "The club reviews each registration. The registration fee is billed when the club accepts it."}
+        {registerNote(division, data)}
       </p>
     </Modal>
   );
@@ -347,6 +375,87 @@ const nameOf = (r) => lastFirst({ name: personName(r) });
 const paymentText = (r, inCart) =>
   r.paid_ahead ? "Paid" : !r.fee_cents || !isActive(r) ? "—" : inCart ? "In your cart" : r.status === "accepted" ? "See Billing" : "Billed when accepted";
 
+function ProgramsTable({ shared, programs, q, setRegistering }) {
+  const [rows, pager] = usePages(programs, q);
+  return (
+    <RecordSection
+      {...shared}
+      listTitle="Programs"
+      items={rows}
+      rowKey={(p) => p.program_id}
+      rowClass={(p) => (p.state === "open" ? "" : "past")}
+      onOpen={(p) => p.state === "open" && p.divisions.length && setRegistering(p)}
+      emptyText={q ? "No programs match." : "No programs are open for registration right now."}
+      footer={pager}
+      columns={[
+        {
+          label: "Program", lead: true,
+          render: (p) => <span className="game-name"><strong>{p.name}</strong>{p.summary || p.season ? <NoteIcon text={[p.season, p.summary].filter(Boolean).join("\n")} /> : null}</span>,
+        },
+        { label: "Dates", render: (p) => <span className="one-line">{dateRange(p.start_date, p.end_date)}</span> },
+        { label: "Divisions", render: (p) => <span className="clip">{uniqueText(p.divisions.map((d) => (d.full ? `${d.name} (full)` : d.name))) || "—"}</span> },
+        { label: "Schedule", render: (p) => <span className="clip">{uniqueText([p.schedule, ...p.divisions.map((d) => d.schedule)]) || "—"}</span> },
+        { label: "Where", render: (p) => <span className="clip">{p.location || "—"}</span> },
+        { label: "Price", num: true, hint: "For each child.", render: (p) => <span className="one-line">{programPrice(p)}</span> },
+        {
+          label: "Register by",
+          render: (p) => p.state === "upcoming" ? <span className="one-line pill">Opens {formatDate(p.registration_opens)}</span>
+            : <span className="one-line">{p.registration_closes ? formatDate(p.registration_closes) : "—"}</span>,
+        },
+      ]}
+      rowActions={(p) => (p.state === "open" && p.divisions.length > 0 ? (
+        <button type="button" className="btn btn-sm btn-primary" aria-label={`${p.divisions.every((d) => d.full) ? "Join the waitlist" : "Register"} for ${p.name}`} onClick={() => setRegistering(p)}>{p.divisions.every((d) => d.full) ? "Waitlist" : "Register"}</button>
+      ) : null)}
+    />
+  );
+}
+
+// Pay, add to the cart, or withdraw a registration.
+function MineActions({ r, data, cart, siteId, program, setPaying, askWithdraw }) {
+  const inCart = cart.registrations.includes(r.registration_id);
+  let pay = null;
+  if (isActive(r) && r.pay_now) {
+    if (r.fee_cents > 0 && data.cart) {
+      pay = inCart ? null : <button type="button" className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>;
+    } else {
+      pay = <button type="button" className="btn btn-sm btn-primary" onClick={() => setPaying({ registration: r, program })}>{r.fee_cents ? "Pay now" : "Donate"}</button>;
+    }
+  }
+  return (
+    <>
+      {pay}
+      {["pending", "waitlisted"].includes(r.status) ? (
+        <IconButton icon="trash" label="Withdraw" className="danger" onClick={() => askWithdraw(r)} />
+      ) : null}
+    </>
+  );
+}
+
+function MineTable({ shared, registrations, q, data, cart, siteId, programOf, divisionOf, setPaying, askWithdraw }) {
+  const [rows, pager] = usePages(registrations, q);
+  return (
+    <RecordSection
+      {...shared}
+      listTitle="My registrations"
+      items={rows}
+      rowKey={(r) => r.registration_id}
+      rowClass={(r) => (isActive(r) ? "" : "past")}
+      emptyText={q ? "No registrations match." : "No registrations yet. Pick an open program to register a child."}
+      footer={pager}
+      columns={[
+        { label: "Child", lead: true, render: (r) => <span className="game-name"><strong>{nameOf(r)}</strong></span> },
+        { label: "Program", render: (r) => <span className="clip">{programOf(r)?.name || "—"}</span> },
+        { label: "Division", render: (r) => <span className="clip">{divisionOf(r)?.name || "—"}</span> },
+        { label: "Schedule", render: (r) => <span className="clip">{divisionOf(r)?.schedule || programOf(r)?.schedule || "—"}</span> },
+        { label: "Price", num: true, render: (r) => <span className="one-line" title={r.discount_code ? `Code ${r.discount_code}` : undefined}>{priceText(r, true)}</span> },
+        { label: "Fee", hint: "The registration fee. Monthly fees are billed as they come due.", render: (r) => <span className="one-line">{paymentText(r, cart.registrations.includes(r.registration_id))}</span> },
+        { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
+      ]}
+      rowActions={(r) => <MineActions r={r} data={data} cart={cart} siteId={siteId} program={programOf(r)} setPaying={setPaying} askWithdraw={askWithdraw} />}
+    />
+  );
+}
+
 // `onFamilyChanged`: a child added here changed the family (its revision and
 // children), so the portal reloads it before My Family or Players save.
 export default function Registration({ site, onFamilyChanged }) {
@@ -380,8 +489,6 @@ export default function Registration({ site, onFamilyChanged }) {
   const registrations = data
     ? [...data.registrations].sort((a, b) => isActive(b) - isActive(a) || (b.created_at || 0) - (a.created_at || 0)).filter((r) => found(personName(r), programOf(r)?.name, divisionOf(r)?.name))
     : [];
-  const [programRows, programPager] = usePages(programs, q);
-  const [mineRows, minePager] = usePages(registrations, q);
 
   function done({ players, ...saved }, program) {
     // Offer to pay right away (the fee, and a donation if asked).
@@ -457,68 +564,10 @@ export default function Registration({ site, onFamilyChanged }) {
   return (
     <>
       {shownView === "open" ? (
-        <RecordSection
-          {...shared}
-          listTitle="Programs"
-          items={programRows}
-          rowKey={(p) => p.program_id}
-          rowClass={(p) => (p.state === "open" ? "" : "past")}
-          onOpen={(p) => p.state === "open" && p.divisions.length && setRegistering(p)}
-          emptyText={q ? "No programs match." : "No programs are open for registration right now."}
-          footer={programPager}
-          columns={[
-            {
-              label: "Program", lead: true,
-              render: (p) => <span className="game-name"><strong>{p.name}</strong>{p.summary || p.season ? <NoteIcon text={[p.season, p.summary].filter(Boolean).join("\n")} /> : null}</span>,
-            },
-            { label: "Dates", render: (p) => <span className="one-line">{dateRange(p.start_date, p.end_date)}</span> },
-            { label: "Divisions", render: (p) => <span className="clip">{uniqueText(p.divisions.map((d) => (d.full ? `${d.name} (full)` : d.name))) || "—"}</span> },
-            { label: "Schedule", render: (p) => <span className="clip">{uniqueText([p.schedule, ...p.divisions.map((d) => d.schedule)]) || "—"}</span> },
-            { label: "Where", render: (p) => <span className="clip">{p.location || "—"}</span> },
-            { label: "Price", num: true, hint: "For each child.", render: (p) => <span className="one-line">{programPrice(p)}</span> },
-            {
-              label: "Register by",
-              render: (p) => p.state === "upcoming" ? <span className="one-line pill">Opens {formatDate(p.registration_opens)}</span>
-                : <span className="one-line">{p.registration_closes ? formatDate(p.registration_closes) : "—"}</span>,
-            },
-          ]}
-          rowActions={(p) => p.state === "open" && p.divisions.length > 0 && (
-            <button type="button" className="btn btn-sm btn-primary" aria-label={`${p.divisions.every((d) => d.full) ? "Join the waitlist" : "Register"} for ${p.name}`} onClick={() => setRegistering(p)}>{p.divisions.every((d) => d.full) ? "Waitlist" : "Register"}</button>
-          )}
-        />
+        <ProgramsTable shared={shared} programs={programs} q={q} setRegistering={setRegistering} />
       ) : (
-        <RecordSection
-          {...shared}
-          listTitle="My registrations"
-          items={mineRows}
-          rowKey={(r) => r.registration_id}
-          rowClass={(r) => (isActive(r) ? "" : "past")}
-          emptyText={q ? "No registrations match." : "No registrations yet. Pick an open program to register a child."}
-          footer={minePager}
-          columns={[
-            { label: "Child", lead: true, render: (r) => <span className="game-name"><strong>{nameOf(r)}</strong></span> },
-            { label: "Program", render: (r) => <span className="clip">{programOf(r)?.name || "—"}</span> },
-            { label: "Division", render: (r) => <span className="clip">{divisionOf(r)?.name || "—"}</span> },
-            { label: "Schedule", render: (r) => <span className="clip">{divisionOf(r)?.schedule || programOf(r)?.schedule || "—"}</span> },
-            { label: "Price", num: true, render: (r) => <span className="one-line" title={r.discount_code ? `Code ${r.discount_code}` : undefined}>{priceText(r, true)}</span> },
-            { label: "Fee", hint: "The registration fee. Monthly fees are billed as they come due.", render: (r) => <span className="one-line">{paymentText(r, cart.registrations.includes(r.registration_id))}</span> },
-            { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
-          ]}
-          rowActions={(r) => (
-            <>
-              {isActive(r) && r.pay_now && (r.fee_cents > 0 && data.cart ? (
-                !cart.registrations.includes(r.registration_id) && (
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>
-                )
-              ) : (
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => setPaying({ registration: r, program: programOf(r) })}>{r.fee_cents ? "Pay now" : "Donate"}</button>
-              ))}
-              {["pending", "waitlisted"].includes(r.status) && (
-                <IconButton icon="trash" label="Withdraw" className="danger" onClick={() => { setWithdrawError(""); setWithdrawing(r); }} />
-              )}
-            </>
-          )}
-        />
+        <MineTable shared={shared} registrations={registrations} q={q} data={data} cart={cart} siteId={siteId} programOf={programOf} divisionOf={divisionOf} setPaying={setPaying}
+          askWithdraw={(r) => { setWithdrawError(""); setWithdrawing(r); }} />
       )}
       {registering ? <RegisterModal siteId={siteId} data={data} program={registering} onClose={() => setRegistering(null)} onDone={done} /> : null}
       {paying ? <PayModal siteId={siteId} {...paying} onClose={() => setPaying(null)} /> : null}
