@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_TEXT, choiceChange, choices, remindWays, shortText, wayOut } from "../src/announce.js";
+import { MAX_TEXT } from "../src/constants.js";
+import { choiceChange, choices, remindWays, shortText, wayOut } from "../src/announce.js";
 
 // node --test scripts/announce.test.js
 

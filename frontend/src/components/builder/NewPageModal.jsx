@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { api } from "../../api.js";
+import { api } from "../../common.js";
+import { Modal, TipLabel } from "../ui.js";
 import { PAGE_TEMPLATES } from "../../pageTemplates.js";
-import { Modal } from "../Modal.jsx";
-import { TipLabel } from "../InfoTip.jsx";
+
+const TRAILING_DASHES_RE = /-+$/;
 
 function slugify(text) {
   return text
@@ -10,7 +11,7 @@ function slugify(text) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
-    .replace(/-+$/, "");
+    .replace(TRAILING_DASHES_RE, "");
 }
 
 // New page: title, address, template (pageTemplates.js). A template fills
@@ -49,6 +50,7 @@ export default function NewPageModal({ siteId, onClose, onCreated }) {
         <label className="field">
           <span>Page title</span>
           <input
+            // biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it
             autoFocus
             value={title}
             maxLength={100}
@@ -77,6 +79,7 @@ export default function NewPageModal({ siteId, onClose, onCreated }) {
           <TipLabel hint="Templates use your club's own schedule, news, and staff. Change anything after.">Start from</TipLabel>
           <div className="choices template-choices" role="radiogroup" aria-label="Start from">
             {PAGE_TEMPLATES.map((t) => (
+              // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
               <button
                 key={t.key}
                 type="button"
@@ -91,7 +94,7 @@ export default function NewPageModal({ siteId, onClose, onCreated }) {
             ))}
           </div>
         </div>
-        {error && <p className="error-text">{error}</p>}
+        {error ? <p className="error-text">{error}</p> : null}
         <div className="modal-footer flush">
           <button
             type="button"
@@ -101,7 +104,7 @@ export default function NewPageModal({ siteId, onClose, onCreated }) {
           >
             Cancel
           </button>
-          <button
+          <button type="submit"
             className="btn btn-primary"
             disabled={busy || !title.trim() || !path}
           >

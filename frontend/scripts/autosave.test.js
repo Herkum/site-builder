@@ -18,10 +18,7 @@ const deleted = { status: 404, data: { deleted: true } };
 
 test("two conflicts survive repeated flushes and can be resolved independently", async () => {
   const { api, queue, saves } = setup();
-  api.updatePage = async (_, id, fields) => {
-    if ("base_updated_at" in fields) throw clash;
-    return { updated_at: 3 };
-  };
+  api.updatePage = (_, _id, fields) => ("base_updated_at" in fields ? Promise.reject(clash) : Promise.resolve({ updated_at: 3 }));
   for (const pageId of ["a", "b"]) queue.markDirty({ pageId });
   await queue.flush();
   assert.ok(await queue.flush());
@@ -37,10 +34,10 @@ test("two conflicts survive repeated flushes and can be resolved independently",
 test("failed unrelated save blocks reload and remains retryable", async () => {
   const { api, queue, saves } = setup();
   const success = api.updatePage;
-  api.updatePage = async () => { throw clash; };
+  api.updatePage = () => Promise.reject(clash);
   queue.markDirty({ pageId: "a" });
   await queue.flush();
-  api.updatePage = async () => { throw new Error("offline"); };
+  api.updatePage = () => Promise.reject(new Error("offline"));
   queue.markDirty({ pageId: "b" });
   assert.equal(await queue.flush("theirs", queue.status().conflict), "offline");
   assert.equal(saves.length, 0);
@@ -51,18 +48,18 @@ test("failed unrelated save blocks reload and remains retryable", async () => {
 });
 
 for (const fields of [{ child: true, link: "https://example.com" }, { divider: true }]) {
-  test("recreation preserves " + JSON.stringify(fields) + " and tracks new edits", async () => {
+  test(`recreation preserves ${JSON.stringify(fields)} and tracks new edits`, async () => {
     const { api, queue, latest, saves } = setup();
     Object.assign(latest.current.pages[0], fields);
-    api.updatePage = async () => { throw deleted; };
+    api.updatePage = () => Promise.reject(deleted);
     queue.markDirty({ pageId: "a" });
     await queue.flush();
     let payload;
-    api.createPage = async (_, body) => {
+    api.createPage = (_, body) => {
       payload = body;
       queue.markDirty({ pageId: "a" });
       queue.markDirty({ pageId: "b" });
-      return { ...body, page_id: "new", updated_at: 3 };
+      return Promise.resolve({ ...body, page_id: "new", updated_at: 3 });
     };
     await queue.flush("mine", queue.status().conflict);
     for (const [key, value] of Object.entries(fields)) assert.equal(payload[key], value);
@@ -78,12 +75,12 @@ for (const fields of [{ child: true, link: "https://example.com" }, { divider: t
 
 test("an edit during a remote fetch prevents replacement", async () => {
   const { api, queue, saves } = setup();
-  api.updateSite = async () => { throw clash; };
+  api.updateSite = () => Promise.reject(clash);
   queue.markDirty({ site: true });
   await queue.flush();
-  api.getSite = async () => {
+  api.getSite = () => {
     queue.markDirty({ site: true });
-    return { site: {} };
+    return Promise.resolve({ site: {} });
   };
   await queue.flush("theirs", queue.status().conflict);
   assert.equal(queue.status().state, "conflict");
@@ -97,7 +94,7 @@ test("navigation waits for saving and stays in the editor after failure", async 
   const browser = { location, history: { replaceState(_state, _title, url) { location.href = url; } } };
   queue.markDirty({ pageId: "a" });
   const success = api.updatePage;
-  api.updatePage = async () => { throw new Error("offline"); };
+  api.updatePage = () => Promise.reject(new Error("offline"));
   await guardNavigation(event, browser, queue);
   assert.equal(location.href, event.oldURL);
   assert.equal(queue.status().error, "offline");
@@ -111,7 +108,7 @@ test("navigation waits for saving and stays in the editor after failure", async 
 
 test("unresolved conflicts block navigation even with no dirty pages", async () => {
   const { queue, api } = setup();
-  api.updatePage = async () => { throw clash; };
+  api.updatePage = () => Promise.reject(clash);
   queue.markDirty({ pageId: "a" });
   await queue.flush();
   let stopped = false;

@@ -1,15 +1,12 @@
 import { useState } from "react";
-import { api } from "../api.js";
-import { logout } from "../auth.js";
-import { workspaceHref } from "../workspaces.js";
-import { IconButton } from "./Icons.jsx";
+import { MAX_JOIN_CHILDREN, RELATIONSHIPS, api, logout, workspaceHref } from "../common.js";
+import { IconButton } from "./ui.js";
 
 // Joining a club online (family Lambda, /family/join): someone signed in with
 // an email the club doesn't have yet adds their family (them as the parent,
 // their children on no team) and goes on to Registration. The family waits
 // for the club's approval (Parents) before anything but Registration and
 // paying for it opens.
-const MAX_CHILDREN = 6;
 const blankChild = () => ({ first_name: "", last_name: "", birth_date: "" });
 
 export default function JoinClub({ siteId, email, club }) {
@@ -35,7 +32,7 @@ export default function JoinClub({ siteId, email, club }) {
   return (
     <div className="centered-page">
       <form className="login-card join-card" onSubmit={join}>
-        {club.logo && <img className="join-logo" src={club.logo} alt="" />}
+        {club.logo ? <img className="join-logo" src={club.logo} alt="" /> : null}
         <h1>Join {club.club || "the club"}</h1>
         <p>
           You're signed in as <strong>{email}</strong>. Add your family to register your children. The club reviews every
@@ -50,7 +47,10 @@ export default function JoinClub({ siteId, email, club }) {
           <div className="field-grid">
             <label className="field half">
               Relationship (optional)
-              <input value={parent.relationship} maxLength={30} placeholder="e.g. Mother" onChange={(e) => setParent({ ...parent, relationship: e.target.value })} />
+              <select value={parent.relationship} onChange={(e) => setParent({ ...parent, relationship: e.target.value })}>
+                <option value="">Choose…</option>
+                {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
             </label>
             <label className="field half">
               Phone (optional)
@@ -61,7 +61,9 @@ export default function JoinClub({ siteId, email, club }) {
         <fieldset className="join-section">
           <legend>Your children</legend>
           {children.map((c, i) => (
-            <div className="field-grid join-child" key={i}>
+            <div className="field-grid join-child"
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id, and one made from the row would change as it's typed in
+              key={i}>
               <label className="field half">
                 First name
                 <input value={c.first_name} maxLength={50} required onChange={(e) => setChild(i, { first_name: e.target.value })} />
@@ -79,13 +81,13 @@ export default function JoinClub({ siteId, email, club }) {
               )}
             </div>
           ))}
-          {children.length < MAX_CHILDREN && (
+          {children.length < MAX_JOIN_CHILDREN && (
             <button type="button" className="btn btn-sm" onClick={() => setChildren((list) => [...list, blankChild()])}>
               + Add another child
             </button>
           )}
         </fieldset>
-        {error && <p className="error-text" role="alert">{error}</p>}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>
           {busy ? "Adding your family…" : "Join and register"}
         </button>

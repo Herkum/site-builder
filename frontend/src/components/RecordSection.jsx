@@ -31,7 +31,7 @@ export function useFit() {
   useLayoutEffect(() => fitNames(ref.current));
   // Also when its tab opens, the window changes, or the font arrives.
   useEffect(() => {
-    if (!ref.current) return undefined;
+    if (!ref.current) return ;
     const watch = new ResizeObserver(() => fitNames(ref.current));
     watch.observe(ref.current.parentElement);
     document.fonts?.ready.then(() => fitNames(ref.current));
@@ -61,6 +61,8 @@ export function useFit() {
 //   next form's values
 // - duplicate {label, values(record)}: a copy button on each row, opening the
 //   Add form with those values
+// - toForm(record) / fromForm(values): what the form edits, and what onSave
+//   gets back (times in the browser's zone: localRow / clubRow)
 // - band {site, note, actions, notice, below}: Home's look (HomeLook.jsx): the
 //   club-color band, then a box named `listTitle` with the table. `bare`:
 //   the band is only its tabs; the tip and Add button go on the box.
@@ -102,6 +104,8 @@ export default function RecordSection({
   groupBy,
   addAnother,
   duplicate,
+  toForm = (record) => record,
+  fromForm = (values) => values,
 }) {
   const [editing, setEditing] = useState(null); // { record | null, values }
   const [dragKey, setDragKey] = useState(null);
@@ -112,12 +116,12 @@ export default function RecordSection({
 
   function open(record) {
     setError("");
-    setEditing({ record, values: record ? structuredClone(record) : structuredClone(newRecord) });
+    setEditing({ record, values: toForm(structuredClone(record || newRecord)) });
   }
 
   function openCopy(record) {
     setError("");
-    setEditing({ record: null, values: structuredClone(duplicate.values(record)) });
+    setEditing({ record: null, values: toForm(structuredClone(duplicate.values(record))) });
   }
 
   async function run(action, close) {
@@ -189,7 +193,7 @@ export default function RecordSection({
     <table ref={fitted} className={compact ? "home-table home-table-compact" : "home-table"}>
       <thead>
         <tr>
-          {onMove && <th aria-label="Reorder" />}
+          {onMove ? <th aria-label="Reorder" /> : null}
           {columns.map(heading)}
           <th aria-label="Actions" />
         </tr>
@@ -205,11 +209,9 @@ export default function RecordSection({
                 </tr>
               )}
               <tr className={rowClasses(item)} {...rowProps(item)}>
-                {onMove && (
-                  <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
+                {onMove ? <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
                     ☰
-                  </td>
-                )}
+                  </td> : null}
                 {columns.map((c) => (
                   <td key={c.label} className={c.lead ? "home-table-lead" : c.num ? "num" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
                     {c.render(item)}
@@ -220,7 +222,7 @@ export default function RecordSection({
                     {canEdit(item) && (
                       <IconButton icon="edit" label="Edit" onClick={() => open(item)} />
                     )}
-                    {duplicate && canAdd && <IconButton icon="copy" label={duplicate.label} onClick={() => openCopy(item)} />}
+                    {duplicate && canAdd ? <IconButton icon="copy" label={duplicate.label} onClick={() => openCopy(item)} /> : null}
                     {canDelete(item) && <IconButton icon="trash" label="Delete" className="danger" onClick={() => askDelete(item)} />}
                     {rowActions?.(item)}
                   </div>
@@ -249,11 +251,9 @@ export default function RecordSection({
             actions={
               <>
                 {band.actions}
-                {canAdd && (
-                  <button className="home-band-button solid" onClick={() => open(null)}>
+                {canAdd ? <button type="button" className="home-band-button solid" onClick={() => open(null)}>
                     + {addLabel}
-                  </button>
-                )}
+                  </button> : null}
               </>
             }
           >
@@ -262,9 +262,9 @@ export default function RecordSection({
           {band.notice}
           <section className="home-needs home-list">
             <header>
-              <h2>{listTitle} {band.bare && intro && <InfoTip>{intro}</InfoTip>}</h2>
-              {toolbar && <div className="home-list-tools">{toolbar}</div>}
-              {band.bare && canAdd && <button className="btn btn-primary" onClick={() => open(null)}>+ {addLabel}</button>}
+              <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
+              {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
+              {band.bare && canAdd ? <button type="button" className="btn btn-primary" onClick={() => open(null)}>+ {addLabel}</button> : null}
             </header>
             {items.length === 0 ? <p className="muted">{emptyText}</p> : homeTable()}
           </section>
@@ -274,16 +274,14 @@ export default function RecordSection({
           <div className="dashboard-heading">
             <div>
               <h1>{title}</h1>
-              {intro && <p className="muted">{intro}</p>}
+              {intro ? <p className="muted">{intro}</p> : null}
             </div>
-            {canAdd && (
-              <button className="btn btn-primary" onClick={() => open(null)}>
+            {canAdd ? <button type="button" className="btn btn-primary" onClick={() => open(null)}>
                 + {addLabel}
-              </button>
-            )}
+              </button> : null}
           </div>
 
-          {toolbar && <div className="record-toolbar">{toolbar}</div>}
+          {toolbar ? <div className="record-toolbar">{toolbar}</div> : null}
 
           {items.length === 0 ? (
             <div className="empty-state">
@@ -294,7 +292,7 @@ export default function RecordSection({
               <table className={compact ? "record-table record-table-compact" : "record-table"}>
                 <thead>
                   <tr>
-                    {onMove && <th aria-label="Reorder" className="drag-col" />}
+                    {onMove ? <th aria-label="Reorder" className="drag-col" /> : null}
                     {columns.map(heading)}
                     <th aria-label="Actions" />
                   </tr>
@@ -306,11 +304,9 @@ export default function RecordSection({
                       className={rowClasses(item)}
                       {...rowProps(item)}
                     >
-                      {onMove && (
-                        <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
+                      {onMove ? <td className="drag-handle" title="Drag to reorder" aria-hidden="true">
                           ☰
-                        </td>
-                      )}
+                        </td> : null}
                       {columns.map((c) => (
                         <td key={c.label}>{c.render(item)}</td>
                       ))}
@@ -334,8 +330,7 @@ export default function RecordSection({
       {footer}
       {error && !editing && !deleting && <p className="error-text">{error}</p>}
 
-      {editing && (
-        <Modal
+      {editing ? <Modal
           title={editing.record ? `Edit ${addLabel.toLowerCase()}` : `Add ${addLabel.toLowerCase()}`}
           onClose={() => setEditing(null)}
           wide
@@ -343,41 +338,39 @@ export default function RecordSection({
           footer={
             <>
               {/* With tabs, in the footer: it can be about another tab. */}
-              {tabs && error && <p className="error-text modal-footer-error">{error}</p>}
-              <button className="btn" onClick={() => setEditing(null)} disabled={busy}>
+              {tabs && error ? <p className="error-text modal-footer-error">{error}</p> : null}
+              <button type="button" className="btn" onClick={() => setEditing(null)} disabled={busy}>
                 Cancel
               </button>
               {addAnother && !editing.record && (
-                <button
+                <button type="button"
                   className="btn"
                   disabled={busy}
-                  onClick={() => run(() => onSave(editing.values, null), () => setEditing({ record: null, values: addAnother(editing.values), added: true }))}
+                  onClick={() => run(() => onSave(fromForm(editing.values), null), () => setEditing({ record: null, values: addAnother(editing.values), added: true }))}
                 >
                   Save and add another
                 </button>
               )}
-              <button
+              <button type="button"
                 className="btn btn-primary"
                 disabled={busy}
-                onClick={() => run(() => onSave(editing.values, editing.record), () => setEditing(null))}
+                onClick={() => run(() => onSave(fromForm(editing.values), editing.record), () => setEditing(null))}
               >
                 {busy ? "Saving…" : "Save"}
               </button>
             </>
           }
         >
-          {tabs && (
-            <div className="tabs" role="tablist" aria-label={addLabel}>
+          {tabs ? <div className="tabs" role="tablist" aria-label={addLabel}>
               {tabs.map(([key, label]) => (
                 <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""}
                   onClick={() => setEditing((e) => ({ ...e, tab: key }))}>
                   {label}
                 </button>
               ))}
-            </div>
-          )}
+            </div> : null}
           <div className="stack">
-            {editing.added && <p className="muted" role="status">Saved. Now the next one.</p>}
+            {editing.added ? <p className="muted" role="status">Saved. Now the next one.</p> : null}
             <FieldList
               key={tab}
               fields={formFields}
@@ -386,19 +379,16 @@ export default function RecordSection({
             />
             {error && !tabs && <p className="error-text">{error}</p>}
           </div>
-        </Modal>
-      )}
+        </Modal> : null}
 
-      {deleting && (
-        <ConfirmModal
+      {deleting ? <ConfirmModal
           title={`Delete ${addLabel.toLowerCase()}?`}
           message={deleteMessage(deleting)}
           busy={busy}
           error={error}
           onConfirm={() => run(() => onDelete(deleting), () => setDeleting(null))}
           onClose={() => setDeleting(null)}
-        />
-      )}
+        /> : null}
     </div>
   );
 }

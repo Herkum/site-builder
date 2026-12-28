@@ -1,11 +1,7 @@
 import { useState } from "react";
-import { api } from "../api.js";
-import { workspaceHref } from "../workspaces.js";
-import { MAX_QUANTITY, addLine, changeCart, sameLine } from "../cart.js";
-import { dollars } from "./Billing.jsx";
+import { QUANTITIES, addLine, api, changeCart, dollars, sameLine, workspaceHref } from "../common.js";
+import { IconButton, SectionBand, some } from "./ui.js";
 import { CartBox, useCartData } from "./Cart.jsx";
-import { SectionBand, some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
 
 // Buying from the club's store (Club Info › Store): pick an item's size and
 // color, add it to the order, pay online. On the public page (Give.jsx) and
@@ -48,17 +44,17 @@ function StoreItem({ item, chosen, onAdd }) {
   }
   return (
     <li className={chosen ? "chosen" : ""}>
-      {item.image && <img src={item.image} alt="" />}
+      {item.image ? <img src={item.image} alt="" /> : null}
       <div className="store-item-name">
         <strong>{item.name}</strong>
         <span>{dollars(item.price_cents)}</span>
       </div>
-      {item.description && <p className="muted small">{item.description}</p>}
+      {item.description ? <p className="muted small">{item.description}</p> : null}
       <div className="store-choices">
         <Choice label="Size" options={item.sizes} value={size} onChange={setSize} />
         <Choice label="Color" options={item.colors} value={color} onChange={setColor} />
       </div>
-      {error && <p className="error-text" role="alert">{error}</p>}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       <button type="button" className="btn" aria-label={`Add ${item.name}`} onClick={add}>Add</button>
     </li>
   );
@@ -112,7 +108,7 @@ export default function StoreOrder({ siteId, info, itemId, askName = false, inCl
             <span>{lineName(line)}</span>
             <select aria-label={`How many: ${lineName(line)}`} value={line.quantity}
               onChange={(e) => setLines((now) => now.map((x) => (sameLine(x, line) ? { ...x, quantity: Number(e.target.value) } : x)))}>
-              {Array.from({ length: MAX_QUANTITY }, (_, n) => <option key={n + 1}>{n + 1}</option>)}
+              {QUANTITIES.map((q) => <option key={q}>{q}</option>)}
             </select>
             <strong>{dollars(line.price_cents * line.quantity)}</strong>
             <IconButton icon="trash" label="Remove" className="danger" onClick={() => setLines((now) => now.filter((x) => !sameLine(x, line)))} />
@@ -124,16 +120,14 @@ export default function StoreOrder({ siteId, info, itemId, askName = false, inCl
               <span>Note for the club</span>
               <input value={note} maxLength={300} placeholder="e.g. a player's name and number" onChange={(e) => setNote(e.target.value)} />
             </label>
-            {askName && (
-              <label className="field">
+            {askName ? <label className="field">
                 <span>Your name</span>
                 <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
-              </label>
-            )}
+              </label> : null}
           </>
         )}
-        {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn btn-primary" disabled={busy || !lines.length}>{busy ? "Starting…" : lines.length ? `Pay ${dollars(total)}` : "Pay"}</button>
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        <button type="submit" className="btn btn-primary" disabled={busy || !lines.length}>{busy ? "Starting…" : lines.length ? `Pay ${dollars(total)}` : "Pay"}</button>
       </form>
     </div>
   );
@@ -149,10 +143,10 @@ export function StoreSection({ site }) {
     <div className="home-look">
       <SectionBand site={site} title="Store" note={info ? `${some(info.store.length, "item")} for sale.` : ""}
         tip="Your receipt is emailed to you. Orders aren't part of your family's balance in Billing." />
-      {info?.online?.test_mode && <p className="billing-test-banner"><strong>Test mode.</strong> Practice payments only: no money moves.</p>}
-      {error && <p className="error-text" role="alert">{error}</p>}
+      {info?.online?.test_mode ? <p className="billing-test-banner"><strong>Test mode.</strong> Practice payments only: no money moves.</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {!info && !error && <p className="muted">Loading…</p>}
-      {info && (!info.online ? <p className="muted">{info.club} doesn&apos;t take online payments yet.</p>
+      {info ? !info.online ? <p className="muted">{info.club} doesn&apos;t take online payments yet.</p>
         : !info.store.length ? <p className="muted">Nothing for sale right now.</p>
         : !info.cart ? <StoreOrder siteId={siteId} info={info} inClub />
         : (
@@ -164,7 +158,7 @@ export function StoreSection({ site }) {
             </ul>
             <CartBox siteId={siteId} data={data} gone={gone} brief />
           </div>
-        ))}
+        ) : null}
     </div>
   );
 }

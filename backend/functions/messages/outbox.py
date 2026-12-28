@@ -27,12 +27,11 @@ Announcements). Lives in the messages Lambda to share its club data
   Canceled and sent rows stay listed (who, when, how many).
 """
 import re
-import time
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from common import club_timezone, club_today, contact_pref, family_players, normalize_phone, send_email, send_sms_bulk, sms_quiet_warning, staff_roles, statement
+import common
 
 GROUPS = {"parents": "Parents", "coaches": "Coaches", "players": "Players", "staff": "All staff"}
 BILLING_GROUPS = {"unpaid": "Families who owe", "overdue": "Families with an overdue amount"}
@@ -40,20 +39,10 @@ MAX_LISTS = 30
 MAX_LIST_PEOPLE = 500
 LIST_ID = re.compile(r"[a-f0-9]{12}")
 TEAM_GROUPS = ("parents", "coaches", "players")  # a team's people; "staff" is club-wide only
-MAX_SUBJECT = 120
-MAX_BODY = 2000
 MAX_TEXT = 480  # about three text segments
 MAX_AHEAD_MS = 90 * 24 * 3600 * 1000
 NOW_SLACK_MS = 60 * 1000  # a time within a minute counts as "now"
 LIST_LIMIT = 100
-
-
-def _lower(value):
-    return str(value or "").strip().lower()
-
-
-def _now():
-    return int(time.time() * 1000)
 
 
 def may_send(club, email, team_id):
@@ -86,7 +75,7 @@ def _family_people(family):
     parent = family.get("parent") or {}
     people = [(parent, True)] + [(c, c.get("can_sign_in") is True) for c in family.get("contacts") or []
                                  if c.get("can_sign_in") is True or c.get("notify") is not False]
-    return [(_lower(p.get("contact_email") or p.get("email")), p.get("phone"), _lower(p.get("email")) if signs_in else "")
+    return [(common.lower(p.get("contact_email") or p.get("email")), p.get("phone"), common.lower(p.get("email")) if signs_in else "")
             for p, signs_in in people]
 
 
@@ -98,7 +87,7 @@ def contacts_of(club, wanted):
     """[(email, phone, sign-in email)] of the people signing in as `wanted`."""
     out = [p for f in club["families"] for p in _family_people(f)]
     out += [_staff_person(club, e) for e in club["staff"]]
-    out += [(_lower(p.get("contact_email") or p.get("email")), p.get("phone"), _lower(p.get("email"))) for p in club["players"].values()]
+    out += [(common.lower(p.get("contact_email") or p.get("email")), p.get("phone"), common.lower(p.get("email"))) for p in club["players"].values()]
     return [p for p in out if p[2] and p[2] in wanted]
 
 
@@ -110,15 +99,15 @@ def recipients(club, team_id, groups):
     players = club["players"]
     if "parents" in groups:
         for family in club["families"]:
-            kids = {players[p].get("team_id") for p in family_players(family) if p in players}
+            kids = {players[p].get("team_id") for p in common.family_players(family) if p in players}
             if team_id and team_id not in kids:
                 continue
             out += _family_people(family)
     if not team_id and {"unpaid", "overdue"} & set(groups):
         ledger = club["load_ledger"]()
-        today = club_today(club["site"])
+        today = common.club_today(club["site"])
         for family in club["families"]:
-            figures = statement([e for e in ledger if e.get("family_id") == family["family_id"]], today)
+            figures = common.statement([e for e in ledger if e.get("family_id") == family["family_id"]], today)
             if ("unpaid" in groups and figures["balance_cents"] > 0) or ("overdue" in groups and figures["overdue_cents"] > 0):
                 out += _family_people(family)
     lists = _lists(club)
@@ -133,14 +122,14 @@ def recipients(club, team_id, groups):
         out += [_staff_person(club, e) for e in lst.get("staff_emails") or [] if e in club["staff"]]
     if "coaches" in groups:
         coaches = ({e for e, m in members.get(team_id, {}).items() if "coach" in m["roles"]} if team_id else
-                   {e for e, m in club["staff"].items() if "coach" in staff_roles(m)})
+                   {e for e, m in club["staff"].items() if "coach" in common.staff_roles(m)})
         out += [_staff_person(club, e) for e in coaches]
     if "players" in groups:
         team_ids = [team_id] if team_id else list(members)
         signing_in = {e for t in team_ids for e, m in members.get(t, {}).items() if "player" in m["roles"]}
         for player in players.values():
-            if _lower(player.get("email")) in signing_in and (not team_id or player.get("team_id") == team_id):
-                out.append((_lower(player.get("contact_email") or player.get("email")), player.get("phone"), _lower(player.get("email"))))
+            if common.lower(player.get("email")) in signing_in and (not team_id or player.get("team_id") == team_id):
+                out.append((common.lower(player.get("contact_email") or player.get("email")), player.get("phone"), common.lower(player.get("email"))))
     if "staff" in groups and not team_id:
         out += [_staff_person(club, e) for e in club["staff"]]
     unique, seen = [], set()
@@ -175,10 +164,10 @@ def deliver(club, row):
     if "email" in channels:
         # Someone whose emails go to another address may have opted out by
         # the one they sign in with.
-        off = {p[2] for p in people if p[2] and p[2] != p[0] and contact_pref(site["site_id"], p[2]).get("email_opt_out")}
-        results["emails"] = send_email([e for e, _, me in people if e and me not in off], row["subject"], row["body"], site=site, optional=True)
+        off = {p[2] for p in people if p[2] and p[2] != p[0] and common.contact_pref(site["site_id"], p[2]).get("email_opt_out")}
+        results["emails"] = common.send_email([e for e, _, me in people if e and me not in off], row["subject"], row["body"], site=site, optional=True)
     if "sms" in channels:
-        sent, skipped = send_sms_bulk(site, [p for _, p, _ in people if normalize_phone(p)], row.get("text") or short_text(row["body"]))
+        sent, skipped = common.send_sms_bulk(site, [p for _, p, _ in people if common.normalize_phone(p)], row.get("text") or short_text(row["body"]))
         results["texts"], results["skipped"] = len(sent), skipped
     return results
 
@@ -201,19 +190,19 @@ def _clean(club, email, body, existing=None, checked=False):
     groups = [g for g in allowed if g in (get("groups") or [])]
     if not groups:
         return "Pick who gets it."
-    subject = " ".join(str(get("subject") or "").split())[:MAX_SUBJECT]
+    subject = " ".join(str(get("subject") or "").split())[:common.MAX_SUBJECT]
     text_body = str(get("body") or "").strip()
     sms_text = " ".join(str(get("text") or "").split())
     if not text_body:
         return "Write a message first."
-    if len(text_body) > MAX_BODY:
-        return f"Messages can be up to {MAX_BODY} characters."
+    if len(text_body) > common.MAX_BODY:
+        return f"Messages can be up to {common.MAX_BODY} characters."
     if (channels is None or "email" in channels) and not subject:
         return "Add a subject."
     if len(sms_text) > MAX_TEXT or (channels and "sms" in channels and not sms_text and len(" ".join(text_body.split())) > MAX_TEXT):
         return f"Texts can be up to {MAX_TEXT} characters: shorten the message or write a shorter text version."
     send_at = get("send_at")
-    now = _now()
+    now = common.now_ms()
     if send_at in (None, "", 0):
         send_at = now
     if isinstance(send_at, Decimal):
@@ -235,7 +224,7 @@ def view(club, row):
     out["channels"] = out["channels"] or ["email", "sms"]
     out["audience"] = (_team_label(club, row["team_id"]) if row.get("team_id") else "Whole club") + ": " + ", ".join(
         group_label(club, g) for g in row.get("groups") or [])
-    out["warning"] = sms_quiet_warning(club["site"], datetime.fromtimestamp(int(row["send_at"]) / 1000, timezone.utc)) \
+    out["warning"] = common.sms_quiet_warning(club["site"], datetime.fromtimestamp(int(row["send_at"]) / 1000, timezone.utc)) \
         if "sms" in out["channels"] and row.get("status") == "scheduled" else ""
     return out
 
@@ -246,7 +235,7 @@ def create(table, club, email, name, body, source="compose", message_id=None, sk
     row = _clean(club, email, body, checked=skip_check)
     if isinstance(row, str):
         return 400, {"error": row}
-    now = _now()
+    now = common.now_ms()
     row.update(site_id=club["site"]["site_id"], outbox_id=f"{now:013d}-{uuid.uuid4().hex[:8]}", created_by=email,
                created_by_name=name, created_at=now, updated_at=now, source=source)
     if message_id:
@@ -258,7 +247,7 @@ def create(table, club, email, name, body, source="compose", message_id=None, sk
     table.put_item(Item=row)
     out = view(club, row)
     if row["status"] == "sent" and row["results"]["texts"]:
-        out["warning"] = sms_quiet_warning(club["site"])
+        out["warning"] = common.sms_quiet_warning(club["site"])
     return 201, out
 
 
@@ -274,7 +263,7 @@ def list_rows(table, club, email, query_all):
     extra = {**BILLING_GROUPS, **{f"list:{i}": lst.get("name") or "List" for i, lst in _lists(club).items()}} if admin else {}
     out = {"rows": [view(club, r) for r in rows], "club": admin,
            "teams": [{"team_id": t, "name": _team_label(club, t)} for t in teams],
-           "groups": {**GROUPS, **extra}, "team_groups": list(TEAM_GROUPS), "timezone": club_timezone(club["site"]),
+           "groups": {**GROUPS, **extra}, "team_groups": list(TEAM_GROUPS), "timezone": common.club_timezone(club["site"]),
            "max_text": MAX_TEXT, "by_preference": True}
     if admin:  # the list editor's choices
         out["lists"] = list(_lists(club).values())
@@ -300,7 +289,7 @@ def save_lists(sites_table, club, email, body):
         if not name:
             return 400, {"error": "Give each list a name."}
         family_ids = [str(i) for i in item.get("family_ids") or [] if str(i) in families]
-        staff_emails = [_lower(e) for e in item.get("staff_emails") or [] if _lower(e) in club["staff"]]
+        staff_emails = [common.lower(e) for e in item.get("staff_emails") or [] if common.lower(e) in club["staff"]]
         if not family_ids and not staff_emails:
             return 400, {"error": f"Add someone to {name}."}
         if len(family_ids) + len(staff_emails) > MAX_LIST_PEOPLE:
@@ -332,7 +321,7 @@ def _claim(table, row, now):
 def _finish(table, club, row):
     """Sends a claimed row and records the result (or the failure)."""
     try:
-        row.update(status="sent", sent_at=_now(), results=deliver(club, row))
+        row.update(status="sent", sent_at=common.now_ms(), results=deliver(club, row))
     except Exception as error:  # noqa: BLE001 - recorded, not retried
         row.update(status="failed", error=str(error)[:200])
     row.pop("queue", None)
@@ -347,7 +336,7 @@ def update(table, club, email, outbox_id, body, cancel=False):
         return 404, {"error": "not found"}
     if row.get("status") != "scheduled":
         return 409, {"error": "This message already went out or was canceled."}
-    now = _now()
+    now = common.now_ms()
     if cancel:
         row.update(status="canceled", canceled_at=now, canceled_by=email, updated_at=now)
         row.pop("queue", None)
@@ -379,7 +368,7 @@ def send_due(table, load_club, key_cls):
     The index can lag, so each row is re-read before it's claimed (the
     latest edit is what goes out). A row left `sending` by a crash is marked
     failed, never re-sent (some people may already have it)."""
-    now = _now()
+    now = common.now_ms()
     rows = table.query(IndexName="due", KeyConditionExpression=key_cls("queue").eq("due")).get("Items", [])
     clubs, sent = {}, 0
     for listed in sorted(rows, key=lambda r: r.get("send_at", 0)):
@@ -403,6 +392,11 @@ def send_due(table, load_club, key_cls):
         if site_id not in clubs:
             clubs[site_id] = load_club(site_id)
         club = clubs[site_id]
+        if club and common.club_stopped(club.get("site") or {}):
+            claimed.update(status="failed", error="The club is stopped until its Club Manager renews it.")
+            claimed.pop("queue", None)
+            table.put_item(Item=claimed)
+            continue
         if not club:
             claimed.update(status="failed", error="The club no longer exists.")
             claimed.pop("queue", None)

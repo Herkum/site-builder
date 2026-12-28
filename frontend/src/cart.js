@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { currentEmail } from "./auth.js";
+import { MAX_QUANTITY } from "./constants.js";
 
 // A parent's cart in one club: registrations waiting to be paid (their ids;
 // they're sent to the club when submitted, so the place is asked for either
@@ -9,7 +10,6 @@ import { currentEmail } from "./auth.js";
 // it has changes the server doesn't. The billing Lambda prices everything
 // again (_cart_checkout). Tests: scripts/cart.test.js.
 const EMPTY = { registrations: [], items: [], paying: "", version: "", unsaved: false };
-export const MAX_QUANTITY = 20;
 
 const memory = new Map(); // where storage isn't allowed
 const listeners = new Set();
@@ -98,7 +98,7 @@ export function writeCart(siteId, cart) {
   } catch {
     memory.set(key, text);
   }
-  listeners.forEach((tell) => tell());
+  listeners.forEach((tell) => { tell(); });
 }
 
 export function useCart(siteId) {

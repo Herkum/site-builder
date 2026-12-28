@@ -2,7 +2,6 @@ import gzip
 import json
 import os
 import re
-import time
 import uuid
 from datetime import datetime, timezone
 
@@ -10,51 +9,19 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from common import (valid_date, platform_admins, send_email, club_staff_emails, app_link, FILE_RETENTION_DAYS, CLUB_SPORTS, CLUB_TIME_ZONES, PACIFIC, ROLES, RUNS_CLUB, access_blocked, audited, caller_email, club_lock, club_timezone, club_today, ClubBusy, family_guardians, family_open, family_pending, family_players, family_sign_in_emails, family_signs_in, json_body, json_response, player_may_sign_in, public_programs, query_all, refresh_site, staff_member, staff_roles, team_parent_ids)
+import purchases
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
-slugs_table = dynamodb.Table(os.environ["SLUGS_TABLE_NAME"])
-staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
-seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
-teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
-news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
-schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
-published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
-players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
-locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
-albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
-sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
-family_table = dynamodb.Table(os.environ["FAMILY_TABLE_NAME"])
-families_table = dynamodb.Table(os.environ["FAMILIES_TABLE_NAME"])
-files_table = dynamodb.Table(os.environ["PLAYER_FILES_TABLE_NAME"])
-file_log_table = dynamodb.Table(os.environ["FILE_LOG_TABLE_NAME"])
-blocks_table = dynamodb.Table(os.environ["ACCESS_BLOCKS_TABLE_NAME"])
-programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
-registrations_table = dynamodb.Table(os.environ["REGISTRATIONS_TABLE_NAME"])
-messages_table = dynamodb.Table(os.environ["MESSAGES_TABLE_NAME"])
-signups_table = dynamodb.Table(os.environ["SIGNUPS_TABLE_NAME"])
-outbox_table = dynamodb.Table(os.environ["OUTBOX_TABLE_NAME"])
-people_table = dynamodb.Table(os.environ["PEOPLE_TABLE_NAME"])
-carts_table = dynamodb.Table(os.environ["CARTS_TABLE_NAME"])
-bill_schedules_table = dynamodb.Table(os.environ["BILL_SCHEDULES_TABLE_NAME"])
-ledger_table = dynamodb.Table(os.environ["LEDGER_TABLE_NAME"])
-payments_table = dynamodb.Table(os.environ["PAYMENTS_TABLE_NAME"])
-discounts_table = dynamodb.Table(os.environ["DISCOUNTS_TABLE_NAME"])
-audit_table = dynamodb.Table(os.environ["AUDIT_TABLE_NAME"])
-prefs_table = dynamodb.Table(os.environ["CONTACT_PREFS_TABLE_NAME"])
-uploads_table = dynamodb.Table(os.environ["UPLOADS_TABLE_NAME"])
-FILES_BUCKET = os.environ["FILES_BUCKET"]
+api = common.Api(__name__)
 
 # Players' contact details and birth dates (see the players Lambda), and
 # `guardians`, their families' people (made from Families on every GET).
 # Coaches only get them for the teams they coach.
 # Who reads families, programs and registrations (Parents, Registration).
-REGISTRATION_ROLES = frozenset({"admin", "club_manager", "accounting"})
+REGISTRATION_ROLES = frozenset({"admin", "accounting"})
 PLAYER_PRIVATE_FIELDS = ("birth_date", "email", "contact_email", "phone", "guardians")
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
-SITES_BUCKET = os.environ["SITES_BUCKET"]
 
 # A slug is the club's top-level folder on the sites distribution, so it
 # can't collide with the folders the platform itself serves from.
@@ -86,7 +53,6 @@ THEME_TEXT_LIMITS = {"header_tagline": 120, "bg_image": 1000}
 # Builder's privacy policy (the renderers' PRIVACY_POLICY), and an old
 # club's text is dropped on its next save.
 INFO_TEXT = {"phone": 40, "street_address": 300, "mailing_address": 300, "terms": 30000}
-EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 INFO_LINKS = {
     "website": None,
     "instagram": ("instagram.com",),
@@ -148,7 +114,7 @@ def _clean_payment(item, n):
         method["account"] = m.group(1)
     elif kind == "zelle":
         digits = re.sub(r"[^0-9]", "", account)
-        if not (EMAIL_RE.fullmatch(account) or (len(digits) in (10, 11) and re.fullmatch(r"[0-9 ()+.-]+", account))):
+        if not (common.EMAIL_RE.fullmatch(account) or (len(digits) in (10, 11) and re.fullmatch(r"[0-9 ()+.-]+", account))):
             return None, "Zelle needs the email or US phone number the club registered with Zelle."
         method["account"] = account
         url = str(item.get("url") or "").strip()[:1000]
@@ -196,7 +162,7 @@ def _clean_payments(value):
 
 def _seen(site_id):
     seen = {}
-    for link in query_all(family_table, site_id, IndexName="by_site"):
+    for link in common.query_all(db.family, site_id, IndexName="by_site"):
         day = link.get("last_seen")
         if day and day > seen.get(link["email"], ""):
             seen[link["email"]] = day
@@ -242,7 +208,7 @@ def _clean_store(value):
         if len(sizes) > MAX_STORE_CHOICES or len(colors) > MAX_STORE_CHOICES:
             return None, f"{name}: up to {MAX_STORE_CHOICES} sizes and {MAX_STORE_CHOICES} colors."
         start, end = (str(item.get(k) or "") for k in ("start_date", "end_date"))
-        if any(d and not (len(d) == 10 and valid_date(d)) for d in (start, end)):
+        if any(d and not (len(d) == 10 and common.valid_date(d)) for d in (start, end)):
             return None, f"{name}: check its dates."
         if start and end and end < start:
             return None, f"{name}: the end date can't be before the start date."
@@ -258,11 +224,11 @@ def _clean_info(body):
         return None, "Invalid club info."
     info = {}
     if "timezone" in body:
-        if body["timezone"] not in CLUB_TIME_ZONES:
+        if body["timezone"] not in common.CLUB_TIME_ZONES:
             return None, "Choose a U.S. club time zone."
         info["timezone"] = body["timezone"]
     email = str(body.get("email") or "").strip()[:254]
-    if email and not EMAIL_RE.fullmatch(email):
+    if email and not common.EMAIL_RE.fullmatch(email):
         return None, "Check the contact email."
     info["email"] = email
     for field, limit in INFO_TEXT.items():
@@ -301,11 +267,11 @@ def _clean_info(body):
     info["analytics_ga"], info["analytics_pixel"] = ga, pixel
     # What the club plays (one of CLUB_SPORTS; "" = not set).
     sport = str(body.get("sport") or "")
-    if sport not in CLUB_SPORTS:
+    if sport not in common.CLUB_SPORTS:
         return None, "Pick the club's sport from the list."
     info["sport"] = sport
     retention = str(body.get("file_retention_days") or "")
-    if retention and retention not in FILE_RETENTION_DAYS:
+    if retention and retention not in common.FILE_RETENTION_DAYS:
         return None, "Pick how long deleted files are kept."
     info["file_retention_days"] = retention
     return info, None
@@ -313,12 +279,8 @@ def _clean_info(body):
 
 def _roles(member):
     """A staff row's roles, in ROLES order (as the club list returns them)."""
-    roles = staff_roles(member)
-    return [r for r in ROLES if r in roles]
-
-
-def _now():
-    return int(time.time() * 1000)
+    roles = common.staff_roles(member)
+    return [r for r in common.ROLES if r in roles]
 
 
 def _clean_theme(theme):
@@ -403,7 +365,26 @@ def _club_template(site_id, name, slug):
 
 # Family roles (TODO.md §0), from the Family index. Kept in step with the
 # family Lambda's own checks.
-FAMILY_ROLES = ("parent", "player")
+FAMILY_ROLES = ("parent", "player", "sponsor", "scorekeeper")
+
+def _to_place(site_id, players, seasons):
+    """Children whose registration was accepted but who are on no team yet
+    (accepting with no team picked): what a Team Manager places (players
+    Lambda). Names and what they registered for only."""
+    programs = {p["program_id"]: p for p in common.query_all(db.programs, site_id)}
+    unplaced = {p["player_id"]: p for p in players if not p.get("team_id")}
+    found = []
+    for r in common.query_all(db.registrations, site_id):
+        player = unplaced.get(r.get("roster_player_id") or r.get("player_id") or "")
+        if r.get("status") != "accepted" or not player:
+            continue
+        program = programs.get(r.get("program_id")) or {}
+        division = next((d for d in program.get("divisions") or [] if d.get("division_id") == r.get("division_id")), {})
+        found.append({"player_id": player["player_id"], "first_name": player.get("first_name", ""),
+                      "last_name": player.get("last_name", ""), "registration_id": r["registration_id"],
+                      "program": program.get("name", ""), "division": division.get("name", "")})
+    return found
+
 
 def _family_roles(email):
     """Find active family roles and the optional parent flag for each club."""
@@ -411,23 +392,34 @@ def _family_roles(email):
     today = datetime.now(timezone.utc).date()
     found = {}
     waiting = set()
-    for link in family_table.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
+    statement = set()  # clubs where they see a family's statement (common.sees_statement)
+    for link in db.family.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
         site_id, kind, ref_id = link.get("site_id"), link.get("kind"), link.get("ref_id")
         if kind == "family":
             # A parent or sign-in contact, while the family may sign in.
-            site = sites_table.get_item(Key={"site_id": site_id}).get("Item") or {}
-            family = families_table.get_item(Key={"site_id": site_id, "family_id": ref_id}).get("Item") or {}
-            signs_in = bool(site and family) and email in family_sign_in_emails(family)
-            holds = signs_in and family_open(family, club_today(site))
+            site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
+            family = db.families.get_item(Key={"site_id": site_id, "family_id": ref_id}).get("Item") or {}
+            signs_in = bool(site and family) and email in common.family_sign_in_emails(family)
+            holds = signs_in and common.family_open(family, common.club_today(site))
+            if signs_in and common.sees_statement(family, email):
+                statement.add(site_id)
             if holds:
-                children.setdefault(site_id, set()).update(family_players(family))
-            elif signs_in and family_pending(family) and family_signs_in(family, club_today(site)):
+                children.setdefault(site_id, set()).update(common.family_players(family))
+            elif signs_in and common.family_pending(family) and common.family_signs_in(family, common.club_today(site)):
                 # Joined online, not approved yet: Registration only.
                 waiting.add(site_id)
             kind = "parent"
         elif kind == "player":
-            player = players_table.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
-            holds = str(player.get("email") or "").strip().lower() == email and player_may_sign_in(player, today)
+            player = db.players.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item") or {}
+            holds = common.lower(player.get("email")) == email and common.player_may_sign_in(player, today)
+        elif kind == "sponsor":
+            # Bought a sponsorship (billing Lambda): the Sponsors row says so.
+            sponsor = db.sponsors.get_item(Key={"site_id": site_id, "sponsor_id": ref_id}).get("Item") or {}
+            holds = str(sponsor.get("owner_email") or "").lower() == email
+        elif kind == "scorekeeper":
+            # Tagged on a team as its Scorekeeper (not staff): the team says so.
+            team = db.teams.get_item(Key={"site_id": site_id, "team_id": ref_id}).get("Item") or {}
+            holds = common.keeps_score_for(team, email)
         else:
             holds = False  # an index row from before Families
         if holds:
@@ -435,78 +427,113 @@ def _family_roles(email):
     # Clubs where an admin disabled this person's access (Edit Access).
     for sid in waiting - set(found):
         found[sid] = {"parent"}
-    blocked = {s for s in found if access_blocked(s, email)}
+    blocked = {s for s in found if common.access_blocked(s, email)}
     return {
         sid: {"family_roles": [r for r in FAMILY_ROLES if r in kinds],
-              "team_parent": bool(team_parent_ids(sid, email, children.get(sid))),
+              "team_parent": bool(common.team_parent_ids(sid, email, children.get(sid))),
               # Only a family waiting for approval: Registration (and Billing) only.
-              "family_pending": sid in waiting and sid not in children}
+              "family_pending": sid in waiting and sid not in children,
+              # Billing and Cart: the original parent, or a Spouse, Mother or Father.
+              "statement": sid in statement}
         for sid, kinds in found.items() if sid not in blocked
     }
 
 
-def _list_clubs(email):
-    memberships = staff_table.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+def _list_clubs(email, me=False):
+    """The caller's clubs. With `me`, {clubs, platform_admin}: Home links
+    Platform without asking /platform/clubs, which is 404 for everyone else."""
+    memberships = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
     family = _family_roles(email)
     clubs = []
     for member in memberships:
         if member.get("disabled") is True:
             continue  # access disabled (Edit Access)
-        site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
+        site = db.sites.get_item(Key={"site_id": member["site_id"]}).get("Item")
         if site:
-            clubs.append({**site, "roles": _roles(member), **family.pop(member["site_id"], {"family_roles": []})})
+            # Stopped for not renewing: Home says so (its Club Managers renew in My Clubs).
+            clubs.append({**site, "roles": _roles(member), "stopped": common.club_stopped(site),
+                          **family.pop(member["site_id"], {"family_roles": []})})
     # Clubs where this person is only family: just what the portal shows.
     for site_id, access in family.items():
-        site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
         if site:
             public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
             clubs.append({**public, "roles": [], **access})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
-    return json_response(200, clubs)
+    if me:
+        return common.json_response(200, {"clubs": clubs, "platform_admin": email in common.platform_admins()})
+    return common.json_response(200, clubs)
 
 
 MAX_CLUBS_PER_ACCOUNT = int(os.environ.get("MAX_CLUBS_PER_ACCOUNT") or 3)
 
 
 def _clubs_created_by(email):
-    memberships = staff_table.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+    memberships = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
     count = 0
     for member in memberships:
-        site = sites_table.get_item(Key={"site_id": member["site_id"]}).get("Item")
+        site = db.sites.get_item(Key={"site_id": member["site_id"]}).get("Item")
         count += bool(site and site.get("created_by") == email)
     return count
 
 
-def _create_club(email, body):
-    admins = platform_admins()
-    if email not in admins and _clubs_created_by(email) >= MAX_CLUBS_PER_ACCOUNT:
-        return json_response(429, {"error": f"One account can create up to {MAX_CLUBS_PER_ACCOUNT} clubs. Contact support for more."})
-    zone = body.get("timezone", PACIFIC)
-    if zone not in CLUB_TIME_ZONES:
-        return json_response(400, {"error": "Choose a U.S. club time zone."})
+def _check_new_club(email, body):
+    """A new club's {name, slug, timezone} from a request, or an error."""
+    # No limit once clubs cost real money.
+    if email not in common.platform_admins() and not purchases.real_money() and _clubs_created_by(email) >= MAX_CLUBS_PER_ACCOUNT:
+        return None, common.json_response(429, {"error": f"One account can create up to {MAX_CLUBS_PER_ACCOUNT} clubs. Contact support for more."})
+    zone = body.get("timezone", common.PACIFIC)
+    if zone not in common.CLUB_TIME_ZONES:
+        return None, common.json_response(400, {"error": "Choose a U.S. club time zone."})
     name = str(body.get("name") or "").strip()[:100]
-    slug = str(body.get("slug") or "").strip().lower()
+    slug = common.lower(body.get("slug"))
     if not name:
-        return json_response(400, {"error": "Give your club a name."})
+        return None, common.json_response(400, {"error": "Give your club a name."})
     if not SLUG_RE.match(slug) or slug in RESERVED_SLUGS:
-        return json_response(400, {"error": "Addresses use 1-40 lowercase letters, numbers, and dashes."})
+        return None, common.json_response(400, {"error": "Addresses use 1-40 lowercase letters, numbers, and dashes."})
+    return {"name": name, "slug": slug, "timezone": zone}, None
 
-    site_id = str(uuid.uuid4())
+
+def _create_club(email, body):
+    # Only Club Managers create clubs (decided 2026-12-26): with a price set,
+    # by buying one (purchases.py) or a Platform Admin's free set-up; without
+    # one, anyone new, or a Club Manager, but not someone who is only staff
+    # (an Admin) somewhere.
+    free = purchases.unused_grant(email) if email not in common.platform_admins() else None
+    if email not in common.platform_admins() and not free:
+        if purchases.price_cents():
+            return common.json_response(403, {"error": "Buy a club to set one up."})
+        rows = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
+        if rows and not any("club_manager" in common.staff_roles(m) for m in rows):
+            return common.json_response(403, {"error": "Only Club Managers set up clubs. Ask Site Builder, or buy one."})
+    new, error = _check_new_club(email, body)
+    if error:
+        return error
+    name, slug, site_id = new["name"], new["slug"], str(uuid.uuid4())
     try:
-        slugs_table.put_item(Item={"slug": slug, "site_id": site_id}, ConditionExpression="attribute_not_exists(slug)")
+        db.slugs.put_item(Item={"slug": slug, "site_id": site_id}, ConditionExpression="attribute_not_exists(slug)")
     except ClientError as e:
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return json_response(409, {"error": f"The address '{slug}' is already taken."})
+            return common.json_response(409, {"error": f"The address '{slug}' is already taken."})
         raise
+    # Whoever creates a club is its Club Manager, and its Admin (decided
+    # 2026-12-26: only Club Managers create clubs; the Admin role doesn't).
+    made = _new_club(site_id, email, name, slug, new["timezone"], theme=body.get("theme"), roles=["admin", "club_manager"])
+    if free:
+        purchases.use_grant(free, site_id)
+    return common.json_response(201, made)
 
-    now = _now()
+
+def _new_club(site_id, email, name, slug, zone, theme=None, roles=("admin",)):
+    """Makes a club whose address is already held. Returns all of it."""
+    now, admins, roles = common.now_ms(), common.platform_admins(), list(roles)
     site = {
         "site_id": site_id,
         "name": name,
         "slug": slug,
         "description": "",
         "logo": "",
-        "theme": _clean_theme(body.get("theme")),
+        "theme": _clean_theme(theme),
         "info": {"timezone": zone},
         "created_by": email,
         "created_at": now,
@@ -516,17 +543,18 @@ def _create_club(email, body):
     # once one approves it (publish_blocked).
     if admins and email not in admins:
         site["approval"] = "pending"
-    member = {"site_id": site_id, "email": email, "roles": ["admin"], "name": "", "added_at": now, "added_by": email}
+    member = {"site_id": site_id, "email": email, "roles": roles, "name": "", "added_at": now, "added_by": email}
     pages = _club_template(site_id, name, slug)
-    sites_table.put_item(Item=site)
-    staff_table.put_item(Item=member)
-    with pages_table.batch_writer() as batch:
+    # The site last: without it there's no club yet (a purchase tries again).
+    db.staff.put_item(Item=member)
+    with db.pages.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
+    db.sites.put_item(Item=site)
     if site.get("approval") == "pending":
-        send_email(sorted(admins), f"New club to approve: {name}",
-                   f"{email} created {name} (address /{slug}/). Review it and approve or take it down:\n{app_link('#/platform')}")
-    return json_response(201, {"site": site, "roles": ["admin"], "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []})
+        common.send_email(sorted(admins), f"New club to approve: {name}",
+                   f"{email} created {name} (address /{slug}/). Review it and approve or take it down:\n{common.app_link('#/platform')}")
+    return {"site": site, "roles": roles, "pages": pages, "seasons": [], "teams": [], "news": [], "schedule": [], "players": [], "locations": [], "albums": [], "sponsors": [], "staff": [member], "blocks": []}
 
 
 # Concurrent saves: Website Style and Club Info each carry a version, as pages
@@ -543,7 +571,7 @@ VERSIONS = {
 def _version_conflict(site, group):
     at, by_field, _base, what = VERSIONS[group]
     by = str(site.get(by_field) or "")
-    return json_response(409, {
+    return common.json_response(409, {
         "error": f"{what} was changed {'by ' + by if by else 'somewhere else'} since you opened it.",
         "conflict": True,
         "updated_by": by,
@@ -562,7 +590,7 @@ def _update_club(site, body, email=""):
     if "name" in body:
         name = str(body.get("name") or "").strip()[:100]
         if not name:
-            return json_response(400, {"error": "Give your club a name."})
+            return common.json_response(400, {"error": "Give your club a name."})
         changes["name"] = name
     if "description" in body:
         changes["description"] = str(body.get("description") or "")[:300]
@@ -573,10 +601,10 @@ def _update_club(site, body, email=""):
     if "info" in body:
         info, error = _clean_info(body.get("info"))
         if error:
-            return json_response(400, {"error": error})
-        info.setdefault("timezone", club_timezone(site))
+            return common.json_response(400, {"error": error})
+        info.setdefault("timezone", common.club_timezone(site))
         changes["info"] = info
-    now = _now()
+    now = common.now_ms()
     conditions, values = [], {}
     for i, group in enumerate(groups):
         at, by_field, _base, _what = VERSIONS[group]
@@ -599,35 +627,35 @@ def _update_club(site, body, email=""):
     if conditions:
         update["ConditionExpression"] = " AND ".join(conditions)
     try:
-        sites_table.update_item(**update)
+        db.sites.update_item(**update)
     except ClientError as e:
         if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
-        stored = sites_table.get_item(Key={"site_id": site["site_id"]}).get("Item") or site
+        stored = db.sites.get_item(Key={"site_id": site["site_id"]}).get("Item") or site
         clashed = next((g for g in groups if stored.get(VERSIONS[g][0]) != site.get(VERSIONS[g][0])), groups[0])
         return _version_conflict(stored, clashed)
     site.update(changes)
     # Club Info is live: the published site follows it (the look waits for Publish).
     if set(CLUB_INFO_FIELDS) & set(body):
-        refresh_site(site["site_id"])
-    return json_response(200, site)
+        common.refresh_site(site["site_id"])
+    return common.json_response(200, site)
 
 
 def _delete_prefix(prefix):
     paginator = s3.get_paginator("list_objects_v2")
-    for result in paginator.paginate(Bucket=SITES_BUCKET, Prefix=prefix):
+    for result in paginator.paginate(Bucket=common.SITES_BUCKET, Prefix=prefix):
         objects = [{"Key": o["Key"]} for o in result.get("Contents", [])]
         if objects:
-            s3.delete_objects(Bucket=SITES_BUCKET, Delete={"Objects": objects, "Quiet": True})
+            s3.delete_objects(Bucket=common.SITES_BUCKET, Delete={"Objects": objects, "Quiet": True})
 
 
 def _delete_versions(prefix):
     """Every version (and delete marker) of the club's player files."""
     paginator = s3.get_paginator("list_object_versions")
-    for result in paginator.paginate(Bucket=FILES_BUCKET, Prefix=prefix):
+    for result in paginator.paginate(Bucket=common.FILES_BUCKET, Prefix=prefix):
         objects = [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in result.get("Versions", []) + result.get("DeleteMarkers", [])]
         if objects:
-            s3.delete_objects(Bucket=FILES_BUCKET, Delete={"Objects": objects, "Quiet": True})
+            s3.delete_objects(Bucket=common.FILES_BUCKET, Delete={"Objects": objects, "Quiet": True})
 
 
 def _archive_audit(site, actor):
@@ -637,7 +665,7 @@ def _archive_audit(site, actor):
     the deletion doesn't remove it; kept until someone deletes it by hand)."""
     site_id = site["site_id"]
     now = datetime.now(timezone.utc)
-    rows = query_all(audit_table, site_id)
+    rows = common.query_all(db.audit, site_id)
     rows.append({"site_id": site_id, "log_id": f"{now.isoformat(timespec='milliseconds')}#deleted", "at": int(now.timestamp() * 1000),
                  "actor": actor, "function": "sites", "route": "DELETE /sites/{site_id}", "method": "DELETE",
                  "targets": {}, "fields": [], "status": 204,
@@ -658,197 +686,356 @@ def _delete_club(site, actor=""):
         _archive_audit(site, actor)
     except Exception as e:  # noqa: BLE001 - any failure stops the deletion
         print(json.dumps({"audit_archive_failed": repr(e)}))
-        return json_response(500, {"error": "Couldn't archive the club's activity log, so nothing was deleted. Try again."})
+        return common.json_response(500, {"error": "Couldn't archive the club's activity log, so nothing was deleted. Try again."})
     _delete_prefix(f"{site['slug']}/")
     _delete_prefix(f"uploads/{site_id}/")  # its public uploads (older ones under a person's folder stay)
     tables = (
-        (pages_table, "page_id"),
-        (seasons_table, "season_id"),
-        (teams_table, "team_id"),
-        (news_table, "post_id"),
-        (schedule_table, "game_id"),
-        (published_table, "page_id"),
-        (players_table, "player_id"),
-        (families_table, "family_id"),
-        (locations_table, "location_id"),
-        (albums_table, "album_id"),
-        (sponsors_table, "sponsor_id"),
-        (files_table, "file_id"),
-        (file_log_table, "log_id"),
-        (blocks_table, "email"),
-        (programs_table, "program_id"),
-        (registrations_table, "registration_id"),
-        (messages_table, "msg_key"),
-        (signups_table, "sheet_id"),
-        (outbox_table, "outbox_id"),
-        (people_table, "person_id"),
-        (bill_schedules_table, "schedule_id"),
-        (carts_table, "email"),
-        (ledger_table, "entry_id"),
-        (payments_table, "payment_id"),
-        (discounts_table, "code"),
-        (audit_table, "log_id"),
-        (prefs_table, "address"),
-        (uploads_table, "upload_key"),
-        (staff_table, "email"),
+        (db.pages, "page_id"),
+        (db.seasons, "season_id"),
+        (db.teams, "team_id"),
+        (db.news, "post_id"),
+        (db.schedule, "game_id"),
+        (db.published_pages, "page_id"),
+        (db.players, "player_id"),
+        (db.families, "family_id"),
+        (db.locations, "location_id"),
+        (db.albums, "album_id"),
+        (db.sponsors, "sponsor_id"),
+        (db.player_files, "file_id"),
+        (db.file_log, "log_id"),
+        (db.access_blocks, "email"),
+        (db.programs, "program_id"),
+        (db.registrations, "registration_id"),
+        (db.messages, "msg_key"),
+        (db.signups, "sheet_id"),
+        (db.outbox, "outbox_id"),
+        (db.people, "person_id"),
+        (db.bill_schedules, "schedule_id"),
+        (db.carts, "email"),
+        (db.ledger, "entry_id"),
+        (db.payments, "payment_id"),
+        (db.discounts, "code"),
+        (db.audit, "log_id"),
+        (db.contact_prefs, "address"),
+        (db.uploads, "upload_key"),
+        (db.staff, "email"),
     )
     for table, sort_key in tables:
         with table.batch_writer() as batch:
-            for item in query_all(table, site_id):
+            for item in common.query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
     alternate = site_id + "#alternate"
-    with published_table.batch_writer() as batch:
-        for page in query_all(published_table, alternate, ConsistentRead=True):
+    with db.published_pages.batch_writer() as batch:
+        for page in common.query_all(db.published_pages, alternate, ConsistentRead=True):
             batch.delete_item(Key={"site_id": alternate, "page_id": page["page_id"]})
-    with family_table.batch_writer() as batch:
-        for link in query_all(family_table, site_id, IndexName="by_site"):
+    with db.family.batch_writer() as batch:
+        for link in common.query_all(db.family, site_id, IndexName="by_site"):
             batch.delete_item(Key={"email": link["email"], "link": link["link"]})
     _delete_versions(f"files/{site_id}/")
-    slugs_table.delete_item(Key={"slug": site["slug"]})
-    sites_table.delete_item(Key={"site_id": site_id})
-    return json_response(204, {})
+    db.slugs.delete_item(Key={"slug": site["slug"]})
+    db.sites.delete_item(Key={"site_id": site_id})
+    return common.json_response(204, {})
 
 
 PLATFORM_FIELDS = ("site_id", "name", "slug", "created_by", "created_at", "updated_at", "published_at", "approval", "approved_at",
-                   "approved_by", "takedown")
+                   "approved_by", "takedown", "paid_through", "subscription_canceled", "stopped_at")
 
 
-def _platform(email, method, site_id, body):
-    """Platform admins: every club, approve new ones, take sites down and
-    restore them. Anyone else: 404."""
-    if email not in platform_admins():
-        return json_response(404, {"error": "not found"})
-    if method == "GET" and not site_id:
-        clubs, kwargs = [], {}
-        while True:
-            page = sites_table.scan(**kwargs)
-            clubs += [{k: s.get(k) for k in PLATFORM_FIELDS if k in s} for s in page.get("Items", [])]
-            if "LastEvaluatedKey" not in page:
-                break
-            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-        clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
-        return json_response(200, {"clubs": clubs})
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if site_id and method == "PUT" else None
-    if not site:
-        return json_response(404, {"error": "not found"})
-    action, now = body.get("action"), _now()
+def _scan(table):
+    kwargs = {}
+    while True:
+        page = table.scan(**kwargs)
+        yield from page.get("Items", [])
+        if "LastEvaluatedKey" not in page:
+            return
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def _platform_club(site, staff):
+    """A club as platform admins see it: PLATFORM_FIELDS and its Club
+    Managers, from the club's `staff` rows (nobody else on them)."""
+    managers = [{"email": m["email"], "name": m.get("name") or "", "admin": "admin" in common.staff_roles(m),
+                 "only": len(common.staff_roles(m)) == 1, "disabled": m.get("disabled") is True}
+                for m in staff if "club_manager" in common.staff_roles(m)]
+    return {**{k: site.get(k) for k in PLATFORM_FIELDS if k in site}, "managers": sorted(managers, key=lambda m: m["email"]),
+            # unpaid (no subscription), paid, due, grace, stopped
+            "subscription": purchases._status(site)}
+
+
+def _make_club_manager(site, body, caller):
+    """Makes an email the club's Club Manager and Admin, on the staff or not.
+    Returns an error or None."""
+    site_id, club = site["site_id"], site.get("name") or "a club"
+    email = common.lower(body.get("email"))
+    if not common.EMAIL_RE.match(email) or len(email) > 254:
+        return common.json_response(400, {"error": "Enter a valid email address."})
+    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    if (member or {}).get("disabled") is True or common.access_blocked(site_id, email):
+        return common.json_response(409, {"error": f"{club} disabled {email}'s access. One of its Admins has to enable it first, in Edit Access."})
+    roles = common.staff_roles(member)
+    if {"admin", "club_manager"} <= roles:
+        return common.json_response(409, {"error": f"{email} is already {club}'s Club Manager."})
+    admins = common.club_staff_emails(site_id, {"admin"})
+    member = member or {"site_id": site_id, "email": email, "name": "", "added_at": common.now_ms(), "added_by": caller}
+    member["roles"] = sorted(roles | {"admin", "club_manager"}, key=common.ROLES.index)
+    member.pop("role", None)
+    member["name"] = member.get("name") or " ".join(str(body.get("name") or "").split())[:100]
+    db.staff.put_item(Item=member)
+    common.send_email([email], f"You're now Club Manager of {club}",
+               f"Site Builder made you {club}'s Club Manager and Admin.\n\nSign in (or create an account) with this email address: "
+               f"{common.app_link('#/club/' + site_id)}")
+    common.send_email([a for a in admins if a != email], f"{club} has a new Club Manager",
+               f"Site Builder made {email} {club}'s Club Manager and Admin.\n\nReply to this email if that's a surprise.", site=site)
+    return None
+
+
+def _remove_club_manager(site, body):
+    """Takes the Club Manager role away. Their other roles there (Admin too)
+    stay; with none, they're off the staff. Returns an error or None."""
+    site_id, email = site["site_id"], common.lower(body.get("email"))
+    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item") if email else None
+    roles = common.staff_roles(member)
+    if "club_manager" not in roles:
+        return common.json_response(404, {"error": "They aren't this club's Club Manager any more. Reload the page."})
+    roles.discard("club_manager")
+    if roles:
+        member["roles"] = sorted(roles, key=common.ROLES.index)
+        member.pop("role", None)
+        db.staff.put_item(Item=member)
+    else:
+        db.staff.delete_item(Key={"site_id": site_id, "email": email})
+        common.refresh_site(site_id)  # they leave the website's staff blocks
+    return None
+
+
+def _unpublish(site_id):
+    boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
+                                  Payload=json.dumps({"unpublish": site_id}))
+
+
+@api.job("subscriptions_daily")
+def subscriptions_daily(event):
+    """The daily subscription check (EventBridge)."""
+    return purchases.daily(_scan, _unpublish, _delete_club)
+
+
+# --- platform admins ---
+
+
+def _platform_admin(req):
+    """`who`: Platform Admins; anyone else sees nothing here."""
+    if req.email not in common.platform_admins():
+        raise common.NotFound()
+
+
+@api.route("GET /platform/clubs", who=_platform_admin)
+def platform_clubs(req):
+    """Every club with its Club Managers."""
+    staff = {}
+    for m in _scan(db.staff):
+        if "club_manager" in common.staff_roles(m):
+            staff.setdefault(m["site_id"], []).append(m)
+    clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in _scan(db.sites)]
+    clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
+    return 200, {"clubs": clubs}
+
+
+@api.route("PUT /platform/clubs/{site_id}", who=_platform_admin)
+def platform_change(req):
+    """Approve new clubs, take sites down and restore them, add and remove
+    Club Managers."""
+    site, site_id, email, body = common.club_exists(req), req.site_id, req.email, req.body
+    action, now = body.get("action"), common.now_ms()
     name = site.get("name") or "Your club"
-    admins = club_staff_emails(site_id, {"admin"})
+    admins = common.club_staff_emails(site_id, {"admin"})
     if action == "approve":
-        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET approved_at = :t, approved_by = :e REMOVE approval",
+        db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET approved_at = :t, approved_by = :e REMOVE approval",
                                 ExpressionAttributeValues={":t": now, ":e": email})
-        send_email(admins, f"{name} is approved", f"Your club can now publish its website:\n{app_link('#/')}", site=site)
+        common.send_email(admins, f"{name} is approved", f"Your club can now publish its website:\n{common.app_link('#/')}", site=site)
     elif action == "takedown":
         reason = " ".join(str(body.get("reason") or "").split())[:500]
         if not reason:
-            return json_response(400, {"error": "Say why it's taken down (the club's admins are told)."})
-        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET takedown = :d",
+            raise common.Bad("Say why it's taken down (the club's admins are told).")
+        db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET takedown = :d",
                                 ExpressionAttributeValues={":d": {"at": now, "by": email, "reason": reason}})
         boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
                                       Payload=json.dumps({"unpublish": site_id}))
-        send_email(admins, f"{name}'s website was taken down", f"Site Builder took down your club's website.\n\nReason: {reason}\n\n"
+        common.send_email(admins, f"{name}'s website was taken down", f"Site Builder took down your club's website.\n\nReason: {reason}\n\n"
                    "Reply to this email to ask about it.", site=site)
     elif action == "restore":
-        sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE takedown")
-        send_email(admins, f"{name}'s website can be published again", "Publish it from the Web Builder when ready.", site=site)
+        db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE takedown")
+        common.send_email(admins, f"{name}'s website can be published again", "Publish it from the Web Builder when ready.", site=site)
+    elif action == "cancel_subscription":
+        # No more renewals: the paid year stays, then grace, stopped, deleted.
+        reason = " ".join(str(body.get("reason") or "").split())[:500]
+        if not reason:
+            raise common.Bad("Say why it's canceled (the Club Managers are told).")
+        db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET subscription_canceled = :c",
+                                ExpressionAttributeValues={":c": {"at": now, "by": email, "reason": reason}})
+        common.send_email(common.club_staff_emails(site_id, {"club_manager"}), f"{name}'s subscription was canceled",
+                   f"Site Builder canceled {name}'s yearly subscription, so it can't be renewed. Reason: {reason}\n\n"
+                   f"It works until {site.get('paid_through') or 'its paid year ends'}. Reply to this email to ask about it.", site=site)
+    elif action == "resume_subscription":
+        db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE subscription_canceled")
+    elif action in ("club_manager", "remove_club_manager"):
+        error = _make_club_manager(site, body, email) if action == "club_manager" else _remove_club_manager(site, body)
+        if error:
+            return error
     else:
-        return json_response(400, {"error": "Pick approve, takedown or restore."})
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item")
-    return json_response(200, {k: site.get(k) for k in PLATFORM_FIELDS if k in site})
+        return common.json_response(400, {"error": "Pick approve, takedown, restore, cancel_subscription, resume_subscription, club_manager "
+                                            "or remove_club_manager."})
+    site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
+    return 200, _platform_club(site, common.query_all(db.staff, site_id))
 
 
-@audited
-def handler(event, context):
-    email = caller_email(event)
-    if not email:
-        return json_response(401, {"error": "unauthorized"})
+@api.route("GET /platform/purchases", who=_platform_admin)
+def platform_purchases(req):
+    """Platform › Purchases: every purchase and free set-up."""
+    return 200, purchases.platform_overview(_scan)
 
-    method = event["requestContext"]["http"]["method"]
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/platform"):
-        return _platform(email, method, site_id, json_body(event) if method == "PUT" else {})
 
-    if not site_id:
-        if method == "GET":
-            return _list_clubs(email)
-        if method == "POST":
-            return _create_club(email, json_body(event))
-        return json_response(400, {"error": "unsupported request"})
+@api.route("PUT /platform/purchases/{purchase_id}", who=_platform_admin)
+def refund(req):
+    if req.body.get("action") != "refund":
+        raise common.Bad("unsupported request")
+    return purchases.refund(req.body.get("email"), req.params["purchase_id"], req.body, req.email)
 
-    # Not on the club's staff looks the same as no such club.
-    member = staff_member(site_id, email)
-    site = sites_table.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if site is None:
-        return json_response(404, {"error": "not found"})
 
-    site["info"] = {**(site.get("info") or {}), "timezone": club_timezone(site)}
-    if method == "GET":
-        teams = query_all(teams_table, site_id)
-        families = query_all(families_table, site_id)
-        players = [{**p, "guardians": family_guardians(families, p["player_id"])} for p in query_all(players_table, site_id)]
-        roles = _roles(member)
-        seasons = query_all(seasons_table, site_id)
-        if not RUNS_CLUB & set(roles):
-            mine = {t["team_id"] for t in teams if "coach" in roles and member["email"] in (t.get("coach_emails") or [])}
-            players = [
-                p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
-                for p in players if "coach" not in roles or "site_builder" in roles or p.get("team_id") in mine
-            ]
-        return json_response(200, {
-            "site": site,
-            "roles": _roles(member),
-            "pages": query_all(pages_table, site_id),
-            "seasons": seasons,
-            "teams": teams,
-            "news": query_all(news_table, site_id),
-            "schedule": query_all(schedule_table, site_id),
-            "players": players,
-            "locations": query_all(locations_table, site_id),
-            "albums": query_all(albums_table, site_id),
-            "sponsors": query_all(sponsors_table, site_id),
-            "staff": query_all(staff_table, site_id),
-            # Emails whose access an admin disabled (Edit Access).
-            "blocks": query_all(blocks_table, site_id) if RUNS_CLUB & set(roles) else [],
-            # The day each family sign-in email last opened the portal
-            # (family Lambda): admins spot emails nobody uses (typos).
-            "seen": _seen(site_id) if RUNS_CLUB & set(roles) else {},
-            # Parents' records (the Parents section): admins and Club
-            # Managers; Accounting reads them for Registration.
-            "families": families if REGISTRATION_ROLES & set(roles) else [],
-            # Registration (the registrations Lambda): the same.
-            "programs": query_all(programs_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            "registrations": query_all(registrations_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            "discounts": query_all(discounts_table, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            # Registration blocks: open programs as the public site shows them.
-            "public_programs": public_programs(query_all(programs_table, site_id), seasons),
-        })
+@api.route("POST /platform/grants", who=_platform_admin)
+def grant(req):
+    """Lets someone set up a club free."""
+    return purchases.grant(req.body.get("email"), req.email)
 
-    # Club settings (name, description, icon, theme) are design: admins and
-    # site builders. Deleting the club is admins only.
-    roles = _roles(member)
-    if method == "PUT" and not {"admin", "club_manager", "site_builder"} & set(roles):
-        return json_response(403, {"error": "Only Club Managers and Web Builders can change club settings."})
-    body = json_body(event) if method == "PUT" else {}
-    # Club Info (identity and contacts) is admins' and Club Managers'; the
-    # look is Site Builders' too. Payment methods (where families send
-    # money) stay admin-only.
-    if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and not RUNS_CLUB & set(roles):
-        return json_response(403, {"error": "Only Club Managers can change the club's info."})
-    if method == "PUT" and isinstance(body.get("info"), dict) and "admin" not in roles:
+
+# --- buying a club: everyone sees and pays only their own (purchases.py) ---
+
+
+@api.route("GET /purchases", who=common.SIGNED_IN)
+def my_purchases(req):
+    return purchases.overview(req.email, _new_club)
+
+
+@api.route("POST /purchases", who=common.SIGNED_IN)
+def start_purchase(req):
+    return purchases.start(req.email, req.body, _check_new_club)
+
+
+@api.route("GET /purchases/{purchase_id}", who=common.SIGNED_IN)
+def read_purchase(req):
+    return purchases.read(req.email, req.params["purchase_id"], _new_club)
+
+
+@api.route("POST /purchases/{purchase_id}/pay", who=common.SIGNED_IN)
+def pay_purchase(req):
+    return purchases.pay(req.email, req.params["purchase_id"], req.body, _new_club)
+
+
+# --- clubs ---
+
+
+@api.route("GET /sites", who=common.SIGNED_IN)
+def my_clubs(req):
+    return _list_clubs(req.email, me=req.query.get("me") == "1")
+
+
+@api.route("POST /sites", who=common.SIGNED_IN)
+def create(req):
+    return _create_club(req.email, req.body)
+
+
+def _staff_member(req):
+    """`who`: anyone on the club's staff; the route checks the roles."""
+    req.member = common.staff_member(req.site_id, req.email)
+    if req.member is None:
+        raise common.NotFound()
+    req.roles = _roles(req.member)
+    site = common.club_exists(req)
+    site["info"] = {**(site.get("info") or {}), "timezone": common.club_timezone(site)}
+    return site
+
+
+@api.route("GET /sites/{site_id}", who=_staff_member)
+def read(req):
+    site, site_id, member, roles = req.site, req.site_id, req.member, req.roles
+    teams = common.query_all(db.teams, site_id)
+    families = common.query_all(db.families, site_id)
+    players = [{**p, "guardians": common.family_guardians(families, p["player_id"])} for p in common.query_all(db.players, site_id)]
+    seasons = common.query_all(db.seasons, site_id)
+    to_place = []
+    if not common.RUNS_CLUB & set(roles):
+        # Coaches and Team Managers: their teams' private details and
+        # guardians; only those teams' players at all, unless they also
+        # build the website (which shows every roster).
+        mine = {t["team_id"] for t in teams
+                if common.coaches_team(t, member["email"], roles) or common.manages_team(t, member["email"], roles)}
+        limited = bool({"coach", "team_manager"} & set(roles)) and "site_builder" not in roles
+        if "team_manager" in roles and mine:
+            to_place = _to_place(site_id, players, seasons)
+        players = [
+            p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
+            for p in players if not limited or p.get("team_id") in mine
+        ]
+    return 200, {
+        "site": site,
+        "roles": roles,
+        "pages": common.query_all(db.pages, site_id),
+        "seasons": seasons,
+        "teams": teams,
+        "news": common.query_all(db.news, site_id),
+        "schedule": common.query_all(db.schedule, site_id),
+        "players": players,
+        "locations": common.query_all(db.locations, site_id),
+        "albums": common.query_all(db.albums, site_id),
+        "sponsors": common.query_all(db.sponsors, site_id),
+        "staff": common.query_all(db.staff, site_id),
+        # Emails whose access an admin disabled (Edit Access).
+        "blocks": common.query_all(db.access_blocks, site_id) if common.RUNS_CLUB & set(roles) else [],
+        # The day each family sign-in email last opened the portal
+        # (family Lambda): admins spot emails nobody uses (typos).
+        "seen": _seen(site_id) if common.RUNS_CLUB & set(roles) else {},
+        # Parents' records (the Parents section): admins and Club
+        # Managers; Accounting reads them for Registration.
+        "families": families if REGISTRATION_ROLES & set(roles) else [],
+        # Registration (the registrations Lambda): the same.
+        "programs": common.query_all(db.programs, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        "registrations": common.query_all(db.registrations, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        "discounts": common.query_all(db.discounts, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        # Registration blocks: open programs as the public site shows them.
+        "public_programs": common.public_programs(common.query_all(db.programs, site_id), seasons),
+        # Team Managers: accepted children on no team yet, to place.
+        "to_place": to_place,
+    }
+
+
+@api.route("PUT /sites/{site_id}", who=_staff_member)
+def update(req):
+    """Club settings (name, description, icon, theme) are design: admins and
+    site builders. Club Info (identity and contacts) is admins' and Club
+    Managers'. Payment methods (where families send money) stay admin-only."""
+    site, body, roles = req.site, req.body, set(req.roles)
+    if not {"admin", "site_builder"} & roles:
+        raise common.Forbidden("Only Club Managers and Web Builders can change club settings.")
+    if {"info", "name", "description", "logo"} & set(body) and not common.RUNS_CLUB & roles:
+        raise common.Forbidden("Only Club Managers can change the club's info.")
+    if isinstance(body.get("info"), dict) and "admin" not in roles:
         wanted, _error = _clean_payments(body["info"].get("payments"))
         if wanted != ((site.get("info") or {}).get("payments") or []):
-            return json_response(403, {"error": "Only Admins change payment methods."})
+            raise common.Forbidden("Only Admins change payment methods.")
         store, _error = _clean_store(body["info"].get("store"))
         if store != ((site.get("info") or {}).get("store") or []):
-            return json_response(403, {"error": "Only Admins change the store."})
-    if method == "DELETE" and "admin" not in roles:
-        return json_response(403, {"error": "Only Admins can delete the club."})
-    if method == "PUT":
-        return _update_club(site, body, email)
-    if method == "DELETE":
-        try:
-            with club_lock(sites_table, site_id, "publish_lease"), club_lock(sites_table, site_id, "page_lease"):
-                return _delete_club(site, email)
-        except ClubBusy:
-            return json_response(409, {"error": "The site is being updated. Try again in a moment."})
-    return json_response(400, {"error": "unsupported request"})
+            raise common.Forbidden("Only Admins change the store.")
+    return _update_club(site, body, req.email)
+
+
+@api.route("DELETE /sites/{site_id}", who=_staff_member)
+def delete(req):
+    if "admin" not in req.roles:
+        raise common.Forbidden("Only Admins can delete the club.")
+    try:
+        with common.club_lock(db.sites, req.site_id, "publish_lease"), common.club_lock(db.sites, req.site_id, "page_lease"):
+            return _delete_club(req.site, req.email)
+    except common.ClubBusy:
+        raise common.Conflict("The site is being updated. Try again in a moment.") from None
+
+
+handler = api

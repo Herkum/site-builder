@@ -1,8 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { contrastRatio, luminance } from "../home.js";
+import { contrastRatio, luminance } from "../common.js";
+import { ChoiceIcon, ColorInput, ColorSelect, FieldList, InfoTip, TipLabel } from "./ui.js";
 import { wordsOn, FONTS, STYLE_VARS, fontStacks, headerFixed } from "../render/render.js";
-import { ChoiceIcon, ColorInput, ColorSelect, FieldList } from "./Fields.jsx";
-import { InfoTip, TipLabel } from "./InfoTip.jsx";
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const HEADING_SCALE_RE = /^h[123]_scale$/;
+const TYPED_KEY_RE = /^[a-z0-9]$/i;
 
 // Website Style sections. Every choice is one of the renderers' listed values
 // (STYLE_VARS / LAYOUT_DEFAULTS), so nothing typed reaches the CSS.
@@ -29,6 +32,7 @@ function IconChoices({ label, options, value, icon, onChange }) {
   return (
     <div className="choices choices-icons" role="radiogroup" aria-label={label}>
       {options.map(([v, text]) => (
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
         <button key={v} type="button" role="radio" aria-checked={v === value} aria-label={text} data-tip={text} className={v === value ? "choice on" : "choice"} onClick={() => onChange(v)}>
           <ChoiceIcon kind={icon(v)} />
         </button>
@@ -253,7 +257,7 @@ function ColorChoice({ value, theme, onChange, label = "Color", named = null }) 
   const choices = named || colorOptions(theme);
   const current = choices.find(([v]) => v === value);
   const custom = !current;
-  const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+  const isHex = (c) => HEX_COLOR_RE.test(c || "");
   // Custom starts from the color that was showing.
   const start = isHex(current?.[2]) ? current[2] : theme.text;
   return (
@@ -272,7 +276,7 @@ function ColorChoice({ value, theme, onChange, label = "Color", named = null }) 
 
 // A text style's font as CSS: the site's heading font, its body font, or
 // one of FONTS (as the renderers' FONT_CHOICES).
-const fontOf = (key, pair) => (key === "body" ? pair.body : Object.prototype.hasOwnProperty.call(FONTS, key || "") ? FONTS[key].stack : pair.heading);
+const fontOf = (key, pair) => (key === "body" ? pair.body : Object.hasOwn(FONTS, key || "") ? FONTS[key].stack : pair.heading);
 
 // The headings' one size scale, scaled to fit this panel (the renderers'
 // HEADING_SCALE): the same size choice is the same size on each.
@@ -374,13 +378,14 @@ export function TextStyles({ theme, setTheme }) {
   const toggle = (title) =>
     setOpen((was) => {
       const next = new Set(was);
-      next.has(title) ? next.delete(title) : next.add(title);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
       return next;
     });
   // The site title's size lives with the header's settings (headerSeed:
   // the first change there keeps the old bar or banner's look).
   const legacySpacing = theme.heading_spacing || "normal";
-  const valueOf = (key) => {
+  const valueFor = (key) => {
     if (key === "header_title_size" && theme.header_custom !== "on") return headerSeed(theme)[key];
     if (HEADING_SPACING_KEYS.includes(key) && (!theme[key] || theme[key] === "normal")) return legacySpacing;
     return theme[key];
@@ -388,11 +393,11 @@ export function TextStyles({ theme, setTheme }) {
   const setValue = (key, v) => {
     if (key === "header_title_size" && theme.header_custom !== "on") return setTheme({ ...headerSeed(theme), header_custom: "on", [key]: v });
     // A heading's size on the shared scale replaces its older own size.
-    if (/^h[123]_scale$/.test(key)) return setTheme({ [key]: v, [key.replace("_scale", "_size")]: "m" });
+    if (HEADING_SCALE_RE.test(key)) return setTheme({ [key]: v, [key.replace("_scale", "_size")]: "m" });
     // The first heading set on its own: the older all-headings spacing moves
     // onto each heading (so the others look the same) and is cleared.
     if (HEADING_SPACING_KEYS.includes(key) && legacySpacing !== "normal") {
-      return setTheme({ ...Object.fromEntries(HEADING_SPACING_KEYS.map((k) => [k, valueOf(k)])), heading_spacing: "normal", [key]: v });
+      return setTheme({ ...Object.fromEntries(HEADING_SPACING_KEYS.map((k) => [k, valueFor(k)])), heading_spacing: "normal", [key]: v });
     }
     return setTheme({ [key]: v });
   };
@@ -433,7 +438,7 @@ export function TextStyles({ theme, setTheme }) {
               ) : ICON_SETS.has(options) ? (
                 <div key={key} className="field">
                   <span>{label}</span>
-                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueOf(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
+                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueFor(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
                 </div>
               ) : options === "color" || options === "tagcolor" || options === "filtercolor" || options === "titlecolor" || options === "ontext" ? (
                 // Not a <label>: it would pass clicks to the drop-down's first button.
@@ -462,7 +467,7 @@ export function TextStyles({ theme, setTheme }) {
               ) : (
                 <label key={key} className="field">
                   <span>{label}</span>
-                  <select value={valueOf(key)} onChange={(e) => setValue(key, e.target.value)}>
+                  <select value={valueFor(key)} onChange={(e) => setValue(key, e.target.value)}>
                     {options.map(([v, text]) => (
                       <option key={v} value={v}>
                         {text}
@@ -499,7 +504,7 @@ export function useFontPreviewCss() {
   useEffect(() => {
     // Reuse the <link> if there is one, but always set the full list: an
     // older one (e.g. left by a hot reload) may load only some fonts.
-    let link = document.getElementById("font-preview-css");
+    let link = document.querySelector("#font-preview-css");
     if (!link) {
       link = document.createElement("link");
       link.id = "font-preview-css";
@@ -564,7 +569,7 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
       box.current?.querySelector("button")?.focus();
     } else if (e.key === "Tab") {
       setOpen(false);
-    } else if (/^[a-z0-9]$/i.test(e.key)) {
+    } else if (TYPED_KEY_RE.test(e.key)) {
       // Type to jump: the next font starting with that letter.
       const from = keys.slice(i + 1).concat(keys.slice(0, i + 1));
       const hit = from.find((k) => info[k].label.toLowerCase().startsWith(e.key.toLowerCase()));
@@ -576,7 +581,7 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
     <div className="field font-select" ref={box}>
       <span id={`${id}-label`} className="label-with-tip">
         <span>{label}</span>
-        {hint && <InfoTip>{hint}</InfoTip>}
+        {hint ? <InfoTip>{hint}</InfoTip> : null}
       </span>
       <button
         type="button"
@@ -597,10 +602,11 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
         </span>
         <span aria-hidden="true">▾</span>
       </button>
-      {open && (
+      {open ? 
         <ul
           ref={list}
           className="font-select-list"
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a full ARIA listbox: the keys are handled on the list (aria-activedescendant)
           role="listbox"
           tabIndex={-1}
           aria-labelledby={`${id}-label`}
@@ -609,13 +615,16 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
           onBlur={(e) => !box.current?.contains(e.relatedTarget) && setOpen(false)}
         >
           {keys.map((key) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: the click is a backdrop or bubbled from buttons inside; keys work on those
+            // biome-ignore lint/a11y/useFocusableInteractive: a full ARIA listbox: the keys are handled on the list (aria-activedescendant)
             <li
               key={key}
               id={`${id}-${key}`}
               data-key={key}
+              // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a full ARIA listbox: the keys are handled on the list (aria-activedescendant)
               role="option"
               aria-selected={key === value}
-              className={[key === active ? "active" : "", key === value ? "selected" : "", extra.length && key === extra[extra.length - 1][0] ? "font-select-split" : ""].join(" ")}
+              className={[key === active ? "active" : "", key === value ? "selected" : "", extra.length && key === extra.at(-1)[0] ? "font-select-split" : ""].join(" ")}
               style={{ fontFamily: info[key].stack }}
               onMouseEnter={() => setActive(key)}
               onMouseDown={(e) => e.preventDefault()}
@@ -625,8 +634,7 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
               {key === value && <span aria-hidden="true"> ✓</span>}
             </li>
           ))}
-        </ul>
-      )}
+        </ul> : null}
     </div>
   );
 }
@@ -637,11 +645,11 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
 export function FontPickers({ theme, setTheme }) {
   const stacks = fontStacks(theme);
   const heading = theme.heading_font || fontKey(stacks.families[0]);
-  const body = theme.body_font || fontKey(stacks.families[stacks.families.length - 1]);
+  const body = theme.body_font || fontKey(stacks.families.at(-1));
   const [focus, setFocus] = useState(null);
   useFontPreviewCss();
   // Which of the two a text style's font is (or "other": one of its own).
-  const role = (key) => (theme[key] === "body" ? "body" : Object.prototype.hasOwnProperty.call(FONTS, theme[key] || "") ? "other" : "heading");
+  const role = (key) => (theme[key] === "body" ? "body" : Object.hasOwn(FONTS, theme[key] || "") ? "other" : "heading");
   const n = (r) =>
     r === "other" ? null : (
       <i className="cm-num" aria-hidden="true">
@@ -665,6 +673,7 @@ export function FontPickers({ theme, setTheme }) {
   return (
     <div className="site-fonts">
       {rows.map(([key, label, value, change, hint], i) => (
+        // biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing)
         <div
           key={key}
           className={focus === key ? "site-font-row on" : "site-font-row"}
@@ -709,12 +718,12 @@ export function FontPickers({ theme, setTheme }) {
 // The contrast "Your club colors" aims for (WCAG large text). Colors a club
 // picks itself get no warning.
 const CONTRAST_LABEL = 3;
-const isHex = (c) => /^#[0-9a-f]{6}$/i.test(c || "");
+const isHex = (c) => HEX_COLOR_RE.test(c || "");
 
 // `pct`% of a over b, as site.css's color-mix draws it.
 function mixHex(a, b, pct) {
   if (!isHex(a) || !isHex(b)) return "";
-  const channel = (hex, i) => parseInt(hex.slice(i, i + 2), 16);
+  const channel = (hex, i) => Number.parseInt(hex.slice(i, i + 2), 16);
   return (
     "#" +
     [1, 3, 5]
@@ -743,9 +752,9 @@ const colorOf = (value, theme) =>
 // What the card color is until it's set: site.css's light tint (4% text on
 // the background), as a hex color for the color picker.
 export function defaultSurface(theme) {
-  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   const [t, b] = [rgb(theme.text), rgb(theme.background)];
-  return "#" + b.map((v, i) => Math.round(v + (t[i] - v) * 0.04).toString(16).padStart(2, "0")).join("");
+  return `#${b.map((v, i) => Math.round(v + (t[i] - v) * 0.04).toString(16).padStart(2, "0")).join("")}`;
 }
 
 // Ready-made looks: three club colors and a font pair each; they only fill in
@@ -765,7 +774,7 @@ export function lighten(hex, amount) {
   return (
     "#" +
     [1, 3, 5]
-      .map((i) => parseInt(hex.slice(i, i + 2), 16))
+      .map((i) => Number.parseInt(hex.slice(i, i + 2), 16))
       .map((v) => Math.round(v + (255 - v) * amount).toString(16).padStart(2, "0"))
       .join("")
   );
@@ -774,7 +783,7 @@ export function lighten(hex, amount) {
 // Darker or lighter in the same hue (HSL lightness), so a tweaked color keeps
 // its character (yellow mixed with black turns olive).
 function shade(hex, delta) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   let h = 0;
@@ -793,10 +802,10 @@ function shade(hex, delta) {
     t = (t + 1) % 1;
     return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
   };
-  return "#" + [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  return `#${[hue(h + 1 / 3), hue(h), hue(h - 1 / 3)].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
 }
 function chroma(hex) {
-  const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const v = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   return (Math.max(...v) - Math.min(...v)) / 255;
 }
 
@@ -888,7 +897,7 @@ function ClubColors({ draft, setDraft, setTheme, onUsed }) {
         />
       </div>
       {/* The look these make, before it's used. */}
-      <div className="club-colors-preview" style={{ background: look.background, color: look.text }} aria-label="Preview of the look">
+      <div className="club-colors-preview" style={{ background: look.background, color: look.text }} role="img" aria-label="Preview of the look">
         <span className="club-colors-heading">Upcoming games</span>
         <span className="club-colors-row">
           <span className="club-colors-button" style={{ background: look.primary, color: onPrimary }}>
@@ -950,10 +959,10 @@ export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed })
         )}
         <InfoTip>Click a look to fill in the colors below, adjust them if you like, then click Use these colors.</InfoTip>
       </div>
-      {open && (
-      <>
+      {open ? <>
       <div className="choices scheme-choices" role="radiogroup" aria-label="Ready-made looks">
         {COLOR_SCHEMES.map((scheme) => (
+          // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
           <button
             key={scheme.name}
             type="button"
@@ -980,8 +989,7 @@ export function ColorSchemes({ theme, setTheme, open = true, onToggle, onUsed })
         ))}
       </div>
       <ClubColors draft={draft} setDraft={setDraft} setTheme={setTheme} onUsed={onUsed} />
-      </>
-      )}
+      </> : null}
     </section>
   );
 }
@@ -1296,6 +1304,7 @@ function Segmented({ label, options, value, onChange }) {
   return (
     <div className="choices choices-segmented" role="radiogroup" aria-label={label}>
       {options.map(([v, text]) => (
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
         <button key={v} type="button" role="radio" aria-checked={v === value} className={v === value ? "choice on" : "choice"} onClick={() => onChange(v)}>
           <span className="choice-title">{text}</span>
         </button>
@@ -1366,7 +1375,8 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
   const toggleBox = (id) =>
     setOpenBoxes((was) => {
       const next = new Set(was);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   const custom = theme.header_custom === "on";
@@ -1483,6 +1493,7 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
         <TipLabel hint="Phones always get the club name and a Menu button.">Menu layout</TipLabel>
         <div className="choices choices-pictures header-choices" role="radiogroup" aria-label="Menu layout">
           {MENU_LAYOUTS.map(([kind, title]) => (
+            // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
             <button key={kind} type="button" role="radio" aria-checked={layout === kind} className={layout === kind ? "choice on" : "choice"} onClick={() => setTheme({ nav: kind })}>
               <HeaderPicture kind={kind} />
               <span className="choice-title">{title}</span>

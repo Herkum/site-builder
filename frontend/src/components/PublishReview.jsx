@@ -1,6 +1,6 @@
-import { publishedUrl } from "../api.js";
+import { publishedUrl } from "../common.js";
+import { Modal } from "./ui.js";
 import { BLOCK_TYPES } from "../blockTypes.js";
-import { Modal } from "./Modal.jsx";
 
 // The review before Publish: what's changed since the last one, from
 // GET /sites/{site_id}/publish (see _changes in the publish Lambda).
@@ -61,7 +61,9 @@ function ChangeList({ changes }) {
             {page.status === "edited" && (
               <ul>
                 {pageDetails(page).map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list, never reordered
+                key={i}>{line}</li>
                 ))}
               </ul>
             )}
@@ -125,10 +127,10 @@ export default function PublishReview({ site, review, publishing, error, onPubli
       wide
       footer={
         <>
-          <button className="btn" onClick={onClose} disabled={publishing}>
+          <button type="button" className="btn" onClick={onClose} disabled={publishing}>
             Keep editing
           </button>
-          <button className="btn btn-primary" onClick={onPublish} disabled={publishing || checking || !!review?.error}>
+          <button type="button" className="btn btn-primary" onClick={onPublish} disabled={publishing || checking || !!review?.error}>
             {label}
           </button>
         </>
@@ -138,7 +140,7 @@ export default function PublishReview({ site, review, publishing, error, onPubli
       {!checking && review.published !== false && !review.error && (
         <p className="muted small">Schedule, news, staff, and Club Info changes are already live: they update the site by themselves.</p>
       )}
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
     </Modal>
   );
 }

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { FieldList, Icon } from "../ui.js";
 import { isBanner } from "../../render/render.js";
 import { BLOCK_TYPES } from "../../blockTypes.js";
-import { FieldList } from "../Fields.jsx";
-import { Icon } from "../Icons.jsx";
 import { blockLayoutFields, cardFields } from "../WebsiteStyleSections.jsx";
 import { changedKeys } from "./useEditHistory.js";
+
+const LAST_ITEM_RE = /, (\w+)$/;
 
 // The form a block edits with: its own, or for a retired block the one
 // `becomes(props)` gives. A field's `fallback` is what the renderers use when
@@ -87,11 +88,9 @@ function Fold({ id, title, note, open, onToggle, children }) {
         {note && !open && <span className="summary-note">{note}</span>}
         <Icon name="chevron" size={18} />
       </button>
-      {open && (
-        <div id={id} className="block-more">
+      {open ? <div id={id} className="block-more">
           {children}
-        </div>
-      )}
+        </div> : null}
     </section>
   );
 }
@@ -100,11 +99,13 @@ function Fold({ id, title, note, open, onToggle, children }) {
 // open) and the background and button (starts folded).
 // onChange(nextBlock, undoKey). `opens`: "home" or "page" for a page's first block.
 export default function BlockSettings({ block, opens = "", theme, clubData, onChange }) {
+  const foldId = useId();
   const { type, values } = blockForm(block);
   const def = BLOCK_TYPES[type];
   const props = block.props || {};
   const [layoutOpen, setLayoutOpen] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closes More when another block is picked
   useEffect(() => setMoreOpen(false), [block.id]);
 
   // The layout fields of the block it is (or becomes, for an older one):
@@ -128,7 +129,10 @@ export default function BlockSettings({ block, opens = "", theme, clubData, onCh
     if (type === "content") {
       if (next.banner === seen.banner) saved = { ...next, banner: values.banner };
       else if (next.banner === "on" && !isBanner(next, { opens })) saved = { ...next, layout_bg_on: false };
-      if (saved.banner === undefined) delete saved.banner;
+      if (saved.banner === undefined) {
+        const { banner: _, ...rest } = saved;
+        saved = rest;
+      }
     }
     onChange({ ...block, type, props: saved }, `block:${block.id}:${changedKeys(values, saved)}`);
   };
@@ -155,11 +159,11 @@ export default function BlockSettings({ block, opens = "", theme, clubData, onCh
     )),
     cards.length > 0 && <FieldList key="cards" visual fields={cards} values={props} onChange={editLayout} />,
   ];
-  const moreTitle = ["Background", cards.length > 0 && "cards", hasButton && "button"].filter(Boolean).join(", ").replace(/, (\w+)$/, " and $1");
+  const moreTitle = ["Background", cards.length > 0 && "cards", hasButton && "button"].filter(Boolean).join(", ").replace(LAST_ITEM_RE, " and $1");
   return (
     <div className="block-form">
       {main.length > 0 && <FieldList visual fields={main} values={seen} onChange={edit} />}
-      <Fold id="block-layout" title="Layout" open={layoutOpen} onToggle={() => setLayoutOpen(!layoutOpen)}>
+      <Fold id={`${foldId}-layout`} title="Layout" open={layoutOpen} onToggle={() => setLayoutOpen(!layoutOpen)}>
         {alignFields.length > 0 && <FieldList visual fields={alignFields} values={alignView} onChange={editAlign} />}
         <FieldList visual fields={layoutFields} values={props} onChange={editLayout} />
         {opens === "page" && type !== "content" && type !== "html" && values.heading && <FieldList visual fields={[OPENING_BANNER]} values={props} onChange={editLayout} />}
@@ -169,7 +173,7 @@ export default function BlockSettings({ block, opens = "", theme, clubData, onCh
         <div className="block-more block-background">{boxes}</div>
       ) : (
         <Fold
-          id="block-more"
+          id={`${foldId}-more`}
           title={moreTitle}
           note={hasButton && buttonSummary(values)}
           open={moreOpen}

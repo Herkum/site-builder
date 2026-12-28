@@ -1,7 +1,6 @@
 import { useState } from "react";
+import { Icon, Modal } from "./ui.js";
 import { BLOCK_KINDS, KIND_GROUPS } from "./builder/blockKinds.js";
-import { Icon } from "./Icons.jsx";
-import { Modal } from "./Modal.jsx";
 
 // A kind's drawing, in the club's own colors.
 function KindPicture({ picture, theme }) {
@@ -9,7 +8,9 @@ function KindPicture({ picture, theme }) {
   return (
     <svg viewBox="0 0 160 90" aria-hidden="true">
       {picture.map(([x, y, width, height, color, r = 1], i) => (
-        <rect key={i} x={x} y={y} width={width} height={height} rx={r} fill={fill[color]} />
+        <rect
+          // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+          key={i} x={x} y={y} width={width} height={height} rx={r} fill={fill[color]} />
       ))}
     </svg>
   );
@@ -38,6 +39,7 @@ export default function BlockMenu({ where, theme, onAdd, onClose }) {
           className="block-menu-search"
           placeholder="Search blocks"
           aria-label="Search blocks"
+          // biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ROLE_ORDER } from "../src/constants.js";
 import { bandColors, contrastRatio, eventDetail, eventTitle, forSale, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
-import { ROLE_ORDER, WORKSPACES } from "../src/workspaces.js";
+import { WORKSPACES } from "../src/workspaces.js";
 
 // node --test scripts/home.test.js
 
@@ -30,7 +31,7 @@ test("a coach who is a parent gets both sets, shared tools once", () => {
   assert.deepEqual(labels({ roles: ["coach"], family_roles: ["parent"] }), [
     ["family", ["My Family", "My players", "Registration", "Billing"]],
     ["coaching", ["Content", "Teams", "Players"]],
-    ["shared", ["Messages", "Volunteer Sign-up"]],
+    ["shared", ["Messages", "Volunteer Sign-up", "Team Albums"]],
   ]);
 });
 

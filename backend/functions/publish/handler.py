@@ -2,33 +2,19 @@ import hashlib
 import json
 import os
 import re
-import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import boto3
 
-from common import (audited, club_for_role, club_lock, club_timezone, ClubBusy, DecimalEncoder, json_response, public_programs, publish_blocked, query_all, with_level_dates)
+import common
+from common import db
 import renderer
 
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
-news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
-schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
-teams_table = dynamodb.Table(os.environ["TEAMS_TABLE_NAME"])
-players_table = dynamodb.Table(os.environ["PLAYERS_TABLE_NAME"])
-locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
-albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
-sponsors_table = dynamodb.Table(os.environ["SPONSORS_TABLE_NAME"])
-staff_table = dynamodb.Table(os.environ["STAFF_TABLE_NAME"])
-programs_table = dynamodb.Table(os.environ["PROGRAMS_TABLE_NAME"])
-seasons_table = dynamodb.Table(os.environ["SEASONS_TABLE_NAME"])
-published_table = dynamodb.Table(os.environ["PUBLISHED_PAGES_TABLE_NAME"])
+api = common.Api(__name__)
+
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
-SITES_BUCKET = os.environ["SITES_BUCKET"]
-SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 # The editor, where the published header's "Sign in" link goes.
 APP_ORIGIN = os.environ.get("APP_ORIGIN", "")
 PUBLISH_FUNCTION = os.environ["PUBLISH_FUNCTION_NAME"]
@@ -56,7 +42,7 @@ def _public_player(p):
 
 def _existing_keys(prefix):
     keys = set()
-    for result in s3.get_paginator("list_objects_v2").paginate(Bucket=SITES_BUCKET, Prefix=prefix):
+    for result in s3.get_paginator("list_objects_v2").paginate(Bucket=common.SITES_BUCKET, Prefix=prefix):
         keys.update(o["Key"] for o in result.get("Contents", []))
     return keys
 
@@ -65,7 +51,7 @@ def _delete_keys(keys):
     keys = sorted(keys)
     for i in range(0, len(keys), 1000):
         result = s3.delete_objects(
-            Bucket=SITES_BUCKET,
+            Bucket=common.SITES_BUCKET,
             Delete={"Objects": [{"Key": k} for k in keys[i : i + 1000]], "Quiet": True},
         )
         if result and result.get("Errors"):
@@ -79,21 +65,21 @@ def _club_data(site):
     return {
         "identity": {f: site.get(f, "") for f in IDENTITY_FIELDS},
         "info": site.get("info") or {},
-        "news": query_all(news_table, site_id),
+        "news": common.query_all(db.news, site_id),
         # Staff whose access is disabled don't appear on the site either.
-        "staff": [m for m in query_all(staff_table, site_id) if m.get("disabled") is not True],
-        "schedule": query_all(schedule_table, site_id),
-        "teams": query_all(teams_table, site_id),
-        "players": [_public_player(p) for p in query_all(players_table, site_id)],
-        "locations": query_all(locations_table, site_id),
-        "albums": query_all(albums_table, site_id),
+        "staff": [m for m in common.query_all(db.staff, site_id) if m.get("disabled") is not True],
+        "schedule": common.query_all(db.schedule, site_id),
+        "teams": common.query_all(db.teams, site_id),
+        "players": [_public_player(p) for p in common.query_all(db.players, site_id)],
+        "locations": common.query_all(db.locations, site_id),
+        "albums": common.query_all(db.albums, site_id),
         # Sponsors and the club's tier names (live, like the rest).
-        "sponsors": with_level_dates(site, query_all(sponsors_table, site_id)),
+        "sponsors": common.with_level_dates(site, common.shown_sponsors(common.query_all(db.sponsors, site_id))),
         "sponsor_tiers": site.get("sponsor_tiers"),
         # Levels with details, for Sponsor packages blocks.
         "sponsor_levels": site.get("sponsor_levels"),
         # Registration blocks: open and closed programs, public fields only.
-        "programs": public_programs(query_all(programs_table, site_id), query_all(seasons_table, site_id)),
+        "programs": common.public_programs(common.query_all(db.programs, site_id), common.query_all(db.seasons, site_id)),
     }
 
 
@@ -159,7 +145,7 @@ def _fingerprint(data, today):
     )
     shown = {
         "year": today[:4],
-        "timezone": club_timezone(data),
+        "timezone": common.club_timezone(data),
         # Club Info: the identity in every page's header, and what tags show.
         "identity": data["identity"],
         "info": {k: str(data["info"].get(k) or "") for k in renderer.CLUB_INFO_KEYS} if isinstance(data["info"], dict) else {},
@@ -206,7 +192,7 @@ def _fingerprint(data, today):
         "locations": locations,
         "albums": albums,
     }
-    return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=DecimalEncoder).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=common.DecimalEncoder).encode()).hexdigest()
 
 
 def _write_site(site, pages, data, now):
@@ -229,7 +215,7 @@ def _write_site(site, pages, data, now):
         path = page.get("path") or ""
         key = f"{slug}/{path}/index.html" if path else f"{slug}/index.html"
         s3.put_object(
-            Bucket=SITES_BUCKET,
+            Bucket=common.SITES_BUCKET,
             Key=key,
             Body=renderer.render_page(site, pages, page, ctx).encode("utf-8"),
             ContentType="text/html; charset=utf-8",
@@ -243,7 +229,7 @@ def _write_site(site, pages, data, now):
 
 
 def _now(site):
-    return datetime.now(timezone.utc).astimezone(ZoneInfo(club_timezone(site)))
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(common.club_timezone(site)))
 
 
 def _snapshot(site):
@@ -254,8 +240,8 @@ def _replace_snapshot(key, pages):
     # Two partitions per club. Never mutate the current snapshot while
     # staging a publish. Older sites use the site ID as their first slot.
     ids = {page["page_id"] for page in pages}
-    existing = query_all(published_table, key, ConsistentRead=True)
-    with published_table.batch_writer() as batch:
+    existing = common.query_all(db.published_pages, key, ConsistentRead=True)
+    with db.published_pages.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item={**page, "site_id": key})
         for page in existing:
@@ -264,13 +250,13 @@ def _replace_snapshot(key, pages):
 
 
 def _mark(site_id, action):
-    sites_table.update_item(Key={"site_id": site_id}, UpdateExpression="SET publish_recovery = :action",
+    db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET publish_recovery = :action",
                             ExpressionAttributeValues={":action": action})
 
 
 def _publish(site):
     site_id = site["site_id"]
-    pages = query_all(pages_table, site_id, ConsistentRead=True)
+    pages = common.query_all(db.pages, site_id, ConsistentRead=True)
     data = _club_data(site)
     now = _now(site)
     slot = site_id + "#alternate" if _snapshot(site) == site_id else site_id
@@ -292,8 +278,8 @@ def _publish(site):
 def _commit(site, pages, slot, data, now):
     site_id = site["site_id"]
     _write_site(site, pages, data, now)
-    published_at = int(time.time() * 1000)
-    sites_table.update_item(
+    published_at = common.now_ms()
+    db.sites.update_item(
         Key={"site_id": site_id},
         UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp, snapshot_key = :slot, publish_recovery = :done",
         ExpressionAttributeValues={
@@ -302,7 +288,7 @@ def _commit(site, pages, slot, data, now):
             ":fp": _fingerprint(data, now.date().isoformat()),
         },
     )
-    return json_response(200, {"url": f"{SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
+    return common.json_response(200, {"url": f"{common.SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
 
 
 def _refresh(site):
@@ -310,7 +296,7 @@ def _refresh(site):
         return "not published"
     pending = site.get("publish_recovery")
     if isinstance(pending, dict):
-        pages = query_all(published_table, pending["slot"], ConsistentRead=True)
+        pages = common.query_all(db.published_pages, pending["slot"], ConsistentRead=True)
         frozen = {k: v for k, v in site.items() if k not in SITE_SNAPSHOT_FIELDS}
         frozen.update(pending["settings"])
         _commit(frozen, pages, pending["slot"], _club_data(site), _now(site))
@@ -324,23 +310,23 @@ def _refresh(site):
     if not site.get("publish_recovery") and fingerprint == site.get("published_fingerprint"):
         return "unchanged"
     frozen = dict(site["published_site"], site_id=site_id, slug=site["slug"], **{f: site.get(f, "") for f in IDENTITY_FIELDS})
-    pages = query_all(published_table, _snapshot(site), ConsistentRead=True)
+    pages = common.query_all(db.published_pages, _snapshot(site), ConsistentRead=True)
     _mark(site_id, "restore")
     _write_site(frozen, pages, data, now)
-    sites_table.update_item(
+    db.sites.update_item(
         Key={"site_id": site_id},
         UpdateExpression="SET published_fingerprint = :fp, refreshed_at = :now, publish_recovery = :done",
-        ExpressionAttributeValues={":fp": fingerprint, ":now": int(time.time() * 1000), ":done": ""},
+        ExpressionAttributeValues={":fp": fingerprint, ":now": common.now_ms(), ":done": ""},
     )
     return "republished"
 
 
 def _read(site_id):
-    return sites_table.get_item(Key={"site_id": site_id}, ConsistentRead=True).get("Item")
+    return db.sites.get_item(Key={"site_id": site_id}, ConsistentRead=True).get("Item")
 
 
 def _run(site_id, method):
-    with club_lock(sites_table, site_id, "publish_lease"):
+    with common.club_lock(db.sites, site_id, "publish_lease"):
         site = _read(site_id)
         if method == "DELETE":
             return _unpublish(site)
@@ -369,7 +355,7 @@ def _refresh_all():
     site, each as its own async invoke."""
     count, kwargs = 0, {"ProjectionExpression": "site_id, published_at, publish_recovery"}
     while True:
-        result = sites_table.scan(**kwargs)
+        result = db.sites.scan(**kwargs)
         for site in result.get("Items", []):
             if "published_at" in site or site.get("publish_recovery"):
                 lambda_client.invoke(
@@ -387,11 +373,11 @@ def _unpublish(site):
     _delete_keys(_existing_keys(f"{site['slug']}/"))
     _replace_snapshot(site_id, [])
     _replace_snapshot(site_id + "#alternate", [])
-    sites_table.update_item(
+    db.sites.update_item(
         Key={"site_id": site_id},
         UpdateExpression="REMOVE published_at, published_site, published_fingerprint, snapshot_key, publish_recovery",
     )
-    return json_response(204, {})
+    return common.json_response(204, {})
 
 
 # What's changed since the last Publish (GET .../publish): draft pages and
@@ -401,7 +387,7 @@ PAGE_CHANGE_FIELDS = ("title", "path", "description", "showInNav", "order", "lin
 
 
 def _same(a, b):
-    return json.dumps(a, cls=DecimalEncoder, sort_keys=True) == json.dumps(b, cls=DecimalEncoder, sort_keys=True)
+    return json.dumps(a, cls=common.DecimalEncoder, sort_keys=True) == json.dumps(b, cls=common.DecimalEncoder, sort_keys=True)
 
 
 def _page_field(page, field):
@@ -460,10 +446,10 @@ def _style_group(key):
 
 def _changes(site):
     site_id = site["site_id"]
-    drafts = renderer.sort_pages(query_all(pages_table, site_id, ConsistentRead=True))
+    drafts = renderer.sort_pages(common.query_all(db.pages, site_id, ConsistentRead=True))
     if "published_at" not in site:
         return {"published": False, "page_count": len(drafts), "pages": [], "style": [], "count": 0}
-    live = {p["page_id"]: p for p in query_all(published_table, _snapshot(site), ConsistentRead=True)}
+    live = {p["page_id"]: p for p in common.query_all(db.published_pages, _snapshot(site), ConsistentRead=True)}
     pages, count = [], 0
     for draft in drafts:
         entry = {"page_id": draft["page_id"], "title": draft.get("title", ""), "path": draft.get("path", "")}
@@ -492,35 +478,57 @@ def _changes(site):
     return {"published": True, "published_at": site["published_at"], "pages": pages, "style": style, "count": count}
 
 
-@audited
-def handler(event, context):
-    # Direct invokes (no requestContext): {"site_id"} after a club data save,
-    # {"nightly": true} from EventBridge. Only IAM principals can send them.
-    if "requestContext" not in event:
-        if event.get("unpublish"):  # a platform takedown (sites Lambda)
-            return {"unpublish": _run(event["unpublish"], "DELETE")["statusCode"]} if _read(event["unpublish"]) else {}
-        if event.get("nightly"):
-            return {"checked": _refresh_all()}
-        if event.get("site_id"):
-            # A busy async invocation must fail so Lambda retries it.
-            result = _run(event["site_id"], "refresh") if _read(event["site_id"]) else "not published"
-            print(json.dumps({"site_id": event["site_id"], "refresh": result}))
-            return {"refresh": result}
-        return {"error": "unsupported event"}
+# Direct invokes (jobs): only IAM principals can send them.
 
-    method = event["requestContext"]["http"]["method"]
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    site, error = club_for_role(event, site_id, allowed=("site_builder",))
-    if error:
-        return error
 
-    if method == "GET":
-        return json_response(200, _changes(site))
-    if method == "POST" and publish_blocked(site):
-        return json_response(403, {"error": publish_blocked(site)})
-    if method in ("POST", "DELETE"):
-        try:
-            return _run(site_id, method)
-        except ClubBusy:
-            return json_response(409, {"error": "The site is being updated. Try again in a moment."})
-    return json_response(400, {"error": "unsupported request"})
+@api.job("unpublish", payload=True)
+def takedown(event):
+    """A platform takedown (sites Lambda): {"unpublish": site_id}."""
+    return {"unpublish": _run(event["unpublish"], "DELETE")["statusCode"]} if _read(event["unpublish"]) else {}
+
+
+@api.job("nightly")
+def refresh_all(event):
+    """Hourly, from EventBridge."""
+    return {"checked": _refresh_all()}
+
+
+@api.job("site_id", payload=True)
+def refresh(event):
+    """After a club data save (common.refresh_site). A busy club raises: an
+    async invocation must fail so Lambda retries it."""
+    site_id = event["site_id"]
+    result = _run(site_id, "refresh") if _read(site_id) else "not published"
+    print(json.dumps({"site_id": site_id, "refresh": result}))
+    return {"refresh": result}
+
+
+BUILDERS = ("site_builder",)  # and Admins
+
+
+def _run_now(req):
+    try:
+        return _run(req.site_id, req.method)
+    except common.ClubBusy:
+        raise common.Conflict("The site is being updated. Try again in a moment.") from None
+
+
+@api.route("GET /sites/{site_id}/publish", who=BUILDERS)
+def changes(req):
+    return 200, _changes(req.site)
+
+
+@api.route("POST /sites/{site_id}/publish", who=BUILDERS)
+def publish(req):
+    blocked = common.publish_blocked(req.site)
+    if blocked:
+        raise common.Forbidden(blocked)
+    return _run_now(req)
+
+
+@api.route("DELETE /sites/{site_id}/publish", who=BUILDERS)
+def unpublish(req):
+    return _run_now(req)
+
+
+handler = api

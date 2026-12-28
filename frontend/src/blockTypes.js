@@ -1,5 +1,5 @@
-import { FEED_DEFAULT_TYPES } from "./render/render.js";
 import { teamLabel } from "./teams.js";
+import { FEED_DEFAULT_TYPES } from "./render/render.js";
 
 // Each block type's form fields and starting props. Looks live in the
 // renderers; a new type also needs both renderers, a parity case and a kind
@@ -16,7 +16,7 @@ const MARKDOWN_HINT = "Markdown: **bold**, *italic*, [link](https://…), - list
 
 // An Images block with exactly one picture (drawn as a single picture
 // when shown in full, as render.js singleUpload).
-const singleImage = (p) => (Array.isArray(p.images) ? p.images.filter((i) => i && i.src) : []).length === 1;
+const singleImage = (p) => (Array.isArray(p.images) ? p.images.filter((i) => i?.src) : []).length === 1;
 
 export const BLOCK_TYPES = {
   // Content: heading, text, button, all optional; alignment, spacing, and
@@ -402,7 +402,7 @@ export const BLOCK_TYPES = {
         fallback: () => ["season", "dates", "price", "divisions", "summary", "location"],
       },
       { name: "buttonText", label: "Button text", type: "text", hint: "On open programs; it opens your club's sign-in, then Registration. Blank = Register." },
-      { name: "note", label: "Text under the programs", type: "textarea", rows: 3, hint: "Optional. {{club.email}} becomes your club's email. " + MARKDOWN_HINT },
+      { name: "note", label: "Text under the programs", type: "textarea", rows: 3, hint: `Optional. {{club.email}} becomes your club's email. ${MARKDOWN_HINT}` },
     ],
     defaults: {
       heading: "Register",
@@ -426,7 +426,7 @@ export const BLOCK_TYPES = {
         ],
       },
       { name: "buttonText", label: "Button text", type: "text", hint: "Blank = Buy." },
-      { name: "note", label: "Text under the items", type: "textarea", rows: 3, hint: "Optional, e.g. when orders are handed out. " + MARKDOWN_HINT },
+      { name: "note", label: "Text under the items", type: "textarea", rows: 3, hint: `Optional, e.g. when orders are handed out. ${MARKDOWN_HINT}` },
     ],
     defaults: { heading: "Club store", layout: "cards", buttonText: "Buy", note: "Orders are handed out at practice." },
   },
@@ -464,9 +464,21 @@ export const BLOCK_TYPES = {
         ],
         fallback: () => ["dates", "price", "description", "benefits"],
       },
+      {
+        name: "online",
+        onOff: ["on", ""],
+        label: "Buy online buttons",
+        type: "select",
+        options: [
+          ["", "No"],
+          ["on", "Yes"],
+        ],
+        hint: "A Buy button on each level with a price. Buyers sign in, pay by card and become your Sponsor; their logo, link and message show once an Admin approves them (Tasks). Test mode until Stripe.",
+      },
+      { name: "buyText", label: "Buy button text", type: "text", showIf: (v) => v.online === "on", hint: "Blank = Buy." },
       { name: "buttonText", label: "Button text", type: "text", hint: "One button under the packages, e.g. Become a sponsor. Leave empty for none.", half: true },
       { name: "buttonUrl", label: "Button link", type: "url", hint: "e.g. mailto:{{club.email}} or a sign-up form.", half: true },
-      { name: "note", label: "Text under the packages", type: "textarea", rows: 3, hint: "Optional. {{club.email}} becomes your club's email. " + MARKDOWN_HINT },
+      { name: "note", label: "Text under the packages", type: "textarea", rows: 3, hint: `Optional. {{club.email}} becomes your club's email. ${MARKDOWN_HINT}` },
     ],
     defaults: {
       heading: "Become a sponsor",
@@ -489,7 +501,7 @@ export const BLOCK_TYPES = {
         rows: 3,
         // Blocks from before this setting thank supporters under a Spotlight only.
         fallback: (p) => (p.layout === "spotlight" ? "Thank you for supporting {{club.name}}." : ""),
-        hint: "Shown under the sponsors. {{club.name}} becomes your club's name. " + MARKDOWN_HINT,
+        hint: `Shown under the sponsors. {{club.name}} becomes your club's name. ${MARKDOWN_HINT}`,
       },
       {
         name: "layout",

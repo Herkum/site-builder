@@ -127,7 +127,7 @@ class SignInTest(unittest.TestCase):
         self.assertIsNotNone(self.who(self.cognito(header={"alg": "RS256", "kid": "k9"})))
 
     def test_handlers_read_either_authorizer(self):
-        caller = th.load_handler("sites").caller_email
+        caller = th.load_handler("sites").common.caller_email
         for claims, email in (({"email": "Dan@Example.com", "email_verified": "true"}, DAN), ({"email": DAN, "email_verified": "false"}, None), ({}, None)):
             for authorizer in ({"jwt": {"claims": claims}}, {"lambda": claims}):
                 self.assertEqual(caller({"requestContext": {"authorizer": authorizer}}), email)
@@ -150,7 +150,7 @@ class SignInTest(unittest.TestCase):
 
         body = {"provider": name, "code": "c1", "verifier": "v1", "redirect_uri": APP, **body}
         with mock.patch("urllib.request.urlopen", urlopen), mock.patch("builtins.print"):
-            result = self.signin.handler(event("POST", user=None, body=body), None)
+            result = self.signin.handler(event("POST", user=None, body=body) | {"routeKey": "POST /signin"}, None)
         return result["statusCode"], json.loads(result["body"])
 
     def google(self, **claims):
@@ -213,7 +213,7 @@ class SignInTest(unittest.TestCase):
             self.signin._parameter.cache_clear()
             self.assertEqual(self.sign_in("amazon", profile={"user_id": "a", "email": DAN})[0], 400)
         for raw in ("not json", "[]", None):
-            self.assertEqual(self.signin.handler({"body": raw}, None)["statusCode"], 400)
+            self.assertEqual(self.signin.handler(event("POST", user=None) | {"routeKey": "POST /signin", "body": raw}, None)["statusCode"], 400)
 
     def test_a_provider_that_fails_says_so(self):
         refused = urllib.error.HTTPError("u", 400, "Bad", {}, io.BytesIO(b'{"error":"invalid_client"}'))

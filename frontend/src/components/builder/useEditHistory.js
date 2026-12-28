@@ -41,7 +41,7 @@ export function useEditHistory(latest, apply) {
 
   // Record a step before a change. A repeat `key` soon after joins the step;
   // null starts a new one.
-  function remember(step, key) {
+  function remember(entry, key) {
     const h = history.current;
     const now = Date.now();
     setToast(null);
@@ -49,7 +49,7 @@ export function useEditHistory(latest, apply) {
       h.at = now;
       return;
     }
-    h.undo.push(step);
+    h.undo.push(entry);
     if (h.undo.length > UNDO_LIMIT) h.undo.shift();
     h.redo = [];
     h.key = key;

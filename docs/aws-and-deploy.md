@@ -11,6 +11,9 @@
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
+- `club_yearly_price` (terraform.tfvars, dollars, e.g. `500`): new clubs are
+  bought, and Club Managers pay each year. Unset = free to create. While
+  `payment_provider` is `mock`, a test card "buys" a club and no money moves.
 - `platform_admins` (terraform.tfvars, list of emails): who approves new
   clubs and takes sites down at `#/platform`. Unset = new clubs publish
   without approval. `max_clubs_per_account` (default 3).
@@ -51,6 +54,24 @@ terraform init -migrate-state                                   # copies local s
 Keep the local file until a `terraform plan` on the new backend shows no
 changes.
 
+## The editor's domain (team-manager.us)
+
+`app_domain` (variables.tf, default `team-manager.us`; "" = the CloudFront
+address) is a Route 53 zone in this account, made when the domain was
+registered. `infra/dns.tf` reads it, makes a us-east-1 certificate for it
+and `www.` (validated by DNS records there), and points both at the app
+distribution. Its viewer-request function (`app_paths`, s3_app.tf) answers
+301 from `www.` and the old `*.cloudfront.net` address to the domain (the
+browser keeps `#/...`, so old bookmarks and emailed links work) and serves
+the app at **`/admin/login`**, the Platform Admin sign-in (output
+`platform_admin_login_url`). Everything that used the app's address
+follows `local.app_origin`: Cognito callbacks, API and upload CORS,
+`APP_ORIGIN` in emails and site "Sign in" links, `config.js`.
+
+Published pages keep links to the old address until they're republished or
+refreshed; the redirect covers them. Sign-in providers (none set yet) need
+`signin_redirect_uri`'s new value.
+
 ## Deploying
 
 Build first: `npm run build` makes `frontend/dist` and the minified
@@ -76,8 +97,16 @@ deploy, but `shared/site.css` changes reach every live site on apply.
 python3 -m unittest discover backend/tests
 .venv/bin/ruff check backend          # ruff.toml; pip install ruff
 cd frontend && npm run lint           # eslint.config.js
+cd frontend && npm run lint:biome     # biome.json (lint only; warnings are the existing backlog)
 cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
 ```
+
+Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);
+no rule that needs Python 3.10+ (`UP017`, `B905`), since the tests also run
+on the local 3.9. Biome turns on every rule in complexity, correctness,
+performance, security, suspicious and style as warnings, minus (in
+`overrides`) pure preferences and rules for other frameworks (Solid, Qwik,
+React Native, Next.js).
 
 Handler tests use in-memory fakes (no boto3 or AWS); the parity test needs
 `node`. To test a deployed function: `aws lambda invoke --profile

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "./Icons.jsx";
+import { Icon } from "./ui.js";
 
 // A row's one ⋯ button and its menu. `items`: { label, onClick, disabled,
 // danger, title }, or { label, items } for a second list ("Move to another
@@ -14,6 +14,7 @@ export default function RowMenu({ label, items }) {
   const id = useId();
   const shown = (sub ? sub.items : items).filter(Boolean);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measures when a sub-menu opens
   useLayoutEffect(() => {
     if (!open) return;
     const at = button.current.getBoundingClientRect();
@@ -83,12 +84,13 @@ export default function RowMenu({ label, items }) {
       >
         <Icon name="more" size={18} />
       </button>
-      {open && (
-        <div ref={list} id={id} className="row-menu" role="menu" aria-label={sub ? sub.label : label} style={place} onKeyDown={onKeyDown}>
-          {sub && <p className="row-menu-title">{sub.label}</p>}
+      {open ? <div ref={list} id={id} className="row-menu" role="menu" aria-label={sub ? sub.label : label} style={place} onKeyDown={onKeyDown}>
+          {sub ? <p className="row-menu-title">{sub.label}</p> : null}
           {shown.map((item, i) => (
             <button
-              key={`${item.label}${i}`}
+
+                // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                key={`${item.label}${i}`}
               type="button"
               role="menuitem"
               className={item.danger ? "danger" : undefined}
@@ -97,11 +99,10 @@ export default function RowMenu({ label, items }) {
               onClick={() => choose(item)}
             >
               {item.label}
-              {item.items && <span aria-hidden="true">›</span>}
+              {item.items ? <span aria-hidden="true">›</span> : null}
             </button>
           ))}
-        </div>
-      )}
+        </div> : null}
     </>
   );
 }

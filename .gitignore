@@ -13,3 +13,7 @@ node_modules/
 frontend/dist/
 frontend/public/config.js
 frontend/.env.local
+frontend/e2e/.auth/
+frontend/e2e/.state/
+frontend/test-results/
+frontend/playwright-report/

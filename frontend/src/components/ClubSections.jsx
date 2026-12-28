@@ -1,41 +1,22 @@
 import { useRef, useState } from "react";
-import { clubTimeZone } from "../clubTimeZones.js";
-import { DIVISIONS, divisionOptions, guardianExtraFields, playersGroupAllowed, teamLabel } from "../teams.js";
-import { STATES, addressParts, joinAddress } from "../address.js";
+import {
+  DIVISIONS, FAMILY_ROLES, ROLE_ORDER, STATES, WORKSPACES, addressParts, api, clubLevels, clubTimeZone,
+  dateRange, divisionOptions, eventUsage, familyFiles, familyGuardians, familyPlayers, formatDate,
+  gameMatchup, gameResult, guardianExtraFields, joinAddress, lastFirst, levelLabel, levelOf, offsetIso,
+  playersGroupAllowed, relationshipField, replaceIn, rolesOf, teamLabel, timeRange, todayIso, workspaceHref,
+  clubRow, localDate, localRow,
+} from "../common.js";
+import {
+  BandTabs, ConfirmModal, DateCell, FieldList, Icon, IconButton, IconLabel, IconTile, Modal, NoteIcon,
+  RecordSection, WithTooltip, some, usePages,
+} from "./ui.js";
 import { CSV_COLUMNS, gamesFromCsv, sampleCsv } from "../csvGames.js";
-import { lastFirst } from "../mail.js";
-import { api, familyFiles } from "../api.js";
-import { FieldList } from "./Fields.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
 import { FileLog, FilesPanel } from "./PlayerFiles.jsx";
-import { Icon, IconButton, IconLabel, IconTile, WithTooltip } from "./Icons.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import RecordSection from "./RecordSection.jsx";
-import { usePages } from "./Pager.jsx";
-import { clubLevels, eventUsage, levelLabel, levelOf } from "../sponsors.js";
-import { FAMILY_ROLES, ROLE_ORDER, WORKSPACES, rolesOf, workspaceHref } from "../workspaces.js";
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 // Club data screens. Each gets the club's state from the Editor and
 // replaces records in it after the API confirms a save.
-
-
-export function formatDate(iso) {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-export function dateRange(start, end) {
-  // "Dec 1 – Dec 31, 2026": the year once when it's the same.
-  const from = start && end && start.slice(0, 4) === end.slice(0, 4) ? formatDate(start).replace(/,? \d{4}$/, "") : formatDate(start);
-  return start || end ? `${from} – ${formatDate(end)}` : "—";
-}
-
-export function replaceIn(list, key, record) {
-  return list.some((r) => r[key] === record[key])
-    ? list.map((r) => (r[key] === record[key] ? record : r))
-    : [...list, record];
-}
 
 function staffLabel(member) {
   return member.name ? `${member.name} (${member.email})` : member.email;
@@ -48,6 +29,26 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
   const coachNames = (emails = []) => (emails.length ? emails.map((e) => staffByEmail[e]?.name || e).join(", ") : "—");
   const sorted = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coaches = (team) => team.coach_emails || [];
+  // A Team Manager on this team (the Lambda checks the role too).
+  const manages = (team) => !!team && (team.manager_emails || []).includes(myEmail) && rolesOf(staffByEmail[myEmail] || {}).includes("team_manager");
+  const anyManaged = teams.some(manages);
+  // Staff with a role, as multiselect options.
+  const holders = (role) =>
+    staff
+      .filter((m) => rolesOf(m).includes(role) && !m.disabled)
+      .map((m) => [m.email, staffLabel(m)])
+      .sort((a, b) => a[1].localeCompare(b[1]));
+  const staffList = (name, label, role, roleName, team) => ({
+    name,
+    label,
+    type: "multiselect",
+    options: holders(role),
+    placeholder: `Add a ${roleName}…`,
+    emptyText: `An Admin gives someone the ${roleName} role in Edit Access first.`,
+    staleLabel: (email) => `${staffByEmail[email] ? staffLabel(staffByEmail[email]) : email} (no ${roleName} role: remove)`,
+    readOnly: !(isAdmin || (name !== "manager_emails" && manages(team))),
+    display: coachNames,
+  });
   const today = todayIso();
   const over = (team) => {
     const end = seasons.find((s) => s.season_id === team.season_id)?.end_date;
@@ -69,8 +70,10 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
 
   const fields = (team, values) => {
     const groupAllowed = playersGroupAllowed(values);
-    // Coaches may edit only the description and photo of teams they coach.
+    // Coaches may edit only the description and photo of teams they coach;
+    // Team Managers their teams' coaches, Team Parents and Scorekeepers.
     const locked = !isAdmin;
+    const staffLocked = !isAdmin && !manages(team);
     return [
       { name: "name", label: "Team name", type: "text", readOnly: locked },
       {
@@ -83,20 +86,24 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         half: true,
       },
       { name: "division", label: "Division", type: "select", options: [["", "Not set"], ...divisionOptions()], readOnly: locked, display: (v) => v || "—", half: true },
-      {
-        name: "coach_emails",
-        label: "Coaches",
-        type: "multiselect",
-        options: staff
-          .filter((m) => rolesOf(m).includes("coach"))
-          .map((m) => [m.email, staffLabel(m)])
-          .sort((a, b) => a[1].localeCompare(b[1])),
-        placeholder: "Add a coach…",
-        emptyText: "Give someone the Coach role on the Staff tab first.",
-        staleLabel: (email) => `${staffByEmail[email] ? staffLabel(staffByEmail[email]) : email} (no Coach role: remove, or give them the role)`,
-        readOnly: locked,
-        display: coachNames,
-      },
+      ...(isAdmin || (team?.manager_emails || []).length ? [staffList("manager_emails", "Team Managers", "team_manager", "Team Manager", team)] : []),
+      { ...staffList("coach_emails", "Coaches", "coach", "Coach", team), emptyText: "Give someone the Coach role in Edit Access first." },
+      // Scorekeepers aren't staff (decided 2026-12-26): any email, tagged
+      // here by Admins and the team's Team Managers; they're emailed.
+      ...(isAdmin || manages(team) || (team?.scorekeeper_emails || []).length
+        ? [{
+            name: "scorekeeper_emails",
+            label: "Scorekeepers",
+            type: "multiselect",
+            typed: true,
+            max: 6,
+            options: (club.staff || []).filter((m) => m.email).map((m) => [m.email, m.name ? `${m.name} · ${m.email}` : m.email]),
+            placeholder: "Their email…",
+            hint: "They enter and correct the scores of this team's games, nothing else. Anyone with an email: they're not staff, and are emailed how to start.",
+            readOnly: staffLocked,
+            display: (emails = []) => emails.join(", ") || "—",
+          }]
+        : []),
       {
         name: "team_parent_emails",
         label: "Team parents",
@@ -108,8 +115,8 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
           ? "Link a player on this team to a family with parent sign-in enabled."
           : "Save the team and put children on it in Parents first; team parents are chosen from their parents.",
         hint: "Adds My Team to an existing parent’s workspace for this team’s contacts and events.",
-        staleLabel: (email) => email + " (inactive or no child on this team — remove)",
-        readOnly: locked,
+        staleLabel: (email) => `${email} (inactive or no child on this team — remove)`,
+        readOnly: staffLocked,
         display: (emails = []) => emails.map((e) => parentNames[e] || e).join(", ") || "—",
       },
       // Players + Coaches messaging (the messages Lambda): admins only.
@@ -130,15 +137,21 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
           ]
         : []),
       // Cropped to 3:2 when picked: a group photo's usual shape.
-      { name: "photo", label: "Team photo", type: "image", crop: 3 / 2 },
-      { name: "description", label: "Description", type: "textarea", rows: 3 },
+      { name: "photo", label: "Team photo", type: "image", crop: 3 / 2, readOnly: !isAdmin && !coaches(team || {}).includes(myEmail) },
+      { name: "description", label: "Description", type: "textarea", rows: 3, readOnly: !isAdmin && !coaches(team || {}).includes(myEmail) },
     ].filter((f) => team || !f.readOnly);
   };
 
   return (
     <RecordSection
       title="Teams"
-      intro={`${isAdmin ? "Every team in the club. Coaches can update the photo and description of the teams assigned to them." : "You can edit the photo and description of teams you coach."} A team whose season is over is gray.`}
+      intro={`${
+        isAdmin
+          ? "Every team in the club. Team Managers assign their teams' coaches, Team Parents and Scorekeepers; coaches update the photo and description."
+          : anyManaged
+            ? "Assign the coaches, Team Parents and Scorekeepers of the teams you manage."
+            : "You can edit the photo and description of teams you coach."
+      } A team whose season is over is gray.`}
       band={{ site, note: `${some(sorted.length, "team")}, ${some((club.players || []).filter((p) => p.team_id).length, "player")}.` }}
       listTitle="Teams"
       compact
@@ -154,7 +167,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
             <span className="game-name">
               {t.photo ? <img className="news-thumb" src={t.photo} alt="" /> : <IconTile icon="shield" />}
               <strong>{t.name}</strong>
-              {t.description && <NoteIcon text={t.description} />}
+              {t.description ? <NoteIcon text={t.description} /> : null}
               {t.players_group === true && playersGroupAllowed(t) && <IconLabel className="grid-icon" icon="message" label="Players + Coaches messaging is on" />}
             </span>
           ),
@@ -163,7 +176,7 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         { label: "Season", render: (t) => <span className="clip">{seasonName(t.season_id)}</span> },
         { label: "Players", named: true, render: size },
         { label: "Coaches", named: true, render: (t) => coachNames(coaches(t)) },
-        ...(isAdmin
+        ...(isAdmin || anyManaged
           ? [{
               label: "Team Parents",
               named: true,
@@ -177,6 +190,8 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
         season_id: seasons[0]?.season_id || "",
         division: "",
         coach_emails: [],
+        manager_emails: [],
+        scorekeeper_emails: [],
         team_parent_emails: [],
         players_group: false,
         photo: "",
@@ -185,14 +200,18 @@ export function TeamsSection({ club, setClub, isAdmin, myEmail }) {
       addLabel="Team"
       emptyText={isAdmin ? "No teams yet. Add your first team to start building rosters and schedules." : "No teams yet."}
       canAdd={isAdmin}
-      canEdit={(t) => isAdmin || coaches(t).includes(myEmail)}
+      canEdit={(t) => isAdmin || coaches(t).includes(myEmail) || manages(t)}
       canDelete={() => isAdmin}
       deleteMessage={(t) => `“${t.name}” will be removed from the club. This can't be undone.`}
       onSave={async (values, team) => {
-        const { name, season_id, division, coach_emails, team_parent_emails, players_group, photo, description } = values;
+        const { name, season_id, division, coach_emails, manager_emails, scorekeeper_emails, team_parent_emails, players_group, photo, description } = values;
+        const staffing = { coach_emails, scorekeeper_emails: scorekeeper_emails || [], team_parent_emails: team_parent_emails || [] };
         const body = isAdmin
-          ? { name, season_id, division: DIVISIONS.includes(division) ? division : "", coach_emails, team_parent_emails: team_parent_emails || [], players_group: players_group === true, photo, description }
-          : { photo, description };
+          ? { name, season_id, division: DIVISIONS.includes(division) ? division : "", ...staffing, manager_emails: manager_emails || [], players_group: players_group === true, photo, description }
+          : {
+              ...(manages(team) ? staffing : {}),
+              ...(coaches(team || {}).includes(myEmail) ? { photo, description } : {}),
+            };
         const saved = team ? await api.updateTeam(site.site_id, team.team_id, body) : await api.createTeam(site.site_id, body);
         setClub((c) => ({ ...c, teams: replaceIn(c.teams, "team_id", saved) }));
       }}
@@ -267,7 +286,7 @@ export function SeasonsSection({ club, setClub, readOnly = false, tabs }) {
 // Under 13 by birth date (no birth date counts as under 13): the family
 // Lambda lets them sign in only once a parent approves.
 function needsApproval(player) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(player.birth_date || "");
+  const m = ISO_DATE_RE.exec(player.birth_date || "");
   if (!m) return true;
   const now = new Date();
   const age = now.getFullYear() - Number(m[1]) - (now.getMonth() + 1 < Number(m[2]) || (now.getMonth() + 1 === Number(m[2]) && now.getDate() < Number(m[3])) ? 1 : 0);
@@ -276,7 +295,7 @@ function needsApproval(player) {
 
 const ALL_ROLES = [...ROLE_ORDER, ...FAMILY_ROLES];
 // Roles only an admin grants or removes (common.py PROTECTED_ROLES).
-const PROTECTED = ["admin", "accounting"];
+const PROTECTED = ["admin", "accounting", "team_manager"];
 
 // Whether a staff member can have a public profile: anyone but
 // Scorekeeper-only staff (the Staff block skips them, render.js).
@@ -304,7 +323,7 @@ function PlayerInfoModal({ club, email, onClose }) {
       wide
       onClose={onClose}
       footer={
-        <button className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={onClose}>
           Close
         </button>
       }
@@ -315,8 +334,8 @@ function PlayerInfoModal({ club, email, onClose }) {
             <span>Team</span>
             <p className="read-only">
               {teamName(p.team_id)}
-              {p.number && ` · #${p.number}`}
-              {p.position && ` · ${p.position}`}
+              {p.number ? ` · #${p.number}` : null}
+              {p.position ? ` · ${p.position}` : null}
             </p>
           </div>
           <div className="field half">
@@ -356,22 +375,6 @@ function PlayerInfoModal({ club, email, onClose }) {
 // (one per team; Players has the details). Sign-in can be switched off
 // or end on a date. Players' `guardians` are made from these by the club
 // GET; familyGuardians() keeps them in step after a save here.
-// Families saved before children were player links have `children`
-// [{player_ids}] (common.family_players); the next save converts them.
-export const familyPlayers = (f) => f.player_ids ?? (f.children || []).flatMap((c) => c.player_ids || []);
-
-export function familyGuardians(families, playerId) {
-  const out = [];
-  for (const f of families) {
-    if (!familyPlayers(f).includes(playerId)) continue;
-    for (const person of [f.parent || {}, ...(f.contacts || [])]) {
-      const entry = Object.fromEntries(["name", "relationship", "phone", "email"].map((k) => [k, person[k] || ""]));
-      entry.email = person.contact_email || entry.email;
-      if (Object.values(entry).some(Boolean)) out.push(entry);
-    }
-  }
-  return out;
-}
 
 const BLANK_PERSON = { name: "", relationship: "", email: "", phone: "", hide_contact: false, prefers: "", emergency: false };
 const NEW_FAMILY = { parent: BLANK_PERSON, contacts: [], children: [], sign_in: "on", access_until: "" };
@@ -469,7 +472,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
   const teamName = (id) => club.teams.find((t) => t.team_id === id)?.name || "";
   const personFields = [
     { name: "name", label: "Name", type: "text", half: true },
-    { name: "relationship", label: "Relationship", type: "text", placeholder: "e.g. Mother", half: true },
+    relationshipField(""),
     { name: "email", label: "Email on file", type: "text", half: true },
     { name: "contact_email", label: "Contact email override", type: "text", half: true },
     { name: "phone", label: "Phone", type: "text", half: true },
@@ -512,11 +515,11 @@ function FamilyModal({ club, family, onSave, onClose }) {
       footer={
         <>
           {/* In the footer, so it shows however far down the form is scrolled. */}
-          {error && <p className="error-text modal-footer-error">{error}</p>}
-          <button className="btn" onClick={onClose} disabled={busy}>
+          {error ? <p className="error-text modal-footer-error">{error}</p> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={save} disabled={busy}>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
             {busy ? "Saving…" : "Save"}
           </button>
         </>
@@ -524,7 +527,7 @@ function FamilyModal({ club, family, onSave, onClose }) {
     >
       <div className="tabs" role="tablist" aria-label="Family">
         {FAMILY_TABS.map(([key, label]) => (
-          <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
+          <button type="button" key={key} role="tab" aria-selected={tab === key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
             {label}
             {key === "contacts" && values.contacts.length > 0 && ` (${values.contacts.length})`}
             {key === "children" && values.children.length > 0 && ` (${values.children.length})`}
@@ -534,7 +537,8 @@ function FamilyModal({ club, family, onSave, onClose }) {
       {tab === "parent" && (
         <>
           <FieldList
-            fields={personFields.map((f) => (f.name === "email" ? { ...f, label: "Email (signs in with this)" } : f))}
+            fields={personFields.map((f) => (f.name === "email" ? { ...f, label: "Email (signs in with this)" }
+              : f.name === "relationship" ? relationshipField(values.parent.relationship) : f))}
             values={values.parent}
             onChange={(parent) => setValues((v) => ({ ...v, parent }))}
           />
@@ -763,11 +767,10 @@ export function ParentsSection({ club, setClub }) {
   async function approve(family) {
     setApproving(family.family_id);
     try {
-      const saved = await api.updateFamily(site.site_id, family.family_id, {
+      const { players: _, ...saved } = await api.updateFamily(site.site_id, family.family_id, {
         approval: "approved",
         family_revision: family.family_revision,
       });
-      delete saved.players;
       keep(saved);
     } finally {
       setApproving("");
@@ -803,7 +806,7 @@ export function ParentsSection({ club, setClub }) {
         band={{
           site,
           note: `${some(rows.length, "family", "families")}${waiting ? `, ${waiting} waiting for approval` : ""}.`,
-          actions: <button className="home-band-button solid" onClick={() => setEditing({ family: null })}>+ Family</button>,
+          actions: <button type="button" className="home-band-button solid" onClick={() => setEditing({ family: null })}>+ Family</button>,
         }}
         listTitle="Families"
         toolbar={
@@ -862,13 +865,13 @@ export function ParentsSection({ club, setClub }) {
                     ))}
                   </select>
                 </label>
-                <button className="btn btn-sm" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                <button type="button" className="btn btn-sm" disabled={current === 0} onClick={() => setPage(current - 1)}>
                   ‹ Previous
                 </button>
                 <span className="small">
                   Page {current + 1} of {pages}
                 </span>
-                <button className="btn btn-sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
+                <button type="button" className="btn btn-sm" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>
                   Next ›
                 </button>
               </>
@@ -892,7 +895,7 @@ export function ParentsSection({ club, setClub }) {
               return (
                 <span className="game-name">
                   <strong>{listed(f)}</strong>
-                  {f.parent?.relationship && <span className="muted">{f.parent.relationship}</span>}
+                  {f.parent?.relationship ? <span className="muted">{f.parent.relationship}</span> : null}
                   {teamParents.length > 0 && <IconLabel className="grid-icon" icon="star" label={teamParents.join("\n")} />}
                 </span>
               );
@@ -912,11 +915,13 @@ export function ParentsSection({ club, setClub }) {
             render: (f) =>
               (f.contacts || []).length
                 ? f.contacts.map((c, i) => (
-                    <span key={i} className="game-name">
+                    <span
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                      key={i} className="game-name">
                       <WithTooltip className="clip" label={[c.name && c.email, c.phone, c.relationship, c.notify && "Notified", c.can_sign_in && "Signs in"].filter(Boolean).join(" · ") || "No details"}>
                         {c.name || c.email}
                       </WithTooltip>
-                      {c.can_sign_in && c.email && <SeenIcon day={seen[lower(c.email)]} />}
+                      {c.can_sign_in && c.email ? <SeenIcon day={seen[lower(c.email)]} /> : null}
                     </span>
                   ))
                 : "—",
@@ -943,7 +948,7 @@ export function ParentsSection({ club, setClub }) {
                 f.approval === "pending" && (
                   <span key="wait" className="game-name">
                     <WithTooltip className="pill pill-warn" label="Joined online: only Registration is open to them until you approve">Waiting</WithTooltip>
-                    <button className="btn btn-sm btn-primary" disabled={approving === f.family_id} onClick={() => approve(f)}>
+                    <button type="button" className="btn btn-sm btn-primary" disabled={approving === f.family_id} onClick={() => approve(f)}>
                       {approving === f.family_id ? "Approving…" : "Approve"}
                     </button>
                   </span>
@@ -971,9 +976,8 @@ export function ParentsSection({ club, setClub }) {
           </>
         )}
       />
-      {editing && <FamilyModal club={club} family={editing.family} onSave={save} onClose={() => setEditing(null)} />}
-      {deleting && (
-        <ConfirmModal
+      {editing ? <FamilyModal club={club} family={editing.family} onSave={save} onClose={() => setEditing(null)} /> : null}
+      {deleting ? <ConfirmModal
           title="Delete this family?"
           message={`${parentName(deleting)}'s family, its contacts, and its sign-in will be removed. Players stay on their teams.`}
           error={deleteError}
@@ -987,8 +991,7 @@ export function ParentsSection({ club, setClub }) {
             }
           }}
           onClose={() => setDeleting(null)}
-        />
-      )}
+        /> : null}
     </>
   );
 }
@@ -998,7 +1001,9 @@ export function ParentsSection({ club, setClub }) {
 // and re-enabled without losing roles or links.
 // isAdmin: Club Managers can't grant Admin or Accounting, or change anyone
 // who has one (the staff Lambda refuses).
-export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
+// `managerOnly`: a Club Manager who isn't the club's Admin adds and removes
+// Admins, nothing else (decided 2026-12-26; the staff Lambda enforces it).
+export function StaffSection({ club, setClub, myEmail, isAdmin = true, managerOnly = false }) {
   const { site, staff, teams, players = [], families = [], blocks = [] } = club;
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -1025,8 +1030,8 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
     // `role`; give every row a `roles` list for the form.
     p.member = { ...m, roles: rolesOf(m) };
     p.name = m.name || p.name;
-    rolesOf(m).forEach((r) => p.roles.add(r));
-    teams.filter((t) => (t.coach_emails || []).includes(m.email)).forEach((t) => p.teamIds.add(t.team_id));
+    rolesOf(m).forEach((r) => { p.roles.add(r); });
+    teams.filter((t) => (t.coach_emails || []).includes(m.email)).forEach((t) => { p.teamIds.add(t.team_id); });
   }
   // Parents: each family's parent and the contacts who may sign in (Parents).
   const playerById = Object.fromEntries(players.map((pl) => [pl.player_id, pl]));
@@ -1042,7 +1047,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
       const p = person(x.email);
       p.name ||= x.name || "";
       p.roles.add("parent");
-      teamIds.forEach((id) => p.teamIds.add(id));
+      teamIds.forEach((id) => { p.teamIds.add(id); });
       if (kids.length) p.notes.push(`Family of ${kids.join(", ")}`);
       if (access.off) p.notes.push(`Family ${access.label.toLowerCase()}`);
     }
@@ -1060,7 +1065,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   const eligible = activeTeamParents(club);
   for (const team of teams) {
     for (const email of team.team_parent_emails || []) {
-      if (eligible.get(team.team_id)?.has(email)) people.get(email)?.notes.push("Team parent for " + teamLabel(team));
+      if (eligible.get(team.team_id)?.has(email)) people.get(email)?.notes.push(`Team parent for ${teamLabel(team)}`);
     }
   }
 
@@ -1102,10 +1107,11 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
   const [pageRows, pager] = usePages(shown, [words, roleFilter, teamFilter, sort.key, sort.dir].join("|"), 25);
 
   // Everyone but yourself can be disabled, and re-enabled.
-  const protectedRow = (r) => !isAdmin && rolesOf(r.member || {}).some((role) => PROTECTED.includes(role));
-  const givable = ROLE_ORDER.filter((r) => isAdmin || !PROTECTED.includes(r));
+  const protectedRow = (r) => !isAdmin && !managerOnly && rolesOf(r.member || {}).some((role) => PROTECTED.includes(role));
+  // Club Manager comes from buying a club or Site Builder, never from here.
+  const givable = managerOnly ? ["admin"] : ROLE_ORDER.filter((r) => r !== "club_manager" && (isAdmin || !PROTECTED.includes(r)));
   const accessButton = (r) =>
-    r.email === myEmail || protectedRow(r) ? null : r.accessDisabled ? (
+    managerOnly || r.email === myEmail || protectedRow(r) ? null : r.accessDisabled ? (
       <IconButton icon="check" label="Enable access" disabled={busy} onClick={() => setAccess(r, false)} />
     ) : (
       <IconButton
@@ -1183,7 +1189,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
               <span className="game-name">
                 <strong>{lastFirst(r) || r.email}</strong>
                 {r.email === myEmail && <span className="pill">You</span>}
-                {r.accessDisabled && <span className="pill pill-danger">Access off</span>}
+                {r.accessDisabled ? <span className="pill pill-danger">Access off</span> : null}
               </span>
             ),
           },
@@ -1205,7 +1211,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
         rowActions={(r) => (
           <>
             {r.allRoles.includes("parent") && (
-              <IconButton icon="users" label="Open Parents" onClick={() => (window.location.hash = workspaceHref(site.site_id, "admin", "parents"))} />
+              <IconButton icon="users" label="Open Parents" onClick={() => { window.location.hash = workspaceHref(site.site_id, "admin", "parents"); }} />
             )}
             {r.allRoles.includes("player") && !r.allRoles.includes("parent") && !r.isStaff && (
               <IconButton icon="info" label="View player" onClick={() => setViewing({ kind: "player", row: r })} />
@@ -1218,15 +1224,18 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           member
             ? { name: "email", label: "Sign-in email", type: "text", readOnly: true, half: true }
             : { name: "email", label: "Sign-in email", type: "text", placeholder: "They sign in with this", half: true },
-          { name: "name", label: "Name", type: "text", half: true },
+          { name: "name", label: "Name", type: "text", half: true, readOnly: managerOnly && !!member },
           {
             name: "roles",
             label: "Roles",
             type: "checklist",
             chips: true,
             options: givable.map((r) => [r, WORKSPACES[r].label]),
-            hint: givable.map((r) => `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`).join("\n") + (isAdmin ? "" : "\nOnly Admins give the Admin and Accounting roles."),
+            hint: managerOnly
+              ? "As Club Manager you add and remove the club's Admins. Its Admins give every other role."
+              : givable.map((r) => `${WORKSPACES[r].label}: ${WORKSPACES[r].description}`).join("\n") + (isAdmin ? "" : "\nOnly Admins give the Admin and Accounting roles."),
           },
+          ...(managerOnly ? [] : [
           { name: "title", label: "Title on the website", showIf: onSite, type: "text", placeholder: "e.g. Head Coach, 14U" },
           { name: "show_on_site", label: "Website", showIf: onSite, type: "checkbox", text: "Show on the website (Contact blocks)", half: true },
           { name: "show_email", label: "Public email", showIf: onSite, type: "checkbox", text: "Show their email", half: true },
@@ -1234,8 +1243,9 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           // Cropped square when picked, as Staff and Contact blocks show it.
           { name: "photo", label: "Photo", type: "image", crop: 1, preview: true, showIf: onSite },
           { name: "bio", label: "Profile", showIf: onSite, type: "textarea", rows: 3, placeholder: "Background, experience, what they love about the game" },
+          ]),
         ]}
-        newRecord={{ email: "", name: "", roles: ["coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
+        newRecord={{ email: "", name: "", roles: [managerOnly ? "admin" : "coach"], show_on_site: false, title: "", photo: "", bio: "", phone: "", show_email: false }}
         addLabel="Staff member"
         emptyText={rows.length ? "No one matches." : "No one yet."}
         canEdit={(r) => r.isStaff && !protectedRow(r)}
@@ -1243,8 +1253,14 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
         onSave={async (values, member) => {
           const { name, show_on_site, title, photo, photo_preview = "", bio, phone, show_email } = values;
           // Older rows have a single `role`; the form edits `roles`.
-          const roles = values.roles || rolesOf(values);
-          const profile = { name, roles, show_on_site: show_on_site === true, title, photo, photo_preview, bio, phone, show_email: show_email === true };
+          let roles = values.roles || rolesOf(values);
+          let profile = { name, roles, show_on_site: show_on_site === true, title, photo, photo_preview, bio, phone, show_email: show_email === true };
+          if (managerOnly) {
+            // Only the Admin role changes; their other roles stay as they are.
+            const kept = rolesOf(member || {}).filter((r) => r !== "admin");
+            roles = [...kept, ...(roles.includes("admin") ? ["admin"] : [])];
+            profile = member ? { roles } : { name, roles };
+          }
           const saved = member
             ? await api.updateStaff(site.site_id, member.email, profile)
             : await api.addStaff(site.site_id, { email: values.email, ...profile });
@@ -1262,8 +1278,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
         }}
       />
       {viewing?.kind === "player" && <PlayerInfoModal club={club} email={viewing.row.email} onClose={() => setViewing(null)} />}
-      {disabling && (
-        <ConfirmModal
+      {disabling ? <ConfirmModal
           title={`Disable access for ${disabling.name || disabling.email}?`}
           message={`They won't be able to open ${site.name}${disabling.isStaff ? " or appear on its website" : ""}. Their account and any other clubs aren't affected. Their roles here (${disabling.allRoles.map((r) => WORKSPACES[r].label).join(", ")}) and links stay, so you can enable access again later.`}
           confirmLabel="Disable access"
@@ -1271,21 +1286,9 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true }) {
           error={accessError}
           onConfirm={() => setAccess(disabling, true)}
           onClose={() => setDisabling(null)}
-        />
-      )}
+        /> : null}
     </>
   );
-}
-
-// Local dates as YYYY-MM-DD, `days` from today.
-function offsetIso(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
-}
-
-export function todayIso() {
-  return offsetIso(0);
 }
 
 // Mirrors the renderers' window for stories (currentPosts in render.js).
@@ -1300,22 +1303,6 @@ function postStatus(post, today) {
   return post.end_date && post.end_date < today ? "Ended" : "Showing";
 }
 
-// A date in a table, as a tile: "28 Dec". Its tooltip is the whole date.
-export function DateCell({ date }) {
-  if (!date) return "—";
-  const d = new Date(`${date}T12:00:00`);
-  return (
-    <WithTooltip className="home-list-date date-cell" label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}>
-      <strong>{d.getDate()}</strong>
-      {d.toLocaleDateString(undefined, { month: "short" })}
-    </WithTooltip>
-  );
-}
-
-// Longer text behind an icon in a table's row, and the album it links to.
-export function NoteIcon({ text }) {
-  return <IconLabel className="grid-icon" icon="note" label={text.length > 300 ? `${text.slice(0, 300)}…` : text} />;
-}
 function AlbumIcon({ club, id }) {
   return <IconLabel className="grid-icon" icon="image" label={`Photo album: ${(club.albums || []).find((a) => a.album_id === id)?.title || "?"}`} />;
 }
@@ -1345,10 +1332,10 @@ function NewsList({ club, setClub, tabs }) {
           lead: true,
           render: (p) => (
             <span className="game-name">
-              {(p.image_preview || p.image) && <img className="news-thumb" src={p.image_preview || p.image} alt="" />}
+              {p.image_preview || p.image ? <img className="news-thumb" src={p.image_preview || p.image} alt="" /> : null}
               <strong title={p.title}>{p.title}</strong>
-              {p.body && <NoteIcon text={p.body} />}
-              {p.album_id && <AlbumIcon club={club} id={p.album_id} />}
+              {p.body ? <NoteIcon text={p.body} /> : null}
+              {p.album_id ? <AlbumIcon club={club} id={p.album_id} /> : null}
             </span>
           ),
         },
@@ -1393,28 +1380,19 @@ function NewsList({ club, setClub, tabs }) {
   );
 }
 
-export function gameMatchup(g) {
-  if (g.kind === "practice") return "Practice";
-  if (g.kind === "event") return g.title || "Event";
-  return `${g.home_away === "away" ? "at" : "vs"} ${g.opponent}`;
-}
-
-export function gameResult(g) {
-  if (g.kind !== "game" || !g.our_score || !g.opponent_score) return "—";
-  const [us, them] = [Number(g.our_score), Number(g.opponent_score)];
-  return `${us > them ? "W" : us < them ? "L" : "T"} ${us}–${them}`;
-}
-
 // Shared by Games and Events: the teams, which ones the user may schedule
 // (the Lambda enforces it), and saving/deleting rows.
 function useScheduleData({ club, setClub, isAdmin, gamesAll, myEmail }) {
   const { site, teams } = club;
   const sortedTeams = [...teams].sort((a, b) => (a.order || 0) - (b.order || 0));
   // myTeams: every row kind (admins, content editors: all; coaches: theirs).
-  // gameTeams: games only; Scorekeepers (gamesAll) get every team.
+  // gameTeams: the teams games can be added to. Scorekeepers (gamesAll) only
+  // enter scores of the teams that tag them (scoreTeamIds; decided
+  // 2026-12-26), so they add none of their own.
   const myTeams = isAdmin ? sortedTeams : sortedTeams.filter((t) => (t.coach_emails || []).includes(myEmail));
   const myTeamIds = new Set(myTeams.map((t) => t.team_id));
-  const gameTeams = gamesAll ? sortedTeams : myTeams;
+  const gameTeams = gamesAll && !myTeams.length ? [] : myTeams;
+  const scoreTeamIds = new Set(gamesAll ? sortedTeams.filter((t) => (t.scorekeeper_emails || []).includes(myEmail)).map((t) => t.team_id) : []);
   const locations = club.locations || [];
   const sortedLocations = [...locations].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   return {
@@ -1422,6 +1400,7 @@ function useScheduleData({ club, setClub, isAdmin, gamesAll, myEmail }) {
     myTeams,
     myTeamIds,
     gameTeams,
+    scoreTeamIds,
     sortedLocations,
     // What a row shows for its place: the saved venue's name, else the old
     // free text, else "Home" for home games.
@@ -1464,6 +1443,7 @@ const HOME_AWAY = [["home", "Home", "home"], ["away", "Away", "car"], ["neutral"
 // Two or three choices as buttons, each with its icon.
 function IconChoice({ label, options, value, onChange }) {
   return (
+    // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
     <div className="segmented icon-choice" role="group" aria-label={label}>
       {options.map(([key, name, icon]) => (
         <button key={key} type="button" aria-pressed={value === key} className={value === key ? "active" : ""} onClick={() => onChange(key)}>
@@ -1488,20 +1468,6 @@ function changedFields(values, original, pick) {
   if (!original) return next;
   const before = pick(original);
   return Object.fromEntries(Object.entries(next).filter(([f, v]) => JSON.stringify(v) !== JSON.stringify(before[f])));
-}
-
-// "18:00" -> "6:00 PM" (the renderers' clock()); older free text as-is.
-export function clockLabel(value) {
-  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(value || "");
-  if (!m) return value || "";
-  const hour = Number(m[1]);
-  return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-export function timeRange(g) {
-  const start = clockLabel(g.time);
-  const end = g.kind !== "game" ? clockLabel(g.end_time) : "";
-  return start && end ? `${start} – ${end}` : start;
 }
 
 // Labels (`tags`): chips with ×; Enter or comma adds; suggestions are the
@@ -1584,7 +1550,7 @@ const labelsNotice = (tags, saved) => (tags.length && !saved.tags?.length ? NO_L
 // coach are read-only (the Lambda enforces it).
 function GamesList(props) {
   const { club, isAdmin, gamesAll, tabs } = props;
-  const { sortedTeams, myTeams, myTeamIds, gameTeams, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
+  const { sortedTeams, myTeams, myTeamIds, gameTeams, scoreTeamIds, teamName, save, remove, sortedLocations, venueLabel } = useScheduleData(props);
   const [teamFilter, setTeamFilter] = useState("");
   // Rows from a CSV, unsaved: { ...values, game_id: its key, draft: true, error }.
   const [drafts, setDrafts] = useState([]);
@@ -1598,9 +1564,12 @@ function GamesList(props) {
     .filter((g) => g.kind !== "event" && (!teamFilter || g.team_id === teamFilter))
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.time || "").localeCompare(b.time || ""));
   const coming = (practice) => games.filter((g) => g.date >= today && (g.kind === "practice") === practice).length;
-  // Practices need a team you coach (or admin); Scorekeepers edit any game.
+  // Practices need a team you coach (or admin); Scorekeepers score the games
+  // of the teams that tag them.
   const allKinds = (teamId) => isAdmin || myTeamIds.has(teamId);
-  const mayChange = (g) => g.draft || allKinds(g.team_id) || (gamesAll && g.kind === "game");
+  const scoreOnly = (g) => !!g && !g.draft && !allKinds(g.team_id) && scoreTeamIds.has(g.team_id) && g.kind === "game";
+  const mayChange = (g) => g.draft || allKinds(g.team_id) || scoreOnly(g);
+  const mayDelete = (g) => g.draft || allKinds(g.team_id);
 
   // CSV: each line becomes an unsaved row to review, then Save all.
   async function importCsv(file) {
@@ -1643,6 +1612,13 @@ function GamesList(props) {
   const place = (g) => HOME_AWAY.find(([key]) => key === g.home_away) || HOME_AWAY[0];
 
   function fields(game, v) {
+    if (scoreOnly(game)) {
+      return [
+        { name: "game", label: "Game", readOnly: true, display: () => `${teamName(game.team_id)} ${gameMatchup(game)} · ${formatDate(localDate(game))}` },
+        { name: "our_score", label: "Our score", type: "number", min: 0, half: true },
+        { name: "opponent_score", label: "Their score", type: "number", min: 0, half: true },
+      ];
+    }
     const choices = isGame(v) ? gameTeams : myTeams;
     const teams = choices.some((t) => t.team_id === v.team_id) ? choices : [...choices, { team_id: v.team_id, name: v.team_id ? teamName(v.team_id) : "Team…" }];
     return [
@@ -1698,7 +1674,7 @@ function GamesList(props) {
           isAdmin
             ? "Games and practices for every team. Coaches can add and score their own teams' games."
             : gamesAll
-              ? `Games and scores for every team${myTeams.length ? ", and practices for the teams you coach" : ""}.`
+              ? `Scores of the games of the teams you keep score for${myTeams.length ? ", and the schedule of the teams you coach" : ". The teams' coaches add and change games"}.`
               : "Games and practices for the teams you coach."
         }
         band={{
@@ -1708,7 +1684,7 @@ function GamesList(props) {
           actions: gameTeams.length > 0 && (
             <>
               {drafts.length > 0 && (
-                <button className="home-band-button solid" disabled={savingAll} onClick={saveAll}>
+                <button type="button" className="home-band-button solid" disabled={savingAll} onClick={saveAll}>
                   {savingAll ? "Saving…" : `Save all (${drafts.length})`}
                 </button>
               )}
@@ -1723,7 +1699,7 @@ function GamesList(props) {
                   e.target.value = "";
                 }}
               />
-              <button className="home-band-button" onClick={() => setImporting(true)}>
+              <button type="button" className="home-band-button" onClick={() => setImporting(true)}>
                 Import CSV
               </button>
             </>
@@ -1734,7 +1710,7 @@ function GamesList(props) {
                 {imported.count ? `${some(imported.count, "row")} added below, not saved yet: check them, then Save all.` : "No rows were added."}{" "}
                 <a href={sample} download="schedule-sample.csv">Download a sample</a>
                 {" · "}
-                <button className="btn btn-ghost btn-sm" onClick={() => setImported(null)}>Dismiss</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImported(null)}>Dismiss</button>
               </p>
               {imported.problems.length > 0 && (
                 <ul className="error-text small">{imported.problems.slice(0, 20).map((m) => <li key={m}>{m}</li>)}</ul>
@@ -1754,7 +1730,7 @@ function GamesList(props) {
             label: "Date",
             render: (g) => (
               <>
-                <DateCell date={g.date} /> {g.draft && <span className="pill pill-warn">Not saved</span>}
+                <DateCell date={localDate(g)} /> {g.draft ? <span className="pill pill-warn">Not saved</span> : null}
               </>
             ),
           },
@@ -1768,10 +1744,10 @@ function GamesList(props) {
                 <span className="game-name">
                   {isGame(g) ? <IconLabel className="grid-icon" icon={place(g)[2]} label={place(g)[1]} /> : <IconLabel className="grid-icon" icon="timer" label="Practice" />}
                   <strong title={gameMatchup(g)}>{gameMatchup(g)}</strong>
-                  {g.notes && <NoteIcon text={g.notes} />}
+                  {g.notes ? <NoteIcon text={g.notes} /> : null}
                   {isGame(g) && g.album_id && <AlbumIcon club={club} id={g.album_id} />}
                 </span>
-                {g.error && <span className="game-notes error-text">{g.error}</span>}
+                {g.error ? <span className="game-notes error-text">{g.error}</span> : null}
               </>
             ),
           },
@@ -1781,13 +1757,16 @@ function GamesList(props) {
         ]}
         fields={fields}
         newRecord={nextGame(last)}
-        addAnother={nextGame}
+        // The form shows times in the browser's zone; saved in the club's.
+        toForm={localRow}
+        fromForm={clubRow}
+        addAnother={(values) => localRow(nextGame(clubRow(values)))}
         addLabel="Game or practice"
-        emptyText={gameTeams.length ? "No games yet." : isAdmin || gamesAll ? "Add a team under Teams first." : "You aren't coaching any teams yet."}
+        emptyText={gameTeams.length || gamesAll ? "No games yet." : isAdmin ? "Add a team under Teams first." : "You aren't coaching any teams yet."}
         canAdd={gameTeams.length > 0}
         canEdit={mayChange}
-        canDelete={mayChange}
-        deleteMessage={(g) => `${gameMatchup(g)} on ${formatDate(g.date)} will be removed.`}
+        canDelete={mayDelete}
+        deleteMessage={(g) => `${gameMatchup(g)} on ${formatDate(localDate(g))} will be removed.`}
         // An old game's title shows as a tag; changing the labels replaces it.
         adjustValues={(next, previous) => (next.tags !== previous.tags ? { ...next, title: "" } : next)}
         onSave={async (values, game) => {
@@ -1798,8 +1777,7 @@ function GamesList(props) {
         }}
         onDelete={async (game) => (game.draft ? dropDraft(game) : remove(game))}
       />
-      {importing && (
-        <Modal
+      {importing ? <Modal
           title="Import a schedule"
           onClose={() => setImporting(false)}
           wide
@@ -1808,7 +1786,7 @@ function GamesList(props) {
               <a className="btn" href={sample} download="schedule-sample.csv">
                 Download a sample
               </a>
-              <button className="btn btn-primary" onClick={() => csvRef.current?.click()}>
+              <button type="button" className="btn btn-primary" onClick={() => csvRef.current?.click()}>
                 Choose your file
               </button>
             </>
@@ -1830,13 +1808,13 @@ function GamesList(props) {
                     <strong>{name}</strong>
                   </td>
                   <td>{needed}</td>
-                  <td>{name === "Team" && gameTeams.length ? gameTeams.map(teamLabel).join(", ") : what}</td>
+                  {/* biome-ignore lint/suspicious/noLeakedRender: text either way, never a stray 0 */}
+                  <td>{name === "Team" && gameTeams.length > 0 ? gameTeams.map(teamLabel).join(", ") : what}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </Modal>
-      )}
+        </Modal> : null}
     </>
   );
 }
@@ -1883,8 +1861,8 @@ function EventsList(props) {
       compact
       rowClass={(g) => (past(g) ? "past" : "")}
       columns={[
-        { label: "Starts", render: (g) => <DateCell date={g.date} /> },
-        { label: "Ends", render: (g) => <DateCell date={g.end_date !== g.date && g.end_date} /> },
+        { label: "Starts", render: (g) => <DateCell date={localDate(g)} /> },
+        { label: "Ends", render: (g) => <DateCell date={g.end_date !== g.date && localRow(g).end_date} /> },
         { label: "Time", render: (g) => <span className="one-line">{timeRange(g) || "—"}</span> },
         {
           label: "Event",
@@ -1892,9 +1870,9 @@ function EventsList(props) {
           render: (g) => (
             <span className="game-name">
               <strong title={g.title}>{g.title}</strong>
-              {g.details && <NoteIcon text={g.details} />}
-              {g.sponsor_id && <IconLabel className="grid-icon" icon="star" label={`Sponsored by ${sponsorName(club, g.sponsor_id)}`} />}
-              {g.album_id && <AlbumIcon club={club} id={g.album_id} />}
+              {g.details ? <NoteIcon text={g.details} /> : null}
+              {g.sponsor_id ? <IconLabel className="grid-icon" icon="star" label={`Sponsored by ${sponsorName(club, g.sponsor_id)}`} /> : null}
+              {g.album_id ? <AlbumIcon club={club} id={g.album_id} /> : null}
             </span>
           ),
         },
@@ -1953,6 +1931,8 @@ function EventsList(props) {
         details: "",
         link: "",
       }}
+      toForm={localRow}
+      fromForm={clubRow}
       addLabel="Event"
       emptyText="No events yet."
       canAdd={isAdmin || myTeams.length > 0}
@@ -2066,7 +2046,7 @@ function AlbumsList({ club, setClub, tabs }) {
               <span className="game-name">
                 {cover && <img className="news-thumb" src={cover} alt="" />}
                 <strong title={a.title}>{a.title}</strong>
-                {a.description && <NoteIcon text={a.description} />}
+                {a.description ? <NoteIcon text={a.description} /> : null}
               </span>
             );
           },
@@ -2138,21 +2118,15 @@ export function ScheduleNewsSection(props) {
       <div hidden={view !== "events"}>
         <EventsList {...props} tabs={tabs} />
       </div>
-      {props.isAdmin && (
-        <div hidden={view !== "news"}>
+      {props.isAdmin ? <div hidden={view !== "news"}>
           <NewsList club={club} setClub={props.setClub} tabs={tabs} />
-        </div>
-      )}
-      {props.isAdmin && (
-        <div hidden={view !== "photos"}>
+        </div> : null}
+      {props.isAdmin ? <div hidden={view !== "photos"}>
           <AlbumsList club={club} setClub={props.setClub} tabs={tabs} />
-        </div>
-      )}
-      {props.isAdmin && (
-        <div hidden={view !== "locations"}>
+        </div> : null}
+      {props.isAdmin ? <div hidden={view !== "locations"}>
           <LocationsList club={club} setClub={props.setClub} tabs={tabs} />
-        </div>
-      )}
+        </div> : null}
     </>
   );
 }

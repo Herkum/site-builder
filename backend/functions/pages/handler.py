@@ -1,17 +1,14 @@
-import os
+import functools
 import re
-import time
 import uuid
 from decimal import Decimal
 
-import boto3
 from botocore.exceptions import ClientError
 
-from common import (audited, caller_email, club_for_role, club_lock, ClubBusy, json_body, json_response, query_all)
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-sites_table = dynamodb.Table(os.environ["SITES_TABLE_NAME"])
-pages_table = dynamodb.Table(os.environ["PAGES_TABLE_NAME"])
+api = common.Api(__name__)
 
 # A page's path becomes a folder under the site's slug; the home page is
 # the only one with an empty path.
@@ -27,7 +24,7 @@ def _clean_blocks(blocks):
     """Checks the block envelope only. Props are free-form per block type;
     the renderer treats anything unexpected in them as empty."""
     if not isinstance(blocks, list) or len(blocks) > MAX_BLOCKS:
-        raise ValueError(f"A page can hold up to {MAX_BLOCKS} blocks.")
+        raise common.Bad(f"A page can hold up to {MAX_BLOCKS} blocks.")
     cleaned = []
     for block in blocks:
         if not (
@@ -36,24 +33,23 @@ def _clean_blocks(blocks):
             and isinstance(block.get("type"), str)
             and isinstance(block.get("props", {}), dict)
         ):
-            raise ValueError("Invalid block.")
+            raise common.Bad("Invalid block.")
         cleaned.append({"id": block["id"][:64], "type": block["type"][:32], "props": block.get("props") or {}})
     return cleaned
 
 
 def _apply_fields(page, body, siblings):
-    """Copies editable fields from body onto page, returning an error
-    message or None. siblings: the site's other pages."""
+    """Copies editable fields from body onto page, or raises Bad. siblings: the site's other pages."""
     # A divider's title is its optional label (empty: just a line).
     if "title" in body:
         title = str(body.get("title") or "").strip()[:100]
         page["title"] = title if page.get("divider") else title or "Untitled"
     if "path" in body and page.get("path") != "":
-        path = str(body.get("path") or "").strip().lower()
+        path = common.lower(body.get("path"))
         if not PATH_RE.match(path):
-            return "Page addresses use lowercase letters, numbers, and dashes."
+            raise common.Bad("Page addresses use lowercase letters, numbers, and dashes.")
         if any(p.get("path") == path for p in siblings):
-            return f"Another page already uses the address '{path}'."
+            raise common.Bad(f"Another page already uses the address '{path}'.")
         page["path"] = path
     if "description" in body:
         page["description"] = str(body.get("description") or "")[:300]
@@ -62,9 +58,9 @@ def _apply_fields(page, body, siblings):
     if "link" in body:
         link = str(body.get("link") or "").strip()[:500]
         if link and page.get("path") == "":
-            return "The home page can't be a link to another website."
+            raise common.Bad("The home page can't be a link to another website.")
         if link and not EXTERNAL_LINK.fullmatch(link):
-            return "The link should be a full web address starting with https://."
+            raise common.Bad("The link should be a full web address starting with https://.")
         page["link"] = link
     # A child page sits in a sub-menu under the page above it. The home page
     # and dividers can't be children.
@@ -76,11 +72,10 @@ def _apply_fields(page, body, siblings):
         page["blocks"] = _clean_blocks(body.get("blocks"))
     # A link to another website is only a menu item: no blocks.
     if page.get("link") and page.get("blocks"):
-        return "A page that links to another website can't have blocks. Remove its blocks first."
+        raise common.Bad("A page that links to another website can't have blocks. Remove its blocks first.")
     # A divider is only a line (and label) in the menu.
     if page.get("divider") and (page.get("blocks") or page.get("link")):
-        return "A divider can't have blocks or a link."
-    return None
+        raise common.Bad("A divider can't have blocks or a link.")
 
 
 # Links to a page start with the club's address ("/my-club/about/" or a full
@@ -108,9 +103,8 @@ def _links_to(slug, path, pages):
     pattern = re.compile("/" + re.escape(slug) + "/" + re.escape(path) + r"(?=[/?#\"'\s<>)]|$)")
     found = []
     for p in sorted(pages, key=lambda p: (int(p.get("order") or 0), str(p.get("path") or ""))):
-        for block in p.get("blocks") or []:
-            if isinstance(block, dict) and _mentions(block.get("props"), pattern):
-                found.append(f"{_block_name(block)} on {p.get('title') or 'Untitled'}")
+        found.extend(f"{_block_name(block)} on {p.get('title') or 'Untitled'}" for block in p.get("blocks") or []
+                     if isinstance(block, dict) and _mentions(block.get("props"), pattern))
     return found
 
 
@@ -125,22 +119,21 @@ def _address_in_use(slug, path, links, action="change the address"):
 # Two people editing one page: saves name the version they're based on
 # (base_updated_at); if someone saved since, it's a conflict, and the editor
 # offers reload or save over (no base).
-def _conflict(page, body):
-    if "base_updated_at" not in body:
-        return None
-    if body.get("base_updated_at") == page.get("updated_at"):
-        return None
+def _check_version(page, body):
+    if "base_updated_at" not in body or body.get("base_updated_at") == page.get("updated_at"):
+        return
     by = str(page.get("updated_by") or "")
     who = f"by {by}" if by else "somewhere else"
-    return json_response(409, {
-        "error": f"This page was changed {who} since you opened it.",
-        "conflict": True,
-        "updated_by": by,
-        "updated_at": page.get("updated_at"),
-    })
+    raise common.Conflict(f"This page was changed {who} since you opened it.", conflict=True, updated_by=by,
+                          updated_at=page.get("updated_at"))
 
 
 _NEW = object()
+DELETED = "This page was deleted somewhere else."
+
+
+class TooLarge(common.HttpError):
+    status, default = 413, "This page is too large to save. Try splitting it into two pages."
 
 
 def _save(site, page, prev=_NEW):
@@ -153,123 +146,118 @@ def _save(site, page, prev=_NEW):
     else:
         condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": prev}}
     try:
-        pages_table.put_item(Item=page, **condition)
+        db.pages.put_item(Item=page, **condition)
     except ClientError as e:
         # DynamoDB's 400KB item limit is the effective page size limit.
         if e.response["Error"]["Code"] == "ValidationException":
-            return json_response(413, {"error": "This page is too large to save. Try splitting it into two pages."})
+            raise TooLarge() from e
         if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            stored = pages_table.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
+            stored = db.pages.get_item(Key={"site_id": page["site_id"], "page_id": page["page_id"]}).get("Item")
             if stored is None:
-                return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
-            return _conflict(stored, {"base_updated_at": prev}) or json_response(
-                409, {"error": "This page was changed somewhere else since you opened it.", "conflict": True, "updated_by": ""}
-            )
+                raise common.NotFound(DELETED, deleted=True) from e
+            _check_version(stored, {"base_updated_at": prev})
+            raise common.Conflict("This page was changed somewhere else since you opened it.", conflict=True, updated_by="") from e
         raise
-    sites_table.update_item(
+    db.sites.update_item(
         Key={"site_id": site["site_id"]},
         UpdateExpression="SET updated_at = :now",
-        ExpressionAttributeValues={":now": int(time.time() * 1000)},
+        ExpressionAttributeValues={":now": common.now_ms()},
     )
-    return None
 
 
-@audited
-def handler(event, context):
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, page_id = params.get("site_id"), params.get("page_id")
-
-    site, error = club_for_role(event, site_id, allowed=("site_builder",))
-    if error:
-        return error
-
-    # Serialize path checks with writes, including moves and link checks.
-    try:
-        with club_lock(sites_table, site_id, "page_lease"):
-            return _edit(event, site, site_id, page_id, method)
-    except ClubBusy:
-        return json_response(409, {"error": "Another page is saving. Try again."})
+BUILDERS = ("site_builder",)  # and Admins
 
 
-def _edit(event, site, site_id, page_id, method):
-    pages = query_all(pages_table, site_id, ConsistentRead=True)
-
-    if method == "POST" and not page_id:
-        if len(pages) >= MAX_PAGES:
-            return json_response(400, {"error": f"A site can have up to {MAX_PAGES} pages."})
-        body = json_body(event)
-        page = {
-            "site_id": site_id,
-            "page_id": str(uuid.uuid4()),
-            "title": "Untitled",
-            "order": max([int(p.get("order", 0)) for p in pages] + [0]) + 1,
-            "showInNav": True,
-            "blocks": [],
-        }
-        # A divider (a line or label in the menu) gets an address of its own
-        # so addresses stay unique, but nothing is published there.
-        if body.get("divider") is True:
-            page["divider"] = True
-            body = {**body, "path": f"divider-{uuid.uuid4().hex[:8]}", "blocks": [], "link": ""}
+def _locked(fn):
+    """One page change at a time per club, so path checks, moves and link
+    checks hold until the write. The route gets the club's pages as read
+    under the lock."""
+    @functools.wraps(fn)
+    def wrapper(req):
         try:
-            error = _apply_fields(page, {**body, "path": body.get("path", "")}, pages)
-        except ValueError as e:
-            error = str(e)
-        if error:
-            return json_response(400, {"error": error})
-        page["updated_at"] = int(time.time() * 1000)
-        page["updated_by"] = caller_email(event)
-        return _save(site, page) or json_response(201, page)
+            with common.club_lock(db.sites, req.site_id, "page_lease"):
+                return fn(req, common.query_all(db.pages, req.site_id, ConsistentRead=True))
+        except common.ClubBusy:
+            raise common.Conflict("Another page is saving. Try again.") from None
+    return wrapper
 
+
+def _page_of(req, pages):
+    """(the page, the club's other pages)."""
+    page_id = req.params.get("page_id")
     page = next((p for p in pages if p["page_id"] == page_id), None)
     if page is None:
-        return json_response(404, {"error": "This page was deleted somewhere else.", "deleted": True})
-    read_version = page.get("updated_at")
+        raise common.NotFound(DELETED, deleted=True)
+    return page, [p for p in pages if p["page_id"] != page_id]
 
-    if method == "PUT":
-        siblings = [p for p in pages if p["page_id"] != page_id]
-        old_path = page.get("path")
-        body = json_body(event)
-        clash = _conflict(page, body)
-        if clash:
-            return clash
-        try:
-            error = _apply_fields(page, body, siblings)
-        except ValueError as e:
-            error = str(e)
-        if error:
-            return json_response(400, {"error": error})
-        if page.get("path") != old_path:
-            # This page's own blocks as they're being saved, too.
-            links = _links_to(site["slug"], old_path, siblings + [page])
-            if links:
-                return json_response(409, {"error": _address_in_use(site["slug"], old_path, links), "links": links})
-        page["updated_at"] = max(int(time.time() * 1000), int(read_version or 0) + 1)
-        page["updated_by"] = caller_email(event)
-        return _save(site, page, read_version) or json_response(200, page)
 
-    if method == "DELETE":
-        if page.get("path") == "":
-            return json_response(400, {"error": "The home page can't be deleted."})
-        body = json_body(event)
-        if "base_updated_at" not in body:
-            return json_response(400, {"error": "Reload the editor before deleting this page."})
-        clash = _conflict(page, body)
-        if clash:
-            return clash
-        links = _links_to(site["slug"], page["path"], [p for p in pages if p["page_id"] != page_id])
+@api.route("POST /sites/{site_id}/pages", who=BUILDERS)
+@_locked
+def create(req, pages):
+    if len(pages) >= MAX_PAGES:
+        raise common.Bad(f"A site can have up to {MAX_PAGES} pages.")
+    body = req.body
+    page = {
+        "site_id": req.site_id,
+        "page_id": str(uuid.uuid4()),
+        "title": "Untitled",
+        "order": max([int(p.get("order", 0)) for p in pages] + [0]) + 1,
+        "showInNav": True,
+        "blocks": [],
+    }
+    # A divider (a line or label in the menu) gets an address of its own
+    # so addresses stay unique, but nothing is published there.
+    if body.get("divider") is True:
+        page["divider"] = True
+        body = {**body, "path": f"divider-{uuid.uuid4().hex[:8]}", "blocks": [], "link": ""}
+    _apply_fields(page, {**body, "path": body.get("path", "")}, pages)
+    page["updated_at"] = common.now_ms()
+    page["updated_by"] = req.email
+    _save(req.site, page)
+    return 201, page
+
+
+@api.route("PUT /sites/{site_id}/pages/{page_id}", who=BUILDERS)
+@_locked
+def update(req, pages):
+    page, siblings = _page_of(req, pages)
+    read_version, old_path, slug = page.get("updated_at"), page.get("path"), req.site["slug"]
+    _check_version(page, req.body)
+    _apply_fields(page, req.body, siblings)
+    if page.get("path") != old_path:
+        # This page's own blocks as they're being saved, too.
+        links = _links_to(slug, old_path, siblings + [page])
         if links:
-            return json_response(409, {"error": _address_in_use(site["slug"], page["path"], links, "delete the page"), "links": links})
-        condition = {"ConditionExpression": "attribute_exists(page_id) AND attribute_not_exists(updated_at)"}
-        if read_version is not None:
-            condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": read_version}}
-        try:
-            pages_table.delete_item(Key={"site_id": site_id, "page_id": page_id}, **condition)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
-            return json_response(409, {"error": "Page changed. Reload before deleting.", "conflict": True})
-        return json_response(204, {})
+            raise common.Conflict(_address_in_use(slug, old_path, links), links=links)
+    page["updated_at"] = max(common.now_ms(), int(read_version or 0) + 1)
+    page["updated_by"] = req.email
+    _save(req.site, page, read_version)
+    return 200, page
 
-    return json_response(400, {"error": "unsupported request"})
+
+@api.route("DELETE /sites/{site_id}/pages/{page_id}", who=BUILDERS)
+@_locked
+def delete(req, pages):
+    page, siblings = _page_of(req, pages)
+    read_version, slug = page.get("updated_at"), req.site["slug"]
+    if page.get("path") == "":
+        raise common.Bad("The home page can't be deleted.")
+    if "base_updated_at" not in req.body:
+        raise common.Bad("Reload the editor before deleting this page.")
+    _check_version(page, req.body)
+    links = _links_to(slug, page["path"], siblings)
+    if links:
+        raise common.Conflict(_address_in_use(slug, page["path"], links, "delete the page"), links=links)
+    condition = {"ConditionExpression": "attribute_exists(page_id) AND attribute_not_exists(updated_at)"}
+    if read_version is not None:
+        condition = {"ConditionExpression": "updated_at = :prev", "ExpressionAttributeValues": {":prev": read_version}}
+    try:
+        db.pages.delete_item(Key={"site_id": req.site_id, "page_id": page["page_id"]}, **condition)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        raise common.Conflict("Page changed. Reload before deleting.", conflict=True) from exc
+    return 204, {}
+
+
+handler = api

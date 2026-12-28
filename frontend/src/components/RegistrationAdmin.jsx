@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { STATUSES, personName, priceText, statusClass, statusLabel, toCents, toDollars } from "../registration.js";
-import { DIVISIONS, divisionAge, divisionOptions as divisionList, teamLabel, teamsFor } from "../teams.js";
-import { Modal } from "./Modal.jsx";
-import RecordSection from "./RecordSection.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { IconButton, IconLabel, WithTooltip } from "./Icons.jsx";
-import { lastFirst } from "../mail.js";
-import { NoteIcon, SeasonsSection, dateRange, familyGuardians, formatDate, replaceIn, todayIso } from "./ClubSections.jsx";
+import {
+  ACTIVE_REGISTRATIONS, CHARGE_CLASS, DIVISIONS, REGISTRATION_STATUSES, api, dateRange, divisionAge,
+  divisionOptions, familyGuardians, formatDate, lastFirst, personName, priceText, replaceIn, statusClass,
+  statusLabel, teamLabel, teamsFor, toCents, toDollars, todayIso,
+} from "../common.js";
+import { BandTabs, IconButton, IconLabel, Modal, NoteIcon, RecordSection, WithTooltip, some } from "./ui.js";
+import { SeasonsSection } from "./ClubSections.jsx";
 
 // Admins' Registration section (registrations Lambda): the programs families
 // register for, their registrations to review (accept puts the child on the
@@ -15,7 +13,6 @@ import { NoteIcon, SeasonsSection, dateRange, familyGuardians, formatDate, repla
 // the family's Billing ledger; payments are recorded in Billing, and the
 // Billing column shows each fee's status from there.
 const FEE_LABELS = { paid: "Paid", partial: "Partly paid", due: "Billed", overdue: "Overdue" };
-const FEE_CLASS = { paid: "pill pill-live", partial: "pill", due: "pill", overdue: "pill pill-danger" };
 // A program's form, in tabs, with how many each has.
 const count = (list) => (list?.length ? ` (${list.length})` : "");
 const programTabs = (v, nonprofit) => [
@@ -48,13 +45,13 @@ const shortList = (names) =>
     : <span className="clip">{names.join(", ") || "—"}</span>;
 const byAge = (names) => [...names].sort((a, b) => (divisionAge(a) ?? 99) - (divisionAge(b) ?? 99));
 const NO_TEAM = "none";
-const ACTIVE = ["pending", "accepted", "waitlisted"];
 
 const isoDay = (ms) => (ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "");
 
-// No overlap in who writes what: canManage (admins, Club Managers) edits
-// everything but fees; canSetFees (admins, Accounting) edits fees. Each sees
-// the other's fields read-only.
+// Who writes what (decided 2026-12-26): canManage (admins, Club Managers)
+// edits everything but fees; canSetFees (admins only) edits fees; canDecide
+// (those two and Accounting) accepts, waitlists, declines and keeps notes.
+// Each sees the rest read-only.
 const optionLabel = (options) => (v) => options.find(([value]) => value === v)?.[1] || "—";
 const locked = (field, display = (v) => v || "—") => ({ ...field, readOnly: true, display });
 
@@ -63,9 +60,9 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
   const familyOptions = families.map((f) => [f.family_id, f.parent?.name || f.parent?.email || "Family"])
     .sort((a, b) => a[1].localeCompare(b[1]));
   const seasonName = (id) => seasons.find((s) => s.season_id === id)?.name || "—";
-  const counts = (id) => registrations.filter((r) => r.program_id === id && ACTIVE.includes(r.status)).length;
+  const counts = (id) => registrations.filter((r) => r.program_id === id && ACTIVE_REGISTRATIONS.includes(r.status)).length;
   const feeLock = canSetFees ? {} : { readOnly: true, display: (v) => (v ? `$${v}` : "—") };
-  // Everything but fees, for those who don't manage Registration (Accounting).
+  // Everything but fees, for those who don't manage Registration.
   const lock = (field, display) => (canManage ? field : locked(field, display));
   // The form edits fees in dollars, numbers as text and divisions as their
   // names.
@@ -120,9 +117,9 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
           render: (p) => (
             <span className="game-name">
               <strong>{p.name}</strong>
-              {p.summary && <NoteIcon text={p.summary} />}
-              {p.schedule && <IconLabel className="grid-icon" icon="clock" label={p.schedule} />}
-              {p.invite_only && <IconLabel className="grid-icon" icon="lock" label="Invite only: not on the website" />}
+              {p.summary ? <NoteIcon text={p.summary} /> : null}
+              {p.schedule ? <IconLabel className="grid-icon" icon="clock" label={p.schedule} /> : null}
+              {p.invite_only ? <IconLabel className="grid-icon" icon="lock" label="Invite only: not on the website" /> : null}
             </span>
           ),
         },
@@ -145,7 +142,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
       fields={(p) => [
         lock({ name: "name", label: "Program name", placeholder: "e.g. Spring club teams", half: true }),
         lock({ name: "season_id", label: "Season", type: "select", half: true, options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])] }, seasonName),
-        lock({ name: "divisions", label: "Divisions", type: "checklist", chips: true, options: divisionList(...(p?.divisions || [])),
+        lock({ name: "divisions", label: "Divisions", type: "checklist", chips: true, options: divisionOptions(...(p?.divisions || [])),
           hint: "What families choose from when they register. Pick at least one." }, (v) => (v?.length ? v.join(", ") : "—")),
         lock({ name: "status", label: "Status", type: "select", half: true, options: PROGRAM_STATUSES }, optionLabel(PROGRAM_STATUSES)),
         lock({ name: "capacity", label: "Capacity", type: "number", min: 0, placeholder: "No limit", half: true, hint: "For the whole program. Once this many are accepted, new registrations join the waitlist." }, (v) => v || "No limit"),
@@ -217,6 +214,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
       addLabel="Program"
       emptyText="No programs yet. Add one, give it divisions, then set it to Open."
       canAdd={canManage}
+      canEdit={() => canManage || canSetFees} // Accounting reads programs in the table
       canDelete={(p) => canManage && !registrations.some((r) => r.program_id === p.program_id)}
       deleteMessage={(p) => `“${p.name}” will be deleted.`}
       onSave={async (values, program) => {
@@ -227,7 +225,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
         const before = programs.find((p) => p.program_id === program?.program_id)?.divisions || [];
         const plain = ({ fee_cents, monthly_cents, ...d }) => (canSetFees ? d : { ...d, fee_cents, monthly_cents });
         const divisions = canManage
-          ? byAge(values.divisions).map((name) => plain({ ...(before.find((d) => d.name === name) || before.find((d) => divisionName(d) === name) || { division_id: "" }), name }))
+          ? byAge(values.divisions).map((divName) => plain({ ...(before.find((d) => d.name === divName) || before.find((d) => divisionName(d) === divName) || { division_id: "" }), name: divName }))
           : before.map(plain);
         const amounts = values.donation_amounts.split(",").map((a) => a.trim()).filter(Boolean).map((a) => toCents(a, "Suggested donation"));
         const body = {
@@ -264,9 +262,9 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
   );
 }
 
-// canManage: admins and Club Managers (accept, waitlist, decline, move,
-// notes); Accounting only sets fees.
-function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
+// canManage: admins and Club Managers (move, add, delete); canDecide also
+// Accounting (accept, waitlist, decline, notes); canSetFees: admins.
+function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = canManage, tabs }) {
   const { site, programs = [], registrations = [], families = [], players = [], teams = [] } = club;
   const [program, setProgram] = useState("");
   const [status, setStatus] = useState("active");
@@ -303,7 +301,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
     return parent.name || parent.email || "—";
   };
   const shown = registrations
-    .filter((r) => (!program || r.program_id === program) && (status === "active" ? ACTIVE.includes(r.status) : !status || r.status === status))
+    .filter((r) => (!program || r.program_id === program) && (status === "active" ? ACTIVE_REGISTRATIONS.includes(r.status) : !status || r.status === status))
     .sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
 
   // A saved registration, with any roster rows and family it changed.
@@ -359,7 +357,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
       .filter((p) => ids.includes(p.player_id))
       .map((p) => [p.player_id, `${personName(p)} · ${teamLabel(teams.find((t) => t.team_id === p.team_id) || { name: "No team" })}`]);
   };
-  const divisionOptions = (programId) => {
+  const optionsFor = (programId) => {
     const p = programById[programId];
     return (p?.divisions || []).map((d) => [
       d.division_id,
@@ -376,7 +374,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
           notice: error && <p className="error-text" role="alert">{error}</p> }}
         listTitle="Registrations"
         rowOpens
-        rowClass={(r) => (ACTIVE.includes(r.status) ? "" : "past")}
+        rowClass={(r) => (ACTIVE_REGISTRATIONS.includes(r.status) ? "" : "past")}
         toolbar={
           <div className="list-filters">
               <select aria-label="Program" value={program} onChange={(e) => setProgram(e.target.value)}>
@@ -390,7 +388,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
               <select className="wide" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="active">Pending, accepted, waitlisted</option>
                 <option value="">All</option>
-                {STATUSES.map(([s, label]) => (
+                {REGISTRATION_STATUSES.map(([s, label]) => (
                   <option key={s} value={s}>
                     {label}
                   </option>
@@ -408,8 +406,8 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
             render: (r) => (
               <span className="game-name">
                 <strong>{lastFirst({ name: personName(r) })}</strong>
-                {r.birth_date && <IconLabel className="grid-icon" icon="calendar" label={`Born ${formatDate(r.birth_date)}`} />}
-                {r.note && <NoteIcon text={r.note} />}
+                {r.birth_date ? <IconLabel className="grid-icon" icon="calendar" label={`Born ${formatDate(r.birth_date)}`} /> : null}
+                {r.note ? <NoteIcon text={r.note} /> : null}
               </span>
             ),
           },
@@ -428,18 +426,18 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
               const charge = charges[r.registration_id];
               if (billingOff) return <span className="muted small">{r.discount_code ? `Code ${r.discount_code}` : "—"}</span>;
               if (!charge && prepaid.has(r.registration_id)) {
-                return <span className="pill pill-live">{ACTIVE.includes(r.status) ? "Paid ahead" : "Paid ahead · refund?"}</span>;
+                return <span className="pill pill-live">{ACTIVE_REGISTRATIONS.includes(r.status) ? "Paid ahead" : "Paid ahead · refund?"}</span>;
               }
-              if (charge) return <span className={FEE_CLASS[charge.status] || "pill"}>{FEE_LABELS[charge.status] || "Billed"}</span>;
+              if (charge) return <span className={CHARGE_CLASS[charge.status] || "pill"}>{FEE_LABELS[charge.status] || "Billed"}</span>;
               if (!r.fee_cents) return <span className="muted small">—</span>;
               return r.status === "accepted" ? <span className="muted small one-line">Not in Billing</span> : <WithTooltip className="muted small one-line" label="Billed when accepted">On accept</WithTooltip>;
             },
           },
         ]}
         rowActions={(r) =>
-          canManage && ["pending", "waitlisted"].includes(r.status) && (
+          canDecide && ["pending", "waitlisted"].includes(r.status) && (
             <>
-              <button className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => accept(r)}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => accept(r)}>
                 Accept
               </button>
               {r.status === "pending" && (
@@ -455,13 +453,13 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                 { name: "child", label: "Child", readOnly: true, display: () => personName(r), half: true },
                 { name: "family", label: "Family", readOnly: true, display: () => familyName(r.family_id), half: true },
                 { name: "program", label: "Program", readOnly: true, display: () => programById[r.program_id]?.name || "Deleted program" },
-                { name: "division_id", label: "Division", type: "select", options: divisionOptions(r.program_id), half: true, readOnly: !canManage,
-                  display: () => (division(r) || {}).name || "—" },
-                canManage
-                  ? { name: "status", label: "Status", type: "select", options: STATUSES, half: true,
+                { name: "division_id", label: "Division", type: "select", options: optionsFor(r.program_id), half: true, readOnly: !canManage,
+                  display: () => division(r)?.name || "—" },
+                canDecide
+                  ? { name: "status", label: "Status", type: "select", options: REGISTRATION_STATUSES, half: true,
                       hint: "Accepting puts the child on the team you pick. Declining later leaves the roster alone." }
-                  : locked({ name: "status", label: "Status", half: true, hint: "Club Managers accept, waitlist and decline." }, optionLabel(STATUSES)),
-                ...(canManage && needsTeam(r, values || r)
+                  : locked({ name: "status", label: "Status", half: true, hint: "Club Managers and Accounting accept, waitlist and decline." }, optionLabel(REGISTRATION_STATUSES)),
+                ...(canDecide && needsTeam(r, values || r)
                   ? [{ name: "join_team", label: "Team they join", type: "select", options: withTeam(teamChoices(r, (values || r).division_id)) }]
                   : []),
                 // Once billed, the fee changes in Billing (void and re-bill).
@@ -481,7 +479,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                   : []),
                 ...(prepaid.has(r.registration_id)
                   ? [{ name: "prepaid", label: "Paid at registration", readOnly: true, half: true,
-                       display: () => (ACTIVE.includes(r.status) ? "Yes: covers the fee once accepted" : "Yes: credit on the family's account (refund it in Billing)") }]
+                       display: () => (ACTIVE_REGISTRATIONS.includes(r.status) ? "Yes: covers the fee once accepted" : "Yes: credit on the family's account (refund it in Billing)") }]
                   : []),
                 { name: "note", label: "Family's note", readOnly: true },
                 ...((r.answers || []).length
@@ -502,7 +500,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                   : programById[r.program_id]?.waivers?.length
                     ? [{ name: "waivers", label: "Waivers signed", readOnly: true, display: () => "None (entered by staff): ask the family to sign" }]
                     : []),
-                canManage
+                canDecide
                   ? { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" }
                   : locked({ name: "admin_note", label: "Admin note (not shown to the family)" }),
               ]
@@ -510,7 +508,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
                 { name: "family_id", label: "Family", type: "select", half: true, options: [["", "Choose a family"], ...families.map((f) => [f.family_id, familyName(f.family_id)])] },
                 { name: "player_id", label: "Child", type: "select", half: true, options: [["", "Choose a child"], ...childrenOf(values?.family_id)], hint: "Add a new child in Parents first." },
                 { name: "program_id", label: "Program", type: "select", half: true, options: [["", "Choose a program"], ...programs.map((p) => [p.program_id, p.name])] },
-                { name: "division_id", label: "Division", type: "select", half: true, options: [["", "Choose a division"], ...divisionOptions(values?.program_id)] },
+                { name: "division_id", label: "Division", type: "select", half: true, options: [["", "Choose a division"], ...optionsFor(values?.program_id)] },
                 { name: "note", label: "Note", type: "textarea" },
               ]
         }
@@ -538,7 +536,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
           } else {
             const { family_id, player_id, program_id, division_id, note } = values;
             const valid = (options, value) => options.some(([v]) => v && v === value);
-            if (!valid(childrenOf(family_id), player_id) || !valid(divisionOptions(program_id), division_id)) {
+            if (!valid(childrenOf(family_id), player_id) || !valid(optionsFor(program_id), division_id)) {
               throw new Error("Choose a family, one of its children, a program, and a division.");
             }
             keep(await api.createRegistration(site.site_id, { family_id, player_id, program_id, division_id, note }));
@@ -549,14 +547,13 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
           setClub((c) => ({ ...c, registrations: (c.registrations || []).filter((x) => x.registration_id !== r.registration_id) }));
         }}
       />
-      {asking && (
-        <Modal
+      {asking ? <Modal
           title={`Accept ${personName(asking.r)}`}
           onClose={() => setAsking(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setAsking(null)}>Cancel</button>
-              <button className="btn btn-primary" disabled={!asking.picked}
+              <button type="button" className="btn" onClick={() => setAsking(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary" disabled={!asking.picked}
                 onClick={() => {
                   setAsking(null);
                   quick(asking.r, { status: "accepted", ...teamBody(asking.picked) });
@@ -568,12 +565,12 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
         >
           <label className="field">
             {`Team they join (${division(asking.r)?.name})`}
+            {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
             <select autoFocus value={asking.picked} onChange={(e) => setAsking({ ...asking, picked: e.target.value })}>
               {withTeam(teamChoices(asking.r)).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
           </label>
-        </Modal>
-      )}
+        </Modal> : null}
     </>
   );
 }
@@ -581,7 +578,7 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, tabs }) {
 // A random code, easy to read out: no 0/O or 1/I/L.
 const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 function randomCode(used) {
-  for (;;) {
+  while (true) {
     const letters = Array.from(crypto.getRandomValues(new Uint32Array(8)), (n) => CODE_LETTERS[n % CODE_LETTERS.length]).join("");
     const code = `${letters.slice(0, 4)}-${letters.slice(4)}`;
     if (!used.includes(code)) return code;
@@ -630,7 +627,7 @@ function DiscountsView({ club, setClub, canSetFees, tabs }) {
       items={[...items].sort((a, b) => a.code.localeCompare(b.code))}
       rowKey={(d) => d.code}
       columns={[
-        { label: "Code", lead: true, render: (d) => <span className="game-name"><strong>{d.code}</strong>{d.note && <NoteIcon text={d.note} />}</span> },
+        { label: "Code", lead: true, render: (d) => <span className="game-name"><strong>{d.code}</strong>{d.note ? <NoteIcon text={d.note} /> : null}</span> },
         { label: "Discount", render: off },
         {
           label: "Works on",
@@ -703,7 +700,7 @@ function DiscountsView({ club, setClub, canSetFees, tabs }) {
   );
 }
 
-export default function RegistrationAdmin({ club, setClub, canManage = true, canSetFees = true }) {
+export default function RegistrationAdmin({ club, setClub, canManage = true, canSetFees = true, canDecide = canManage, canCodes = canSetFees }) {
   const [view, setView] = useState("programs");
   // The edit form takes fees in dollars.
   const forForm = {
@@ -721,9 +718,9 @@ export default function RegistrationAdmin({ club, setClub, canManage = true, can
   );
   return (
     <>
-      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} canManage={canManage} canSetFees={canSetFees} tabs={tabs} />}
+      {view === "registrations" && <RegistrationsView club={forForm} setClub={setClub} canManage={canManage} canSetFees={canSetFees} canDecide={canDecide} tabs={tabs} />}
       {view === "programs" && <ProgramsView club={club} setClub={setClub} canSetFees={canSetFees} canManage={canManage} tabs={tabs} />}
-      {view === "discounts" && <DiscountsView club={club} setClub={setClub} canSetFees={canSetFees} tabs={tabs} />}
+      {view === "discounts" && <DiscountsView club={club} setClub={setClub} canSetFees={canCodes} tabs={tabs} />}
       {view === "seasons" && <SeasonsSection club={club} setClub={setClub} readOnly={!canManage} tabs={tabs} />}
     </>
   );

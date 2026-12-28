@@ -33,7 +33,7 @@ def _secret():
 
 
 def _fetch_keys():
-    with urllib.request.urlopen(f"{ISSUER}/.well-known/jwks.json", timeout=4) as response:
+    with urllib.request.urlopen(f"{ISSUER}/.well-known/jwks.json", timeout=4) as response:  # noqa: S310 - our https issuer
         return json.load(response)["keys"]
 
 

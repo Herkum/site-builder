@@ -504,6 +504,15 @@ textarea {
   font-weight: 600;
 }
 
+.sign-in-switch a {
+  display: block;
+}
+
+.sign-in-switch a + a {
+  margin-top: 12px;
+  font-weight: 400;
+}
+
 .logo-mark {
   width: 44px;
   height: 44px;
@@ -1396,6 +1405,20 @@ textarea {
   flex: none;
 }
 
+.home-topbar-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.home-site-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
 .home-menu {
   position: relative;
   min-width: 0;
@@ -1599,7 +1622,8 @@ textarea {
   background: var(--subtle);
 }
 
-.home-band a:focus-visible {
+.home-band a:focus-visible,
+.home-band button:focus-visible {
   outline-color: currentcolor;
 }
 
@@ -1609,6 +1633,7 @@ textarea {
 
 .home-schedule-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1616,6 +1641,44 @@ textarea {
 
 .home-schedule-head h2 {
   font-size: var(--fs-lg);
+}
+
+.home-week-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.home-week-nav a {
+  margin-right: 8px;
+}
+
+.home-week-arrow,
+.home-week-today {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.home-week-arrow {
+  padding: 0;
+  font-size: var(--fs-xl);
+  line-height: 1;
+}
+
+.home-week-arrow:hover,
+.home-week-today:hover {
+  background: var(--band-cell);
 }
 
 .home-schedule-head a {
@@ -1712,12 +1775,20 @@ textarea {
   display: none;
 }
 
+/* Tasks on the left, the tools on the right; the tools alone take the width. */
 .home-body {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 32px;
   padding-top: 28px;
   padding-bottom: 48px;
+}
+
+@media (min-width: 960px) {
+  .home-body:has(> .home-needs) {
+    grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
+  }
 }
 
 .home-body h2 {
@@ -1871,7 +1942,9 @@ a.home-tool:hover {
 
   .home-email,
   .home-topbar .task-title,
-  .home-topbar .home-button span {
+  .home-topbar .home-button span,
+  .home-site-link span,
+  .home-site-status {
     display: none;
   }
 
@@ -2961,6 +3034,24 @@ a.home-tool:hover {
 /* Chips here carry names and emails, so they may wrap. */
 .multi-select .tag {
   white-space: normal;
+}
+
+/* Scores (a Scorekeeper's screen): a short box per score. */
+.score-input {
+  width: 4em;
+  text-align: center;
+}
+
+/* Typed emails (a team's Scorekeepers): the box and its Add button. */
+.typed-emails {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.typed-emails input {
+  flex: 1 1 220px;
 }
 
 /* Edit Access (StaffSection) */
@@ -6900,4 +6991,84 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .home-list-tools .billing-code input {
   width: 140px;
+}
+
+/* Team albums (TeamAlbums.jsx): square tiles, caption under each. */
+.team-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.team-album-grid figure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.team-album-grid img,
+.team-album-grid video {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: var(--border);
+  object-fit: cover;
+}
+
+.team-album-grid figcaption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.team-album-grid figcaption input {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-photo {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.team-photo .news-thumb {
+  width: 240px;
+  height: 160px;
+}
+
+/* My Sponsorship (MySponsorship.jsx): one card per sponsorship, a part per
+   thing the Sponsor sends. */
+.sponsorship .record-section {
+  max-width: 760px;
+}
+
+.sponsorship-part {
+  border-top: 1px solid var(--border);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+
+.sponsorship-grid {
+  display: grid;
+  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+.give-levels {
+  display: grid;
+  gap: 8px;
+}
+
+.give-level {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 10px 12px;
+}
+
+.give-level.active {
+  border-color: var(--accent);
 }

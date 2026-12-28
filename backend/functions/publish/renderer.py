@@ -1794,7 +1794,7 @@ def _calendar(rows, team_label, show_team, today, popup=None):
     render.js (parity)."""
     by_day = {}
     ordered = sorted(rows, key=_by_date_time)
-    for g, d in ordered:
+    for g, _d in ordered:
         by_day.setdefault(g["date"], []).append(g)
     if not ordered:
         return ""
@@ -2864,7 +2864,12 @@ def _package_when(level):
     return " · ".join(x for x in (_str(level.get("period")), dates) if x)
 
 
-def _package(level, show):
+# `online: "on"`: a Buy button on each level with a price, to the club's
+# sign-in link + /sponsor/<level_id> (levels saved before ids get none).
+LEVEL_ID = re.compile(r"[0-9a-f-]{36}")
+
+
+def _package(level, show, buy="", label="Buy"):
     when = _package_when(level) if "dates" in show else ""
     price = package_price(level.get("price_cents")) if "price" in show else ""
     benefits = [b for b in level.get("benefits") if isinstance(b, str) and b] if isinstance(level.get("benefits"), list) else []
@@ -2875,6 +2880,8 @@ def _package(level, show):
         + (f'<p class="sb-package-price">{esc(price)}</p>' if price else "")
         + (f'<div class="sb-package-desc">{description}</div>' if description else "")
         + ('<ul class="sb-package-benefits">' + "".join(f"<li>{esc(b)}</li>" for b in benefits) + "</ul>" if "benefits" in show and benefits else "")
+        + (f'<p class="sb-package-buy">{_button(label, buy + "/sponsor/" + _str(level.get("level_id")))}</p>'
+           if buy and package_price(level.get("price_cents")) and LEVEL_ID.fullmatch(_str(level.get("level_id"))) else "")
         + "</div>"
     )
 
@@ -2894,7 +2901,10 @@ def _packages(block, p, ctx):
     note = f'<div class="sb-package-note">{note_html}</div>' if note_html else ""
     names = [_str(lv.get("name")) for lv in levels]
     today = _str(ctx.get("today"))
-    cards = "".join(_package(lv, ["dates", *show] if level_upcoming(lv, today) or names.count(_str(lv.get("name"))) > 1 else show) for lv in levels)
+    buy = safe_url(ctx.get("sign_in_url")) if p.get("online") == "on" else ""
+    label = _str(p.get("buyText")) or "Buy"
+    cards = "".join(_package(lv, ["dates", *show] if level_upcoming(lv, today) or names.count(_str(lv.get("name"))) > 1 else show, buy, label)
+                    for lv in levels)
     # One button for the whole block, under the packages.
     cta = _button(p.get("buttonText"), p.get("buttonUrl"))
     cta = f'<div class="sb-packages-cta">{cta}</div>' if cta else ""

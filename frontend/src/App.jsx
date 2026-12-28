@@ -1,18 +1,32 @@
 import { useEffect, useState } from "react";
-import { currentEmail, exchangeCodeForTokens, isLoggedIn, logout, onTokenChange, signInProviders, startLogin, tokenExpiresAt } from "./auth.js";
-import { api } from "./api.js";
+import {
+  MY_CLUBS, WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
+  isLoggedIn, logout, managerRoute, onTokenChange, priceLabel, signInProviders, startLogin, tokenExpiresAt,
+  workspaceBySlug, workspaceHref,
+} from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
 import Editor from "./components/Editor.jsx";
 import FamilyPortal from "./components/FamilyPortal.jsx";
+import MySponsorship from "./components/MySponsorship.jsx";
+import Scores from "./components/Scores.jsx";
+import MyClubs from "./components/MyClubs.jsx";
 import Platform from "./components/Platform.jsx";
 import Give from "./components/Give.jsx";
 import JoinClub from "./components/JoinClub.jsx";
 import Unsubscribe from "./components/Unsubscribe.jsx";
-import { WORKSPACES, clubRoles, workspaceBySlug, workspaceHref } from "./workspaces.js";
+
+const UNSUBSCRIBE_ROUTE_RE = /^#\/unsubscribe\/([\w-]+)/;
+const GIVE_ROUTE_RE = /^#\/club\/([\w-]+)\/(give|store|sponsor)(?:\/([\w-]+))?(?:\/([\w-]+))?/;
+const CLUB_ROUTE_RE = /^#\/club\/([\w-]+)(\/register)?/;
+const SITE_ROUTE_RE = /^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/;
 
 // #/ and #/members start member sign-in. #/register starts new-club
-// registration. Both use Cognito and require the same verified email.
+// registration; with a price set (buying.js) it's #/manager/buy. #/manager
+// signs a Club Manager in: buy a club, pay for theirs. #/platform (and the
+// path /admin/login, e.g. https://team-manager.us/admin/login) signs a
+// Platform Admin in, and is where they land.
+// All use the same sign-in and need the same verified email.
 // Other hash routes: #/sites/<site_id>/<role>/<action> (workspaces.js;
 // family roles open the family portal), #/club/<site_id> (a site's Sign-in
 // link; /register from a Registration block opens Registration, or the Join
@@ -32,17 +46,20 @@ function useHashRoute() {
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
+  const manager = managerRoute(hash);
+  if (manager) return manager;
   if (hash === "#/register") return { name: "register" };
-  if (hash === "#/platform") return { name: "platform" };
-  const unsubscribe = hash.match(/^#\/unsubscribe\/([\w-]+)/);
+  // /admin/login (no #/...): the Platform Admin sign-in, same as #/platform.
+  if (hash === "#/platform" || (!hash && atAdminLogin())) return { name: "platform" };
+  const unsubscribe = hash.match(UNSUBSCRIBE_ROUTE_RE);
   if (unsubscribe) return { name: "unsubscribe", token: unsubscribe[1] };
   // Giving and the store: #/club/<id>/give[/donation|support|pay/<id>|paid/<id>],
-  // #/club/<id>/store[/<item_id>].
-  const give = hash.match(/^#\/club\/([\w-]+)\/(give|store)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  // #/club/<id>/store[/<item_id>], #/club/<id>/sponsor[/<level_id>].
+  const give = hash.match(GIVE_ROUTE_RE);
   if (give) return { name: "give", siteId: give[1], mode: give[2], arg: give[3] || "", paymentId: give[4] || "" };
-  const club = hash.match(/^#\/club\/([\w-]+)(\/register)?/);
+  const club = hash.match(CLUB_ROUTE_RE);
   if (club) return { name: "club", siteId: club[1], register: !!club[2] };
-  const match = hash.match(/^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  const match = hash.match(SITE_ROUTE_RE);
   return match
     ? { name: "editor", siteId: match[1], workspace: match[2] || "", action: match[3] || "" }
     : { name: "dashboard" };
@@ -57,10 +74,17 @@ function ClubLink({ siteId, email, register }) {
   const [error, setError] = useState("");
   useEffect(() => {
     api.listSites().then(
-      (clubs) => {
+      async (clubs) => {
         const club = clubs.find((c) => c.site_id === siteId);
         const roles = clubRoles(club);
-        if (!roles.length) return api.getJoinInfo(siteId).then(setMissing, () => setMissing({ open: false }));
+        if (!roles.length) {
+          try {
+            setMissing(await api.getJoinInfo(siteId));
+          } catch {
+            setMissing({ open: false });
+          }
+          return;
+        }
         const parent = register && roles.includes("parent");
         window.location.replace(parent ? workspaceHref(siteId, "parent", "registration") : workspaceHref(siteId, roles[0]));
       },
@@ -86,7 +110,7 @@ function ClubLink({ siteId, email, register }) {
         <a className="btn" href="#/">
           Your clubs
         </a>
-        <button className="btn btn-ghost" onClick={logout}>
+        <button type="button" className="btn btn-ghost" onClick={logout}>
           Sign out
         </button>
       </div>
@@ -94,13 +118,14 @@ function ClubLink({ siteId, email, register }) {
   );
 }
 
-function SignIn({ registering, joining, giving, error }) {
+function SignIn({ registering, joining, giving, platform, manager, error }) {
   const providers = signInProviders();
+  const price = clubPriceCents() > 0 && priceLabel(clubPriceCents());
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
         <div className="logo-mark" aria-hidden="true" />
-        <h1>{registering ? "Register a new club" : giving ? "Sign in to continue" : "Club member sign-in"}</h1>
+        <h1>{registering ? "Register a new club" : giving ? "Sign in to continue" : platform ? "Platform Admin sign-in" : manager ? "Club Manager sign-in" : "Club member sign-in"}</h1>
         <p>
           {registering
             ? "Sign in or create an account to set up your club website. You’ll be the club’s first administrator."
@@ -108,21 +133,31 @@ function SignIn({ registering, joining, giving, error }) {
               ? "Sign in, or create an account if you're new to the club, to register your children."
               : giving
                 ? "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email."
-                : "Use the email your club has on file for you as a player, parent, coach or staff member."}
+                : platform
+                  ? "For the people who run Site Builder. Use your Platform Admin email."
+                  : manager
+                    ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.`
+                    : "Use the email your club has on file for you as a player, parent, coach or staff member."}
         </p>
-        {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn btn-primary btn-lg" onClick={() => startLogin()}>
-          {providers.length ? "Continue with email" : registering ? "Continue to registration" : "Sign in to your club"}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => startLogin()}>
+          {providers.length ? "Continue with email" : registering ? "Continue to registration" : platform || manager ? "Sign in" : "Sign in to your club"}
         </button>
         {providers.map(({ key, name }) => (
-          <button key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
+          <button type="button" key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
         ))}
         <p className="small">First time here{providers.length > 0 && " with your email"}? Choose Sign up on the next screen and verify your email.</p>
         <div className="sign-in-switch">
           {registering ? (
             <a href="#/members">Already part of a club? Sign in as a member</a>
+          ) : platform || manager ? (
+            <a href="#/members">Club member sign-in</a>
           ) : (
-            <a href="#/register">Register a new club</a>
+            <>
+              {price ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>}
+              {price && !joining && !giving && <a className="small" href={MY_CLUBS}>Club Manager sign-in</a>}
+              {!joining && !giving && <a className="small" href="#/platform">Platform Admin sign-in</a>}
+            </>
           )}
         </div>
       </div>
@@ -187,16 +222,22 @@ export default function App() {
 
   if (auth === "out") {
     return <SignIn registering={route.name === "register"} joining={route.name === "club" && route.register}
-      giving={route.name === "give"} error={authError} />;
+      giving={route.name === "give"} platform={route.name === "platform"} manager={route.name === "manager"} error={authError} />;
   }
 
   let screen;
   if (route.name === "platform") {
-    screen = <Platform />;
+    screen = <Platform email={currentEmail()} />;
+  } else if (route.name === "manager") {
+    screen = <MyClubs step={route.step} purchaseId={route.purchaseId} email={currentEmail()} />;
   } else if (route.name === "give") {
     screen = <Give key={route.siteId} siteId={route.siteId} mode={route.mode} arg={route.arg} paymentId={route.paymentId} />;
   } else if (route.name === "club") {
     screen = <ClubLink siteId={route.siteId} email={currentEmail()} register={route.register} />;
+  } else if (route.name === "editor" && WORKSPACES[workspaceBySlug(route.workspace)]?.sponsor) {
+    screen = <MySponsorship key={route.siteId} siteId={route.siteId} />;
+  } else if (route.name === "editor" && WORKSPACES[workspaceBySlug(route.workspace)]?.scores) {
+    screen = <Scores key={route.siteId} siteId={route.siteId} />;
   } else if (route.name === "editor" && WORKSPACES[workspaceBySlug(route.workspace)]?.family) {
     screen = <FamilyPortal key={`${route.siteId}/${route.workspace}`} siteId={route.siteId} workspace={route.workspace} action={route.action} />;
   } else if (route.name === "editor") {
@@ -207,7 +248,7 @@ export default function App() {
   }
   return (
     <>
-      {import.meta.env.DEV && <ImpersonationBanner />}
+      {import.meta.env.DEV ? <ImpersonationBanner /> : null}
       {screen}
     </>
   );

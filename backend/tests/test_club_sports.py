@@ -16,8 +16,9 @@ import sport_art  # noqa: E402
 
 class ClubSportsTest(unittest.TestCase):
     def test_editor_and_lambda_lists_match(self):
-        with open(os.path.join(ROOT, "frontend", "src", "clubSports.js"), encoding="utf-8") as f:
-            keys = re.findall(r'\["(\w*)", "', f.read())
+        with open(os.path.join(ROOT, "frontend", "src", "constants.js"), encoding="utf-8") as f:
+            sports = f.read().split("export const CLUB_SPORTS = [", 1)[1].split("\n];", 1)[0]
+        keys = re.findall(r'\["(\w*)", "', sports)
         self.assertEqual(tuple(keys), common.CLUB_SPORTS)
         self.assertEqual(keys[0], "")  # "Not set" first
 

@@ -13,23 +13,15 @@ import re
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import boto3
+
+from constants import *  # noqa: F403 (re-exported: common.<NAME>)
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
-
-PACIFIC = "America/Los_Angeles"
-# Club Info's sport (Sport in Club Info; labels in frontend/src/clubSports.js).
-CLUB_SPORTS = ("", "baseball", "basketball", "bowling", "cheer", "cross_country", "dance", "field_hockey", "flag_football", "football", "golf", "gymnastics", "ice_hockey", "lacrosse", "rugby", "skiing", "soccer", "softball", "swimming", "tennis", "track", "volleyball", "beach_volleyball", "water_polo", "wrestling", "multi", "other")
-
-CLUB_TIME_ZONES = (
-    "America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
-    PACIFIC, "America/Anchorage", "America/Adak", "Pacific/Honolulu",
-    "America/Puerto_Rico", "Pacific/Pago_Pago", "Pacific/Guam",
-)
 
 
 def club_timezone(site):
@@ -37,32 +29,132 @@ def club_timezone(site):
     return zone if zone in CLUB_TIME_ZONES else PACIFIC
 
 
-# Staff roles (several per person):
-# - admin: everything
-# - site_builder: pages, design, publishing
-# - content_editor: schedule, events, news for every team
-# - coach: their own teams (coach_emails)
-# - scorekeeper: games and scores for every team (no practices, events, news)
-# - club_manager: runs the club like an admin (runs_club), except what
-#   stays admin-only: deleting the club, the Admin and Accounting roles and
-#   anyone holding them (PROTECTED_ROLES), Club Info's payment methods, and
-#   money (Billing, fees)
-# - accounting: Registration (programs, fees, seasons; not accepting, which
-#   puts a child on a roster) and Billing
-ROLES = ("admin", "club_manager", "site_builder", "content_editor", "coach", "scorekeeper", "accounting")
-RUNS_CLUB = frozenset({"admin", "club_manager"})
-# Only admins grant or remove these, or change anyone who holds them.
-PROTECTED_ROLES = frozenset({"admin", "accounting"})
+def _emails_of(team, field):
+    return {str(e).strip().lower() for e in team.get(field) or []}
+
+
+def manages_team(team, email, roles):
+    """A Team Manager assigned to this team (manager_emails)."""
+    return "team_manager" in roles and lower(email) in _emails_of(team, "manager_emails")
+
+
+def coaches_team(team, email, roles):
+    """A Coach assigned to this team (coach_emails)."""
+    return "coach" in roles and lower(email) in _emails_of(team, "coach_emails")
+
+
+def keeps_score_for(team, email):
+    """Someone this team tags as its Scorekeeper (scorekeeper_emails)."""
+    return bool(team) and lower(email) in _emails_of(team, "scorekeeper_emails")
+
+
+def scorekeeper_team_ids(site_id, email):
+    """The club's teams that tag this email as Scorekeeper, unless the club
+    disabled their access or is stopped."""
+    teams = {t["team_id"] for t in query_all(db.teams, site_id) if keeps_score_for(t, email)}
+    return teams if teams and not access_blocked(site_id, email) else set()
 
 
 def runs_club(member):
-    """Admin or Club Manager: everything but the admin-only parts."""
+    """An Admin (the Club Manager no longer runs the club)."""
     return bool(staff_roles(member) & RUNS_CLUB)
 
 
 @functools.cache
+def _dynamodb():
+    return boto3.resource("dynamodb")
+
+
+@functools.cache
 def _table(env_name):
-    return boto3.resource("dynamodb").Table(os.environ[env_name])
+    return _dynamodb().Table(os.environ[env_name])
+
+
+class _Tables:
+    """The DynamoDB tables by name: `db.sites`, `db.file_log`, ... for the
+    env var `<NAME>_TABLE_NAME` (infra/lambda.tf gives each Lambda only its
+    own), made on first use and kept. Handlers `from common import db`
+    instead of declaring each table."""
+
+    @property
+    def resource(self):
+        """The DynamoDB resource (save_player, save_family, sync_person)."""
+        return _dynamodb()
+
+    @property
+    def client(self):
+        """Its low-level client (transact_write_items)."""
+        return _dynamodb().meta.client
+
+    def __getattr__(self, name):
+        env = f"{name.upper()}_TABLE_NAME"
+        if name.startswith("_") or env not in os.environ:
+            raise AttributeError(f"no table {name!r} ({env} isn't set for this Lambda)")
+        return _table(env)
+
+
+db = _Tables()
+
+
+# ---- Small helpers the Lambdas share ----
+
+# Where things are (only the Lambdas that use one have it set).
+SITES_BUCKET = os.environ.get("SITES_BUCKET", "")
+SITES_ORIGIN = os.environ.get("SITES_ORIGIN", "")
+FILES_BUCKET = os.environ.get("FILES_BUCKET", "")
+
+
+def now_ms():
+    """Now, epoch milliseconds (how rows store times)."""
+    return int(time.time() * 1000)
+
+
+def person_id(site_id, email):
+    """An opaque id for a person in a club: sign-in emails stay private."""
+    return hashlib.sha256(f"{site_id}|{email}".encode()).hexdigest()[:16]
+
+
+def signs_in(person):
+    """A family contact who signs in: `can_sign_in` and an email."""
+    return person.get("can_sign_in") is True and bool(person.get("email"))
+
+
+def full_name(player):
+    """First and last name ("" when neither is set)."""
+    return " ".join(filter(None, (str(player.get("first_name") or "").strip(),
+                                  str(player.get("last_name") or "").strip())))
+
+
+def player_name(player, fallback="Player"):
+    """First and last name, or the fallback."""
+    return full_name(player) or fallback
+
+
+def person_name(person, fallback):
+    """A contact's name, else their email, else the fallback."""
+    return str(person.get("name") or "").strip() or str(person.get("email") or "").strip() or fallback
+
+
+def family_name(family):
+    """A family by its parent's name (else email)."""
+    return person_name(family.get("parent") or {}, "Family")
+
+
+def cents(value, most=MAX_CENTS):  # noqa: F405
+    """Whole cents from a number or string of cents, 1 up to `most`; None if
+    invalid."""
+    try:
+        amount = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return amount if 0 < amount <= most else None
+
+
+def upload_key(url):
+    """The S3 key of one of our uploads, or None for any other URL."""
+    prefix = f"{SITES_ORIGIN}/"
+    key = url[len(prefix):] if url.startswith(prefix) else ""
+    return key if key.startswith("uploads/") and "/" in key[len("uploads/"):] else None
 
 
 @functools.cache
@@ -116,26 +208,55 @@ def staff_roles(member):
     return {r for r in roles if r in ROLES} if isinstance(roles, list) else {member.get("role")} & set(ROLES)
 
 
+def subscription_state(site, today=None):
+    """None (no subscription), "paid", "grace", "stopped" or "delete", with
+    the days since the paid year ended (negative while paid)."""
+    through = str(site.get("paid_through") or "")
+    if not valid_date(through):
+        return None, None
+    days = (date.fromisoformat(today or club_today(site)) - date.fromisoformat(through)).days
+    if days <= 0:
+        return "paid", days
+    return ("grace" if days <= GRACE_DAYS else "stopped" if days < DELETE_DAYS else "delete"), days
+
+
+def club_stopped(site):
+    """Stopped for not renewing: past the grace period."""
+    return bool(site) and subscription_state(site)[0] in ("stopped", "delete")
+
+
+def _stopped(site_id):
+    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
+    return club_stopped(site)
+
+
 def staff_member(site_id, email):
     """The caller's Staff row in the club, or None: not on the staff, or
-    their access is disabled (Edit Access), which counts as not on it."""
-    member = _table("STAFF_TABLE_NAME").get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
-    if member and member.get("disabled") is True:
+    their access is disabled (Edit Access), which counts as not on it, or
+    the club is stopped for not renewing (its Club Managers renew from My
+    Clubs, which doesn't go through here)."""
+    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item") if site_id else None
+    # A row with no role we know (an old Scorekeeper-only one: not staff
+    # since 2026-12-27) isn't staff either.
+    if member and (member.get("disabled") is True or not staff_roles(member) or _stopped(site_id)):
         return None
     return member
 
 
 def access_blocked(site_id, email):
     """Whether an admin disabled this email's access to the club (Edit
-    Access). Checked before granting any family role."""
-    return bool(_table("ACCESS_BLOCKS_TABLE_NAME").get_item(Key={"site_id": site_id, "email": email}).get("Item"))
+    Access), or the club is stopped for not renewing. Checked before
+    granting any family role."""
+    return bool(db.access_blocks.get_item(Key={"site_id": site_id, "email": email}).get("Item")) \
+        or _stopped(site_id)
 
 
 # Families: the parent and `can_sign_in` contacts sign in as Parents of the
 # children (`player_ids`, one row per team) while `sign_in` isn't "off" and
 # `access_until` hasn't passed in the club's time zone. The Family index
 # finds them by email; the Families row is always re-checked.
-def _lower(value):
+def lower(value):
+    """Trimmed, lowercase text (emails)."""
     return str(value or "").strip().lower()
 
 
@@ -153,9 +274,48 @@ def store_for_sale(site, today):
 
 
 def family_sign_in_emails(family):
-    emails = {_lower((family.get("parent") or {}).get("email"))}
-    emails |= {_lower(c.get("email")) for c in family.get("contacts") or [] if c.get("can_sign_in") is True}
+    emails = {lower((family.get("parent") or {}).get("email"))}
+    emails |= {lower(c.get("email")) for c in family.get("contacts") or [] if c.get("can_sign_in") is True}
     return emails - {""}
+
+
+def clean_relationship(value, before=""):
+    """The pick-list value for `value` (any case), "" for none, or the old
+    free text unchanged when it isn't being changed. ValueError otherwise."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    for choice in RELATIONSHIPS:
+        if text.lower() == choice.lower():
+            return choice
+    if text == str(before or "").strip():
+        return text  # free text from before the pick list, kept until changed
+    raise ValueError("Pick the relationship from the list.")
+
+
+def spouse_count(contacts):
+    return sum(1 for c in contacts or [] if lower(c.get("relationship")) == "spouse")
+
+
+def family_head(family, email):
+    """The family's original parent (the one it was made for)."""
+    return lower((family.get("parent") or {}).get("email")) == lower(email)
+
+
+def sees_statement(family, email):
+    """The original parent, or a sign-in contact who is a Spouse, Mother or
+    Father: the family's statement, paying online, bill codes."""
+    if family_head(family, email):
+        return True
+    return any(lower(c.get("email")) == lower(email) and c.get("can_sign_in") is True
+               and str(c.get("relationship") or "").strip().title() in STATEMENT_RELATIONSHIPS
+               for c in family.get("contacts") or [])
+
+
+def sees_files(family, email):
+    """Family and player files: the original parent only (alternate contacts
+    don't see, download or add them)."""
+    return family_head(family, email)
 
 
 def family_signs_in(family, today):
@@ -201,20 +361,17 @@ def caller_families(site, email, pending=False):
         return []
     today = club_today(site)
     found = []
-    for link in _table("FAMILY_TABLE_NAME").query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
+    for link in db.family.query(KeyConditionExpression=Key("email").eq(email)).get("Items", []):
         if link.get("site_id") != site_id or link.get("kind") != "family":
             continue
-        family = _table("FAMILIES_TABLE_NAME").get_item(Key={"site_id": site_id, "family_id": link.get("ref_id")}).get("Item")
+        family = db.families.get_item(Key={"site_id": site_id, "family_id": link.get("ref_id")}).get("Item")
         if family and email in family_sign_in_emails(family) and (
                 family_open(family, today) or (pending and family_pending(family) and family_signs_in(family, today))):
             found.append(family)
     return found
 
 
-SIGN_IN_AGE = 13  # younger players need a parent's approval (COPPA)
-
-
-def _age(birth_date, today):
+def age(birth_date, today):
     try:
         born = datetime.strptime(str(birth_date), "%Y-%m-%d").date()
     except ValueError:
@@ -226,12 +383,8 @@ def player_may_sign_in(player, today):
     """A player signs in with their own email at 13 or older, or younger once
     a parent approves (`sign_in_allowed`). No birth date counts as younger.
     `today` is a date."""
-    age = _age(player.get("birth_date") or "", today)
-    return (age is not None and age >= SIGN_IN_AGE) or player.get("sign_in_allowed") is True
-
-
-# Sponsor level names every club starts with (no details).
-DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"]
+    years = age(player.get("birth_date") or "", today)
+    return (years is not None and years >= SIGN_IN_AGE) or player.get("sign_in_allowed") is True
 
 
 def sponsor_levels(site):
@@ -253,6 +406,21 @@ def sponsor_level(levels, sponsor):
     return next((lv for lv in levels if lv["level_id"] == tier), None) or next((lv for lv in levels if lv["name"] == tier), None)
 
 
+def buyable_levels(site, today):
+    """Levels someone can buy online (a Sponsor, decided 2026-12-26): with a
+    price, and not ended on `today` (ones still to start are bought ahead),
+    as the Sponsor packages block offers them."""
+    return [lv for lv in sponsor_levels(site)
+            if isinstance(lv.get("price_cents"), (int, Decimal)) and int(lv["price_cents"]) > 0
+            and not (valid_date(str(lv.get("end_date") or "")) and str(lv["end_date"]) < today)]
+
+
+def shown_sponsors(sponsors):
+    """Sponsors the website may show: not one bought online still waiting
+    for an admin to approve it (`approval` "pending")."""
+    return [s for s in sponsors if s.get("approval") != "pending"]
+
+
 def with_level_dates(site, sponsors):
     """Sponsors with the dates they show on the website: their level's.
     Dates of a sponsor's own, from before levels had them all, can only
@@ -268,13 +436,6 @@ def with_level_dates(site, sponsors):
     return rows
 
 
-MAX_TEAM_PARENTS = 6
-
-# No Players + Coaches group (messages Lambda) for teams of 13U and
-# younger: a division naming such an age ("13U", "U12", "U-10",
-# "Under 13", "12 & Under") never has one. Divisions without an age
-# ("Varsity", "") may. Same patterns in frontend/src/teams.js.
-PLAYERS_GROUP_MIN_AGE = 14
 _DIVISION_AGE_RES = [re.compile(p, re.IGNORECASE | re.ASCII) for p in (
     r"\b(\d{1,2})[ -]?u\b",
     r"\bu[ -]?(\d{1,2})\b",
@@ -299,24 +460,33 @@ def players_group_allowed(team):
     return age is None or age >= PLAYERS_GROUP_MIN_AGE
 
 
+def own_upload(site_id, url, email, sub=""):
+    """A photo this person uploaded: one of this club's uploads they made
+    (the Uploads catalog), or, from before per-club uploads, their own
+    folder."""
+    origin = os.environ["SITES_ORIGIN"]
+    name = r"[0-9a-f-]{36}\.(jpg|png|webp|gif)"
+    club = f"{origin}/uploads/{site_id}/"
+    if url.startswith(club) and re.fullmatch(r"([a-z]+/)?" + name, url[len(club):]):
+        row = db.uploads.get_item(Key={"site_id": site_id, "upload_key": url[len(origin) + 1:]}).get("Item")
+        return bool(row) and row.get("uploader") == email
+    legacy = f"{origin}/uploads/{sub}/"
+    return bool(sub) and url.startswith(legacy) and bool(re.fullmatch(name, url[len(legacy):]))
+
+
 def team_parent_ids(site_id, email, player_ids):
     """Resolve the optional team flag only for an active parent's linked children."""
     if not player_ids:
         return set()
-    assigned = {t["team_id"] for t in query_all(_table("TEAMS_TABLE_NAME"), site_id)
+    assigned = {t["team_id"] for t in query_all(db.teams, site_id)
                 if email in (t.get("team_parent_emails") or [])}
     if not assigned:
         return set()
-    players = _table("PLAYERS_TABLE_NAME")
+    players = db.players
     return assigned & {
         (players.get_item(Key={"site_id": site_id, "player_id": pid}).get("Item") or {}).get("team_id")
         for pid in player_ids
     }
-
-
-# Guardian extras on a family's parent and contacts: how they'd like to be
-# reached, and whether they're an emergency contact.
-PREFERS = ("email", "call", "text")
 
 
 def guardian_extras(value, existing=None):
@@ -359,17 +529,12 @@ def club_for_role(event, site_id, allowed=()):
     if not email:
         return None, json_response(401, {"error": "unauthorized"})
     member = staff_member(site_id, email)
-    site = _table("SITES_TABLE_NAME").get_item(Key={"site_id": site_id}).get("Item") if member else None
+    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if member else None
     if site is None:
         return None, json_response(404, {"error": "not found"})
     if not staff_roles(member) & (RUNS_CLUB | set(allowed)):
         return None, json_response(403, {"error": "Your role in this club can't do that."})
     return site, None
-
-
-# Club Info `file_retention_days`: how long deleted player and family files
-# are kept before a daily run erases them for good ("" = keep forever).
-FILE_RETENTION_DAYS = ("30", "90", "365", "1095", "2555")
 
 
 def keep_preview(row, field):
@@ -478,9 +643,6 @@ def club_lock(table, site_id, field):
                 raise
 
 
-ROSTER_FIELDS = ("number", "position", "grade", "height", "weight")
-
-
 def apply_roster(player, body):
     """Shared validation for admin and parent edits. Preserve jersey zeroes."""
     for field, size, message in (
@@ -490,7 +652,7 @@ def apply_roster(player, body):
     ):
         if field in body:
             value = str(body[field] if body[field] is not None else "").strip()
-            if value and not re.fullmatch(r"[0-9]{1,%d}" % size, value):
+            if value and not re.fullmatch(rf"[0-9]{{1,{size}}}", value):
                 return message
             player[field] = value
     for field, limit in (("position", 30), ("height", 12)):
@@ -512,17 +674,6 @@ def save_player(dynamodb, player, before, after, *, actor, original=None, delete
     return _commit_links(dynamodb, actions, "Could not save the player. Reload and try again.")
 
 
-# One person across teams and seasons (docs/architecture.md, People): each
-# Players row (one per team) points to a person (`person_id`; a row without
-# one is its own person, id = its player_id). The **People** row holds the
-# person's shared profile; every write to a row copies these fields to the
-# person's other rows (with their sign-in links) and to People, so rosters,
-# renderers and family links keep reading rows. Number and position stay
-# per team.
-PERSON_FIELDS = ("first_name", "last_name", "birth_date", "birth_date_public", "email", "contact_email", "phone", "photo",
-                 "photo_preview", "bio", "grade", "height", "weight", "sign_in_allowed", "hide_contact")
-
-
 def person_of(player):
     return str(player.get("person_id") or player.get("player_id") or "")
 
@@ -532,8 +683,9 @@ def person_rows(players_table, site_id, person_id):
     return [p for p in query_all(players_table, site_id) if person_of(p) == person_id]
 
 
-def _row_links(player):
-    own = str(player.get("email") or "").strip().lower()
+def player_links(player):
+    """The Family index links a player row holds: the player's own email."""
+    own = lower(player.get("email"))
     return {"player": {own} if own else set()}
 
 
@@ -552,14 +704,14 @@ def sync_person(dynamodb, player, actor):
         if not patch:
             continue
         updated = {**row, **patch}
-        if save_player(dynamodb, updated, _row_links(row), _row_links(updated), actor=actor, original=row) is None:
+        if save_player(dynamodb, updated, player_links(row), player_links(updated), actor=actor, original=row) is None:
             changed.append(updated)
     if os.environ.get("PEOPLE_TABLE_NAME"):
         ids = sorted({r["player_id"] for r in rows} | {player["player_id"]})
         dynamodb.Table(os.environ["PEOPLE_TABLE_NAME"]).put_item(Item={
             "site_id": site_id, "person_id": person_id, "player_ids": ids,
             **{k: player[k] for k in PERSON_FIELDS if k in player},
-            "updated_at": int(time.time() * 1000), "updated_by": actor})
+            "updated_at": now_ms(), "updated_by": actor})
     return changed
 
 
@@ -600,8 +752,8 @@ def _linked_actions(table_env, id_field, row, before, after, delete, actor, orig
     table = os.environ["FAMILY_TABLE_NAME"]
     for kind in before.keys() | after.keys():
         link = f"{site_id}#{kind}#{ref_id}"
-        for email in before.get(kind, set()) - after.get(kind, set()):
-            actions.append({"Delete": {"TableName": table, "Key": {"email": email, "link": link}}})
+        actions.extend({"Delete": {"TableName": table, "Key": {"email": email, "link": link}}}
+                       for email in before.get(kind, set()) - after.get(kind, set()))
         for email in after.get(kind, set()):
             item = {"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": ref_id}
             actions.append({"Put": {"TableName": table, "Item": item}})
@@ -731,11 +883,6 @@ def app_link(hash_route=""):
 #   name the club and say how to stop. Late or early (before 8am, from 9pm
 #   club time) they still go, with a warning (sms_quiet_warning) for the
 #   sender, who can schedule them instead.
-PLATFORM = "*"
-SMS_CONSENT_TEXT = ("I agree to receive text messages from {club} about my family's teams, schedules and registrations "
-                    "through Site Builder. Message frequency varies. Message and data rates may apply. "
-                    "Reply STOP to opt out, HELP for help.")
-SMS_HOURS = (8, 21)  # outside 8:00-20:59 club time, senders get a warning
 
 
 def normalize_phone(value):
@@ -750,7 +897,7 @@ def contact_pref(site_id, address):
     table = os.environ.get("CONTACT_PREFS_TABLE_NAME")
     if not table or not address:
         return {}
-    return _table("CONTACT_PREFS_TABLE_NAME").get_item(Key={"site_id": site_id, "address": address}).get("Item") or {}
+    return db.contact_prefs.get_item(Key={"site_id": site_id, "address": address}).get("Item") or {}
 
 
 @functools.cache
@@ -913,7 +1060,7 @@ def publish_blocked(site):
 
 def club_staff_emails(site_id, roles):
     """Enabled staff of the club holding any of `roles`."""
-    return [m["email"] for m in query_all(_table("STAFF_TABLE_NAME"), site_id)
+    return [m["email"] for m in query_all(db.staff, site_id)
             if not m.get("disabled") and staff_roles(m) & set(roles)]
 
 
@@ -927,20 +1074,173 @@ def club_staff_emails(site_id, roles):
 # Something that didn't go through but matters (a declined card, a second try
 # at paying the same thing) is logged when the handler's response has `audit`:
 # {outcome, reason, ...}, kept on the row. It never reaches the caller.
-AUDIT_METHODS = ("POST", "PUT", "DELETE")
+
+def _logged(event, response, module):
+    """Writes the response's audit line (if any), then returns it."""
+    note = response.pop("audit", None) if isinstance(response, dict) else None
+    try:
+        _audit(event, response, module, note)
+    except Exception as e:  # noqa: BLE001 - logging never fails the request
+        print(json.dumps({"audit_failed": repr(e)}))
+    return response
 
 
-def audited(handler):
-    @functools.wraps(handler)
-    def wrapper(event, context):
-        response = handler(event, context)
-        note = response.pop("audit", None) if isinstance(response, dict) else None
+# ---- Routes: each Lambda lists its routes instead of branching ----
+#
+#   api = common.Api(__name__)
+#
+#   @api.route("PUT /sites/{site_id}/news/{post_id}", who=("content_editor",))
+#   def update(req):
+#       post = req.get_or_404(db.news, post_id=req.params["post_id"])
+#       ...
+#       return 200, post
+#
+#   handler = api
+#
+# A route is API Gateway's own `routeKey` (infra/api.tf). `who` is required,
+# so no route is open by accident: a tuple of staff roles (Admins always;
+# not on the staff = 404, the wrong role = 403, `req.site` set), SIGNED_IN
+# (any verified email), PUBLIC (no sign-in), or a function of the request
+# that returns the site or raises: `staff(...)` (roles, with its own 403
+# message; sets `req.member` and `req.roles`), `club_exists` (any signed-in
+# person: the route decides), or the handler's own, which may keep what it
+# looked up on the request. Every route but PUBLIC ones needs a
+# verified email first (401). A route returns (status, body) or a
+# json_response, or raises an HttpError (Bad, Forbidden, NotFound, ...),
+# answered as {"error": message}. Jobs (`@api.job("monthly_fees")`) run only
+# on a direct invoke ({"monthly_fees": true}, no requestContext); with
+# `payload=True` the value is data, not just true ({"site_id": "..."}). The
+# audit log is written for every answer (_logged).
+
+SIGNED_IN = "signed in"
+PUBLIC = "public"
+
+
+class HttpError(Exception):
+    """Raised in a route: answered as {"error": message, **extra}."""
+    status, default = 400, "bad request"
+
+    def __init__(self, message=None, **extra):
+        super().__init__(message or self.default)
+        self.message, self.extra = message or self.default, extra
+
+
+class Bad(HttpError):
+    status, default = 400, "bad request"
+
+
+class Unauthorized(HttpError):
+    status, default = 401, "unauthorized"
+
+
+class Forbidden(HttpError):
+    status, default = 403, "Your role in this club can't do that."
+
+
+class NotFound(HttpError):
+    status, default = 404, "not found"
+
+
+class Conflict(HttpError):
+    status, default = 409, "conflict"
+
+
+class Request:
+    """One API call: method, route, path ids, query, body, caller."""
+
+    def __init__(self, event):
+        self.event = event
+        self.method = ((event.get("requestContext") or {}).get("http") or {}).get("method")
+        self.route = event.get("routeKey") or ""
+        self.params = event.get("pathParameters") or {}
+        self.query = event.get("queryStringParameters") or {}
+        self.site_id = self.params.get("site_id")
+        self.site = None  # what `who` returned
+        self.member, self.roles = None, frozenset()  # set by staff(...)
+
+    @functools.cached_property
+    def body(self):
+        return json_body(self.event)
+
+    @functools.cached_property
+    def email(self):
+        return caller_email(self.event)
+
+    def get_or_404(self, table, **key):
+        """The club's row with this key (site_id added), or NotFound."""
+        item = table.get_item(Key={"site_id": self.site_id, **key}).get("Item") if all(key.values()) else None
+        if item is None:
+            raise NotFound()
+        return item
+
+
+def club_exists(req):
+    """`who`: anyone signed in, if there is such a club."""
+    site = db.sites.get_item(Key={"site_id": req.site_id}).get("Item") if req.site_id else None
+    if not site:
+        raise NotFound()
+    return site
+
+
+def staff(*roles, error=None):
+    """`who`: staff with one of these roles (Admins always), as a tuple of
+    roles does, but with `req.member` and `req.roles` set, and `error` as the
+    403's message."""
+    def who(req):
+        member = staff_member(req.site_id, req.email) if req.site_id else None
+        if member is None:
+            raise NotFound()
+        site = club_exists(req)
+        req.member, req.roles = member, staff_roles(member)
+        if not req.roles & (RUNS_CLUB | set(roles)):
+            raise Forbidden(error)
+        return site
+    return who
+
+
+class Api:
+    def __init__(self, module):
+        self.module, self.routes, self.jobs = module, {}, {}
+
+    def route(self, key, *, who):
+        def add(fn):
+            if key in self.routes:
+                raise ValueError(f"route listed twice: {key}")
+            self.routes[key] = (fn, who)
+            return fn
+        return add
+
+    def job(self, name, *, payload=False):
+        def add(fn):
+            self.jobs[name] = (fn, payload)
+            return fn
+        return add
+
+    def __call__(self, event, context):
+        if "requestContext" not in event:  # a direct invoke: only IAM principals
+            for name, (fn, payload) in self.jobs.items():
+                if event.get(name) is True or (payload and event.get(name) is not None):
+                    return fn(event)
+            return json_response(400, {"error": "unsupported request"})
+        return _logged(event, self._answer(Request(event)), self.module)
+
+    def _answer(self, req):
+        fn, who = self.routes.get(req.route, (None, None))
         try:
-            _audit(event, response, handler.__module__, note)
-        except Exception as e:  # noqa: BLE001 - logging never fails the request
-            print(json.dumps({"audit_failed": repr(e)}))
-        return response
-    return wrapper
+            if who != PUBLIC and not req.email:
+                raise Unauthorized()
+            if fn is None:
+                raise Bad("unsupported request")
+            if isinstance(who, tuple):
+                req.site, error = club_for_role(req.event, req.site_id, allowed=who)
+                if error:
+                    return error
+            elif callable(who):
+                req.site = who(req)
+            out = fn(req)
+        except HttpError as e:
+            return json_response(e.status, {"error": e.message, **e.extra})
+        return json_response(*out) if isinstance(out, tuple) else out
 
 
 def _audit(event, response, module, note=None):
@@ -960,7 +1260,7 @@ def _audit(event, response, module, note=None):
     except (TypeError, ValueError):
         body = {}
     now = datetime.now(timezone.utc)
-    _table("AUDIT_TABLE_NAME").put_item(Item={
+    db.audit.put_item(Item={
         "site_id": site_id,
         "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
         "at": int(now.timestamp() * 1000),

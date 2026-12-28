@@ -1,5 +1,7 @@
 // A team's name in pickers, with its division when set ("Black (14U)"): clubs
 // reuse names across age groups.
+import { DIVISIONS, PLAYERS_GROUP_MIN_AGE, PREFERS } from "./constants.js";
+
 export function teamLabel(team) {
   const name = team?.name || "";
   const division = (team?.division || "").trim();
@@ -9,7 +11,6 @@ export function teamLabel(team) {
 // No Players + Coaches group for teams of 13U and younger: a division naming
 // such an age ("13U", "U12", "U-10", "Under 13", "12 & Under"). Same
 // patterns as players_group_allowed in backend/common/common.py.
-export const PLAYERS_GROUP_MIN_AGE = 14;
 const DIVISION_AGE_RES = [/\b(\d{1,2})[ -]?u\b/i, /\bu[ -]?(\d{1,2})\b/i, /\bunder[ -]?(\d{1,2})\b/i, /\b(\d{1,2}) ?(?:&|and) ?under\b/i];
 
 export function divisionAge(division) {
@@ -28,7 +29,6 @@ export function playersGroupAllowed(team) {
 
 // The divisions teams and programs pick from. `kept`: others to offer too (a
 // program's older ones that children are registered in).
-export const DIVISIONS = Array.from({ length: 11 }, (_, i) => `${i + 7}U`);
 export const divisionOptions = (...kept) =>
   [...new Set([...DIVISIONS, ...kept.filter(Boolean)])].map((name) => [name, name]);
 
@@ -45,9 +45,6 @@ export function teamsFor(program, division, teams = []) {
   return [exact, exact.length || age === null ? [] : rest.filter((t) => divisionAge(t.division) === age)];
 }
 
-// Guardian extras (common.guardian_extras): how a parent or contact would
-// like to be reached, and whether they're an emergency contact.
-export const PREFERS = [["", "No preference"], ["email", "Email"], ["call", "Phone call"], ["text", "Text message"]];
 export const prefersLabel = (value) => (PREFERS.find(([k]) => k && k === value) || [])[1] || "";
 export const guardianExtraFields = (half = true) => [
   { name: "prefers", label: "Best way to reach", type: "select", options: PREFERS, half },

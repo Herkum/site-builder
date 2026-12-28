@@ -6,4 +6,5 @@ window.APP_CONFIG = {
   logoutUri: "${logout_uri}",
   sitesOrigin: "${sites_origin}",
   signInProviders: ${sign_in_providers},
+  clubPriceCents: ${club_price_cents},
 };

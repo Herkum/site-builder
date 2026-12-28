@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api.js";
-import { ALL, CLUB, allGroups, allPeople, canReply, filterInbox, inboxOf, peopleIn, placeLabel, sharedBy, subjectOf, withSubject } from "../mail.js";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { formatDate } from "./ClubSections.jsx";
+import {
+  ALL_GROUPS, CLUB_INBOX, FILE_ACCEPT, MAX_BODY, MAX_FILES, MAX_SUBJECT, allGroups, allPeople, api, canReply,
+  filterInbox, formatDate, inboxOf, peopleIn, placeLabel, sharedBy, subjectOf, withSubject,
+} from "../common.js";
+import { BandTabs, ConfirmModal, IconButton, IconLabel, InfoTip, Modal, SectionBand } from "./ui.js";
 import { Announcements, Composer, ListsModal, results, whenLabel } from "./SendMessage.jsx";
 import ContactPreferences from "./ContactPreferences.jsx";
-import { BandTabs, SectionBand } from "./HomeLook.jsx";
-import { IconButton, IconLabel } from "./Icons.jsx";
-import { InfoTip } from "./InfoTip.jsx";
 import RecipientPicker from "./RecipientPicker.jsx";
 
 // Messages (the messages Lambda decides who reads and posts what), in tabs:
@@ -29,10 +27,6 @@ const WHO_READS = {
   direct: "Just the people in it, Club Managers and Admins.",
 };
 const whoReads = (channel) => WHO_READS[channel.kind === "direct" ? "direct" : channel.id];
-const MAX_BODY = 2000;
-const MAX_SUBJECT = 120;
-const MAX_FILES = 5;
-const ATTACH_ACCEPT = "application/pdf,image/jpeg,image/png";
 const REFRESH_MS = 30000;
 
 function fileSize(bytes) {
@@ -74,7 +68,7 @@ function FilePicker({ files: { files, add, remove } }) {
   const pickRef = useRef(null);
   return (
     <div className="mail-files">
-      <input ref={pickRef} type="file" hidden multiple accept={ATTACH_ACCEPT} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+      <input ref={pickRef} type="file" hidden multiple accept={FILE_ACCEPT} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
       <IconButton icon="clip" label="Attach files: PDF, JPEG or PNG up to 10 MB, 5 per message" className="outline" disabled={files.length >= MAX_FILES}
         onClick={() => pickRef.current?.click()} />
       {files.length > 0 && (
@@ -110,7 +104,7 @@ function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const all = group === ALL;
+  const all = group === ALL_GROUPS;
   const done = useRef(new Set()); // what it reached, if it goes out as several and some failed
   const [teamId, channelId] = all ? [] : group.split("/");
   const place = book.find((t) => t.team.team_id === teamId);
@@ -151,21 +145,19 @@ function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
     <Modal title="New message" onClose={onClose} wide
       footer={
         <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={send} disabled={busy || (canAttach && files.uploading) || !(all || channel) || picked?.length === 0 || !subject.trim() || !(body.trim() || (canAttach && files.ids.length))}>
+          {error ? <span className="error-text">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={send} disabled={busy || (canAttach && files.uploading) || !(all || channel) || picked?.length === 0 || !subject.trim() || !(body.trim() || (canAttach && files.ids.length))}>
             {busy ? "Sending…" : "Send"}
           </button>
         </>
       }>
       <div className="field-grid">
         <label className="field half">
-          <span className="label-with-tip">Group {(all || channel) && (
-            <InfoTip>{all ? "Everyone in all your groups. Each group gets its own copy, so its replies stay with it." : whoReads(channel)}</InfoTip>
-          )}</span>
+          <span className="label-with-tip">Group {all || channel ? <InfoTip>{all ? "Everyone in all your groups. Each group gets its own copy, so its replies stay with it." : whoReads(channel)}</InfoTip> : null}</span>
           <select value={group} disabled={done.current.size > 0} onChange={(e) => { setGroup(e.target.value); setPicked(null); files.clear(); }}>
             <option value="" disabled>Pick a group</option>
-            {book.flatMap((t) => t.groups).length > 1 && <option value={ALL}>All groups</option>}
+            {book.flatMap((t) => t.groups).length > 1 && <option value={ALL_GROUPS}>All groups</option>}
             {book.length === 1
               ? book[0].groups.map((c) => <option key={c.id} value={`${book[0].team.team_id}/${c.id}`}>{c.label}</option>)
               : book.map(({ team, groups }) => (
@@ -189,7 +181,7 @@ function NewMessage({ siteId, book, threads, maxRecipients, onSent, onClose }) {
         <span>Message</span>
         <textarea rows={8} maxLength={MAX_BODY} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
-      {canAttach && <FilePicker files={files} />}
+      {canAttach ? <FilePicker files={files} /> : null}
     </Modal>
   );
 }
@@ -213,7 +205,7 @@ function Mail({ m, folded, onToggle, onRemove, onDownload }) {
       <header>
         <button type="button" className="mail-from" onClick={onToggle} aria-expanded={true}>
           <strong>{name}</strong>
-          {m.author_role && <span className="pill">{m.author_role}</span>}
+          {m.author_role ? <span className="pill">{m.author_role}</span> : null}
         </button>
         <span className="muted">{time}</span>
         {onRemove && !m.removed && <IconButton icon="trash" label="Remove message" className="danger" onClick={onRemove} />}
@@ -222,12 +214,12 @@ function Mail({ m, folded, onToggle, onRemove, onDownload }) {
         <p className="muted message-removed">{m.removed_by === "admin" ? "Removed by a Club Manager or Admin." : "Removed by the writer."}</p>
       ) : (
         <>
-          {m.body && <p className="message-body">{m.body}</p>}
+          {m.body ? <p className="message-body">{m.body}</p> : null}
           {m.attachments?.length > 0 && (
             <ul className="message-files">
               {m.attachments.map((a) => (
                 <li key={a.id}>
-                  <button className="btn btn-sm" onClick={() => onDownload(a)}>{a.name}</button>
+                  <button type="button" className="btn btn-sm" onClick={() => onDownload(a)}>{a.name}</button>
                   <span className="muted small">{fileSize(a.size)}</span>
                 </li>
               ))}
@@ -266,10 +258,11 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
     // new ones leave alone what the reader folded.
     const last = page.messages.at(-1);
     const fresh = page.messages.filter((m) => !known.current.has(m.message_id) && (m === last || !("read_to" in page) || m.message_id > page.read_to));
-    page.messages.forEach((m) => known.current.add(m.message_id));
+    page.messages.forEach((m) => { known.current.add(m.message_id); });
     setOpen((prev) => new Set([...(prev || []), ...fresh.map((m) => m.message_id)]));
   }, [siteId, team.team_id, channel.id, thread]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when the channel (load) changes; onChanged is the parent's callback
   useEffect(() => {
     load().then(onChanged, (e) => setError(e.message));
     const id = setInterval(() => document.visibilityState === "visible" && load().catch(() => {}), REFRESH_MS);
@@ -335,7 +328,7 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
             </span>
           </div>
         </div>
-        {folded > 0 && <button className="btn btn-sm" onClick={() => setOpen(new Set(messages.map((m) => m.message_id)))}>Open all</button>}
+        {folded > 0 && <button type="button" className="btn btn-sm" onClick={() => setOpen(new Set(messages.map((m) => m.message_id)))}>Open all</button>}
       </header>
       {team.state === "closed" && (
         <p className="message-closed">
@@ -343,7 +336,7 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
         </p>
       )}
       <div className="mail-list" aria-live="polite">
-        {more && <button className="btn btn-sm message-older" onClick={() => loadOlder().catch((e) => setError(e.message))}>Earlier messages</button>}
+        {more ? <button type="button" className="btn btn-sm message-older" onClick={() => loadOlder().catch((e) => setError(e.message))}>Earlier messages</button> : null}
         {messages === null && !error && <p className="muted">Loading…</p>}
         {messages?.map((m) => (
           <Mail key={m.message_id} m={m} folded={!open?.has(m.message_id)} onToggle={() => toggle(m.message_id)}
@@ -351,7 +344,7 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
             onDownload={(a) => api.downloadMessageFile(siteId, team.team_id, channel.id, m.message_id, a.id).catch((err) => setError(err.message))} />
         ))}
       </div>
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
       {canReply(row) && messages && (
         <form className="mail-reply" onSubmit={reply}>
           <label className="field">
@@ -363,15 +356,13 @@ function Thread({ siteId, row, admin, onBack, onChanged }) {
           </label>
           <div className="message-compose-bar">
             {channel.can_attach ? <FilePicker files={files} /> : <span />}
-            <button className="btn btn-primary" disabled={!ready}>{busy ? "Sending…" : "Reply"}</button>
+            <button type="submit" className="btn btn-primary" disabled={!ready}>{busy ? "Sending…" : "Reply"}</button>
           </div>
         </form>
       )}
-      {removing && (
-        <ConfirmModal title="Remove message" confirmLabel="Remove" error={removeError}
+      {removing ? <ConfirmModal title="Remove message" confirmLabel="Remove" error={removeError}
           message="Its text is removed for everyone. The message's place stays, marked as removed."
-          onConfirm={remove} onClose={() => setRemoving(null)} />
-      )}
+          onConfirm={remove} onClose={() => setRemoving(null)} /> : null}
     </section>
   );
 }
@@ -386,7 +377,7 @@ function Inbox({ rows, teams, admin, view, setView, onOpen }) {
           <select aria-label="Show" value={view.show} onChange={(e) => setView({ ...view, show: e.target.value })}>
             <option value="">All messages</option>
             <option value="unread">Unread</option>
-            {admin && <option value="mine">Sent to me</option>}
+            {admin ? <option value="mine">Sent to me</option> : null}
             {teams.length > 1 && teams.map((t) => <option key={t.team_id} value={t.team_id}>{[t.name, t.division].filter(Boolean).join(" · ")}</option>)}
           </select>
           <input type="search" aria-label="Find a message" placeholder="Find" value={view.find} onChange={(e) => setView({ ...view, find: e.target.value })} />
@@ -413,7 +404,7 @@ function Inbox({ rows, teams, admin, view, setView, onOpen }) {
                     <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(r); }} aria-label={`${subjectOf(r)}${r.unread ? ", unread" : ""}`}>
                       {subjectOf(r)}
                     </button>
-                    {r.files && <IconLabel className="grid-icon" icon="clip" label="Has files" />}
+                    {r.files ? <IconLabel className="grid-icon" icon="clip" label="Has files" /> : null}
                     {r.snippet && r.snippet !== subjectOf(r) && <span className="mail-snippet">{r.snippet}</span>}
                   </span>
                 </td>
@@ -447,7 +438,7 @@ export default function Messages({ siteId, site, startTab }) {
     () =>
       api.getMessages(siteId).then((found) => {
         const inbox = { id: "inbox", label: "Announcements", kind: "inbox", joined: true, can_post: false, ...found.inbox };
-        const club = { team_id: CLUB, name: site?.name || "Club", state: "open", roles: [], people: [], channels: [inbox] };
+        const club = { team_id: CLUB_INBOX, name: site?.name || "Club", state: "open", roles: [], people: [], channels: [inbox] };
         setData({ ...found, teams: [...(found.inbox ? [club] : []), ...found.teams] });
       }, (e) => {
         if (e.status === 404) setData({ teams: [], admin: false });
@@ -499,14 +490,14 @@ export default function Messages({ siteId, site, startTab }) {
         tip={data.admin ? "Messages from every team, and the club's announcements." : "Messages with your teams, and the club's announcements. Club Managers and Admins can read every message."}
         actions={
           <>
-            {canSend && outbox?.club && <button className="home-band-button" onClick={() => setLists(true)}>Lists</button>}
-            {canSend && outbox && <button className="home-band-button" onClick={() => { setNotice(""); setComposing({ row: null }); }}>+ New announcement</button>}
-            {book.length > 0 && <button className="home-band-button solid" onClick={() => { setNotice(""); setWriting(true); }}>+ New message</button>}
+            {canSend && outbox?.club ? <button type="button" className="home-band-button" onClick={() => setLists(true)}>Lists</button> : null}
+            {canSend && outbox ? <button type="button" className="home-band-button" onClick={() => { setNotice(""); setComposing({ row: null }); }}>+ New announcement</button> : null}
+            {book.length > 0 && <button type="button" className="home-band-button solid" onClick={() => { setNotice(""); setWriting(true); }}>+ New message</button>}
           </>
         }>
         <BandTabs label="Messages" value={shown} onChange={(t) => go(t)} tabs={tabs} />
       </SectionBand>
-      {notice && <p className="muted" role="status">{notice}</p>}
+      {notice ? <p className="muted" role="status">{notice}</p> : null}
       {shown === "notify" && <ContactPreferences siteId={siteId} missing={noChoices} />}
       {shown === "sent" && (outbox
         ? <Announcements siteId={siteId} data={outbox} onEdit={(row) => { setNotice(""); setComposing({ row }); }} onChanged={put} />
@@ -514,26 +505,22 @@ export default function Messages({ siteId, site, startTab }) {
       {shown === "inbox" && (open
         ? <Thread key={open.key} siteId={siteId} row={open} admin={data.admin} onBack={() => go("inbox")} onChanged={load} />
         : <Inbox rows={rows} teams={data.teams} admin={data.admin} view={view} setView={setView} onOpen={(r) => go("inbox", r.key)} />)}
-      {writing && (
-        <NewMessage siteId={siteId} book={book} threads={!!data.threads} maxRecipients={data.max_recipients || 1} onClose={() => setWriting(false)}
+      {writing ? <NewMessage siteId={siteId} book={book} threads={!!data.threads} maxRecipients={data.max_recipients || 1} onClose={() => setWriting(false)}
           onSent={async (key, said = "") => {
             setWriting(false);
             await load();
             go("inbox", key);
             setNotice(said);
-          }} />
-      )}
-      {composing && (
-        <Composer siteId={siteId} data={outbox} row={composing.row} onClose={() => setComposing(null)}
+          }} /> : null}
+      {composing ? <Composer siteId={siteId} data={outbox} row={composing.row} onClose={() => setComposing(null)}
           onSaved={(row) => {
             put(row);
             setComposing(null);
             go("sent");
             setNotice(row.status === "sent" ? `Sent: ${results(row)}.` : `Scheduled for ${whenLabel(row.send_at)}.`);
             load();
-          }} />
-      )}
-      {lists && <ListsModal siteId={siteId} data={outbox} onClose={() => setLists(false)} onSaved={() => { setLists(false); loadOutbox(); }} />}
+          }} /> : null}
+      {lists ? <ListsModal siteId={siteId} data={outbox} onClose={() => setLists(false)} onSaved={() => { setLists(false); loadOutbox(); }} /> : null}
     </div>
   );
 }

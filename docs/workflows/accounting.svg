@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="648" viewBox="0 0 1344 648" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Accounting workflow">
+<title>Accounting workflow</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker></defs>
+<rect width="1344" height="648" fill="#ffffff"/>
+<rect width="1344" height="74" fill="#b45309"/>
+<text x="24" y="32" font-size="22" font-weight="700" fill="#ffffff">Accounting</text>
+<text x="24" y="56" font-size="13" fill="#ffffff" fill-opacity="0.9">Staff role granted only by an Admin: money. All of Billing; deciding registrations.</text>
+<rect x="24" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#b45309" stroke-width="1.5"/>
+<text x="140.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Get access</text>
+<line x1="260" y1="115" x2="286" y2="115" stroke="#b45309" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="24" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="162" r="10" fill="#b45309"/>
+<text x="40" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="58" y="167" font-size="13" fill="#0f172a">An Admin adds you with</text>
+<text x="58" y="184" font-size="13" fill="#0f172a">Accounting</text>
+<text x="58" y="201" font-size="11" fill="#64748b">Edit Access</text>
+<rect x="24" y="225" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="243" r="10" fill="#b45309"/>
+<text x="40" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="58" y="248" font-size="13" fill="#0f172a">Invite email; sign in</text>
+<text x="58" y="265" font-size="11" fill="#64748b">Email, Sign-in</text>
+<rect x="290" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#b45309" stroke-width="1.5"/>
+<text x="406.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Registration</text>
+<line x1="526" y1="115" x2="552" y2="115" stroke="#b45309" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="290" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="162" r="10" fill="#b45309"/>
+<text x="306" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="324" y="167" font-size="13" fill="#0f172a">Discount codes: amount or</text>
+<text x="324" y="184" font-size="13" fill="#0f172a">percent, limits</text>
+<text x="324" y="201" font-size="11" fill="#64748b">Registration › Discount codes</text>
+<rect x="290" y="225" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="243" r="10" fill="#b45309"/>
+<text x="306" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="324" y="248" font-size="13" fill="#0f172a">Read registrations; see</text>
+<text x="324" y="265" font-size="13" fill="#0f172a">what's paid</text>
+<text x="324" y="282" font-size="11" fill="#64748b">Registration</text>
+<rect x="290" y="306" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="324" r="10" fill="#b45309"/>
+<text x="306" y="328" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="324" y="329" font-size="13" fill="#0f172a">Accept, waitlist, decline</text>
+<text x="324" y="346" font-size="13" fill="#0f172a">registrations; notes</text>
+<text x="324" y="363" font-size="11" fill="#64748b">Registration</text>
+<rect x="556" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#b45309" stroke-width="1.5"/>
+<text x="672.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Billing</text>
+<line x1="792" y1="115" x2="818" y2="115" stroke="#b45309" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="556" y="144" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="162" r="10" fill="#b45309"/>
+<text x="572" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="590" y="167" font-size="13" fill="#0f172a">Bill a team or every family</text>
+<text x="590" y="184" font-size="11" fill="#64748b">Billing</text>
+<rect x="556" y="208" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="226" r="10" fill="#b45309"/>
+<text x="572" y="230" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="590" y="231" font-size="13" fill="#0f172a">Record payments, credits,</text>
+<text x="590" y="248" font-size="13" fill="#0f172a">refunds; void with a reason</text>
+<text x="590" y="265" font-size="11" fill="#64748b">Billing</text>
+<rect x="556" y="289" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="307" r="10" fill="#b45309"/>
+<text x="572" y="311" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="590" y="312" font-size="13" fill="#0f172a">Recurring bills and overdue</text>
+<text x="590" y="329" font-size="13" fill="#0f172a">reminders</text>
+<text x="590" y="346" font-size="11" fill="#64748b">Billing › Recurring</text>
+<rect x="556" y="370" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="388" r="10" fill="#b45309"/>
+<text x="572" y="392" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="590" y="393" font-size="13" fill="#0f172a">Receipts, CSV, store sales,</text>
+<text x="590" y="410" font-size="13" fill="#0f172a">gifts, carts</text>
+<text x="590" y="427" font-size="11" fill="#64748b">Billing</text>
+<rect x="822" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#b45309" stroke-width="1.5"/>
+<text x="938.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Follow up</text>
+<rect x="822" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="838" cy="162" r="10" fill="#b45309"/>
+<text x="838" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<text x="856" y="167" font-size="13" fill="#0f172a">Tasks: overdue balances,</text>
+<text x="856" y="184" font-size="13" fill="#0f172a">refunds to decide</text>
+<text x="856" y="201" font-size="11" fill="#64748b">Tasks</text>
+<rect x="1088" y="98" width="232" height="34" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="1204.0" y="120" font-size="14" font-weight="700" fill="#475569" text-anchor="middle">Can see (read-only)</text>
+<rect x="1088" y="144" width="232" height="52" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="162" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="162" r="2.5" fill="#64748b"/>
+<text x="1122" y="167" font-size="13" fill="#334155">Programs, with their fees</text>
+<text x="1122" y="184" font-size="11" fill="#64748b">Registration</text>
+<rect x="1088" y="208" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="226" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="226" r="2.5" fill="#64748b"/>
+<text x="1122" y="231" font-size="13" fill="#334155">Registrations and their</text>
+<text x="1122" y="248" font-size="13" fill="#334155">status</text>
+<text x="1122" y="265" font-size="11" fill="#64748b">Registration</text>
+<rect x="1088" y="289" width="232" height="52" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="307" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="307" r="2.5" fill="#64748b"/>
+<text x="1122" y="312" font-size="13" fill="#334155">Seasons</text>
+<text x="1122" y="329" font-size="11" fill="#64748b">Registration › Seasons</text>
+<rect x="1088" y="353" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="371" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="371" r="2.5" fill="#64748b"/>
+<text x="1122" y="376" font-size="13" fill="#334155">Families (for registration</text>
+<text x="1122" y="393" font-size="13" fill="#334155">and billing)</text>
+<text x="1122" y="410" font-size="11" fill="#64748b">Registration, Billing</text>
+<rect x="1088" y="434" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="452" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="452" r="2.5" fill="#64748b"/>
+<text x="1122" y="457" font-size="13" fill="#334155">Club Info, teams, public</text>
+<text x="1122" y="474" font-size="13" fill="#334155">rosters</text>
+<text x="1122" y="491" font-size="11" fill="#64748b">Club data</text>
+<rect x="1088" y="515" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="533" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="533" r="2.5" fill="#64748b"/>
+<text x="1122" y="538" font-size="13" fill="#334155">Their own club</text>
+<text x="1122" y="555" font-size="13" fill="#334155">announcements</text>
+<text x="1122" y="572" font-size="11" fill="#64748b">Messages</text>
+<rect x="24" y="608" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="50" y="620" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
+<rect x="284" y="608" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="310" y="620" font-size="12" fill="#334155">Planned, not built yet</text>
+<rect x="484" y="608" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="510" y="620" font-size="12" fill="#334155">Can see, can't change</text>
+</svg>

@@ -1,14 +1,11 @@
-import os
 import uuid
 
-import boto3
 from boto3.dynamodb.conditions import Key
 
-from common import (audited, club_for_role, json_body, json_response, refresh_site)
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-locations_table = dynamodb.Table(os.environ["LOCATIONS_TABLE_NAME"])
-schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+api = common.Api(__name__)
 
 # Saved venues: schedule rows point at one by location_id, resolved at render
 # time, so a rename updates every row. `address` is the whole line (maps, the
@@ -16,6 +13,7 @@ schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
 # when they're sent. Locations from before the parts have the line only.
 TEXT_LIMITS = {"name": 100, "address": 200}
 PART_LIMITS = {"street": 100, "city": 60, "state": 20, "zip": 12}
+EDITORS = ("content_editor",)  # and Admins
 
 
 def _apply_fields(location, body):
@@ -31,46 +29,35 @@ def _apply_fields(location, body):
         for part in PART_LIMITS:  # typed as one line: its old parts are wrong now
             location.pop(part, None)
     if not location.get("name"):
-        return "Give the location a name."
-    return None
+        raise common.Bad("Give the location a name.")
 
 
-@audited
-def handler(event, context):
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, location_id = params.get("site_id"), params.get("location_id")
+@api.route("POST /sites/{site_id}/locations", who=EDITORS)
+def create(req):
+    location = {"site_id": req.site_id, "location_id": str(uuid.uuid4()), "address": ""}
+    _apply_fields(location, req.body)
+    db.locations.put_item(Item=location)
+    return 201, location
 
-    site, error = club_for_role(event, site_id, allowed=("content_editor",))
-    if error:
-        return error
 
-    if method == "POST" and not location_id:
-        location = {"site_id": site_id, "location_id": str(uuid.uuid4()), "address": ""}
-        error = _apply_fields(location, json_body(event))
-        if error:
-            return json_response(400, {"error": error})
-        locations_table.put_item(Item=location)
-        return json_response(201, location)
+@api.route("PUT /sites/{site_id}/locations/{location_id}", who=EDITORS)
+def update(req):
+    location = req.get_or_404(db.locations, location_id=req.params.get("location_id"))
+    _apply_fields(location, req.body)
+    db.locations.put_item(Item=location)
+    common.refresh_site(req.site_id)
+    return 200, location
 
-    location = locations_table.get_item(Key={"site_id": site_id, "location_id": location_id}).get("Item") if location_id else None
-    if location is None:
-        return json_response(404, {"error": "not found"})
 
-    if method == "PUT":
-        error = _apply_fields(location, json_body(event))
-        if error:
-            return json_response(400, {"error": error})
-        locations_table.put_item(Item=location)
-        refresh_site(site_id)
-        return json_response(200, location)
+@api.route("DELETE /sites/{site_id}/locations/{location_id}", who=EDITORS)
+def delete(req):
+    location = req.get_or_404(db.locations, location_id=req.params.get("location_id"))
+    games = db.schedule.query(KeyConditionExpression=Key("site_id").eq(req.site_id)).get("Items", [])
+    in_use = sum(1 for g in games if g.get("location_id") == location["location_id"])
+    if in_use:
+        raise common.Bad(f"{in_use} scheduled item(s) use “{location['name']}”. Change them first.")
+    db.locations.delete_item(Key={"site_id": req.site_id, "location_id": location["location_id"]})
+    return 204, {}
 
-    if method == "DELETE":
-        games = schedule_table.query(KeyConditionExpression=Key("site_id").eq(site_id)).get("Items", [])
-        in_use = sum(1 for g in games if g.get("location_id") == location_id)
-        if in_use:
-            return json_response(400, {"error": f"{in_use} scheduled item(s) use “{location['name']}”. Change them first."})
-        locations_table.delete_item(Key={"site_id": site_id, "location_id": location_id})
-        return json_response(204, {})
 
-    return json_response(400, {"error": "unsupported request"})
+handler = api

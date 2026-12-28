@@ -5,7 +5,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/", "public/config.js"] },
+  { ignores: ["dist/", "public/config.js", "test-results/", "playwright-report/"] },
   js.configs.recommended,
   react.configs.flat.recommended,
   react.configs.flat["jsx-runtime"],
@@ -28,7 +28,7 @@ export default [
     },
   },
   {
-    files: ["vite.config.js", "eslint.config.js", "scripts/**", "dev/**"],
+    files: ["vite.config.js", "eslint.config.js", "playwright.config.js", "scripts/**", "dev/**", "e2e/**"],
     languageOptions: { globals: globals.node },
   },
 ];

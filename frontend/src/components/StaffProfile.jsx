@@ -1,8 +1,6 @@
 import { useState } from "react";
-import { api } from "../api.js";
-import { FieldList } from "./Fields.jsx";
-import { replaceIn } from "./ClubSections.jsx";
-import { SectionBand } from "./HomeLook.jsx";
+import { api, replaceIn } from "../common.js";
+import { FieldList, SectionBand } from "./ui.js";
 
 // A staff member's own public profile (the staff Lambda lets anyone edit
 // their own; roles stay with admins and Club Managers in Edit Access).
@@ -68,12 +66,10 @@ export default function StaffProfile({ club, setClub, myEmail }) {
           <section className="home-needs info-box"><header><h2>About you</h2></header><div>{list(about)}</div></section>
         </div>
       )}
-      {(changed || error || message) && (
-        <div className="settings-save" role="region" aria-label="Unsaved changes">
+      {changed || error || message ? <section className="settings-save" aria-label="Unsaved changes">
           {error ? <span className="error-text" role="alert">{error}</span> : <span role="status">{message || "Unsaved changes"}</span>}
-          {changed && <button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>}
-        </div>
-      )}
+          {changed && <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>}
+        </section> : null}
     </div>
   );
 }

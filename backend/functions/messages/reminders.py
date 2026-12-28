@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import outbox
-from common import app_link, club_timezone, contact_pref, family_players, normalize_phone, query_all, send_email, send_sms_bulk, sms_wanted
+import common
 
 DAY_HOURS = (17, 21)  # the evening before; later additions still go until 9pm
 BEFORE = timedelta(hours=2)
@@ -99,10 +99,10 @@ def _lines(club, game, places, zone):
 
 def _children(club, team_id):
     """[(email, phone, sign-in email)] of open families' children."""
-    ids = {pid for f in club["families"] for pid in family_players(f)}
+    ids = {pid for f in club["families"] for pid in common.family_players(f)}
     out = []
     for player in (p for pid, p in club["players"].items() if pid in ids and (not team_id or p.get("team_id") == team_id)):
-        me = str(player.get("email") or "").strip().lower()
+        me = common.lower(player.get("email"))
         out.append((str(player.get("contact_email") or me).strip().lower(), player.get("phone"), me))
     return out
 
@@ -119,18 +119,18 @@ def _send(club, items, places, now):
         for email, phone, me in people:
             if me and me in club["blocked"]:
                 continue
-            pref = contact_pref(site["site_id"], email) if email else {}
+            pref = common.contact_pref(site["site_id"], email) if email else {}
             if pref.get("email_remind") is True and _wants(pref, which, game, zone):
                 wanted.setdefault(("email", email), []).append((which, game))
-            phone = normalize_phone(phone)
-            if phone and sms_wanted(site, phone, "remind") and _wants(contact_pref(site["site_id"], phone), which, game, zone):
+            phone = common.normalize_phone(phone)
+            if phone and common.sms_wanted(site, phone, "remind") and _wants(common.contact_pref(site["site_id"], phone), which, game, zone):
                 wanted.setdefault(("sms", phone), []).append((which, game))
     # People getting the same list get it together.
     batches = {}
     for (way, address), found in wanted.items():
         games = sorted({g["game_id"]: g for _w, g in found}.values(), key=lambda g: (g["date"], g.get("time") or ""))
         batches.setdefault((way, tuple(g["game_id"] for g in games)), (games, []))[1].append(address)
-    link = app_link(f"#/club/{site['site_id']}")
+    link = common.app_link(f"#/club/{site['site_id']}")
     emails = texts = 0
     for (way, _ids), (games, addresses) in batches.items():
         days = {g["date"] for g in games}
@@ -139,10 +139,10 @@ def _send(club, items, places, now):
             subject = f"{when}: {_title(club, games[0])}" + (f" and {len(games) - 1} more" if len(games) > 1 else "")
             body = "\n\n".join(_lines(club, g, places, zone) for g in games)
             body += f"\n\nChange or stop reminders in Messages, under Notifications: {link}"
-            emails += send_email(addresses, subject, body, site=site, optional=True, kind="remind")
+            emails += common.send_email(addresses, subject, body, site=site, optional=True, kind="remind")
         else:
             said = "; ".join(", ".join(filter(None, (_title(club, g), _time(g, zone), _place(g, places)[0]))) for g in games)
-            texts += len(send_sms_bulk(site, addresses, outbox.short_text(f"{when}: {said}."), kind="remind")[0])
+            texts += len(common.send_sms_bulk(site, addresses, outbox.short_text(f"{when}: {said}."), kind="remind")[0])
     return emails, texts
 
 
@@ -152,16 +152,18 @@ def run(sites_table, schedule_table, locations_table, messages_table, load_club,
     sent = {"emails": 0, "texts": 0}
     kwargs = {}
     while True:
-        page = sites_table.scan(ProjectionExpression="site_id, info", **kwargs)
+        page = sites_table.scan(ProjectionExpression="site_id, info, paid_through", **kwargs)
         for site in page.get("Items", []):
             site_id = site["site_id"]
-            local = now.astimezone(ZoneInfo(club_timezone(site)))
+            if common.club_stopped(site):
+                continue  # stopped for not renewing: nothing is sent
+            local = now.astimezone(ZoneInfo(common.club_timezone(site)))
             try:  # one club's bad row doesn't stop the others'
-                items = [(which, game) for which, game in due(query_all(schedule_table, site_id), local)
+                items = [(which, game) for which, game in due(common.query_all(schedule_table, site_id), local)
                          if _claim(messages_table, site_id, which, game, int(now.timestamp() * 1000))]
                 club = load_club(site_id) if items else None
                 if club:
-                    places = {p["location_id"]: p for p in query_all(locations_table, site_id)}
+                    places = {p["location_id"]: p for p in common.query_all(locations_table, site_id)}
                     emails, texts = _send(club, items, places, local)
                     sent["emails"] += emails
                     sent["texts"] += texts

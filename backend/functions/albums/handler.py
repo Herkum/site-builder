@@ -4,15 +4,12 @@ import uuid
 
 import boto3
 
-from common import (audited, clean_tags, club_for_role, json_body, json_response, query_all, refresh_site, valid_date)
+import common
+from common import db
 
-dynamodb = boto3.resource("dynamodb")
-albums_table = dynamodb.Table(os.environ["ALBUMS_TABLE_NAME"])
-news_table = dynamodb.Table(os.environ["NEWS_TABLE_NAME"])
-schedule_table = dynamodb.Table(os.environ["SCHEDULE_TABLE_NAME"])
+api = common.Api(__name__)
+
 mediaconvert = boto3.client("mediaconvert", region_name=os.environ["AWS_REGION"])
-SITES_BUCKET = os.environ["SITES_BUCKET"]
-SITES_ORIGIN = os.environ["SITES_ORIGIN"]
 MEDIACONVERT_ROLE_ARN = os.environ["MEDIACONVERT_ROLE_ARN"]
 
 # Photo albums: items {src, caption, type, preview} (preview: the editor's
@@ -26,6 +23,7 @@ MEDIACONVERT_ROLE_ARN = os.environ["MEDIACONVERT_ROLE_ARN"]
 # stale editor can't restart a job or restore the original.
 TEXT_LIMITS = {"title": 100, "description": 2000}
 MAX_PHOTOS = 200
+EDITORS = ("content_editor",)  # and Admins
 URL_RE = re.compile(r"https?://\S{1,490}")
 
 
@@ -51,20 +49,13 @@ def _photos(value):
     return photos
 
 
-def _upload_key(url):
-    """The S3 key of one of our uploads, or None for any other URL."""
-    prefix = f"{SITES_ORIGIN}/"
-    key = url[len(prefix):] if url.startswith(prefix) else ""
-    return key if key.startswith("uploads/") and "/" in key[len("uploads/"):] else None
-
-
 def _job_settings(key):
     """H.264/AAC MP4 (rotation applied, quality-based, max 5 Mbps) and one
     still, as <name>-web.mp4 and <name>-still.<n>.jpg."""
     folder = key.rsplit("/", 1)[0]
     return {
         "Inputs": [{
-            "FileInput": f"s3://{SITES_BUCKET}/{key}",
+            "FileInput": f"s3://{common.SITES_BUCKET}/{key}",
             "AudioSelectors": {"Audio Selector 1": {"DefaultSelection": "DEFAULT"}},
             "VideoSelector": {"Rotate": "AUTO"},
             "TimecodeSource": "ZEROBASED",
@@ -74,7 +65,7 @@ def _job_settings(key):
                 "Name": "MP4",
                 "OutputGroupSettings": {
                     "Type": "FILE_GROUP_SETTINGS",
-                    "FileGroupSettings": {"Destination": f"s3://{SITES_BUCKET}/{folder}/"},
+                    "FileGroupSettings": {"Destination": f"s3://{common.SITES_BUCKET}/{folder}/"},
                 },
                 "Outputs": [{
                     "NameModifier": "-web",
@@ -100,7 +91,7 @@ def _job_settings(key):
                 "Name": "Still",
                 "OutputGroupSettings": {
                     "Type": "FILE_GROUP_SETTINGS",
-                    "FileGroupSettings": {"Destination": f"s3://{SITES_BUCKET}/{folder}/"},
+                    "FileGroupSettings": {"Destination": f"s3://{common.SITES_BUCKET}/{folder}/"},
                 },
                 "Outputs": [{
                     "NameModifier": "-still",
@@ -136,7 +127,7 @@ def _convert_videos(album):
         if done in ("processing", "failed"):
             item["status"] = done
             continue
-        key = _upload_key(item["src"])
+        key = common.upload_key(item["src"])
         if key is None or key.endswith("-web.mp4"):
             continue  # not ours, or already a conversion
         try:
@@ -166,63 +157,54 @@ def _apply_fields(album, body):
             album[field] = value[:limit] if field == "description" else value.strip()[:limit]
     if "date" in body:
         value = body.get("date") or ""
-        if value and not valid_date(value):
-            return "Dates must be YYYY-MM-DD."
+        if value and not common.valid_date(value):
+            raise common.Bad("Dates must be YYYY-MM-DD.")
         album["date"] = value
     if "tags" in body:
-        album["tags"], error = clean_tags(body.get("tags"))
+        album["tags"], error = common.clean_tags(body.get("tags"))
         if error:
-            return error
+            raise common.Bad(error)
     if "photos" in body:
         photos = _photos(body.get("photos"))
         if photos is None:
-            return f"An album holds up to {MAX_PHOTOS} uploaded photos and videos."
+            raise common.Bad(f"An album holds up to {MAX_PHOTOS} uploaded photos and videos.")
         album["photos"] = photos
     if not album.get("title"):
-        return "Give the album a title."
-    return None
+        raise common.Bad("Give the album a title.")
 
 
-@audited
-def handler(event, context):
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, album_id = params.get("site_id"), params.get("album_id")
+def _save(album, body):
+    _apply_fields(album, body)
+    # Only once the save is valid, so a refused save starts no jobs.
+    _convert_videos(album)
+    db.albums.put_item(Item=album)
+    common.refresh_site(album["site_id"])
 
-    site, error = club_for_role(event, site_id, allowed=("content_editor",))
-    if error:
-        return error
 
-    if method == "POST" and not album_id:
-        album = {"site_id": site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "tags": [], "photos": [], "conversions": {}}
-        error = _apply_fields(album, json_body(event))
-        if error:
-            return json_response(400, {"error": error})
-        # Only once the save is valid, so a refused save starts no jobs.
-        _convert_videos(album)
-        albums_table.put_item(Item=album)
-        refresh_site(site_id)
-        return json_response(201, album)
+@api.route("POST /sites/{site_id}/albums", who=EDITORS)
+def create(req):
+    album = {"site_id": req.site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "tags": [], "photos": [], "conversions": {}}
+    _save(album, req.body)
+    return 201, album
 
-    album = albums_table.get_item(Key={"site_id": site_id, "album_id": album_id}).get("Item") if album_id else None
-    if album is None:
-        return json_response(404, {"error": "not found"})
 
-    if method == "PUT":
-        error = _apply_fields(album, json_body(event))
-        if error:
-            return json_response(400, {"error": error})
-        _convert_videos(album)
-        albums_table.put_item(Item=album)
-        refresh_site(site_id)
-        return json_response(200, album)
+@api.route("PUT /sites/{site_id}/albums/{album_id}", who=EDITORS)
+def update(req):
+    album = req.get_or_404(db.albums, album_id=req.params.get("album_id"))
+    _save(album, req.body)
+    return 200, album
 
-    if method == "DELETE":
-        linked = sum(1 for row in query_all(news_table, site_id) + query_all(schedule_table, site_id) if row.get("album_id") == album_id)
-        if linked:
-            return json_response(400, {"error": f"{linked} news or schedule item(s) link to “{album['title']}”. Unlink them first."})
-        albums_table.delete_item(Key={"site_id": site_id, "album_id": album_id})
-        refresh_site(site_id)
-        return json_response(204, {})
 
-    return json_response(400, {"error": "unsupported request"})
+@api.route("DELETE /sites/{site_id}/albums/{album_id}", who=EDITORS)
+def delete(req):
+    album = req.get_or_404(db.albums, album_id=req.params.get("album_id"))
+    rows = common.query_all(db.news, req.site_id) + common.query_all(db.schedule, req.site_id)
+    linked = sum(1 for row in rows if row.get("album_id") == album["album_id"])
+    if linked:
+        raise common.Bad(f"{linked} news or schedule item(s) link to “{album['title']}”. Unlink them first.")
+    db.albums.delete_item(Key={"site_id": req.site_id, "album_id": album["album_id"]})
+    common.refresh_site(req.site_id)
+    return 204, {}
+
+
+handler = api

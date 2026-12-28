@@ -328,6 +328,7 @@ TABLE_KEYS = {
     "People": ("site_id", "person_id"),
     "BillSchedules": ("site_id", "schedule_id"),
     "Carts": ("site_id", "email"),
+    "ClubPurchases": ("email", "purchase_id"),
     "Signups": ("site_id", "sheet_id"),
     "Ledger": ("site_id", "entry_id"),
     "Payments": ("site_id", "payment_id"),
@@ -422,6 +423,7 @@ def install_fakes():
             "PEOPLE_TABLE_NAME": "People",
             "BILL_SCHEDULES_TABLE_NAME": "BillSchedules",
             "CARTS_TABLE_NAME": "Carts",
+            "CLUB_PURCHASES_TABLE_NAME": "ClubPurchases",
             "SIGNUPS_TABLE_NAME": "Signups",
             "LEDGER_TABLE_NAME": "Ledger",
             "PAYMENTS_TABLE_NAME": "Payments",
@@ -449,6 +451,7 @@ def load_handler(name):
     # A fresh `common` for each handler, made against this test's fakes (it
     # keeps its tables once made), as each Lambda has its own.
     sys.modules.pop("common", None)
+    sys.modules.pop("constants", None)
     for extra in os.listdir(os.path.join(FUNCTIONS, name)):  # its other modules too (they import common)
         if extra.endswith(".py") and extra != "handler.py":
             sys.modules.pop(extra[:-3], None)
@@ -475,8 +478,23 @@ def event(method, user=ALICE, body=None, verified="true", **path):
     }
 
 
+def with_route(handler, e):
+    """A handler with routes (common.Api) is called as API Gateway does,
+    with the routeKey: the route of this method whose path ids are the ones
+    given. Several fit: the handler's own (`/sites` for sites, not
+    `/purchases`), the shortest. None: left out, so the call fails."""
+    routes = getattr(getattr(handler, "api", None), "routes", None)
+    if routes and "routeKey" not in e:
+        method, given = e["requestContext"]["http"]["method"], {k for k, v in (e["pathParameters"] or {}).items() if v}
+        fits = [key for key in routes if key.split(" ")[0] == method and set(re.findall(r"{(\w+)}", key)) == given]
+        own = "/" + handler.__name__.removesuffix("_handler")
+        if fits:
+            e["routeKey"] = min(fits, key=lambda key: (own not in key, len(key)))
+    return e
+
+
 def call(handler, *args, **kwargs):
-    result = handler.handler(event(*args, **kwargs), None)
+    result = handler.handler(with_route(handler, event(*args, **kwargs)), None)
     return result["statusCode"], json.loads(result["body"])
 
 
@@ -516,7 +534,16 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 201, body)
         return body["site"]["site_id"], body
 
+    def accountant(self, sid, email=ALICE):
+        """The club's Admin also takes Accounting, to change Billing (Admins
+        only read it, decided 2026-12-26)."""
+        status, body = call(self.staff, "PUT", site_id=sid, email=email, body={"roles": ["admin", "accounting"]})
+        self.assertEqual(status, 200, body)
+
     def add_staff(self, sid, email, role):
+        if role == "club_manager":  # granted by buying a club or by Site Builder, not Edit Access
+            self.tables["Staff"].put_item(Item={"site_id": sid, "email": email, "roles": ["club_manager"], "name": ""})
+            return
         status, body = call(self.staff, "POST", body={"email": email, "role": role}, site_id=sid)
         self.assertEqual(status, 201, body)
 
@@ -568,7 +595,7 @@ class HandlerTest(unittest.TestCase):
         self.add_family(sid, {"name": "Dan Lee", "relationship": "Father", "phone": "555-2000", "email": "Dan@Example.com"},
                         contacts=[{"name": "Fran Lee", "relationship": "Mother", "phone": "555-3000", "email": FRAN,
                                    "notify": True, "can_sign_in": True},
-                                  {"name": "Gran Lee", "relationship": "Grandmother", "phone": "555-4000", "email": "gran@example.com"}],
+                                  {"name": "Gran Lee", "relationship": "Grandparent", "phone": "555-4000", "email": "gran@example.com"}],
                         player_ids=[player["player_id"]])
         self.add_family(sid, {"email": "x@y.com"}, player_ids=[other_player["player_id"]])
         self.add_family(sid, {"name": "Erin", "email": ERIN}, player_ids=[jo["player_id"]])
@@ -628,10 +655,10 @@ class HandlerTest(unittest.TestCase):
 
     # Clubs
 
-    def test_new_club_gets_the_template_and_its_creator_as_admin(self):
+    def test_new_club_gets_the_template_and_its_creator_as_club_manager_and_admin(self):
         sid, body = self.create_club()
-        self.assertEqual(body["roles"], ["admin"])
-        self.assertEqual([(m["email"], m["roles"]) for m in body["staff"]], [(ALICE, ["admin"])])
+        self.assertEqual(body["roles"], ["admin", "club_manager"])
+        self.assertEqual([(m["email"], m["roles"]) for m in body["staff"]], [(ALICE, ["admin", "club_manager"])])
         paths = [p["path"] for p in sorted(body["pages"], key=lambda p: p["order"])]
         self.assertEqual(paths, ["", "about", "schedule", "news", "sponsors", "store", "donate", "register"])
         home = body["pages"][0]
@@ -695,7 +722,7 @@ class HandlerTest(unittest.TestCase):
     def test_delete_needs_current_version_and_no_inbound_links(self):
         sid, _ = self.create_club()
         page = call(self.pages, "POST", site_id=sid, body={"title": "Camps", "path": "camps"})[1]
-        ids = dict(site_id=sid, page_id=page["page_id"])
+        ids = {"site_id": sid, "page_id": page["page_id"]}
         updated = call(self.pages, "PUT", body={"title": "Updated"}, **ids)[1]
         self.assertEqual(call(self.pages, "DELETE", **ids)[0], 400)
         self.assertEqual(call(self.pages, "DELETE", body={"base_updated_at": page["updated_at"]}, **ids)[0], 409)
@@ -708,14 +735,14 @@ class HandlerTest(unittest.TestCase):
 
     def test_concurrent_page_creation(self):
         sid, _ = self.create_club()
-        args = dict(site_id=sid, body={"title": "Camps", "path": "camps"})
-        put = self.pages.pages_table.put_item
+        args = {"site_id": sid, "body": {"title": "Camps", "path": "camps"}}
+        put = self.pages.db.pages.put_item
 
         def overlap(**kwargs):
             self.assertEqual(call(self.pages, "POST", **args)[0], 409)
             put(**kwargs)
 
-        self.pages.pages_table.put_item = overlap
+        self.pages.db.pages.put_item = overlap
         self.assertEqual(call(self.pages, "POST", **args)[0], 201)
         self.assertEqual(call(self.pages, "POST", **args)[0], 400)
 
@@ -724,7 +751,7 @@ class HandlerTest(unittest.TestCase):
         delete = self.s3.delete_objects
 
         def overlap(**kwargs):
-            with self.assertRaises(self.publish.ClubBusy):
+            with self.assertRaises(self.publish.common.ClubBusy):
                 self.refresh(sid)
             return delete(**kwargs)
 
@@ -806,7 +833,7 @@ class HandlerTest(unittest.TestCase):
             body = {"name": "Test", "slug": "rejected", "timezone": zone}
             self.assertEqual(call(self.sites, "POST", body=body)[0], 400)
             self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": zone}})[0], 400)
-        for zone in self.sites.CLUB_TIME_ZONES:
+        for zone in self.sites.common.CLUB_TIME_ZONES:
             code, saved = call(self.sites, "PUT", site_id=sid, body={"info": {"timezone": zone}})
             self.assertEqual(code, 200)
             self.assertEqual(self.publish._now(saved).tzinfo.key, zone)
@@ -861,8 +888,8 @@ class HandlerTest(unittest.TestCase):
                 return {"Items": [], "LastEvaluatedKey": {"file_id": "first"}}
             return {"Items": [{"file_id": "last", "log_id": "last", "status": "ready"}]}
 
-        self.files.files_table.query = paged
-        self.files.log_table.query = paged
+        self.files.db.player_files.query = paged
+        self.files.db.file_log.query = paged
         result = json.loads(self.files._list("player_id", pid, "admin")["body"])
         self.assertEqual(result["files"][0]["file_id"], "last")
         self.assertEqual(result["log"][0]["log_id"], "last")
@@ -908,7 +935,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "site_builder")
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         seen = home.get("updated_at")
         # Alice saves on top of the version she saw: fine.
         status, mine = call(self.pages, "PUT", body={"title": "One", "base_updated_at": seen}, **ids)
@@ -940,7 +967,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "admin")
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         pages = self.tables["Pages"]
         real_put = pages.put_item
 
@@ -1060,7 +1087,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_blocks_are_validated(self):
         sid, _ = self.create_club()
-        ids = dict(site_id=sid, page_id=self.home_page(sid)["page_id"])
+        ids = {"site_id": sid, "page_id": self.home_page(sid)["page_id"]}
         for bad in ("nope", [{"type": "text"}], [{"id": "a", "type": "text", "props": []}], [{"id": "a", "type": "x"}] * 201):
             self.assertEqual(call(self.pages, "PUT", body={"blocks": bad}, **ids)[0], 400)
         status, body = call(self.pages, "PUT", body={"blocks": [{"id": "a", "type": "text", "props": {"body": "hi"}}]}, **ids)
@@ -1097,7 +1124,7 @@ class HandlerTest(unittest.TestCase):
         changes = lambda: call(self.publish, "GET", site_id=sid)[1]
         self.assertEqual(changes(), {"published": False, "page_count": 8, "pages": [], "style": [], "count": 0})
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         a = {"id": "a", "type": "text", "props": {"heading": "Hi", "body": "one"}}
         b = {"id": "b", "type": "text", "props": {"body": "two"}}
         call(self.pages, "PUT", body={"blocks": [a, b]}, **ids)
@@ -1179,6 +1206,28 @@ class HandlerTest(unittest.TestCase):
             status, _ = call(module, method, user=BOB, body=body_, site_id=sid, **extra)
             self.assertEqual(status, 403, (module.__name__, method))
 
+    def test_routes(self):
+        """common.Api (news is the first Lambda on it): API Gateway's route
+        keys only; sign-in first; who may call is on every route; errors
+        raised are answered; jobs only on a direct invoke; audit logged."""
+        sid, _ = self.create_club()
+        self.assertEqual(sorted(self.news.api.routes), ["DELETE /sites/{site_id}/news/{post_id}", "POST /sites/{site_id}/news",
+                                                        "PUT /sites/{site_id}/news/{post_id}"])
+        e = event("POST", body={"title": "Hi", "date": "2026-12-01"}, site_id=sid)
+        self.assertEqual(self.news.handler(e, None)["statusCode"], 400)  # no routeKey: not one of its routes
+        e["routeKey"] = "POST /sites/{site_id}/news"
+        self.assertEqual(self.news.handler(e, None)["statusCode"], 201)
+        self.assertEqual(call(self.news, "PUT", user=None, site_id=sid, post_id="x")[0], 401)  # signed in, before anything
+        self.assertEqual(call(self.news, "PUT", site_id=sid, post_id="nope", body={})[0], 404)
+        self.assertEqual(call(self.news, "POST", site_id=sid, body={"date": "2026-12-01"}), (400, {"error": "Give it a title."}))
+        self.assertEqual(call(self.news, "POST", user=BOB, site_id=sid, body={})[0], 404)  # not on the staff
+        self.assertEqual(self.news.handler({"monthly_fees": True}, None)["statusCode"], 400)  # no such job
+        logged = [r for r in self.tables["AuditLog"].items.values() if r["route"] == "POST /sites/{site_id}/news"]
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(logged[0]["fields"], ["date", "title"])
+        with self.assertRaises(TypeError):  # who is required
+            self.news.api.route("GET /x")(lambda req: None)
+
     def test_content_editors_manage_schedule_and_news_for_every_team(self):
         sid, body = self.create_club()
         self.add_staff(sid, BOB, "content_editor")
@@ -1223,6 +1272,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_a_club_always_keeps_one_admin(self):
         sid, _ = self.create_club()
+        self.tables["Staff"].items[(sid, ALICE)]["roles"] = ["admin"]  # not its Club Manager, who can't be deleted
         self.assertEqual(call(self.staff, "PUT", body={"role": "coach"}, site_id=sid, email=ALICE)[0], 400)
         self.assertEqual(call(self.staff, "DELETE", site_id=sid, email=ALICE)[0], 400)
         self.add_staff(sid, BOB, "admin")
@@ -1586,7 +1636,7 @@ class HandlerTest(unittest.TestCase):
         contacts = dan["contacts"] + [{"name": "Al", "email": ALICE, "can_sign_in": True}]
         self.assertEqual(call(self.families, "PUT", body={"contacts": contacts}, site_id=sid, family_id=dan["family_id"])[0], 200)
         mine = call(self.sites, "GET")[1][0]
-        self.assertEqual((mine["roles"], mine["family_roles"]), (["admin"], ["parent"]))
+        self.assertEqual((mine["roles"], mine["family_roles"]), (["admin", "club_manager"], ["parent"]))
         # Taking away a contact's sign-in removes their access; a stale index row grants nothing.
         contacts[0]["can_sign_in"] = False
         call(self.families, "PUT", body={"contacts": contacts}, site_id=sid, family_id=dan["family_id"])
@@ -1865,7 +1915,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(put({"add_contacts": [{"name": "X"}]}, user=FRAN)[0], 403)
         status, saved = put({"remove_contacts": [1], "add_children": [
             {"first_name": "Ava", "last_name": "Lee", "birth_date": "2018-03-02"}],
-            "add_contacts": [{"name": "Uncle Al", "relationship": "Uncle", "email": "al@example.com", "phone": "555"}]})
+            "add_contacts": [{"name": "Uncle Al", "relationship": "Other", "email": "al@example.com", "phone": "555"}]})
         self.assertEqual(status, 200, saved)
         self.assertEqual([c["name"] for c in saved["contacts"]], ["Fran Lee", "Uncle Al"])
         self.assertEqual((saved["contacts"][1]["can_sign_in"], saved["contacts"][1]["notify"]), (True, True))
@@ -2137,8 +2187,10 @@ class HandlerTest(unittest.TestCase):
         sid = self.published_club()
         self.add_staff(sid, BOB, "content_editor")
         self.add_staff(sid, CAROL, "coach")
-        # Admins and content editors; coaches can't.
+        # Admins (decided 2026-12-26); content editors and coaches can't.
         self.assertEqual(call(self.sponsors, "POST", user=CAROL, body={"name": "X"}, site_id=sid)[0], 403)
+        self.assertEqual(call(self.sponsors, "POST", user=BOB, body={"name": "X"}, site_id=sid)[0], 403)
+        call(self.staff, "PUT", site_id=sid, email=BOB, body={"roles": ["admin"]})
         for bad in ({"name": ""}, {"name": "X", "website": "smiles.example"}):
             self.assertEqual(call(self.sponsors, "POST", body=bad, site_id=sid)[0], 400, bad)
         self.lambda_client.invocations.clear()
@@ -2188,7 +2240,7 @@ class HandlerTest(unittest.TestCase):
         path = {k: v for k, v in (("site_id", sid), ("team_id", team_id), ("channel", channel), ("message_id", message_id)) if v}
         e = event(method, user=user, body=body, **path)
         e["queryStringParameters"] = query
-        result = self.messages.handler(e, None)
+        result = self.messages.handler(with_route(self.messages, e), None)
         return result["statusCode"], json.loads(result["body"])
 
     def outbox(self, method, user, sid, outbox_id=None, body=None):
@@ -2225,6 +2277,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_send_to_families_who_owe_and_saved_lists(self):
         sid, _team, _other, _sam = self.family_club()
+        self.accountant(sid)
         dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"].lower() == DAN.lower())
         self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": dan["family_id"], "amount_cents": 1000, "description": "Fee"})
         groups = self.outbox("GET", ALICE, sid)[1]["groups"]
@@ -2366,8 +2419,8 @@ class HandlerTest(unittest.TestCase):
         add(game_id="g2", team_id=other["team_id"], opponent="Others")
         add(game_id="p1", kind="practice")
         add(game_id="e1", kind="event", team_id="", title="Picture day", time="")
-        at = lambda *when: reminders.run(self.messages.sites_table, self.messages.schedule_table, self.messages.locations_table,  # noqa: E731
-                                         self.messages.messages_table, self.messages._club, datetime(2027, 1, *when, tzinfo=zone))
+        at = lambda *when: reminders.run(self.messages.db.sites, self.messages.db.schedule, self.messages.db.locations,  # noqa: E731
+                                         self.messages.db.messages, self.messages._club, datetime(2027, 1, *when, tzinfo=zone))
         def choose(user, **change):
             key = next(p["key"] for p in self.prefs("GET", user, sid)[1]["people"] if p["me"])
             status, saved = self.prefs("PUT", user, sid, {"key": key, **change})
@@ -2487,7 +2540,7 @@ class HandlerTest(unittest.TestCase):
         # Admins read every team's groups but post only through a membership.
         admin = self.team_view(ALICE, sid, tid)
         self.assertEqual({c["id"]: (c["joined"], c["can_post"]) for c in admin["channels"]},
-                         {k: (False, False) for k in ("announcements", "team", "parents", "coaches")})
+                         dict.fromkeys(("announcements", "team", "parents", "coaches"), (False, False)))
         self.assertIsNotNone(self.team_view(ALICE, sid, other["team_id"]))
         self.assertIsNone(self.team_view(DAN, sid, other["team_id"]))
         self.assertEqual([t["name"] for t in self.msg("GET", "x@y.com", sid)[1]["teams"]], ["U14"])
@@ -2653,9 +2706,9 @@ class HandlerTest(unittest.TestCase):
         # Never to or from a player; only adults on the same team.
         self.tables["Players"].items[(sid, sam["player_id"])]["sign_in_allowed"] = True
         self.assertEqual(self.msg("POST", KID, sid, tid, "direct", body={"to": people["Coach"], "body": "hi"})[0], 403)
-        kid_id = self.messages._person_id(sid, KID)
+        kid_id = self.messages.common.person_id(sid, KID)
         self.assertEqual(self.msg("POST", BOB, sid, tid, "direct", body={"to": kid_id, "body": "hi"})[0], 403)
-        outsider = self.messages._person_id(sid, "x@y.com")
+        outsider = self.messages.common.person_id(sid, "x@y.com")
         self.assertEqual(self.msg("POST", DAN, sid, tid, "direct", body={"to": outsider, "body": "hi"})[0], 403)
         # Removing: the writer or an admin; the text is gone for everyone.
         msgs = {m["body"]: m["message_id"] for m in self.msg("GET", BOB, sid, tid, dm)[1]["messages"]}
@@ -2787,7 +2840,7 @@ class HandlerTest(unittest.TestCase):
         path = {k: v for k, v in (("site_id", sid), ("sheet_id", sheet_id), ("slot_id", slot_id)) if v}
         e = event(method, user=user, body=body, **path)
         e["queryStringParameters"] = query
-        result = self.signups.handler(e, None)
+        result = self.signups.handler(with_route(self.signups, e), None)
         return result["statusCode"], json.loads(result["body"]) if result["body"] else {}
 
     def test_signups_club_wide_games_reminders_and_messages(self):
@@ -2819,7 +2872,7 @@ class HandlerTest(unittest.TestCase):
         status, sent = self.signup_message(ALICE, sid, wide["sheet_id"], {"body": "Bring gloves"})
         self.assertEqual((status, sent["volunteers"]), (200, 1), sent)
         # The day before, each volunteer gets a reminder, once.
-        self.signups.club_today = lambda site: "2099-02-28"
+        self.signups.common.club_today = lambda site: "2099-02-28"
         SNS.sent.clear()
         self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 1)
         self.assertIn("Reminder: Rakes tomorrow", SNS.sent[-1]["subject"])
@@ -2837,7 +2890,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, "can't change" in body["error"]), (400, True))
         # Disabled access: no reminder, no message.
         self.assertEqual(self.set_access(sid, DAN, True)[0], 200)
-        self.signups.club_today = lambda site: "2099-02-28"
+        self.signups.common.club_today = lambda site: "2099-02-28"
         self.assertEqual(self.signups.handler({"reminders": True}, None)["reminders"], 0)
         self.assertEqual(self.signup_message(ALICE, sid, sheet["sheet_id"], {"body": "Hi"})[0], 400)
         # A child's row naming a team that's gone doesn't break the screen.
@@ -2954,7 +3007,7 @@ class HandlerTest(unittest.TestCase):
     def bill(self, method, user, sid, entry_id=None, body=None, family=False):
         path = {k: v for k, v in (("site_id", sid), ("entry_id", entry_id)) if v}
         e = event(method, user=user, body=body, **path)
-        e["routeKey"] = f"{method} /sites/{{site_id}}/{'family/billing' if family else 'billing'}"
+        e["routeKey"] = f"{method} /sites/{{site_id}}/{'family/billing' if family else 'billing'}{'/{entry_id}' if entry_id else ''}"
         result = self.billing.handler(e, None)
         return result["statusCode"], json.loads(result["body"])
 
@@ -2968,6 +3021,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_refunds_recurring_bills_reminders_and_bill_codes(self):
         sid, team, _other, _sam = self.family_club()
+        self.accountant(sid)
         dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")
         fid = dan["family_id"]
         # Refunds: at most the family's credit; they raise the balance.
@@ -2983,16 +3037,16 @@ class HandlerTest(unittest.TestCase):
         status, sched = self.bill_route("POST", sid, "schedules", {"description": "Dues", "amount_cents": 2000, "team_id": team["team_id"],
                                                                     "day": 5, "due_days": 10, "start_month": "2027-01"})
         self.assertEqual(status, 201, sched)
-        self.billing.club_today = lambda site: "2027-01-04"
+        self.billing.common.club_today = lambda site: "2027-01-04"
         self.assertEqual(self.billing.handler({"billing_daily": True}, None)["posted"], 0)  # not its day yet
-        self.billing.club_today = lambda site: "2027-01-06"
+        self.billing.common.club_today = lambda site: "2027-01-06"
         first = self.billing.handler({"billing_daily": True}, None)["posted"]
         self.assertGreater(first, 0)
         self.assertEqual(self.billing.handler({"billing_daily": True}, None)["posted"], 0)  # once a month
         charge = next(e for e in self.tables["Ledger"].items.values() if e.get("schedule_id") == sched["schedule_id"])
         self.assertEqual((charge["description"], charge["date"], charge["due_date"]), ("Dues (January 2027)", "2027-01-05", "2027-01-15"))
         # Overdue reminders: only when on, then at most every N days.
-        self.billing.club_today = lambda site: "2027-01-20"
+        self.billing.common.club_today = lambda site: "2027-01-20"
         self.assertEqual(self.billing.handler({"billing_daily": True}, None)["reminded"], 0)
         self.assertEqual(self.bill_route("PUT", sid, "settings", {"overdue_reminders": "on", "every_days": 7})[0], 200)
         SNS.sent.clear()
@@ -3041,7 +3095,7 @@ class HandlerTest(unittest.TestCase):
         shirt = {"name": "Team shirt", "price_cents": 2500, "description": "Cotton", "on": "on"}
         hidden = {"name": "Old hat", "price_cents": 1000, "on": ""}
         # Only admins set up the store (money); Club Managers can't.
-        call(self.staff, "POST", body={"email": CAROL, "roles": ["club_manager"]}, site_id=sid)
+        self.tables["Staff"].put_item(Item={"site_id": sid, "email": CAROL, "roles": ["club_manager"]})
         self.assertEqual(call(self.sites, "PUT", user=CAROL, body={"info": {"store": [shirt]}}, site_id=sid)[0], 403)
         self.assertEqual(call(self.sites, "PUT", body={"info": {"store": [shirt, hidden], "nonprofit": "on", "ein": "12-3456789"}},
                               site_id=sid)[0], 200)
@@ -3110,6 +3164,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_online_payments_with_the_mock_provider(self):
         sid, team, other, sam = self.family_club()
+        self.accountant(sid)
         dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")
         fid = dan["family_id"]
         self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": fid, "amount_cents": 12000, "description": "Uniform"})
@@ -3139,8 +3194,8 @@ class HandlerTest(unittest.TestCase):
         [entry] = ledger()
         self.assertEqual((entry["amount_cents"], entry["method"], entry["payment_id"], entry["family_id"]), (5000, "card", pid, fid))
         # The Activity log has the decline and the second try, without card numbers.
-        failed = lambda: sorted(((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
-                                 if r.get("outcome")))
+        failed = lambda: sorted((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
+                                 if r.get("outcome"))
         self.assertEqual(failed(), [("declined", "0002", 5000, DAN), ("stopped", "", 5000, DAN)])
         self.assertNotIn("4242424242424242", json.dumps(list(self.tables["AuditLog"].items.values()), default=str))
         self.assertNotIn("audit", body)
@@ -3176,6 +3231,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_billing_ledger_balances_and_statements(self):
         sid, team, other, sam = self.family_club()
+        self.accountant(sid)
         self.add_staff(sid, CAROL, "accounting")
         dan = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")
         fid = dan["family_id"]
@@ -3284,7 +3340,7 @@ class HandlerTest(unittest.TestCase):
         # A cleanup call can't come through the API.
         e = event("GET", user=ALICE, site_id=sid)
         e["cleanup"] = True
-        self.assertEqual(self.messages.handler(e, None)["statusCode"], 200)
+        self.assertEqual(self.messages.handler(with_route(self.messages, e), None)["statusCode"], 200)
 
     def test_sponsor_levels_and_messages(self):
         sid = self.published_club()
@@ -3554,7 +3610,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.sites, "GET", user=DAN)[1], [])
         self.assertEqual(call(self.family, "GET", user=DAN, site_id=sid)[0], 404)
         self.assertEqual(self.download(sid, player["player_id"], f["file_id"], user=DAN)[0], 404)
-        self.assertEqual(self.download(sid, player["player_id"], f["file_id"], user=FRAN)[0], 200)  # the other parent still can
+        self.assertEqual(self.download(sid, player["player_id"], f["file_id"])[0], 200)  # the admin still can
         self.assertEqual(call(self.family, "GET", user=ERIN, site_id=sid)[0], 404)
         event_body = {"kind": "event", "title": "Dinner", "date": "2027-02-01", "team_id": team["team_id"]}
         self.assertEqual(call(self.schedule, "POST", user=ERIN, body=event_body, site_id=sid)[0], 404)
@@ -3661,6 +3717,13 @@ class HandlerTest(unittest.TestCase):
         self.assertTrue(any("New club to approve" in m["subject"] for m in SNS.sent))
         self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 403)  # builds, can't publish yet
         self.assertEqual(platform("GET", user=ALICE)[0], 404)  # not a platform admin
+        # Home asks GET /sites?me=1 whether to link Platform, never /platform/clubs.
+        def me(user):
+            e = event("GET", user=user)
+            e["routeKey"], e["queryStringParameters"] = "GET /sites", {"me": "1"}
+            return json.loads(self.sites.handler(e, None)["body"])
+        self.assertEqual((me(BOB)["platform_admin"], me(ALICE)["platform_admin"]), (True, False))
+        self.assertEqual(me(ALICE)["clubs"][0]["site_id"], sid)
         self.assertEqual(platform("GET")[1]["clubs"][0]["site_id"], sid)
         status, club = platform("PUT", site_id=sid, body={"action": "approve"})
         self.assertEqual((status, "approval" in club, club["approved_by"]), (200, False, BOB.lower()))
@@ -3699,13 +3762,13 @@ class HandlerTest(unittest.TestCase):
         first = self.tables["Players"].items[(sid, pid)]
         self.assertEqual((first["bio"], first["birth_date"], first.get("number")), ("Loves defense", "2014-05-01", sam.get("number")))
         self.assertEqual(self.tables["People"].items[(sid, pid)]["bio"], "Loves defense")
-        # Files belong to the person: listed and downloadable through either row,
-        # by the other team's coach too.
-        call(self.teams, "PUT", body={"coach_emails": [BOB]}, site_id=sid, team_id=other["team_id"])
-        call(self.teams, "PUT", body={"coach_emails": []}, site_id=sid, team_id=team["team_id"])
-        listing = call(self.files, "GET", user=BOB, site_id=sid, player_id=row["player_id"])[1]
+        # Files belong to the person: listed and downloadable through either row.
+        listing = call(self.files, "GET", site_id=sid, player_id=row["player_id"])[1]
         self.assertEqual([x["name"] for x in listing["files"]], ["Physical"])
-        self.assertEqual(self.download(sid, row["player_id"], f["file_id"], user=BOB)[0], 200)
+        self.assertEqual(self.download(sid, row["player_id"], f["file_id"])[0], 200)
+        # Coaches don't get player files, not even of their own team.
+        call(self.teams, "PUT", body={"coach_emails": [BOB]}, site_id=sid, team_id=other["team_id"])
+        self.assertEqual(self.download(sid, row["player_id"], f["file_id"], user=BOB)[0], 404)
 
     def test_player_files(self):
         sid, team, _, player = self.family_club()
@@ -3726,13 +3789,14 @@ class HandlerTest(unittest.TestCase):
         # Confirming without uploading a new version does nothing.
         self.assertEqual(call(self.files, "PUT", body={"confirm": True}, site_id=sid, player_id=pid, file_id=fid)[0], 400)
 
-        # Coaches of the team and the guardians download; nobody else.
-        for user in (ALICE, BOB, DAN, FRAN):
+        # Admins and the original parent download; nobody else (not the
+        # family's other contacts, not coaches).
+        for user in (ALICE, DAN):
             status, link = self.download(sid, pid, fid, user=user)
             self.assertEqual(status, 200, user)
             self.assertEqual(self.s3.signed["ResponseContentDisposition"], 'attachment; filename="contract.pdf"')
             self.assertEqual(self.s3.signed["ExpiresIn"], 300)
-        for user in (ERIN, KID, CAROL):
+        for user in (FRAN, BOB, ERIN, KID, CAROL):
             self.assertEqual(self.download(sid, pid, fid, user=user)[0], 404, user)
             self.assertEqual(call(self.files, "GET", user=user, site_id=sid, player_id=pid)[0], 404, user)
         listing = call(self.files, "GET", user=DAN, site_id=sid, player_id=pid)[1]
@@ -3779,7 +3843,7 @@ class HandlerTest(unittest.TestCase):
             e = event(method, user=user, body=body or {}, site_id=sid, family_id=fid, file_id=file_id)
             if download:
                 e["routeKey"] = "POST /sites/{site_id}/families/{family_id}/files/{file_id}/download"
-            result = self.files.handler(e, None)
+            result = self.files.handler(with_route(self.files, e), None)
             return result["statusCode"], json.loads(result["body"])
 
         status, started = files_call("POST", body={"name": "Release form", "filename": "release.pdf", "content_type": "application/pdf"})
@@ -3790,17 +3854,17 @@ class HandlerTest(unittest.TestCase):
         status, f = files_call("PUT", body={"confirm": True}, file_id=started["file_id"])
         self.assertEqual((status, f["family_id"], f["name"]), (200, fid, "Release form"))
         self.assertNotIn("player_id", f)
-        # The family (parent and sign-in contacts) downloads; not the
-        # notify-only grandparent, coaches, other families, or the player.
-        for user in (ALICE, DAN, FRAN):
+        # The family's original parent downloads; not its other contacts
+        # (sign-in or not), coaches, other families, or the player.
+        for user in (ALICE, DAN):
             self.assertEqual(files_call("POST", user=user, file_id=f["file_id"], download=True)[0], 200, user)
-        for user in ("gran@example.com", BOB, ERIN, KID, CAROL):
+        for user in (FRAN, "gran@example.com", BOB, ERIN, KID, CAROL):
             self.assertEqual(files_call("POST", user=user, file_id=f["file_id"], download=True)[0], 404, user)
             self.assertEqual(files_call("GET", user=user)[0], 404, user)
         self.assertEqual(files_call("POST", user=DAN, body={"file_id": f["file_id"], "content_type": "application/pdf"})[0], 403)
         listing = files_call("GET")[1]
         self.assertEqual([x["name"] for x in listing["files"]], ["Release form"])
-        self.assertEqual([e["action"] for e in reversed(listing["log"]) if "file_id" in e], ["created", "downloaded", "downloaded", "downloaded"])
+        self.assertEqual([e["action"] for e in reversed(listing["log"]) if "file_id" in e], ["created", "downloaded", "downloaded"])
         self.assertTrue(all(e["family_id"] == fid for e in listing["log"]))
         # Not reachable as the child's player file, and the player's list doesn't show it.
         self.assertEqual(self.download(sid, player["player_id"], f["file_id"])[0], 404)
@@ -3831,8 +3895,9 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=other["player_id"], file_id=f["file_id"])[0], 404)
         # Or through another club.
-        sid2, _ = self.create_club(slug="other-club", user=BOB)
-        self.assertEqual(self.download(sid2, player["player_id"], f["file_id"], user=BOB)[0], 404)
+        # (Its admin is someone new: only Club Managers or newcomers create clubs.)
+        sid2, _ = self.create_club(slug="other-club", user="owner@example.com")
+        self.assertEqual(self.download(sid2, player["player_id"], f["file_id"], user="owner@example.com")[0], 404)
 
     def test_refresh_when_an_album_changes(self):
         sid = self.published_club()
@@ -3875,39 +3940,46 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual((status, scored["our_score"]), (200, "3"))
         self.assertEqual(call(self.schedule, "POST", user=CAROL, body=dict(game, team_id=mine), site_id=sid)[0], 404)
 
-    def test_scorekeepers_manage_every_teams_games_only(self):
+    def test_scorekeepers_enter_their_teams_scores_only(self):
         sid, _ = self.create_club()
-        self.add_staff(sid, BOB, "scorekeeper")
+        # Not staff (decided 2026-12-26): a tag on the team, any email.
         team = call(self.teams, "POST", body={"name": "Varsity"}, site_id=sid)[1]["team_id"]
-        other = call(self.teams, "POST", body={"name": "JV"}, site_id=sid)[1]["team_id"]
+        other = call(self.teams, "POST", body={"name": "JV", "scorekeeper_emails": [BOB]}, site_id=sid)[1]["team_id"]
         game = {"date": "2026-12-12", "opponent": "X"}
-        # Games on any team: add, schedule, score, move, delete.
-        status, added = call(self.schedule, "POST", user=BOB, body=dict(game, team_id=team), site_id=sid)
-        self.assertEqual(status, 201, added)
+        # Only the teams that tag them (decided 2026-12-26).
+        untagged = call(self.schedule, "POST", body=dict(game, team_id=team), site_id=sid)[1]
+        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"our_score": "1"}, site_id=sid,
+                              game_id=untagged["game_id"])[0], 403)
+        # Scores of their teams' games; the rest of a game sent unchanged is fine.
         admins = call(self.schedule, "POST", body=dict(game, team_id=other), site_id=sid)[1]
         status, scored = call(self.schedule, "PUT", user=BOB, site_id=sid, game_id=admins["game_id"],
-                              body={"date": "2026-12-13", "time": "18:30", "our_score": "52", "opponent_score": "48"})
-        self.assertEqual((status, scored["our_score"], scored["time"]), (200, "52", "18:30"))
-        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"team_id": other}, site_id=sid, game_id=added["game_id"])[0], 200)
-        self.assertEqual(call(self.schedule, "DELETE", user=BOB, site_id=sid, game_id=added["game_id"])[0], 204)
+                              body={**game, "team_id": other, "our_score": "52", "opponent_score": "48"})
+        self.assertEqual((status, scored["our_score"], scored["opponent_score"]), (200, "52", "48"), scored)
+        # Never add, move, edit or delete a game (decided 2026-12-26).
+        status, body = call(self.schedule, "POST", user=BOB, body=dict(game, team_id=other), site_id=sid)
+        self.assertEqual((status, "scores" in body["error"]), (403, True))
+        for change in ({"date": "2026-12-13"}, {"time": "18:30"}, {"team_id": team}, {"opponent": "Y"}):
+            self.assertEqual(call(self.schedule, "PUT", user=BOB, body=change, site_id=sid, game_id=admins["game_id"])[0], 403, change)
+        self.assertEqual(call(self.schedule, "DELETE", user=BOB, site_id=sid, game_id=admins["game_id"])[0], 403)
         # Not practices or events, and a game can't become one.
         status, body = call(self.schedule, "POST", user=BOB, site_id=sid,
-                            body={"kind": "practice", "team_id": team, "date": "2026-12-12"})
-        self.assertEqual((status, "games only" in body["error"]), (403, True))
+                            body={"kind": "practice", "team_id": other, "date": "2026-12-12"})
+        self.assertEqual((status, "scores" in body["error"]), (403, True))
         self.assertEqual(call(self.schedule, "POST", user=BOB, site_id=sid,
                               body={"kind": "event", "team_id": team, "title": "x", "date": "2026-12-12"})[0], 403)
         self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"kind": "practice"}, site_id=sid, game_id=admins["game_id"])[0], 403)
-        practice = call(self.schedule, "POST", body={"kind": "practice", "team_id": team, "date": "2026-12-12"}, site_id=sid)[1]
+        practice = call(self.schedule, "POST", body={"kind": "practice", "team_id": other, "date": "2026-12-12"}, site_id=sid)[1]
         self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"notes": "x"}, site_id=sid, game_id=practice["game_id"])[0], 403)
         self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"kind": "game"}, site_id=sid, game_id=practice["game_id"])[0], 403)
         self.assertEqual(call(self.schedule, "DELETE", user=BOB, site_id=sid, game_id=practice["game_id"])[0], 403)
         # Nothing else in the club.
-        self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 403)
-        self.assertEqual(call(self.teams, "PUT", user=BOB, body={"description": "x"}, site_id=sid, team_id=team)[0], 403)
-        self.assertEqual(call(self.sites, "GET", user=BOB)[1][0]["roles"], ["scorekeeper"])
+        self.assertEqual(call(self.news, "POST", user=BOB, body={"title": "x", "date": "2026-12-01"}, site_id=sid)[0], 404)
+        self.assertEqual(call(self.teams, "PUT", user=BOB, body={"description": "x"}, site_id=sid, team_id=team)[0], 404)
+        club = call(self.sites, "GET", user=BOB)[1][0]
+        self.assertEqual((club["roles"], club["family_roles"]), ([], ["scorekeeper"]))
         # A disabled Scorekeeper can't.
         self.set_access(sid, BOB, True)
-        self.assertEqual(call(self.schedule, "POST", user=BOB, body=dict(game, team_id=team), site_id=sid)[0], 404)
+        self.assertEqual(call(self.schedule, "PUT", user=BOB, body={"our_score": "1"}, site_id=sid, game_id=admins["game_id"])[0], 404)
 
     def test_published_schedule_page(self):
         sid, _ = self.create_club()

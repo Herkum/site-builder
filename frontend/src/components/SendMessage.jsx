@@ -1,11 +1,6 @@
 import { useState } from "react";
-import { api } from "../api.js";
-import { EMAIL_ONLY_NOTE, TEAM_GROUPS, wayOut } from "../announce.js";
-import { withSubject } from "../mail.js";
-import { DateCell, NoteIcon } from "./ClubSections.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { IconButton } from "./Icons.jsx";
-import { InfoTip, TipLabel } from "./InfoTip.jsx";
+import { EMAIL_ONLY_NOTE, MAX_BODY, MAX_SUBJECT, PACIFIC, TEAM_GROUPS, api, wayOut, withSubject } from "../common.js";
+import { ConfirmModal, DateCell, IconButton, InfoTip, Modal, NoteIcon, TipLabel } from "./ui.js";
 
 // Announcements, inside Messages (messages Lambda, outbox.py): admins and
 // Club Managers to the whole club or any team; a team's coaches and Team
@@ -13,17 +8,13 @@ import { InfoTip, TipLabel } from "./InfoTip.jsx";
 // edit or cancel until then). Who gets it is worked out when it goes out, and
 // each person gets it the way they chose (ContactPreferences.jsx).
 
-const MAX_SUBJECT = 120;
-const MAX_BODY = 2000;
-const DEFAULT_TZ = "America/Los_Angeles";
-
 // "2026-12-24T18:30" (the browser's time) <-> epoch ms.
 const toLocalInput = (ms) => {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
-const fromLocalInput = (value) => (value ? new Date(value).getTime() : NaN);
+const fromLocalInput = (value) => (value ? new Date(value).getTime() : Number.NaN);
 
 export function whenLabel(ms) {
   return new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -34,7 +25,7 @@ export function quietHoursWarning(ms, timezone) {
   if (!Number.isFinite(ms)) return "";
   let hour;
   try {
-    hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: timezone || DEFAULT_TZ }).format(new Date(ms)));
+    hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: timezone || PACIFIC }).format(new Date(ms)));
   } catch {
     hour = new Date(ms).getHours();
   }
@@ -48,6 +39,7 @@ function SendTime({ later, value, onChange, timezone }) {
   return (
     <div className="field send-time">
       <span>When</span>
+      {/* biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout */}
       <div className="segmented" role="group" aria-label="When">
         <button type="button" className={later ? "" : "active"} onClick={() => onChange({ later: false })}>Send now</button>
         <button type="button" className={later ? "active" : ""}
@@ -55,11 +47,9 @@ function SendTime({ later, value, onChange, timezone }) {
           Schedule
         </button>
       </div>
-      {later && (
-        <input type="datetime-local" aria-label="Send at" value={value} min={toLocalInput(Date.now())}
-          onChange={(e) => onChange({ later: true, value: e.target.value })} />
-      )}
-      {later && <span className="muted small">Your device's time. It goes out within a minute of it.</span>}
+      {later ? <input type="datetime-local" aria-label="Send at" value={value} min={toLocalInput(Date.now())}
+          onChange={(e) => onChange({ later: true, value: e.target.value })} /> : null}
+      {later ? <span className="muted small">Your device's time. It goes out within a minute of it.</span> : null}
       {warning && <span className="warn-text small">{warning}</span>}
     </div>
   );
@@ -121,9 +111,9 @@ export function Composer({ siteId, data, row, onSaved, onClose }) {
       wide
       footer={
         <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={save} disabled={busy}>
+          {error ? <span className="error-text">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
             {busy ? "Sending…" : values.later ? "Schedule" : "Send now"}
           </button>
         </>
@@ -133,7 +123,7 @@ export function Composer({ siteId, data, row, onSaved, onClose }) {
         <label className="field half">
           <span>To</span>
           <select value={values.team_id} onChange={(e) => set({ team_id: e.target.value, groups: e.target.value ? TEAM_GROUPS : ["parents"] })}>
-            {data.club && <option value="">Whole club</option>}
+            {data.club ? <option value="">Whole club</option> : null}
             {data.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
           </select>
         </label>
@@ -212,9 +202,9 @@ export function ListsModal({ siteId, data, onSaved, onClose }) {
     <Modal title="Lists" onClose={onClose} wide
       footer={
         <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save lists"}</button>
+          {error ? <span className="error-text">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save lists"}</button>
         </>
       }>
       <p className="muted small">Lists show as groups when sending to the whole club. Families who owe and families overdue come from Billing on their own.</p>
@@ -224,8 +214,7 @@ export function ListsModal({ siteId, data, onSaved, onClose }) {
         ))}
         <button type="button" onClick={() => { setLists((ls) => [...ls, { name: "", family_ids: [], staff_emails: [] }]); setOpen(lists.length); }}>+ List</button>
       </div>
-      {list && (
-        <div className="send-list-edit">
+      {list ? <div className="send-list-edit">
           <label className="field"><span>Name</span><input value={list.name} maxLength={60} onChange={(e) => update(open, { name: e.target.value })} /></label>
           <h3>Families</h3>
           <div className="chip-grid">
@@ -242,8 +231,7 @@ export function ListsModal({ siteId, data, onSaved, onClose }) {
             ))}
           </div>
           <IconButton icon="trash" label="Delete list" className="danger outline" onClick={() => { setLists((ls) => ls.filter((_, j) => j !== open)); setOpen(0); }} />
-        </div>
-      )}
+        </div> : null}
     </Modal>
   );
 }
@@ -283,7 +271,7 @@ export function Announcements({ siteId, data, onEdit, onChanged }) {
               <th>Texts</th>
             </>
           )}
-          {waiting && <th aria-label="Actions" />}
+          {waiting ? <th aria-label="Actions" /> : null}
         </tr>
       </thead>
       <tbody>
@@ -297,7 +285,7 @@ export function Announcements({ siteId, data, onEdit, onChanged }) {
                 <NoteIcon text={row.body} />
                 {!waiting && row.status !== "sent" && <span className={`pill${row.status === "failed" ? " pill-warn" : ""}`}>{STATUS[row.status] || row.status}</span>}
               </span>
-              {row.warning && <span className="warn-text small">{row.warning}</span>}
+              {row.warning ? <span className="warn-text small">{row.warning}</span> : null}
             </td>
             <td>{row.audience}</td>
             <td>{row.created_by_name || "—"}</td>
@@ -311,14 +299,12 @@ export function Announcements({ siteId, data, onEdit, onChanged }) {
                 </td>
               </>
             )}
-            {waiting && (
-              <td className="home-table-actions">
+            {waiting ? <td className="home-table-actions">
                 <div className="home-list-actions">
                   <IconButton icon="edit" label="Edit" onClick={() => onEdit(row)} />
                   <IconButton icon="trash" label="Cancel sending" className="danger" onClick={() => { setCancelError(""); setCanceling(row); }} />
                 </div>
-              </td>
-            )}
+              </td> : null}
           </tr>
         ))}
       </tbody>
@@ -335,24 +321,20 @@ export function Announcements({ siteId, data, onEdit, onChanged }) {
         <header><h2>Sent</h2></header>
         {done.length ? table(done, false) : <p className="muted">Nothing sent yet.</p>}
       </section>
-      {reading && (
-        <Modal title={reading.subject || "Announcement"} onClose={() => setReading(null)}
-          footer={<button className="btn btn-primary" onClick={() => setReading(null)}>Close</button>}>
+      {reading ? <Modal title={reading.subject || "Announcement"} onClose={() => setReading(null)}
+          footer={<button type="button" className="btn btn-primary" onClick={() => setReading(null)}>Close</button>}>
           <p className="muted">
             {reading.audience}
-            {reading.created_by_name && ` · from ${reading.created_by_name}`}
+            {reading.created_by_name ? ` · from ${reading.created_by_name}` : null}
             {` · ${reading.status === "scheduled" ? "goes out" : (STATUS[reading.status] || reading.status).toLowerCase()} ${whenLabel(rowTime(reading))}`}
           </p>
           <p className="send-body">{reading.body}</p>
-          {reading.text && <p className="send-body"><strong>For texts:</strong> {reading.text}</p>}
+          {reading.text ? <p className="send-body"><strong>For texts:</strong> {reading.text}</p> : null}
           {reading.status === "sent" && <p className="muted">{results(reading)}</p>}
-        </Modal>
-      )}
-      {canceling && (
-        <ConfirmModal title="Cancel sending" confirmLabel="Cancel sending" error={cancelError}
+        </Modal> : null}
+      {canceling ? <ConfirmModal title="Cancel sending" confirmLabel="Cancel sending" error={cancelError}
           message="This announcement won't go out. It stays listed as canceled."
-          onConfirm={cancel} onClose={() => setCanceling(null)} />
-      )}
+          onConfirm={cancel} onClose={() => setCanceling(null)} /> : null}
     </>
   );
 }

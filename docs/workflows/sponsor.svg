@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="473" viewBox="0 0 1344 473" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Sponsor workflow">
+<title>Sponsor workflow</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#0369a1"/></marker></defs>
+<rect width="1344" height="473" fill="#ffffff"/>
+<rect width="1344" height="74" fill="#0369a1"/>
+<text x="24" y="32" font-size="22" font-weight="700" fill="#ffffff">Sponsor</text>
+<text x="24" y="56" font-size="13" fill="#ffffff" fill-opacity="0.9">Buys a sponsorship; logo, link, message and events show only once the Admin approves (Tasks).</text>
+<rect x="24" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#0369a1" stroke-width="1.5"/>
+<text x="140.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Buy</text>
+<line x1="260" y1="115" x2="286" y2="115" stroke="#0369a1" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="24" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="162" r="10" fill="#0369a1"/>
+<text x="40" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="58" y="167" font-size="13" fill="#0f172a">Sign up and verify the</text>
+<text x="58" y="184" font-size="13" fill="#0f172a">email</text>
+<text x="58" y="201" font-size="11" fill="#64748b">Sign-in</text>
+<rect x="24" y="225" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="243" r="10" fill="#0369a1"/>
+<text x="40" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="58" y="248" font-size="13" fill="#0f172a">Pick a sponsorship level on</text>
+<text x="58" y="265" font-size="13" fill="#0f172a">the club's website</text>
+<text x="58" y="282" font-size="11" fill="#64748b">Sponsor packages</text>
+<rect x="24" y="306" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="324" r="10" fill="#0369a1"/>
+<text x="40" y="328" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="58" y="329" font-size="13" fill="#0f172a">Pay for it; email receipt</text>
+<text x="58" y="346" font-size="11" fill="#64748b">Checkout</text>
+<rect x="290" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#0369a1" stroke-width="1.5"/>
+<text x="406.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Post</text>
+<line x1="526" y1="115" x2="552" y2="115" stroke="#0369a1" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="290" y="144" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="162" r="10" fill="#0369a1"/>
+<text x="306" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="324" y="167" font-size="13" fill="#0f172a">Upload their logo and</text>
+<text x="324" y="184" font-size="13" fill="#0f172a">website link (changes</text>
+<text x="324" y="201" font-size="13" fill="#0f172a">re-approved)</text>
+<text x="324" y="218" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="290" y="242" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="260" r="10" fill="#0369a1"/>
+<text x="306" y="264" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="324" y="265" font-size="13" fill="#0f172a">Write the sponsor message</text>
+<text x="324" y="282" font-size="13" fill="#0f172a">(up to the level's limit)</text>
+<text x="324" y="299" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="290" y="323" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="341" r="10" fill="#0369a1"/>
+<text x="306" y="345" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="324" y="346" font-size="13" fill="#0f172a">Post events for the</text>
+<text x="324" y="363" font-size="13" fill="#0f172a">sponsorship (up to the</text>
+<text x="324" y="380" font-size="13" fill="#0f172a">level's event limit)</text>
+<text x="324" y="397" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="556" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#0369a1" stroke-width="1.5"/>
+<text x="672.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Approval</text>
+<line x1="792" y1="115" x2="818" y2="115" stroke="#0369a1" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="556" y="144" width="232" height="103" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="162" r="10" fill="#0369a1"/>
+<text x="572" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="590" y="167" font-size="13" fill="#0f172a">The Admin approves or</text>
+<text x="590" y="184" font-size="13" fill="#0f172a">rejects the logo, link,</text>
+<text x="590" y="201" font-size="13" fill="#0f172a">message and each event;</text>
+<text x="590" y="218" font-size="13" fill="#0f172a">nothing shows before</text>
+<text x="590" y="235" font-size="11" fill="#64748b">Admin › Tasks</text>
+<rect x="556" y="259" width="232" height="103" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="277" r="10" fill="#0369a1"/>
+<text x="572" y="281" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="590" y="282" font-size="13" fill="#0f172a">A post can't be changed</text>
+<text x="590" y="299" font-size="13" fill="#0f172a">once submitted; a rejected</text>
+<text x="590" y="316" font-size="13" fill="#0f172a">one is rewritten as a new</text>
+<text x="590" y="333" font-size="13" fill="#0f172a">post</text>
+<text x="590" y="350" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="822" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#0369a1" stroke-width="1.5"/>
+<text x="938.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Live</text>
+<rect x="822" y="144" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="838" cy="162" r="10" fill="#0369a1"/>
+<text x="838" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="856" y="167" font-size="13" fill="#0f172a">Approved posts show on the</text>
+<text x="856" y="184" font-size="13" fill="#0f172a">website for the</text>
+<text x="856" y="201" font-size="13" fill="#0f172a">sponsorship's dates</text>
+<text x="856" y="218" font-size="11" fill="#64748b">Club website</text>
+<rect x="1088" y="98" width="232" height="34" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="1204.0" y="120" font-size="14" font-weight="700" fill="#475569" text-anchor="middle">Can see (read-only)</text>
+<rect x="1088" y="144" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="162" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="162" r="2.5" fill="#64748b"/>
+<text x="1122" y="167" font-size="13" fill="#334155">Their sponsorship: level,</text>
+<text x="1122" y="184" font-size="13" fill="#334155">dates, benefits, limits</text>
+<text x="1122" y="201" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="1088" y="225" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="243" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="243" r="2.5" fill="#64748b"/>
+<text x="1122" y="248" font-size="13" fill="#334155">Their posts and whether</text>
+<text x="1122" y="265" font-size="13" fill="#334155">each is approved</text>
+<text x="1122" y="282" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="1088" y="306" width="232" height="52" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="324" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="324" r="2.5" fill="#64748b"/>
+<text x="1122" y="329" font-size="13" fill="#334155">What they've paid: receipts</text>
+<text x="1122" y="346" font-size="11" fill="#64748b">My Sponsorship</text>
+<rect x="24" y="433" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="50" y="445" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
+<rect x="284" y="433" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="310" y="445" font-size="12" fill="#334155">Planned, not built yet</text>
+<rect x="484" y="433" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="510" y="445" font-size="12" fill="#334155">Can see, can't change</text>
+</svg>

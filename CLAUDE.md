@@ -19,7 +19,9 @@ under `backend/`).
 @docs/aws-and-deploy.md
 @docs/gotchas.md
 
-Live since 2026-12-10: editor https://d3p9xzwzg80ozy.cloudfront.net,
+Live since 2026-12-10: editor https://team-manager.us (was
+https://d3p9xzwzg80ozy.cloudfront.net, which redirects; Platform Admin
+sign-in at `/admin/login`),
 sites https://d32521faw7s6yt.cloudfront.net/<slug>/.
 
 ## Quick start
@@ -29,6 +31,7 @@ python3 -m unittest discover backend/tests   # backend + renderer parity
 .venv/bin/ruff check backend                 # Python lint
 cd frontend && npm install && npm run dev    # editor at http://127.0.0.1:5173
 cd frontend && npm run lint                  # editor lint
+cd frontend && npm run lint:biome            # editor lint, Biome
 cd frontend && npm run lint:css              # CSS lint
 ```
 
@@ -39,9 +42,6 @@ The dev server uses the real deployed API/Cognito and needs
 
 - Terraform state is local only. S3 + lock table are ready to apply
   (`infra/state-bootstrap`, then `backend.tf.example`; aws-and-deploy.md).
-- No custom domains (needs ACM in us-east-1 + Route 53, as
-  basketball-website's `infra/dns.tf`; the sites domain must stay a
-  different origin from the editor's).
 - Sign-up abuse: built (club approval by `platform_admins`, 3 clubs per
   account, takedown at `#/platform`); approval is **off until
   `platform_admins` is set** in terraform.tfvars.

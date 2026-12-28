@@ -4,15 +4,35 @@ Loads under `frontend/`. React 19 + Vite, plain JS. `src/render/render.js`
 must match `renderer.py` byte for byte (docs/rendering.md). Lint:
 `npm run lint`, `npm run lint:css`.
 
+## Shared code and imports
+
+As `import common` does for the Lambdas:
+
+- **`src/common.js`**: one import for shared code (`api`, `formatDate`,
+  `teamLabel`, `workspaceHref`...) and every constant.
+- **`src/components/ui.js`**: one import for the pieces screens are built
+  from (`Icon`, `Modal`, `RecordSection`, `FieldList`, `SectionBand`...).
+- **`src/constants.js`**: fixed values more than one file uses, and limits
+  that mirror the Lambdas. Look there before adding one. A list only one
+  screen uses stays in the screen; the website's stay in `render.js`.
+- **`src/format.js`**: how dates, times, games and money read.
+
+Screens import from `common.js` and `ui.js`; the files those two list import
+each other directly, never `common.js` or `ui.js` (that would load in a
+circle, and the `scripts/` tests load them in Node). Names must be unique
+across each: `export *` silently drops one that's in two files.
+
 ## Routes and workspaces
 
 Hash routes (`App.jsx`): `#/` (Home),
-`#/sites/<site_id>/<admin|manager|site-builder|content|coach|scorekeeper|accounting|parent|player>/<action>`
-(one screen per action; `parent`/`player` open `FamilyPortal`, the rest
+`#/sites/<site_id>/<admin|manager|site-builder|content|team-manager|coach|scorekeeper|accounting|parent|player|sponsor>/<action>`
+(one screen per action; `parent`/`player` open `FamilyPortal`, `sponsor` `MySponsorship`,
+`scorekeeper` `Scores` (a team tag, not staff: `GET .../scores`), the rest
 `Editor`), `#/club/<site_id>` (a site's Sign-in link; `/register` from a
 Registration block: Registration for parents, else `JoinClub`),
-`#/club/<site_id>/give[/…]` and `/store[/<item_id>]` (`Give.jsx`: any
-signed-in person gives or orders; the mock checkout is Billing.jsx's
+`#/club/<site_id>/give[/…]`, `/store[/<item_id>]` and
+`/sponsor[/<level_id>]` (`Give.jsx`: any signed-in person gives, orders or
+buys a sponsorship; the mock checkout is Billing.jsx's
 `MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
 Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); admins
@@ -25,12 +45,18 @@ shows one club at a time (the last one chosen, `home_club` in
 localStorage), combining all the person's roles, no role picker:
 
 - **Band** in the club's `theme.primary` (`bandColors` picks readable
-  words). Club-wide roles (Admin, Club Manager, Content Editor,
-  Scorekeeper) get Monday-Sunday for every team; coaches, parents and
+  words): just the schedule, no heading or logo. Club-wide roles (Admin,
+  Content Editor) get Monday-Sunday for every team; coaches, parents and
   players get their own next 7 days in one list, each event saying who it's
-  for. From `getSite` (staff) and/or `getFamily` (family), so opening Home
+  for. ‹ › move a week at a time (`weekDays(events, today, from)`), with a
+  button back to this week. Times and "today" are the browser's
+  (format.js `localRow`). From `getSite` (staff) and/or `getFamily` (family), so opening Home
   counts as the family's "Last signed in". Web Builder and Accounting: no
   schedule.
+- **View website** is in the top bar (`TopBar.jsx` `WebsiteLink`) for
+  people with Web Builder: a link once the site is live, else why not.
+- **Body**: Needs you on the left, Tools on the right (960px and wider;
+  Tools take the width when there's no Needs you).
 - **Needs you**: open tasks (Approve a family right there; the rest link to
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.
@@ -125,15 +151,19 @@ keeps the table in its box by shortening `.clip` text and row names;
 
 - **Teams** (`TeamsSection`): one row a team (photo, description and
   Players + Coaches icons, division, season, players, coaches, Team
-  Parents); a team whose season is over is gray.
+  Parents); a team whose season is over is gray. Admins also assign Team
+  Managers and Scorekeepers; a team's Team Managers edit its coaches,
+  Team Parents and Scorekeepers (`manages`).
 - **Players** (`PlayersPage.jsx`; admins, coaches, parents): one table by
   team (search, team filter, sorted by last name, number, position or
   grade); a row opens the profile (stats, contacts, family contacts,
   files, "Add to another team"). No adding here: a new player is a
   family's child (Parents, Children tab; same name + team links an existing
   player). Editing in `PlayerEditor`, `ContactsEditor`, `EditDetails`.
-  Admins edit and delete; coaches read their teams; parents edit their children,
-  who come first, and read teammates.
+  Admins edit and delete; coaches read their teams; Team Managers read
+  theirs, download player files, and place accepted children (**Children
+  to place**, the club GET's `to_place`) or move a child between their
+  teams; parents edit their children, who come first, and read teammates.
 - **Parents** (admins, `ParentsSection`): one row per family (search, Team,
   access and signed-in filters, sortable, paged 10/25/50; icons for Team
   Parent and never signed in; Approve in Status); a row opens `FamilyModal` (fixed
@@ -145,12 +175,12 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Registration** (admins, `RegistrationAdmin`; tabs Programs,
   Registrations, Discount codes, Seasons): programs (form tabs Program,
   Waivers, Questions, and Donations when Non-profit is on in Club Info:
-  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in teams.js, the
+  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in constants.js, the
   Teams form's list too); fees, capacity and schedule are the program's; Accept
   asks which team when the club has any of the division, `teamsFor`); registrations filtered by program and
-  status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Club Managers edit all but fees (`canManage`), Accounting only fees (`canSetFees`); each sees the other's fields read-only. Fees are cents in the
+  status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Admins edit all (`canManage`) and only they set fees (`canSetFees`), Accounting accepts, waitlists, declines and keeps notes (`canDecide`; discount codes `canCodes`); each sees the rest read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
-- **Billing** (admins, Accounting; `Billing.jsx`; tabs Needs attention,
+- **Billing** (Accounting changes it; admins read it, `canChange`; `Billing.jsx`; tabs Needs attention,
   Families (who owes, first), Carts (what each parent picked and hasn't paid for), Activity, Revenue, Recurring & terms): paged
   tables (`Pager.jsx`); `revenue.js` works out what needs attention and what
   each program brought in (payments cover the oldest bill first, as
@@ -179,8 +209,26 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Store** (parents, `StoreSection`; the public page `Give.jsx` too): both use
   `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
   only while something is for sale.
+- **My Clubs** (`MyClubs.jsx`, `#/manager`): Club Managers buy clubs and pay
+  for another year; off without `clubPriceCents` (`buying.js`). A stopped
+  club (the club list's `stopped`) shows only a notice on Home (`StoppedClub`).
+- **Club Manager** workspace: Edit Access with `managerOnly` (the Admin role
+  only) and My Staff Profile; Club Manager is never offered in Edit Access.
+- **Platform** (`Platform.jsx`, `#/platform`): Clubs (approve, take down,
+  Paid through, cancel or resume a subscription), Club Managers, Purchases
+  (refund, Free set-up).
 - **Tasks** (`Tasks.jsx`): one table, by kind in `KINDS` order; a row opens
   its screen, a family is approved right there.
+- **My Sponsorship** (`MySponsorship.jsx`, `#/sites/<id>/sponsor/sponsorship`;
+  the `sponsor` workspace, a family role with `sponsor: true`): a bought
+  sponsorship's name, logo and link, message and events, each sent for
+  approval (Tasks), and its payments.
+- **Team Albums** (`TeamAlbums.jsx`; every team member and admins): one
+  team at a time (band tabs), albums in a table, an album in a modal (grid
+  of photos and videos; its Team Parent adds, captions, removes). Team-only:
+  private files with hour-long links (architecture.md, "Team albums").
+  A Team Parent's team photo is in My Team (`TeamPhoto`, FamilyPortal.jsx),
+  approved in Tasks.
 - **Volunteer Sign-up** (`Signups.jsx`, staff and parents): Upcoming / Past
   tables; a row opens `SheetModal` (slots, who's helping, take or drop a spot).
 - **My Staff Profile** (`StaffProfile.jsx`): a draft, saved from the bar.
@@ -206,6 +254,11 @@ Cognito/API/DynamoDB. Needs `public/config.js` (gitignored): `curl
 `http://127.0.0.1:5173/`. That origin is allowed by Cognito, API and
 upload CORS (`local.local_dev_origin`, `infra/main.tf`).
 
+**Browser tests** (`npm run e2e`, Playwright in your Chrome, against
+https://team-manager.us; `E2E_BASE_URL` for another): one spec per
+role workflow, as `@example.com` people through impersonation, on a
+throwaway club made and deleted per run: `e2e/README.md`.
+
 **Impersonation** (dev only): `DEV_IMPERSONATORS=you@example.com` (and
 optional `DEV_AWS_PROFILE`) in `.env.local` adds **Switch account** on
 Home: any pool account or a new `@example.com` persona, under a "Viewing
@@ -221,7 +274,7 @@ token. Actions are recorded as that person. Restart after editing
 - **`config.js` isn't bundled** (a plain `<script>` Terraform fills);
   Vite's warning is expected.
 - **No `alert()`/`confirm()`/`prompt()`**: use `Modal`/`ConfirmModal`.
-- **Limits match the Lambdas**: `UPLOAD_LIMITS` (api.js) = uploads Lambda;
+- **Limits match the Lambdas**: `UPLOAD_LIMITS` (constants.js) = uploads Lambda;
   `FILE_TYPES` = files Lambda's `TYPES`.
 - **Use styles.css `:root` tokens**: colors (`--danger-soft`, `--ok-text`,
   ...), `--fs-*`, `--radius-*`; `npm run lint:css` rejects literal sizes

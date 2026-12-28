@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal.jsx";
 
+const EXTENSION_RE = /\.[^.]+$/;
+
 // Crop a picked image before upload (after basketball-website's): a window of
 // the site's shape (`aspect`) over the image; drag, scroll or slide to zoom,
 // arrows and +/- too. The window is always filled. "Use this crop" draws
@@ -50,15 +52,16 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
   const minZoom = Math.max(FW / nw, FH / nh) / fit;
 
   // Keep the zoom in range and the window inside the image.
-  function clamp({ zoom, ox, oy }) {
-    const z = Math.min(Math.max(zoom, minZoom), Math.max(MAX_ZOOM, minZoom));
+  function clamp({ zoom: nextZoom, ox: x, oy: y }) {
+    const z = Math.min(Math.max(nextZoom, minZoom), Math.max(MAX_ZOOM, minZoom));
     const dw = nw * fit * z;
     const dh = nh * fit * z;
     const mx = Math.max(0, (dw - FW) / 2);
     const my = Math.max(0, (dh - FH) / 2);
-    return { zoom: z, ox: Math.min(mx, Math.max(-mx, ox)), oy: Math.min(my, Math.max(-my, oy)) };
+    return { zoom: z, ox: Math.min(mx, Math.max(-mx, x)), oy: Math.min(my, Math.max(-my, y)) };
   }
   const reset = () => setView(clamp({ zoom: minZoom, ox: 0, oy: 0 }));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resets only when a new image or shape is picked
   useEffect(() => {
     if (image) reset();
   }, [image, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -73,6 +76,7 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
   // Scrolling zooms (a listener React can't make non-passive).
   const latest = useRef(null);
   latest.current = { view, clamp };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the frame exists only once an image is loaded
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -126,7 +130,7 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
     canvas.toBlob(
       (blob) => {
         if (!blob) return setError("The cropped image couldn't be made. Try another file.");
-        const name = (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg";
+        const name = `${(file.name || "photo").replace(EXTENSION_RE, "")}.jpg`;
         onUse(new File([blob], name, { type: "image/jpeg" }));
       },
       "image/jpeg",
@@ -155,15 +159,14 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
       <p className="muted small">
         The bright window is what the website shows. Drag the photo to move it; scroll or use the slider to zoom.
       </p>
-      {shapes && (
-        <div className="segmented crop-shapes" role="radiogroup" aria-label="Shape">
+      {shapes ? <div className="segmented crop-shapes" role="radiogroup" aria-label="Shape">
           {shapes.map(([label], i) => (
+            // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
             <button key={label} type="button" role="radio" aria-checked={shape === i} className={shape === i ? "active" : ""} onClick={() => setShape(i)}>
               {label}
             </button>
           ))}
-        </div>
-      )}
+        </div> : null}
       {error ? (
         <p className="error-text">{error}</p>
       ) : (
@@ -172,13 +175,14 @@ export function CropDialog({ file, aspect: fixedAspect = 1, shapes = null, title
             ref={frameRef}
             className="crop-frame"
             style={{ width: FRAME, height: FRAME }}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip
             tabIndex={0}
             role="application"
             aria-label="Photo crop. Arrow keys move the photo; plus and minus zoom."
             onPointerDown={image ? startDrag : undefined}
             onKeyDown={image ? onKeyDown : undefined}
           >
-            {image && <img src={src} alt="" draggable="false" style={{ width: dw, height: dh, left, top }} />}
+            {image ? <img src={src} alt="" draggable="false" style={{ width: dw, height: dh, left, top }} /> : null}
             <div className="crop-window" style={{ left: fx, top: fy, width: FW, height: FH }} />
           </div>
           <label className="crop-zoom">

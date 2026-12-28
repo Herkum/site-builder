@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="601" viewBox="0 0 1344 601" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Coach workflow">
+<title>Coach workflow</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4f46e5"/></marker></defs>
+<rect width="1344" height="601" fill="#ffffff"/>
+<rect width="1344" height="74" fill="#4f46e5"/>
+<text x="24" y="32" font-size="22" font-weight="700" fill="#ffffff">Coach</text>
+<text x="24" y="56" font-size="13" fill="#ffffff" fill-opacity="0.9">Staff role, assigned to teams. Everything is for their own teams only.</text>
+<rect x="24" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="140.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Get access</text>
+<line x1="260" y1="115" x2="286" y2="115" stroke="#4f46e5" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="24" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="162" r="10" fill="#4f46e5"/>
+<text x="40" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="58" y="167" font-size="13" fill="#0f172a">Added with the Coach role;</text>
+<text x="58" y="184" font-size="13" fill="#0f172a">invite emailed</text>
+<text x="58" y="201" font-size="11" fill="#64748b">Edit Access</text>
+<rect x="24" y="225" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="243" r="10" fill="#4f46e5"/>
+<text x="40" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="58" y="248" font-size="13" fill="#0f172a">Assigned to teams by an</text>
+<text x="58" y="265" font-size="13" fill="#0f172a">Admin or the team's Team</text>
+<text x="58" y="282" font-size="13" fill="#0f172a">Manager</text>
+<text x="58" y="299" font-size="11" fill="#64748b">Teams</text>
+<rect x="290" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="406.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Their teams</text>
+<line x1="526" y1="115" x2="552" y2="115" stroke="#4f46e5" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="290" y="144" width="232" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="162" r="10" fill="#4f46e5"/>
+<text x="306" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="324" y="167" font-size="13" fill="#0f172a">Team description and photo</text>
+<text x="324" y="184" font-size="11" fill="#64748b">Teams</text>
+<rect x="290" y="208" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="226" r="10" fill="#4f46e5"/>
+<text x="306" y="230" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="324" y="231" font-size="13" fill="#0f172a">Roster, private details,</text>
+<text x="324" y="248" font-size="13" fill="#0f172a">guardian contacts</text>
+<text x="324" y="265" font-size="11" fill="#64748b">Players</text>
+<rect x="290" y="289" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="307" r="10" fill="#4f46e5"/>
+<text x="306" y="311" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="324" y="312" font-size="13" fill="#0f172a">No player files (the Team</text>
+<text x="324" y="329" font-size="13" fill="#0f172a">Manager's)</text>
+<text x="324" y="346" font-size="11" fill="#64748b">Players</text>
+<rect x="290" y="370" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="306" cy="388" r="10" fill="#4f46e5"/>
+<text x="306" y="392" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="324" y="393" font-size="13" fill="#0f172a">Add and update games,</text>
+<text x="324" y="410" font-size="13" fill="#0f172a">practices, team events of</text>
+<text x="324" y="427" font-size="13" fill="#0f172a">their teams</text>
+<text x="324" y="444" font-size="11" fill="#64748b">Content › Schedule</text>
+<rect x="556" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="672.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Messages</text>
+<line x1="792" y1="115" x2="818" y2="115" stroke="#4f46e5" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="556" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="162" r="10" fill="#4f46e5"/>
+<text x="572" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="590" y="167" font-size="13" fill="#0f172a">Announcements to the whole</text>
+<text x="590" y="184" font-size="13" fill="#0f172a">team, players too</text>
+<text x="590" y="201" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="225" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="243" r="10" fill="#4f46e5"/>
+<text x="572" y="247" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="590" y="248" font-size="13" fill="#0f172a">Parents &amp; Coaches; Coaches</text>
+<text x="590" y="265" font-size="13" fill="#0f172a">&amp; Team Parents</text>
+<text x="590" y="282" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="306" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="324" r="10" fill="#4f46e5"/>
+<text x="572" y="328" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="590" y="329" font-size="13" fill="#0f172a">Players + Coaches with</text>
+<text x="590" y="346" font-size="13" fill="#0f172a">files, if on (not 13U)</text>
+<text x="590" y="363" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="387" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="405" r="10" fill="#4f46e5"/>
+<text x="572" y="409" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<text x="590" y="410" font-size="13" fill="#0f172a">Message chosen adults,</text>
+<text x="590" y="427" font-size="13" fill="#0f172a">never a single player</text>
+<text x="590" y="444" font-size="11" fill="#64748b">Messages</text>
+<rect x="556" y="468" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="572" cy="486" r="10" fill="#4f46e5"/>
+<text x="572" y="490" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<text x="590" y="491" font-size="13" fill="#0f172a">Send messages to their</text>
+<text x="590" y="508" font-size="13" fill="#0f172a">team, now or later</text>
+<text x="590" y="525" font-size="11" fill="#64748b">Messages</text>
+<rect x="822" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#4f46e5" stroke-width="1.5"/>
+<text x="938.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Volunteers</text>
+<rect x="822" y="144" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="838" cy="162" r="10" fill="#4f46e5"/>
+<text x="838" y="166" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<text x="856" y="167" font-size="13" fill="#0f172a">See the team's sign-ups</text>
+<text x="856" y="184" font-size="13" fill="#0f172a">(read-only)</text>
+<text x="856" y="201" font-size="11" fill="#64748b">Volunteer Sign-up</text>
+<rect x="1088" y="98" width="232" height="34" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="1204.0" y="120" font-size="14" font-weight="700" fill="#475569" text-anchor="middle">Can see (read-only)</text>
+<rect x="1088" y="144" width="232" height="86" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="162" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="162" r="2.5" fill="#64748b"/>
+<text x="1122" y="167" font-size="13" fill="#334155">Their teams' roster,</text>
+<text x="1122" y="184" font-size="13" fill="#334155">private details, guardian</text>
+<text x="1122" y="201" font-size="13" fill="#334155">contacts (hidden ones too)</text>
+<text x="1122" y="218" font-size="11" fill="#64748b">Players</text>
+<rect x="1088" y="242" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="260" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="260" r="2.5" fill="#64748b"/>
+<text x="1122" y="265" font-size="13" fill="#334155">Their teams' volunteer</text>
+<text x="1122" y="282" font-size="13" fill="#334155">sign-ups and who's helping</text>
+<text x="1122" y="299" font-size="11" fill="#64748b">Volunteer Sign-up</text>
+<rect x="1088" y="323" width="232" height="52" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="341" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="341" r="2.5" fill="#64748b"/>
+<text x="1122" y="346" font-size="13" fill="#334155">Club-wide events</text>
+<text x="1122" y="363" font-size="11" fill="#64748b">Content › Schedule</text>
+<rect x="1088" y="387" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="405" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="405" r="2.5" fill="#64748b"/>
+<text x="1122" y="410" font-size="13" fill="#334155">Other teams, seasons, Club</text>
+<text x="1122" y="427" font-size="13" fill="#334155">Info</text>
+<text x="1122" y="444" font-size="11" fill="#64748b">Club data</text>
+<rect x="1088" y="468" width="232" height="69" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 3"/>
+<ellipse cx="1104" cy="486" rx="9" ry="5.5" fill="none" stroke="#64748b" stroke-width="1.5"/>
+<circle cx="1104" cy="486" r="2.5" fill="#64748b"/>
+<text x="1122" y="491" font-size="13" fill="#334155">News, locations, albums,</text>
+<text x="1122" y="508" font-size="13" fill="#334155">sponsors</text>
+<text x="1122" y="525" font-size="11" fill="#64748b">Club data</text>
+<rect x="24" y="561" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="50" y="573" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
+<rect x="284" y="561" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="310" y="573" font-size="12" fill="#334155">Planned, not built yet</text>
+<rect x="484" y="561" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="510" y="573" font-size="12" fill="#334155">Can see, can't change</text>
+</svg>

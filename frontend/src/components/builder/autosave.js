@@ -1,5 +1,7 @@
 // A page save. base_updated_at is the version this editor saw, so the server
 // refuses rather than overwrite a newer save; omitted for "keep mine".
+const HTTPS_LINK_RE = /^https:\/\/[^ \t\n\r\f"'<>]+$/;
+
 function pageFields(page, force, version) {
   const { title, path, description, showInNav, order, blocks } = page;
   // A sub-menu page (under the page above it in the menu).
@@ -7,7 +9,7 @@ function pageFields(page, force, version) {
   // "Link to another website": sent once it's a whole https address (or
   // cleared), so a half-typed one isn't refused on every keystroke.
   const link = (page.link || "").trim();
-  const linkField = !link || /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? { link } : {};
+  const linkField = !link || HTTPS_LINK_RE.test(link) ? { link } : {};
   return { title, path, description, showInNav, order, child, blocks, ...linkField, ...(force ? {} : { base_updated_at: version ?? null }) };
 }
 

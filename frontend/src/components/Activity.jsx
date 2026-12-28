@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { dollars } from "./Billing.jsx";
-import { DateCell } from "./ClubSections.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
+import { api, dollars } from "../common.js";
+import { DateCell, RecordSection, usePages } from "./ui.js";
+
+const ROUTE_PREFIX_RE = /^[A-Z]+ \/sites\/\{site_id\}\/?/;
 
 // The audit log (audit Lambda), newest first, admins only: who changed what
 // and when, with the names of the fields sent (never their values). Written
@@ -20,7 +19,7 @@ const VERBS = { POST: "Added", PUT: "Changed", DELETE: "Deleted" };
 
 function what(row) {
   if (row.outcome) return [dollars(row.amount_cents), row.about, row.last4 && `card ···· ${row.last4}`].filter(Boolean).join(" · ");
-  const route = String(row.route || "").replace(/^[A-Z]+ \/sites\/\{site_id\}\/?/, "");
+  const route = String(row.route || "").replace(ROUTE_PREFIX_RE, "");
   return route.replace(/\{[a-z_]+\}/g, "…") || "club";
 }
 
@@ -105,11 +104,9 @@ export default function Activity({ site }) {
       footer={
         <>
           {pager}
-          {next && (
-            <button className="btn" disabled={loading} onClick={() => load(next)}>
+          {next ? <button type="button" className="btn" disabled={loading} onClick={() => load(next)}>
               {loading ? "Loading…" : "Load older"}
-            </button>
-          )}
+            </button> : null}
         </>
       }
     />

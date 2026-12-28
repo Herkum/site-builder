@@ -1,27 +1,27 @@
+// Web Builder's parts (the "pages" action), in builder/.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, publishedUrl } from "../api.js";
+import {
+  ACTIONS, ROLE_ORDER, WORKSPACES, api, currentAction, currentEmail, openActions, publishedUrl, setClubZone,
+  workspaceBySlug, workspaceHref,
+} from "../common.js";
+import { ConfirmModal, Icon, IconButton, ScreenBar } from "./ui.js";
 import { BLOCK_TYPES, blockSummary } from "../blockTypes.js";
 import { externalLink, resolveTheme, sortPages } from "../render/render.js";
-import { currentEmail } from "../auth.js";
-import { ACTIONS, ROLE_ORDER, WORKSPACES, currentAction, openActions, workspaceBySlug, workspaceHref } from "../workspaces.js";
-import { Icon, IconButton } from "./Icons.jsx";
 import PlayersPage from "./PlayersPage.jsx";
 import RegistrationAdmin from "./RegistrationAdmin.jsx";
 import Messages from "./Messages.jsx";
 import StaffProfile from "./StaffProfile.jsx";
 import Signups from "./Signups.jsx";
+import TeamAlbums from "./TeamAlbums.jsx";
 import Billing from "./Billing.jsx";
 import Tasks from "./Tasks.jsx";
 import Activity from "./Activity.jsx";
 import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { SponsorsSection } from "./Sponsors.jsx";
 import { ClubInfoSection } from "./ClubInfo.jsx";
-import { ConfirmModal } from "./Modal.jsx";
-import { ScreenBar } from "./TopBar.jsx";
 import Preview from "./Preview.jsx";
 import PublishReview from "./PublishReview.jsx";
 import BlockMenu from "./BlockMenu.jsx";
-// Web Builder's parts (the "pages" action), in builder/.
 import { recreatedPage, restoredFields } from "./builder/autosave.js";
 import { SAVE_LABELS, useAutosave } from "./builder/useAutosave.js";
 import { pickFields, useEditHistory } from "./builder/useEditHistory.js";
@@ -98,6 +98,9 @@ export default function Editor({ siteId, workspace, action }) {
   // their first one (and the URL is corrected once the club loads).
   const role = roles.includes(workspaceBySlug(workspace)) ? workspaceBySlug(workspace) : roles[0];
   const ws = WORKSPACES[role] || { actions: [] };
+  if (site) setClubZone(site.info?.timezone); // times show in the browser's zone (format.js)
+  // Only they publish (the publish Lambda answers 403 to anyone else).
+  const publishes = roles.includes("admin") || roles.includes("site_builder");
 
   const latest = useRef({ site, pages, pageId });
   latest.current = { site, pages, pageId };
@@ -145,6 +148,7 @@ export default function Editor({ siteId, workspace, action }) {
   }
   const history = useEditHistory(latest, { page: applyPage, site: applySite, restorePage, removePage });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loads the club once per site; the URL's role and action are read as they are then
   useEffect(() => {
     api.getSite(siteId).then(
       (data) => {
@@ -192,6 +196,7 @@ export default function Editor({ siteId, workspace, action }) {
   }, [siteId, role, section]);
 
   // Back/forward between actions of the same role.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the URL's action; the role is checked as it is then
   useEffect(() => {
     if (action && openActions(role).includes(currentAction(action))) setSection(currentAction(action));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,13 +294,13 @@ export default function Editor({ siteId, workspace, action }) {
   }
 
   // The selected block's toolbar in the preview.
-  function blockAction(action, id) {
+  function blockAction(kind, id) {
     const index = blocks.findIndex((b) => b.id === id);
     if (index < 0) return;
-    if (action === "up") moveBlock(index, -1);
-    else if (action === "down") moveBlock(index, 1);
-    else if (action === "duplicate") duplicateBlock(index);
-    else if (action === "delete") removeBlock(index);
+    if (kind === "up") moveBlock(index, -1);
+    else if (kind === "down") moveBlock(index, 1);
+    else if (kind === "duplicate") duplicateBlock(index);
+    else if (kind === "delete") removeBlock(index);
   }
 
   // A block dragged onto another in the preview: before or after it.
@@ -535,7 +540,8 @@ export default function Editor({ siteId, workspace, action }) {
   }
 
   // What's changed: once the club loads, then after each save settles.
-  const siteLoaded = !!site;
+  const siteLoaded = !!site && publishes;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshes after each finished save, not on every render
   useEffect(() => {
     if (!siteLoaded || autosave.state !== "saved") return;
     const id = setTimeout(refreshChanges, 500);
@@ -587,9 +593,9 @@ export default function Editor({ siteId, workspace, action }) {
   const club = { site, ...clubData };
   const setClub = (update) =>
     setClubData((current) => {
-      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations, discounts, public_programs } =
+      const { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks: clubBlocks, families, programs, registrations, discounts, public_programs } =
         update({ site, ...current });
-      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks, families, programs, registrations, discounts, public_programs };
+      return { seasons, teams, staff, news, schedule, players, locations, albums, sponsors, sponsor_tiers, sponsor_levels, blocks: clubBlocks, families, programs, registrations, discounts, public_programs };
     });
 
   // insertAt can be left from a longer page.
@@ -619,7 +625,7 @@ export default function Editor({ siteId, workspace, action }) {
                 ["build", "Pages"],
                 ["style", "Style"],
               ].map(([key, label]) => (
-                <button key={key} role="tab" aria-selected={mode === key} className={mode === key ? "active" : ""} onClick={() => setMode(key)}>
+                <button type="button" key={key} role="tab" aria-selected={mode === key} className={mode === key ? "active" : ""} onClick={() => setMode(key)}>
                   {label}
                 </button>
               ))}
@@ -633,21 +639,17 @@ export default function Editor({ siteId, workspace, action }) {
             <span className={`publish-status status-${statusKind}`} role="status" title={autosave.error || SAVE_LABELS[autosave.state]}>
               {statusLabel}
             </span>
-            {site.published_at && (
-              <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
+            {site.published_at ? <a className="btn btn-ghost" href={publishedUrl(site)} target="_blank" rel="noreferrer">
                 View live site
-              </a>
-            )}
-            {ws.publish && (
-              <button className="btn btn-primary" onClick={openReview} disabled={publishing}>
+              </a> : null}
+            {ws.publish ? <button type="button" className="btn btn-primary" onClick={openReview} disabled={publishing}>
                 {publishing ? "Publishing…" : publishLabel({ site, changes })}
-              </button>
-            )}
+              </button> : null}
             <PublishMenu site={site} canPublish={!!ws.publish} onHelp={() => openModal("help")} onUnpublish={() => openModal("unpublish")} />
           </div>
         </header>
       )}
-      {(publishError || autosave.error) && <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div>}
+      {publishError || autosave.error ? <div className="banner-error">{publishError || `Couldn't save: ${autosave.error}`}</div> : null}
       {section === "pages" && conflict && (
         <div className="banner-conflict" role="alert">
           {conflict.kind === "deleted" ? (
@@ -655,10 +657,10 @@ export default function Editor({ siteId, workspace, action }) {
               <span>
                 <strong>{conflict.title}</strong> was deleted somewhere else since you opened it, so your latest edits to it aren't saved.
               </span>
-              <button className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
                 Reload (let it go)
               </button>
-              <button className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
+              <button type="button" className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
                 Keep it (save mine as a new page)
               </button>
             </>
@@ -668,10 +670,10 @@ export default function Editor({ siteId, workspace, action }) {
                 <strong>{conflict.title}</strong> was changed {conflict.by ? `by ${conflict.by}` : "in another window"} since you opened it,
                 so your latest edits to it aren't saved.
               </span>
-              <button className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={autosave.state === "saving"} onClick={autosave.reloadTheirs}>
                 Reload to get their version
               </button>
-              <button className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
+              <button type="button" className="btn btn-sm" disabled={autosave.state === "saving"} onClick={autosave.keepMine}>
                 Keep mine (replace theirs)
               </button>
             </>
@@ -682,23 +684,29 @@ export default function Editor({ siteId, workspace, action }) {
       {section !== "pages" && (
         <main className="club-section">
           {section === "teams" && <TeamsSection club={club} setClub={setClub} isAdmin={!!ws.teamsAll} myEmail={myEmail} />}
-          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} gamesAll={roles.includes("scorekeeper")} myEmail={myEmail} />}
+          {section === "schedule" && <ScheduleNewsSection club={club} setClub={setClub} isAdmin={!!ws.scheduleAll} gamesAll={(club.teams || []).some((t) => (t.scorekeeper_emails || []).includes(myEmail))} myEmail={myEmail} />}
           {section === "sponsors" && <SponsorsSection club={club} setClub={setClub} />}
           {section === "players" && <PlayersPage club={club} setClub={setClub} role={role} myEmail={myEmail} />}
           {section === "registration" && <RegistrationAdmin
               club={club}
               setClub={setClub}
-              canManage={roles.includes("admin") || roles.includes("club_manager")}
-              canSetFees={roles.includes("admin") || roles.includes("accounting")}
+              canManage={roles.includes("admin")}
+              canSetFees={roles.includes("admin")}
+              canDecide={roles.some((r) => ["admin", "accounting"].includes(r))}
+              canCodes={roles.includes("admin") || roles.includes("accounting")}
             />}
           {section === "messages" && <Messages siteId={siteId} site={site} startTab={action === "send" ? "sent" : undefined} />}
           {section === "profile" && <StaffProfile club={club} setClub={setClub} myEmail={myEmail} />}
           {section === "signups" && <Signups site={site} />}
-          {section === "billing" && <Billing club={club} />}
+          {section === "team_albums" && <TeamAlbums site={site} />}
+          {section === "billing" && <Billing club={club} canChange={roles.includes("accounting")} />}
           {section === "tasks" && <Tasks site={site} roles={roles} />}
           {section === "activity" && <Activity site={site} />}
           {section === "parents" && <ParentsSection club={club} setClub={setClub} />}
-          {section === "staff" && <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")} />}
+          {section === "staff" && (
+            <StaffSection club={club} setClub={setClub} myEmail={myEmail} isAdmin={roles.includes("admin")}
+              managerOnly={roles.includes("club_manager") && !roles.includes("admin")} />
+          )}
           {section === "info" && (
             <ClubInfoSection
               site={site}
@@ -780,9 +788,10 @@ export default function Editor({ siteId, workspace, action }) {
                 <span className="preview-hint">{page?.link ? "" : "Click a block to edit it"}</span>
               )}
             </div>
+            {/* biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout */}
             <div className="device-toggle" role="group" aria-label="Preview size">
               {["desktop", "mobile"].map((d) => (
-                <button key={d} className={device === d ? "active" : ""} aria-pressed={device === d} onClick={() => setDevice(d)}>
+                <button type="button" key={d} className={device === d ? "active" : ""} aria-pressed={device === d} onClick={() => setDevice(d)}>
                   {d === "desktop" ? "Desktop" : "Phone"}
                 </button>
               ))}
@@ -825,19 +834,15 @@ export default function Editor({ siteId, workspace, action }) {
         </main>
       </div>
 
-      {history.toast && (
-        <div className="toast" role="status" key={history.toast.id}>
+      {history.toast ? <div className="toast" role="status" key={history.toast.id}>
           <span>{history.toast.message}</span>
-          {history.toast.undo && (
-            <button className="btn btn-sm" onClick={history.undo}>
+          {history.toast.undo ? <button type="button" className="btn btn-sm" onClick={history.undo}>
               Undo
-            </button>
-          )}
-          <button className="icon-btn toast-close" aria-label="Dismiss" onClick={() => history.setToast(null)}>
+            </button> : null}
+          <button type="button" className="icon-btn toast-close" aria-label="Dismiss" onClick={() => history.setToast(null)}>
             ×
           </button>
-        </div>
-      )}
+        </div> : null}
 
       {modal === "publish" && (
         <PublishReview

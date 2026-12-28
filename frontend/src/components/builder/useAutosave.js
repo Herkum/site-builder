@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../../common.js";
 import { createAutosave, guardNavigation } from "./autosave.js";
-import { api } from "../../api.js";
 
 export const SAVE_DELAY_MS = 800;
 export const SAVE_LABELS = {

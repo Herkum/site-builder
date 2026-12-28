@@ -4,6 +4,25 @@
 
 import { SPORT_ART } from "./sportArt.js";
 
+const SAFE_SCHEME_RE = /^(https?:|mailto:|tel:)/i;
+const BLANK_LINE_RE = /\n\s*\n/;
+const WORD_CHAR_RE = /^[A-Za-z0-9]$/;
+const WHITESPACE_RE = /[ \t\n\r]+/;
+const ISO_DATE_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+const YEAR_MONTH_RE = /^(\d{4})-(\d{2})/;
+const CLOCK_RE = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
+const UP_TO_3_DIGITS_RE = /^[0-9]{1,3}$/;
+const LOWER_LETTER_RE = /[a-z]/;
+const ONE_TO_99_RE = /^[1-9][0-9]?$/;
+const UP_TO_2_DIGITS_RE = /^[0-9]{1,2}$/;
+const ITEM_ID_RE = /^[a-f0-9]{12}$/;
+const BLANK_RE = /^[ \t\n\r\f]*$/;
+const GA_ID_RE = /^G-[A-Z0-9]{4,12}$/;
+const PIXEL_ID_RE = /^[0-9]{6,20}$/;
+const NEWLINE_RE = /\r\n|\r|\n/;
+const NOT_BLANK_RE = /[^ \t\n\r\f]/;
+const HTTPS_LINK_RE = /^https:\/\/[^ \t\n\r\f"'<>]+$/;
+
 // `fit` scales the big heading sizes (--sb-fit): 1 suits Athletic's narrow
 // letters; wider fonts are drawn smaller. "modern" is the retired default,
 // which saved themes carry whether or not anyone picked it (resolveTheme).
@@ -203,7 +222,7 @@ const LAYOUT_SPACING = ["compact", "normal", "roomy"];
 const LAYOUT_SPANS = ["2-3", "1-2", "1-3"];
 // A Background panel's title bar colors (`layout_bar`).
 const LAYOUT_BARS = ["black", "accent", "secondary", "custom"];
-const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
+const own = (o, key) => Object.hasOwn(o, key);
 
 // Heading and Body fonts, picked one by one (each has the 400/600/700 weights
 // pages request, or Google refuses the stylesheet). Unset: the FONT_PAIRS
@@ -233,7 +252,7 @@ export const FONTS = {
 // A color's brightness (0 to 255000) and words that read on it. Mirrors
 // _brightness and _words_on.
 function brightness(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   return r * 299 + g * 587 + b * 114;
 }
 export const wordsOn = (hex) => (brightness(hex) >= 126000 ? "#141414" : "#ffffff");
@@ -291,18 +310,18 @@ function pageFamilies(theme, pair) {
 
 export function fontStacks(theme) {
   const pair = FONT_PAIRS[theme.fonts];
-  const heading = own(FONTS, theme.heading_font) ? FONTS[theme.heading_font] : null;
+  const headingFont = own(FONTS, theme.heading_font) ? FONTS[theme.heading_font] : null;
   const body = own(FONTS, theme.body_font) ? FONTS[theme.body_font] : null;
-  if (!heading && !body) return pair;
+  if (!headingFont && !body) return pair;
   const families = [];
   for (const [font, fallback] of [
-    [heading, pair.families[0]],
-    [body, pair.families[pair.families.length - 1]],
+    [headingFont, pair.families[0]],
+    [body, pair.families.at(-1)],
   ]) {
     const family = font ? font.family : fallback;
     if (!families.includes(family)) families.push(family);
   }
-  return { families, heading: heading ? heading.stack : pair.heading, body: body ? body.stack : pair.body };
+  return { families, heading: headingFont ? headingFont.stack : pair.heading, body: body ? body.stack : pair.body };
 }
 
 
@@ -613,7 +632,7 @@ export function esc(value) {
 export function safeUrl(value) {
   const url = str(value).trim();
   if (!url) return "";
-  if (/^(https?:|mailto:|tel:)/i.test(url) || url.startsWith("/") || url.startsWith("#")) return url;
+  if (SAFE_SCHEME_RE.test(url) || url.startsWith("/") || url.startsWith("#")) return url;
   return "#";
 }
 
@@ -623,14 +642,14 @@ export function safeUrl(value) {
 function cssUrl(value) {
   return safeUrl(value).replace(
     /[\s'"()\\]/g,
-    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`
   );
 }
 
 function paragraphs(value) {
   return str(value)
     .replace(/\r\n/g, "\n")
-    .split(/\n\s*\n/)
+    .split(BLANK_LINE_RE)
     .map((p) => p.trim())
     .filter((p) => p)
     .map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`)
@@ -655,7 +674,7 @@ const MD_DELIMS = ["**", "__", "~~", "*", "_"];
 const MD_TAGS = { "**": "strong", __: "strong", "~~": "del", "*": "em", _: "em" };
 
 const mdStrip = (s) => s.replace(/^[ \t]+|[ \t]+$/g, "");
-const mdWord = (ch) => /^[A-Za-z0-9]$/.test(ch);
+const mdWord = (ch) => WORD_CHAR_RE.test(ch);
 
 // Where an emphasis run opened just before `start` closes, or -1: not after
 // a space or a backslash, a single * or _ not part of a double, and _ not
@@ -693,7 +712,7 @@ function mdInline(s, links = true) {
     } else if (ch === "`") {
       const j = s.indexOf("`", i + 1);
       if (j > i + 1) {
-        html = "<code>" + esc(s.slice(i + 1, j)).replace(/\n/g, " ") + "</code>";
+        html = `<code>${esc(s.slice(i + 1, j)).replace(/\n/g, " ")}</code>`;
         next = j + 1;
       }
     } else if (ch === "[" && links) {
@@ -722,7 +741,8 @@ function mdInline(s, links = true) {
       continue;
     }
     out.push(esc(s.slice(start, i)).replace(/\n/g, "<br>") + html);
-    i = start = next;
+    start = next;
+    i = next;
   }
   out.push(esc(s.slice(start)).replace(/\n/g, "<br>"));
   return out.join("");
@@ -753,7 +773,7 @@ function markdown(value, depth = 0) {
     if (MD_FENCE.test(line)) {
       let j = i + 1;
       while (j < n && !MD_FENCE.test(lines[j])) j += 1;
-      out.push('<pre class="sb-md"><code>' + esc(lines.slice(i + 1, j).join("\n")) + "</code></pre>");
+      out.push(`<pre class="sb-md"><code>${esc(lines.slice(i + 1, j).join("\n"))}</code></pre>`);
       i = j + 1;
       continue;
     }
@@ -776,7 +796,7 @@ function markdown(value, depth = 0) {
         inner.push(MD_QUOTE.exec(lines[i])[1]);
         i += 1;
       }
-      out.push('<blockquote class="sb-md">' + markdown(inner.join("\n"), depth + 1) + "</blockquote>");
+      out.push(`<blockquote class="sb-md">${markdown(inner.join("\n"), depth + 1)}</blockquote>`);
       continue;
     }
     const bullet = MD_BULLET.exec(line);
@@ -787,7 +807,7 @@ function markdown(value, depth = 0) {
         const m = (bullet ? MD_BULLET : MD_NUMBER).exec(lines[i]);
         if (m) items.push(bullet ? m[1] : m[2]);
         else if (mdStrip(lines[i]) && [" ", "\t"].includes(lines[i].slice(0, 1)) && !mdStartsBlock(lines[i], depth)) {
-          items[items.length - 1] += "\n" + mdStrip(lines[i]);
+          items[items.length - 1] += `\n${mdStrip(lines[i])}`;
         } else break;
         i += 1;
       }
@@ -802,7 +822,7 @@ function markdown(value, depth = 0) {
       para.push(mdStrip(lines[i]));
       i += 1;
     }
-    out.push("<p>" + mdInline(para.join("\n")) + "</p>");
+    out.push(`<p>${mdInline(para.join("\n"))}</p>`);
   }
   return out.join("");
 }
@@ -829,8 +849,8 @@ function placeholder(ctx, label) {
 
 function section(block, classes, inner, extra = "") {
   const cls = ["sb-block", `sb-${block.type}`, ...classes, ...(block.layout || [])].join(" ");
-  const panel = block.panelStyle ? ` style="${block.panelStyle}"` : "";
-  return `<section class="${cls}" data-block-id="${esc(block.id)}"${extra}><div class="sb-inner"${panel}>${block.bar || ""}${inner}</div></section>`;
+  const panelAttr = block.panelStyle ? ` style="${block.panelStyle}"` : "";
+  return `<section class="${cls}" data-block-id="${esc(block.id)}"${extra}><div class="sb-inner"${panelAttr}>${block.bar || ""}${inner}</div></section>`;
 }
 
 // A Background panel's title bar (`layout_bar`): the block's heading, at its
@@ -845,7 +865,7 @@ function barOn(p) {
 function barStyle(p) {
   if (p.layout_bar !== "custom") return "";
   const hex = str(p.layout_bar_hex);
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   const text = r * 299 + g * 587 + b * 114 >= 150000 ? "#141414" : "#fff";
   return ` style="--sb-bar-bg:${hex};--sb-bar-text:${text}"`;
 }
@@ -921,8 +941,8 @@ function staffPhoto(m, cls) {
 
 // Someone with no photo: the first letters of their first and last names.
 function initials(name) {
-  const words = str(name).split(/[ \t\n\r]+/).filter((w) => w);
-  const letters = (words.length > 1 ? [words[0], words[words.length - 1]] : words).map((w) => Array.from(w)[0]);
+  const words = str(name).split(WHITESPACE_RE).filter((w) => w);
+  const letters = (words.length > 1 ? [words[0], words.at(-1)] : words).map((w) => Array.from(w)[0]);
   return letters.join("").replace(/[a-z]/g, (ch) => ch.toUpperCase());
 }
 
@@ -983,7 +1003,7 @@ const SCHEDULE_SHOW = ["upcoming", "results", "all"];
 // A real calendar date, or null. Years below 1000 are refused because
 // Date.UTC maps 0-99 to 1900-1999.
 function parseDate(iso) {
-  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(str(iso));
+  const m = ISO_DATE_RE.exec(str(iso));
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   if (y < 1000) return null;
@@ -1011,19 +1031,19 @@ function byDateTime(a, b) {
 
 // `popup` (Schedule & News): {dialog(g), tag(g)}. Each item is then just its
 // start time, team, and tag, and opens its popup (rendered by the caller).
-function calendar(rows, teamLabel, showTeam, today, popup = null) {
+function calendar(gameRows, teamLabel, showTeam, today, popup = null) {
   const byDay = new Map();
-  const sorted = [...rows].sort(byDateTime);
+  const sorted = [...gameRows].sort(byDateTime);
   for (const { g } of sorted) {
     if (!byDay.has(g.date)) byDay.set(g.date, []);
     byDay.get(g.date).push(g);
   }
   if (!sorted.length) return "";
   const first = sorted[0].date;
-  const last = sorted[sorted.length - 1].date;
+  const last = sorted.at(-1).date;
   const months = [];
-  for (let y = first.y, mo = first.mo; y * 12 + mo <= last.y * 12 + last.mo; mo === 12 ? ((mo = 1), y++) : mo++) months.push([y, mo]);
-  const now = /^(\d{4})-(\d{2})/.exec(str(today));
+  for (let at = first.y * 12 + first.mo - 1; at <= last.y * 12 + last.mo - 1; at++) months.push([Math.floor(at / 12), (at % 12) + 1]);
+  const now = YEAR_MONTH_RE.exec(str(today));
   const start = now ? Math.max(0, Math.min(months.length - 1, Number(now[1]) * 12 + Number(now[2]) - (first.y * 12 + first.mo))) : 0;
   const kindClass = (g) => (g.kind === "event" ? "sb-kind-event" : g.kind === "practice" ? "sb-kind-practice" : g.kind === "news" ? "sb-kind-news" : "");
   const html = months
@@ -1031,7 +1051,7 @@ function calendar(rows, teamLabel, showTeam, today, popup = null) {
       let busy = false;
       const lead = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
       const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-      const cells = Array(lead).fill('<div class="sb-cal-pad" aria-hidden="true"></div>');
+      const cells = new Array(lead).fill('<div class="sb-cal-pad" aria-hidden="true"></div>');
       for (let day = 1; day <= days; day++) {
         const iso = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
         const items = (byDay.get(iso) || [])
@@ -1046,7 +1066,7 @@ function calendar(rows, teamLabel, showTeam, today, popup = null) {
                   (teamLabel(g) ? `<span class="sb-cal-team">${esc(teamLabel(g))}</span>` : "") +
                   popup.tag(g) +
                   "</a>"
-                : `<span class="sb-cal-time">${esc(timeLabel(g))}</span> ` + esc((showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g))) +
+                : `<span class="sb-cal-time">${esc(timeLabel(g))}</span> ${esc((showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g))}`) +
               "</li>"
           )
           .join("");
@@ -1139,7 +1159,7 @@ function schedulePast(g, today) {
 // "18:00" -> "6:00 PM". Times from before time pickers were free text and
 // pass through unchanged.
 function clock(value) {
-  const m = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(str(value));
+  const m = CLOCK_RE.exec(str(value));
   if (!m) return str(value);
   const hour = Number(m[1]);
   return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
@@ -1169,7 +1189,7 @@ function whenLabel(g, date) {
 
 function mapsUrl(address) {
   try {
-    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(address);
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
   } catch {
     return ""; // a lone surrogate can't be encoded
   }
@@ -1183,7 +1203,7 @@ function matchup(g) {
 }
 
 function gameResult(g) {
-  const score = /^[0-9]{1,3}$/;
+  const score = UP_TO_3_DIGITS_RE;
   if (!isGame(g)) return "";
   if (!score.test(str(g.our_score)) || !score.test(str(g.opponent_score))) return "";
   const [us, them] = [Number(g.our_score), Number(g.opponent_score)];
@@ -1284,18 +1304,18 @@ function eventLink(g) {
 function eventDetails(g, full) {
   if ((g.kind !== "event" && g.kind !== "news") || !str(g.details)) return "";
   if (full) return `<div class="sb-game-details">${paragraphs(g.details)}</div>`;
-  const first = str(g.details).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
+  const first = str(g.details).replace(/\r\n/g, "\n").split(BLANK_LINE_RE)[0].trim();
   return first ? `<p class="sb-game-details">${esc(first)}</p>` : "";
 }
 
 // pageNo: each row's page number when the list is paged.
-function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageNo = null) {
+function renderSchedule(entries, layout, teamLabel, showTeam, places, photos, pageNo = null) {
   // Club-wide events (no team) match every team in the filter.
   const teamAttr = (g) => (showTeam ? ` data-team="${esc(str(g.team_id) || "*")}"` : "");
   const pageAttrAt = (i) => (pageNo ? pageAttr(pageNo[i]) : "");
   const kindClass = (g) => (g.kind === "event" ? " sb-kind-event" : g.kind === "practice" ? " sb-kind-practice" : g.kind === "news" ? " sb-kind-news" : "");
   if (layout === "cards") {
-    const cards = rows.map(({ g, date }, i) => {
+    const cards = entries.map(({ g, date }, i) => {
       const end = eventEnd(g);
       const meta = [end ? `Through ${dayLabel(end)}` : "", esc(timeLabel(g)), gameLocation(g, places)].filter((part) => part).join(" · ");
       return (
@@ -1309,13 +1329,13 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
         gameResult(g) +
         eventLink(g) +
         photos(g) +
-        `</div></div>`
+        "</div></div>"
       );
     });
     return `<div class="sb-game-grid">${cards.join("")}</div>`;
   }
   if (layout === "compact") {
-    const items = rows.map(({ g, date }, i) => {
+    const items = entries.map(({ g, date }, i) => {
       const when = [whenLabel(g, date), timeLabel(g)].filter((part) => part).join(" · ");
       const who = (showTeam && teamLabel(g) ? `${teamLabel(g)}: ` : "") + matchup(g);
       return (
@@ -1326,7 +1346,7 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
     return `<ul class="sb-game-list">${items.join("")}</ul>`;
   }
   // Table: one per month (by first day), like basketball-website's list.
-  const hasResults = rows.some(({ g }) => gameResult(g));
+  const hasResults = entries.some(({ g }) => gameResult(g));
   const head =
     '<thead><tr><th class="sb-col-event">Event</th><th class="sb-col-date">Date</th><th class="sb-col-time">Time</th>' +
     (showTeam ? '<th class="sb-col-team">Team</th>' : "") +
@@ -1334,10 +1354,10 @@ function renderSchedule(rows, layout, teamLabel, showTeam, places, photos, pageN
     (hasResults ? '<th class="sb-col-result">Result</th>' : "") +
     "</tr></thead>";
   const months = [];
-  rows.forEach((row, i) => {
+  entries.forEach((row, i) => {
     const key = `${row.date.y}-${row.date.mo}`;
-    if (!months.length || months[months.length - 1].key !== key) months.push({ key, date: row.date, rows: [] });
-    months[months.length - 1].rows.push({ ...row, i });
+    if (!months.length || months.at(-1).key !== key) months.push({ key, date: row.date, rows: [] });
+    months.at(-1).rows.push({ ...row, i });
   });
   return months
     .map((month) => {
@@ -1373,7 +1393,7 @@ function playerName(p) {
 }
 
 function hasNumber(p) {
-  return /^[0-9]{1,3}$/.test(str(p.number));
+  return UP_TO_3_DIGITS_RE.test(str(p.number));
 }
 
 // A player's birth date, only if marked public (the publish Lambda also
@@ -1385,7 +1405,7 @@ function birthDate(p) {
 // Grade and weight are whole numbers now; older free text shows as is.
 function withUnit(value, [before, after]) {
   value = str(value);
-  return /^[0-9]{1,3}$/.test(value) ? `${before}${value}${after}` : value;
+  return UP_TO_3_DIGITS_RE.test(value) ? `${before}${value}${after}` : value;
 }
 
 // Numbered players first, by number, then by last and first name.
@@ -1409,7 +1429,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const NEWS_LAYOUTS = ["list", "cards", "featured", "compact"];
 
 function formatDate(iso) {
-  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(str(iso));
+  const m = ISO_DATE_RE.exec(str(iso));
   const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
   return month ? `${month} ${Number(m[3])}, ${m[1]}` : "";
 }
@@ -1506,12 +1526,12 @@ function pager(pages, size, back = "‹ Newer", forward = "Older ›") {
 
 // A paged item's data-page attributes; only page 1 shows at first.
 function pageAttr(n) {
-  return ` data-page="${n}"` + (n > 1 ? " data-page-hidden" : "");
+  return ` data-page="${n}"${n > 1 ? " data-page-hidden" : ""}`;
 }
 
 // MM/DD/YYYY: how Schedule & News shows every date.
 function numericDate(iso) {
-  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(str(iso));
+  const m = ISO_DATE_RE.exec(str(iso));
   return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[2]}/${m[3]}/${m[1]}` : "";
 }
 
@@ -1586,7 +1606,7 @@ function excerpt(post) {
 }
 
 function firstParagraph(post) {
-  return str(post.body).replace(/\r\n/g, "\n").split(/\n\s*\n/)[0].trim();
+  return str(post.body).replace(/\r\n/g, "\n").split(BLANK_LINE_RE)[0].trim();
 }
 
 // The title opens the item's popup (SITE_SCRIPT). Without JS it links to the
@@ -1595,7 +1615,7 @@ function firstParagraph(post) {
 function postTitle(post, moreUrl, dialog = "") {
   const base = safeUrl(moreUrl);
   const href = base && base !== "#" ? `${esc(base)}#${postId(post)}` : "";
-  if (dialog) return `<a class="sb-post-link" href="${href || "#" + esc(dialog)}" data-dialog="${esc(dialog)}">${esc(post.title)}</a>`;
+  if (dialog) return `<a class="sb-post-link" href="${href || `#${esc(dialog)}`}" data-dialog="${esc(dialog)}">${esc(post.title)}</a>`;
   return href ? `<a class="sb-post-link" href="${href}">${esc(post.title)}</a>` : esc(post.title);
 }
 
@@ -1664,7 +1684,7 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "", ar
       .join("");
   }
   if (layout === "compact") {
-    const rows = posts.map(
+    const items = posts.map(
       // A line: title (wrapping when narrow), tags, date and time, and a
       // text snippet in the space left; the row opens the popup.
       (p) =>
@@ -1672,7 +1692,7 @@ function renderPosts(posts, layout, moreUrl, photos, dialog, page = () => "", ar
         `${postTag(p)}${postExtra(p)}<span class="sb-post-at">${esc(postWhenText(p))}</span></span>` +
         `<span class="sb-post-snippet">${esc(firstParagraph(p))}</span>${photos(p)}</div></li>`
     );
-    return `<ul class="sb-post-compact">${rows.join("")}</ul>`;
+    return `<ul class="sb-post-compact">${items.join("")}</ul>`;
   }
   let rest = posts;
   let lead = "";
@@ -1718,7 +1738,7 @@ function htmlAttrValue(raw) {
 // </name, ASCII letters in either case (no Unicode case folding, which
 // differs between Python and JS).
 function htmlClose(name) {
-  return new RegExp("</" + [...name].map((c) => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join(""), "g");
+  return new RegExp(`</${[...name].map((c) => (LOWER_LETTER_RE.test(c) ? `[${c}${c.toUpperCase()}]` : c)).join("")}`, "g");
 }
 
 export function sanitizeHtml(value) {
@@ -1820,7 +1840,7 @@ function youtubeVideo(value) {
   const m = YOUTUBE_URL.exec(url);
   if (!m) return { id: "", src: "" };
   const start = YOUTUBE_START.exec(url);
-  return { id: m[1], src: `https://www.youtube-nocookie.com/embed/${m[1]}` + (start ? `?start=${Number(start[1])}` : "") };
+  return { id: m[1], src: `https://www.youtube-nocookie.com/embed/${m[1]}${start ? `?start=${Number(start[1])}` : ""}` };
 }
 
 // An Images block's uploaded pictures, as the grid draws them.
@@ -1853,7 +1873,7 @@ function albumLabels(album) {
 // Every album with photos (newest first, `limit` of them), as cards that
 // link to each album's page.
 function albumCards(p, ctx) {
-  const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+  const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
   let albums = [...albumsById(ctx.albums).values()].sort((a, b) => (str(b.date) < str(a.date) ? -1 : str(b.date) > str(a.date) ? 1 : 0));
   if (limit) albums = albums.slice(0, limit);
   return albums.map((a) => {
@@ -1884,7 +1904,7 @@ function photoHead(kind, p, ctx) {
   if (kind !== "album") return blockHeading(p);
   const album = albumsById(ctx.albums).get(str(p.album));
   const date = formatDate(album.date);
-  return `<h2>${esc(str(album.title) || "Photos")}</h2>` + albumLabels(album) + (date ? `<p class="sb-post-meta">${esc(date)}</p>` : "") + paragraphs(album.description);
+  return `<h2>${esc(str(album.title) || "Photos")}</h2>${albumLabels(album)}${date ? `<p class="sb-post-meta">${esc(date)}</p>` : ""}${paragraphs(album.description)}`;
 }
 
 // The pictures as a `fit` grid (columns for wide screens and phones) or a
@@ -1909,7 +1929,7 @@ const SPONSOR_CONTROLS = { "": [false, false], on: [true, false], dots: [false, 
 const CAROUSEL_SECONDS = [2, 60];
 function carouselMs(seconds, fallback) {
   const s = str(seconds);
-  const n = /^[0-9]{1,2}$/.test(s) ? Number(s) : 0;
+  const n = UP_TO_2_DIGITS_RE.test(s) ? Number(s) : 0;
   return n >= CAROUSEL_SECONDS[0] && n <= CAROUSEL_SECONDS[1] ? n * 1000 : fallback;
 }
 
@@ -1995,6 +2015,7 @@ const PAYMENT_EXAMPLES = [
 // built here, so it can't point elsewhere. (Zelle has none.)
 const PAYMENT_NAMES = {
   venmo: [/^@?([A-Za-z0-9_-]{5,30})$/, "https://account.venmo.com/pay?recipients={}", "@{}"],
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: "${}" is the placeholder filled with the account name, as in renderer.py
   cashapp: [/^[$]?([A-Za-z][A-Za-z0-9_]{0,19})$/, "https://cash.app/${}", "${}"],
   paypal: [/^(?:paypal[.]me\/)?([A-Za-z0-9]{1,20})$/, "https://paypal.me/{}", "paypal.me/{}"],
 };
@@ -2201,8 +2222,8 @@ function programPrice(fee, monthly, months) {
 function programCard(program, state, show, register) {
   const closes = formatDate(program.closes);
   const when = {
-    open: "Registration open" + (closes ? ` until ${closes}` : ""),
-    upcoming: "Registration opens " + (formatDate(program.opens) || "soon"),
+    open: `Registration open${closes ? ` until ${closes}` : ""}`,
+    upcoming: `Registration opens ${formatDate(program.opens) || "soon"}`,
     closed: "Registration closed",
   }[state];
   const meta = [["season", "season"], ["location", "location"], ["schedule", "divisions"]]
@@ -2210,8 +2231,8 @@ function programCard(program, state, show, register) {
   const price = show.includes("price") ? programPrice(program.fee_cents, program.monthly_cents, program.months) : "";
   const divisions = [];
   for (const d of list(program.divisions)) {
-    const own = programPrice(d.fee_cents, d.monthly_cents, program.months);
-    const bits = [str(d.name), str(d.schedule)].concat(show.includes("price") && own && own !== price ? [own] : []);
+    const ownPrice = programPrice(d.fee_cents, d.monthly_cents, program.months);
+    const bits = [str(d.name), str(d.schedule)].concat(show.includes("price") && ownPrice && ownPrice !== price ? [ownPrice] : []);
     const text = bits.filter((b) => b).join(" · ");
     if (text) divisions.push(`<li>${esc(text)}</li>`);
   }
@@ -2229,7 +2250,12 @@ function programCard(program, state, show, register) {
   );
 }
 
-function sponsorPackage(level, show) {
+// `online: "on"`: a Buy button on each level with a price, to the club's
+// sign-in link + /sponsor/<level_id> (Give.jsx; levels saved before ids
+// have none and get no button).
+const LEVEL_ID = /^[0-9a-f-]{36}$/;
+
+function sponsorPackage(level, show, buy = "", label = "Buy") {
   const when = show.includes("dates") ? packageWhen(level) : "";
   const price = show.includes("price") ? packagePrice(level.price_cents) : "";
   const benefits = Array.isArray(level.benefits) ? level.benefits.filter((b) => typeof b === "string" && b) : [];
@@ -2240,6 +2266,7 @@ function sponsorPackage(level, show) {
     (price ? `<p class="sb-package-price">${esc(price)}</p>` : "") +
     (description ? `<div class="sb-package-desc">${description}</div>` : "") +
     (show.includes("benefits") && benefits.length ? `<ul class="sb-package-benefits">${benefits.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : "") +
+    (buy && packagePrice(level.price_cents) && LEVEL_ID.test(str(level.level_id)) ? `<p class="sb-package-buy">${button(label, `${buy}/sponsor/${str(level.level_id)}`)}</p>` : "") +
     "</div>"
   );
 }
@@ -2329,17 +2356,17 @@ function headed(html, p, ctx) {
 function nextGame(ctx) {
   const today = str(ctx.today);
   const next = list(ctx.schedule)
-    .map((g) => ({ g, date: parseDate(g.date) }))
-    .filter(({ g, date }) => date && isGame(g) && !schedulePast(g, today))
+    .map((row) => ({ g: row, date: parseDate(row.date) }))
+    .filter(({ g: game, date: day }) => day && isGame(game) && !schedulePast(game, today))
     .sort(byDateTime)[0];
   if (!next) return "";
   const { g, date } = next;
   const team = teamName(list(ctx.teams).find((t) => str(t.team_id) === str(g.team_id)));
   const when = [dayLabel(date), timeLabel(g)].filter((part) => part).join(" · ");
-  const where = gameLocation(g, placesById(ctx.locations));
+  const location = gameLocation(g, placesById(ctx.locations));
   return (
     `<div class="sb-next"><div class="sb-inner"><strong>Next game</strong><span class="sb-next-who">${esc((team ? `${team} ` : "") + matchup(g))}</span>` +
-    `<span>${esc(when)}</span>${where ? `<span>${where}</span>` : ""}</div></div>`
+    `<span>${esc(when)}</span>${location ? `<span>${location}</span>` : ""}</div></div>`
   );
 }
 
@@ -2426,26 +2453,26 @@ const RENDERERS = {
     const street = str(info.street_address);
     const address = str(info.mailing_address);
     const lines = (text) => esc(text.replace(/\r\n/g, "\n")).replace(/\n/g, "<br>");
-    const rows = [];
+    const items = [];
     if (shown.includes("email") && email) {
-      rows.push(`<li><span>Email</span><a href="mailto:${esc(email.trim())}">${esc(email)}</a></li>`);
+      items.push(`<li><span>Email</span><a href="mailto:${esc(email.trim())}">${esc(email)}</a></li>`);
     }
     if (shown.includes("phone") && phone) {
-      rows.push(`<li><span>Phone</span><a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a></li>`);
+      items.push(`<li><span>Phone</span><a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a></li>`);
     }
     // One line for both when they're the same place.
     const same = shown.includes("street") && shown.includes("address") && street.trim() === address.trim();
     if (shown.includes("street") && street) {
       const url = mapsUrl(street);
       const text = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${lines(street)}</a>` : lines(street);
-      rows.push(`<li><span>${same ? "Address" : "Street address"}</span><div>${text}</div></li>`);
+      items.push(`<li><span>${same ? "Address" : "Street address"}</span><div>${text}</div></li>`);
     }
     if (shown.includes("address") && address && !same) {
-      rows.push(`<li><span>Mailing address</span><div>${lines(address)}</div></li>`);
+      items.push(`<li><span>Mailing address</span><div>${lines(address)}</div></li>`);
     }
     const layout = CONTACT_LAYOUTS.includes(p.layout) ? p.layout : "list";
     const cls = layout === "list" ? "sb-contact" : `sb-contact sb-contact-${layout}`;
-    const details = rows.length ? `<ul class="${cls}">${rows.join("")}</ul>` : "";
+    const details = items.length ? `<ul class="${cls}">${items.join("")}</ul>` : "";
     let socials = "";
     if (shown.includes("socials")) {
       const links = SOCIAL_LINKS.map(([key, label]) => [safeUrl(info[key]), label, key])
@@ -2493,7 +2520,7 @@ const RENDERERS = {
     // `online`: a button to give online (signed in: the club's sign-in link
     // + /give, with the purpose).
     const signIn = p.online === "on" ? safeUrl(ctx.signInUrl) : "";
-    const give = signIn ? `<p class="sb-pay-online">${button(str(p.buttonText) || "Give online", `${signIn}/give${purpose ? "/" + purpose : ""}`)}</p>` : "";
+    const give = signIn ? `<p class="sb-pay-online">${button(str(p.buttonText) || "Give online", `${signIn}/give${purpose ? `/${purpose}` : ""}`)}</p>` : "";
     // Nothing to show: the editor preview draws dimmed examples so the
     // layout can be judged; published pages skip the block.
     const example = !methods.length && !give;
@@ -2502,18 +2529,18 @@ const RENDERERS = {
       methods = PAYMENT_EXAMPLES;
     }
     const cards = methods.map((m) => paymentCard(m, info)).join("");
-    const cls = `sb-pay sb-pay-${layout}` + (example ? " sb-pay-example" : "");
+    const cls = `sb-pay sb-pay-${layout}${example ? " sb-pay-example" : ""}`;
     return section(block, [], blockHeading(p) + (cards ? `<div class="${cls}">${cards}</div>` : "") + give);
   },
   store(block, p, ctx) {
     const options = (i) => {
-      const parts = [["Sizes", i.sizes], ["Colors", i.colors]].flatMap(([label, names]) => {
+      const parts = [["Sizes", i.sizes], ["Colors", i.colors]].flatMap(([title, names]) => {
         const shown = (Array.isArray(names) ? names : []).filter((v) => typeof v === "string" && v);
-        return shown.length ? [`${label}: ${shown.join(", ")}`] : [];
+        return shown.length ? [`${title}: ${shown.join(", ")}`] : [];
       });
       return parts.length ? `<p class="sb-store-options">${esc(parts.join(" · "))}</p>` : "";
     };
-    const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && sponsorActive(i, str(ctx.today)) && str(i.name) && /^[a-f0-9]{12}$/.test(str(i.item_id)));
+    const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && sponsorActive(i, str(ctx.today)) && str(i.name) && ITEM_ID_RE.test(str(i.item_id)));
     if (!items.length) {
       if (!ctx.preview) return "";
       return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Club Info › Store."));
@@ -2535,28 +2562,28 @@ const RENDERERS = {
     }).join("");
     const noteHtml = markdown(str(p.note));
     const note = noteHtml ? `<div class="sb-store-note">${noteHtml}</div>` : "";
-    return section(block, [], blockHeading(p) + `<div class="sb-store-items sb-store-${layout}">${cards}</div>${note}`);
+    return section(block, [], `${blockHeading(p)}<div class="sb-store-items sb-store-${layout}">${cards}</div>${note}`);
   },
   registration(block, p, ctx) {
     const today = str(ctx.today);
     const everything = p.include === "all";
-    const rows = [];
+    const items = [];
     for (const program of list(ctx.programs)) {
       const state = programState(program, today);
-      if (str(program.name) && (everything || state !== "closed")) rows.push([program, state]);
+      if (str(program.name) && (everything || state !== "closed")) items.push([program, state]);
     }
     const layout = REGISTRATION_LAYOUTS.includes(p.layout) ? p.layout : "cards";
     const show = Array.isArray(p.show) ? p.show.filter((x) => REGISTRATION_SHOW.includes(x)) : REGISTRATION_SHOW;
-    if (!rows.length) {
+    if (!items.length) {
       if (!ctx.preview) return "";
       return section(block, [], blockHeading(p) + placeholder(ctx, "No programs open for registration. Set a program to Open in Registration."));
     }
     const signIn = safeUrl(ctx.signInUrl);
     const register = [str(p.buttonText) || "Register", signIn ? `${signIn}/register` : ""];
-    const cards = rows.map(([program, state]) => programCard(program, state, show, register)).join("");
+    const cards = items.map(([program, state]) => programCard(program, state, show, register)).join("");
     const noteHtml = markdown(str(p.note));
     const note = noteHtml ? `<div class="sb-program-note">${noteHtml}</div>` : "";
-    return section(block, [], blockHeading(p) + `<div class="sb-programs sb-programs-${layout}">${cards}</div>${note}`);
+    return section(block, [], `${blockHeading(p)}<div class="sb-programs sb-programs-${layout}">${cards}</div>${note}`);
   },
   packages(block, p, ctx) {
     let levels = offeredLevels(clubLevels(ctx.sponsor_tiers, ctx.sponsor_levels), str(ctx.today));
@@ -2571,11 +2598,13 @@ const RENDERERS = {
     const noteHtml = markdown(str(p.note));
     const note = noteHtml ? `<div class="sb-package-note">${noteHtml}</div>` : "";
     const twice = (lv) => levels.filter((other) => str(other.name) === str(lv.name)).length > 1;
-    const cards = levels.map((lv) => sponsorPackage(lv, levelUpcoming(lv, str(ctx.today)) || twice(lv) ? ["dates", ...show] : show)).join("");
+    const buy = p.online === "on" ? safeUrl(ctx.signInUrl) : "";
+    const label = str(p.buyText) || "Buy";
+    const cards = levels.map((lv) => sponsorPackage(lv, levelUpcoming(lv, str(ctx.today)) || twice(lv) ? ["dates", ...show] : show, buy, label)).join("");
     // One button for the whole block, under the packages.
     const ctaHtml = button(p.buttonText, p.buttonUrl);
     const cta = ctaHtml ? `<div class="sb-packages-cta">${ctaHtml}</div>` : "";
-    return section(block, [], blockHeading(p) + `<div class="sb-packages sb-packages-${layout}">${cards}</div>${cta}${note}`);
+    return section(block, [], `${blockHeading(p)}<div class="sb-packages sb-packages-${layout}">${cards}</div>${cta}${note}`);
   },
   sponsors(block, p, ctx) {
     const tiers = Array.isArray(ctx.sponsor_tiers) ? ctx.sponsor_tiers.filter((t) => typeof t === "string" && t) : SPONSOR_TIERS;
@@ -2606,11 +2635,11 @@ const RENDERERS = {
       body = carousel("sb-sponsor-carousel", cards, carouselMs(p.seconds, SPONSOR_CAROUSEL_MS), ...controls) + thanks;
     } else if (layout === "cards") {
       // One grid of cards, each with its level; no level headings.
-      body = '<div class="sb-sponsor-grid">' + sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("") + "</div>" + thanks;
+      body = `<div class="sb-sponsor-grid">${sponsors.map((s) => sponsorCard(s, "sb-sponsor", str(s.tier), false, show)).join("")}</div>${thanks}`;
     } else {
-      const tiers = shownTiers;
-      const groups = tiers.map((tier) => [tier, sponsors.filter((s) => str(s.tier) === tier)]);
-      groups.push(["Other sponsors", sponsors.filter((s) => !tiers.includes(str(s.tier)))]);
+      const tierNames = shownTiers;
+      const groups = tierNames.map((tier) => [tier, sponsors.filter((s) => str(s.tier) === tier)]);
+      groups.push(["Other sponsors", sponsors.filter((s) => !tierNames.includes(str(s.tier)))]);
       body = groups
         .filter(([, group]) => group.length)
         .map(
@@ -2660,22 +2689,22 @@ const RENDERERS = {
         ["phone", "Phone"],
         ["email", "Email"],
       ].filter(([key]) => fields.includes(key));
-      const head = "<th>Name</th>" + cols.map(([, label]) => `<th>${label}</th>`).join("");
-      const rows = people.map((m) => {
+      const head = `<th>Name</th>${cols.map(([, label]) => `<th>${label}</th>`).join("")}`;
+      const items = people.map((m) => {
         const cells = [`<td>${esc(m.name)}</td>`];
         for (const [key] of cols) {
           cells.push(key === "title" ? `<td>${esc(str(m.title) || roleTitle(m))}</td>` : `<td>${staffLinks(m, [key]).join("")}</td>`);
         }
         return `<tr>${cells.join("")}</tr>`;
       });
-      body = `<div class="sb-table-wrap"><table class="sb-staff-table"><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+      body = `<div class="sb-table-wrap"><table class="sb-staff-table"><thead><tr>${head}</tr></thead><tbody>${items.join("")}</tbody></table></div>`;
     }
     return section(block, [], blockHeading(p) + body);
   },
   news(block, p, ctx) {
     const layout = NEWS_LAYOUTS.includes(p.layout) ? p.layout : "cards";
     const show = ["news", "events"].includes(p.show) ? p.show : "both";
-    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+    const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
     const current = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
     const events = current.events;
     // News always pages (an old "How many", else NEWS_PAGE_SIZE) and shows
@@ -2699,10 +2728,10 @@ const RENDERERS = {
       }
       const page = (post) => {
         const n = Math.floor(posts.indexOf(post) / pageSize) + 1;
-        return ` data-page="${n}"` + (n > 1 ? " data-page-hidden" : "");
+        return ` data-page="${n}"${n > 1 ? " data-page-hidden" : ""}`;
       };
       const pages = Math.ceil(posts.length / pageSize);
-      return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, page, sportArt(ctx.info))}</div>` + pager(pages, pageSize);
+      return `<div class="sb-posts sb-posts-${layout}">${renderPosts(posts, layout, p.moreUrl, photos, dialog, page, sportArt(ctx.info))}</div>${pager(pages, pageSize)}`;
     };
     let body = filled
       .map(([label, posts]) => (filled.length > 1 ? `<h3 class="sb-post-group">${label}</h3>` : "") + renderGroup(label, posts))
@@ -2717,50 +2746,50 @@ const RENDERERS = {
   schedule(block, p, ctx) {
     const layout = SCHEDULE_LAYOUTS.includes(p.layout) ? p.layout : "table";
     const show = SCHEDULE_SHOW.includes(p.show) ? p.show : "upcoming";
-    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+    const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
     const today = str(ctx.today);
     const team = str(p.team);
     const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
     const teamLabel = (g) => (str(g.team_id) ? teamName(teams.get(str(g.team_id))) : g.kind === "event" ? "All teams" : "");
 
     // A one-team block also shows the club-wide events.
-    let rows = list(ctx.schedule)
+    let items = list(ctx.schedule)
       .map((g) => ({ g, date: parseDate(g.date) }))
       .filter(({ g, date }) => date && (!team || str(g.team_id) === team || (g.kind === "event" && !str(g.team_id))));
-    if (show === "upcoming") rows = rows.filter(({ g }) => !schedulePast(g, today));
-    if (show === "results") rows = rows.filter(({ g }) => schedulePast(g, today));
+    if (show === "upcoming") items = items.filter(({ g }) => !schedulePast(g, today));
+    if (show === "results") items = items.filter(({ g }) => schedulePast(g, today));
     const days = SCHEDULE_DAYS.map(String).includes(str(p.days)) ? Number(p.days) : 0;
     const cutoff = days && show !== "results" ? addDays(today, days) : "";
-    if (cutoff) rows = rows.filter(({ g }) => g.date <= cutoff);
-    rows.sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
-    if (show === "results") rows.reverse();
+    if (cutoff) items = items.filter(({ g }) => g.date <= cutoff);
+    items.sort((a, b) => (a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : 0));
+    if (show === "results") items.reverse();
     // Paging: every row, "How many" per page; otherwise "How many" is a cap.
     const pageSize = p.paging === "on" ? limit || SCHEDULE_PAGE_SIZE : 0;
-    if (limit && !pageSize) rows = rows.slice(0, limit);
-    const pages = pageSize ? Math.ceil(rows.length / pageSize) : 0;
-    const pageNo = pages > 1 ? rows.map((_, i) => Math.floor(i / pageSize) + 1) : null;
+    if (limit && !pageSize) items = items.slice(0, limit);
+    const pages = pageSize ? Math.ceil(items.length / pageSize) : 0;
+    const pageNo = pages > 1 ? items.map((_, i) => Math.floor(i / pageSize) + 1) : null;
 
     // The team filter appears when the block shows every team and more
     // than one is on it; without JavaScript every row just stays visible.
     const showTeam = !team;
-    const present = new Set(rows.map(({ g }) => str(g.team_id)));
+    const present = new Set(items.map(({ g }) => str(g.team_id)));
     const filterTeams = [...teams.values()]
       .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
       .sort((a, b) => num(a.order) - num(b.order));
     const filter = showTeam && filterTeams.length > 1 ? teamFilter(filterTeams) : "";
 
     const empty = { upcoming: "Nothing scheduled right now.", results: "No results yet.", all: "Nothing on the schedule yet." }[show];
-    let body = rows.length
-      ? renderSchedule(rows, layout, teamLabel, showTeam, placesById(ctx.locations), (g) =>
+    let body = items.length
+      ? renderSchedule(items, layout, teamLabel, showTeam, placesById(ctx.locations), (g) =>
           photosLink(g, albumsById(ctx.albums), ctx.basePath, "sb-game-link"), pageNo
         )
       : `<p class="sb-post-empty">${empty}</p>`;
     if (pageNo) {
       const [back, forward] = show === "results" ? ["‹ Newer", "Older ›"] : ["‹ Earlier", "Later ›"];
-      body = `<div class="sb-paged">${body}</div>` + pager(pages, pageSize, back, forward);
+      body = `<div class="sb-paged">${body}</div>${pager(pages, pageSize, back, forward)}`;
     }
     const first = SCHEDULE_CALENDAR.includes(p.calendar) ? p.calendar : "";
-    if (first && rows.length) {
+    if (first && items.length) {
       const pane = (view, html) => `<div class="sb-view" data-view-pane="${view}"${first === view ? "" : " data-view-hidden"}>${html}</div>`;
       const toggle =
         '<div class="sb-view-toggle" role="group" aria-label="View">' +
@@ -2771,7 +2800,7 @@ const RENDERERS = {
           .map(([view, label]) => `<button type="button" data-view="${view}" aria-pressed="${first === view ? "true" : "false"}">${label}</button>`)
           .join("") +
         "</div>";
-      body = toggle + pane("list", body) + pane("calendar", calendar(rows, teamLabel, showTeam, ctx.today));
+      body = toggle + pane("list", body) + pane("calendar", calendar(items, teamLabel, showTeam, ctx.today));
     }
     const more = str(p.moreText) ? `<p class="sb-post-more">${button(p.moreText, p.moreUrl)}</p>` : "";
     return section(block, [], blockHeading(p) + filter + body + more);
@@ -2786,7 +2815,7 @@ const RENDERERS = {
     const team = str(p.team);
     const teams = new Map(list(ctx.teams).map((t) => [str(t.team_id), t]));
     const teamLabel = (g) => (str(g.team_id) ? teamName(teams.get(str(g.team_id))) : g.kind === "event" ? "All teams" : "");
-    const limit = /^[1-9][0-9]?$/.test(str(p.limit)) ? Number(p.limit) : 0;
+    const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
     const days = SCHEDULE_DAYS.map(String).includes(str(p.days)) ? Number(p.days) : 0;
     const cutoff = days ? addDays(today, days) : "";
     const kindOf = (g) => {
@@ -2795,7 +2824,7 @@ const RENDERERS = {
       if (g.kind === "event") return past ? "" : "events";
       return past ? "results" : "games";
     };
-    const rows = list(ctx.schedule)
+    const entries = list(ctx.schedule)
       .map((g) => ({ g, date: parseDate(g.date) }))
       .filter(({ g, date }) => date && (!team || str(g.team_id) === team || (g.kind === "event" && !str(g.team_id))))
       .filter(({ g }) => types.includes(kindOf(g)) && (!cutoff || kindOf(g) === "results" || g.date <= cutoff))
@@ -2806,7 +2835,7 @@ const RENDERERS = {
     // The team filter: a block for every team with more than one on it.
     const showTeam = !team;
     const filterOn = showTeam && p.team_filter !== "off";
-    const present = new Set(rows.map(({ g }) => str(g.team_id)));
+    const present = new Set(entries.map(({ g }) => str(g.team_id)));
     const filterTeams = [...teams.values()]
       .filter((t) => str(t.team_id) && present.has(str(t.team_id)))
       .sort((a, b) => num(a.order) - num(b.order));
@@ -2818,7 +2847,7 @@ const RENDERERS = {
     const sponsors = new Map(liveSponsors(ctx).map((s) => [str(s.sponsor_id), s]));
     // Table and Calendar: stories as rows of their own kind.
     const dated = [
-      ...rows,
+      ...entries,
       ...stories
         .map((post) => ({ g: { kind: "news", game_id: post.post_id, title: post.title, date: post.date, details: post.body, album_id: post.album_id, tags: post.tags }, date: parseDate(post.date) }))
         .filter(({ date }) => date),
@@ -2873,11 +2902,11 @@ const RENDERERS = {
       body = ordered.length
         ? renderSchedule(ordered, "table", teamLabel, showTeam, places, (g) => photosLink(g, albums, ctx.basePath, "sb-game-link"), pageNo)
         : empty;
-      if (pageNo) body = `<div class="sb-paged">${body}</div>` + pager(pages, pageSize, "‹ Previous", "Next ›");
+      if (pageNo) body = `<div class="sb-paged">${body}</div>${pager(pages, pageSize, "‹ Previous", "Next ›")}`;
     } else {
       const items = upcomingFirst(
         [
-          ...rows.map((row) => ({ post: toPost(row), date: row.g.date, upcoming: kindOf(row.g) !== "results", team: str(row.g.team_id) || "*" })),
+          ...entries.map((row) => ({ post: toPost(row), date: row.g.date, upcoming: kindOf(row.g) !== "results", team: str(row.g.team_id) || "*" })),
           ...stories.map((post) => ({ post: { ...post, tag: "News", tag_kind: "news" }, date: str(post.date), upcoming: false, team: "*" })),
         ]
       );
@@ -2929,7 +2958,7 @@ const RENDERERS = {
       return empty ? section(block, [], empty) : "";
     }
     const photos = albumPhotos(album).map(albumItem).join("");
-    return section(block, [], photoHead("album", p, ctx) + `<div class="sb-album-photos">${photos}</div>`);
+    return section(block, [], `${photoHead("album", p, ctx)}<div class="sb-album-photos">${photos}</div>`);
   },
   video(block, p, ctx) {
     const { id, src } = youtubeVideo(p.url);
@@ -2950,7 +2979,7 @@ const RENDERERS = {
   },
   html(block, p, ctx) {
     const content = sanitizeHtml(p.html);
-    if (/^[ \t\n\r\f]*$/.test(content)) {
+    if (BLANK_RE.test(content)) {
       const empty = placeholder(ctx, "Add some HTML.");
       return empty ? section(block, [], empty) : "";
     }
@@ -3036,7 +3065,7 @@ function rosterBody(players, layout, showSize, ids) {
       (showBorn ? "<th>Born</th>" : "") +
       (showSize ? "<th>Height</th><th>Weight (lb)</th>" : "") +
       "</tr></thead>";
-    const rows = players.map(
+    const items = players.map(
       (x, i) =>
         `<tr><td class="sb-roster-number">${hasNumber(x) ? esc(x.number) : ""}</td>` +
         `<td><a class="sb-player-link" href="#${esc(`${ids}-${i}`)}" data-dialog="${esc(`${ids}-${i}`)}">${esc(playerName(x))}</a></td>` +
@@ -3055,7 +3084,7 @@ function rosterBody(players, layout, showSize, ids) {
         `<h2 id="${esc(id)}-title">${esc(playerName(x))}</h2>${meta}${paragraphs(x.bio)}</div></div></div></dialog>`
       );
     });
-    body = `<div class="sb-table-wrap"><table class="sb-roster">${head}<tbody>${rows.join("")}</tbody></table></div>${dialogs.join("")}`;
+    body = `<div class="sb-table-wrap"><table class="sb-roster">${head}<tbody>${items.join("")}</tbody></table></div>${dialogs.join("")}`;
   }
   return body;
 }
@@ -3091,8 +3120,8 @@ const COOKIE_POLICY = "Last updated: December 19, 2026\n\nThis site is built and
 export function analyticsIds(info) {
   const i = obj(info);
   return {
-    ga: /^G-[A-Z0-9]{4,12}$/.test(str(i.analytics_ga)) ? str(i.analytics_ga) : "",
-    pixel: /^[0-9]{6,20}$/.test(str(i.analytics_pixel)) ? str(i.analytics_pixel) : "",
+    ga: GA_ID_RE.test(str(i.analytics_ga)) ? str(i.analytics_ga) : "",
+    pixel: PIXEL_ID_RE.test(str(i.analytics_pixel)) ? str(i.analytics_pixel) : "",
   };
 }
 
@@ -3123,14 +3152,14 @@ function cookiePolicy(info) {
   return COOKIE_POLICY.replace("This site does not use cookies for advertising, tracking, or analytics, and it does not sell or share your information with advertisers.", "This club has turned on visitor analytics (listed below), which use cookies to count visits and see how the site is used. Site Builder itself does not sell or share your information with advertisers.")
     .replace("- **Nothing by itself.** The pages you read here do not set cookies or save anything in your browser's storage.", "- **Analytics.** The tools listed under Analytics set cookies to count visits and see which pages are read.")
     .replace("This site sets no optional cookies, so there is nothing to turn on or off here.", "You can block analytics cookies in your browser's settings, or with Google's opt-out add-on (tools.google.com/dlpage/gaoptout) for Google Analytics and your Facebook ad settings for the Meta Pixel.")
-    .replace("# Your choices", "# Analytics\n\n" + tools + "\n\n# Your choices");
+    .replace("# Your choices", `# Analytics\n\n${tools}\n\n# Your choices`);
 }
 
 // A Club Info text on one line: its lines trimmed of spaces and tabs, blank
 // ones dropped, joined with commas. Mirrors _one_line.
 const oneLine = (value) =>
   str(value)
-    .split(/\r\n|\r|\n/)
+    .split(NEWLINE_RE)
     .map((line) => line.replace(/^[ \t]+|[ \t]+$/g, ""))
     .filter((line) => line)
     .join(", ");
@@ -3140,14 +3169,14 @@ const oneLine = (value) =>
 function privacyPolicy(info) {
   info = obj(info);
   const contacts = [];
-  if (oneLine(info.email)) contacts.push("- **Email:** " + oneLine(info.email));
+  if (oneLine(info.email)) contacts.push(`- **Email:** ${oneLine(info.email)}`);
   const address = oneLine(info.mailing_address) || oneLine(info.street_address);
-  if (address) contacts.push("- **Mail:** " + address);
-  return PRIVACY_POLICY + (contacts.length ? "\n\n" + contacts.join("\n") : "");
+  if (address) contacts.push(`- **Mail:** ${address}`);
+  return PRIVACY_POLICY + (contacts.length ? `\n\n${contacts.join("\n")}` : "");
 }
 
 const legalText = (info, key) => (key === "cookies" ? cookiePolicy(info) : key === "privacy" ? privacyPolicy(info) : str(obj(info)[key]));
-const hasLegal = (info, key) => /[^ \t\n\r\f]/.test(legalText(info, key));
+const hasLegal = (info, key) => NOT_BLANK_RE.test(legalText(info, key));
 
 // Each album with photos gets a page at photos/<album_id>/, not in the nav.
 // Mirrors album_pages (publishing); the editor's preview shows them when an
@@ -3184,7 +3213,7 @@ export function clubTags(site, info) {
 
 function fillTags(value, tags) {
   if (typeof value === "string") {
-    return value.replace(CLUB_TAG, (match, key) => (Object.prototype.hasOwnProperty.call(tags, key) ? tags[key] : match));
+    return value.replace(CLUB_TAG, (match, key) => (Object.hasOwn(tags, key) ? tags[key] : match));
   }
   if (Array.isArray(value)) return value.map((v) => fillTags(v, tags));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillTags(v, tags)]));
@@ -3243,8 +3272,8 @@ function layoutClasses(type, p, theme) {
   // Text alignment (Content's content_align; blocks from before it keep
   // their Layout layout_align), else the site's.
   if (type !== "hero") {
-    const own = LAYOUT_ALIGN.includes(p.content_align) ? p.content_align : p.layout_align;
-    const align = LAYOUT_ALIGN.includes(own) ? own : theme.block_align;
+    const ownAlign = LAYOUT_ALIGN.includes(p.content_align) ? p.content_align : p.layout_align;
+    const align = LAYOUT_ALIGN.includes(ownAlign) ? ownAlign : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
   const spacing = LAYOUT_SPACING.includes(p.layout_spacing) ? p.layout_spacing : theme.block_spacing;
@@ -3305,17 +3334,17 @@ function rows(rendered, opening = ["", ""]) {
 // (block_box_bar), unless the block set its own Background (layout_bg_on
 // true or false). Mirrors _boxed.
 function boxed(type, p, theme) {
-  if (!theme || theme.block_box !== "on" || type === "hero" || own(p, "layout_bg_on")) return p;
+  if (theme?.block_box !== "on" || type === "hero" || own(p, "layout_bg_on")) return p;
   return { ...p, layout_bg_on: true, layout_border: true, layout_rounded: true, layout_bar: theme.block_box_bar };
 }
 
 export function renderBlock(block, ctx) {
   block = obj(block);
   const type = str(block.type);
-  if (!Object.prototype.hasOwnProperty.call(RENDERERS, type)) return "";
-  const own = boxed(type, ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props), ctx.theme);
-  const head = isHeaded(type, own, ctx);
-  const props = { ...own, page_head: head }; // blockHeading leaves it to headed()
+  if (!Object.hasOwn(RENDERERS, type)) return "";
+  const blockProps = boxed(type, ctx.tags ? fillTags(obj(block.props), ctx.tags) : obj(block.props), ctx.theme);
+  const head = isHeaded(type, blockProps, ctx);
+  const props = { ...blockProps, page_head: head }; // blockHeading leaves it to headed()
   const layout = ctx.theme ? layoutClasses(drawnAs(type, props), props, ctx.theme) : [];
   const [panelClasses, panelOnly] = panel(props, ctx.theme);
   const [cardClasses, cardStyle] = cardColor(props);
@@ -3371,7 +3400,7 @@ function navItems(pages, page, basePath) {
     }
     const current = str(p.page_id) === str(page.page_id);
     const link = externalLink(p);
-    const href = link ? esc(link) + '" target="_blank" rel="noopener' : esc(pageHref(basePath, p));
+    const href = link ? `${esc(link)}" target="_blank" rel="noopener` : esc(pageHref(basePath, p));
     const a = `<a href="${href}" data-page-id="${esc(p.page_id)}"${current ? ' class="sb-active"' : ""}>${esc(str(p.title) || "Untitled")}</a>`;
     if (p.child === true && group) {
       group.children.push(a);
@@ -3432,7 +3461,7 @@ export function headerFixed(theme) {
 // tab; nothing is published for it.
 export function externalLink(page) {
   const link = str(obj(page).link).replace(/^[ \t]+|[ \t]+$/g, "");
-  return /^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link) ? link : "";
+  return HTTPS_LINK_RE.test(link) ? link : "";
 }
 
 export function pageHref(basePath, page) {
@@ -3444,8 +3473,8 @@ export function resolveTheme(theme) {
   theme = obj(theme);
   const color = (key) => (HEX_COLOR.test(str(theme[key])) ? theme[key] : DEFAULT_THEME[key]);
   // Also "modern", the default until 2026-12 (FONT_PAIRS).
-  const fonts = Object.prototype.hasOwnProperty.call(FONT_PAIRS, str(theme.fonts)) ? theme.fonts : DEFAULT_THEME.fonts;
-  const nav = Object.prototype.hasOwnProperty.call(NAV_LAYOUTS, str(theme.nav)) ? theme.nav : DEFAULT_THEME.nav;
+  const fonts = Object.hasOwn(FONT_PAIRS, str(theme.fonts)) ? theme.fonts : DEFAULT_THEME.fonts;
+  const nav = Object.hasOwn(NAV_LAYOUTS, str(theme.nav)) ? theme.nav : DEFAULT_THEME.nav;
   const resolved = { primary: color("primary"), background: color("background"), text: color("text"), fonts, nav };
   for (const [key] of EXTRA_COLORS) {
     resolved[key] = HEX_COLOR.test(str(theme[key])) ? theme[key] : "";
@@ -3556,7 +3585,7 @@ function header(theme, siteName, logo, basePath, nav, topSignIn) {
       menu
     );
   }
-  return `<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="${esc(basePath)}">${img}${esc(siteName)}</a>` + menu;
+  return `<header class="sb-header"><div class="sb-inner"><a class="sb-brand" href="${esc(basePath)}">${img}${esc(siteName)}</a>${menu}`;
 }
 
 function footer(theme, siteName, year, info, basePath) {
@@ -3616,7 +3645,7 @@ export function renderPage(site, pages, page, ctx) {
   // Where it shows and its words: Website Style's Sign-in link settings.
   const signIn = safeUrl(ctx.signInUrl);
   const hasSignIn = signIn && signIn !== "#";
-  const place = theme.header_signin;
+  const signinPlace = theme.header_signin;
   // An account icon before the words (header_signin_icon "on"), or alone
   // ("only": the words become the link's label for screen readers).
   const signInLink = (cls) => {
@@ -3629,8 +3658,8 @@ export function renderPage(site, pages, page, ctx) {
       : `<a class="${cls} sb-signin-icon" href="${esc(signIn)}">${account}${words}</a>`;
   };
   const split = theme.nav === "split";
-  if (hasSignIn && place !== "hidden" && !(split && place === "header")) navLinks.push(signInLink("sb-signin"));
-  const topSignIn = hasSignIn && split && (place === "header" || place === "both") ? signInLink("sb-signin sb-signin-top") : "";
+  if (hasSignIn && signinPlace !== "hidden" && !(split && signinPlace === "header")) navLinks.push(signInLink("sb-signin"));
+  const topSignIn = hasSignIn && split && (signinPlace === "header" || signinPlace === "both") ? signInLink("sb-signin sb-signin-top") : "";
   const nav = navLinks.join("");
 
   ctx = { ...ctx, tags: clubTags(site, ctx.info), theme };
@@ -3694,5 +3723,5 @@ export function renderPage(site, pages, page, ctx) {
     "</body>",
     "</html>",
   ];
-  return lines.filter((line) => line !== null).join("\n") + "\n";
+  return `${lines.filter((line) => line !== null).join("\n")}\n`;
 }

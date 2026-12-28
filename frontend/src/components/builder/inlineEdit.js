@@ -4,10 +4,12 @@
 // that setting (not tag-filled text).
 
 // A Content block's text as the renderers split it into paragraphs.
+const BLANK_LINE_RE = /\n\s*\n/;
+
 function paragraphsOf(text) {
   return String(text || "")
     .replace(/\r\n/g, "\n")
-    .split(/\n\s*\n/)
+    .split(BLANK_LINE_RE)
     .map((p) => p.trim())
     .filter((p) => p);
 }
