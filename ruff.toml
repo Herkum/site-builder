@@ -5,8 +5,9 @@ target-version = "py312"
 [lint]
 # E/F/W pycodestyle + pyflakes; B bugbear (likely bugs); UP newer syntax;
 # C4 comprehensions; SIM simpler code; PERF slow patterns; RET returns;
-# S bandit (security).
-select = ["E", "F", "W", "B", "UP", "C4", "SIM", "PERF", "RET", "S"]
+# S bandit (security); C901 complexity (max 15) and PLR0915 statements per
+# function (max 50), Biome's complexity and function-length limits in Python.
+select = ["E", "F", "W", "B", "UP", "C4", "SIM", "PERF", "RET", "S", "C901", "PLR0915"]
 # UP017 (datetime.UTC, 3.11+) and B905 (zip strict=, 3.10+): the tests also
 # run on the local Python 3.9.
 ignore = ["E501", "E731", "UP017", "B905"]
@@ -15,5 +16,14 @@ ignore = ["E501", "E731", "UP017", "B905"]
 # common.py re-exports constants.py (handlers read common.<NAME>).
 "backend/common/common.py" = ["F403", "F405"]
 # Tests and one-off scripts: asserts, fake tokens, running node.
-"backend/tests/*" = ["S101", "S105", "S106", "S603", "S607"]
-"backend/scripts/*" = ["S603", "S607"]
+"backend/tests/*" = ["S101", "S105", "S106", "S603", "S607", "C901", "PLR0915"]
+"backend/scripts/*" = ["S603", "S607", "C901", "PLR0915"]
+# The publishing renderer mirrors render.js line for line (rendering.md), so
+# it keeps the same shape; render.js is outside Biome's size limits too.
+"backend/functions/publish/renderer.py" = ["C901", "PLR0915"]
+
+[lint.mccabe]
+max-complexity = 15
+
+[lint.pylint]
+max-statements = 50

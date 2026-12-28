@@ -64,7 +64,10 @@ export function useEditHistory(latest, apply) {
     if (busy.current) return;
     const entry = h[from].pop();
     if (!entry) return;
-    if (entry.deletedPage || entry.restoredPage) return pageStep(entry, from, to);
+    if (entry.deletedPage || entry.restoredPage) {
+      void pageStep(entry, from, to); // says itself if it fails
+      return;
+    }
     const { pages, site } = latest.current;
     const opposite = {};
     if (entry.pages) {
@@ -124,8 +127,7 @@ export function useEditHistory(latest, apply) {
   }
 
   useEffect(() => {
-    if (!toast) return;
-    const id = setTimeout(() => setToast(null), TOAST_MS);
+    const id = toast ? setTimeout(() => setToast(null), TOAST_MS) : null;
     return () => clearTimeout(id);
   }, [toast]);
 

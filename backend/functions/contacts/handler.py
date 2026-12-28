@@ -177,25 +177,9 @@ def my_choices(req):
     return 200, {"consent_text": _consent_text(req.site), "people": [_view(req.site_id, *e) for e in req.entries]}
 
 
-@api.route("PUT /sites/{site_id}/family/preferences", who=_chooser)
-def save_choices(req):
-    site, site_id, email, body = req.site, req.site_id, req.email, req.body
-    match = next((e for e in req.entries if e[0] == body.get("key")), None)
-    if match is None:
-        raise common.NotFound()
-    key, person, manage, agree, me = match
-    if not manage:
-        raise common.Forbidden("Each person manages their own choices. Ask them to sign in and change them.")
-    now_set = _view(site_id, *match)
-    if "email_opt_out" in body or "email_chat" in body:
-        address = _address(person)
-        if not address:
-            raise common.Bad("This person has no email.")
-        if "email_opt_out" in body:
-            _put(site_id, address, email_opt_out=body["email_opt_out"] is True, email_opt_out_at=common.now_ms(),
-                 email_opt_out_source=f"family portal ({email})")
-        if "email_chat" in body:
-            _put(site_id, address, email_chat=body["email_chat"] is True)
+def _save_texts(site, email, key, person, agree, body):
+    """Texts on (with the consent wording agreed) or off, and which ones."""
+    site_id = site["site_id"]
     if "sms_opt_in" in body:
         phone = common.normalize_phone(person.get("phone"))
         if not phone:
@@ -218,6 +202,28 @@ def save_choices(req):
         if not common.contact_pref(site_id, phone).get("sms_opt_in"):
             raise common.Bad("Agree to texts first.")
         _put(site_id, phone, **{k: body[k] is True for k in ("sms_updates", "sms_chat") if k in body})
+
+
+@api.route("PUT /sites/{site_id}/family/preferences", who=_chooser)
+def save_choices(req):
+    site, site_id, email, body = req.site, req.site_id, req.email, req.body
+    match = next((e for e in req.entries if e[0] == body.get("key")), None)
+    if match is None:
+        raise common.NotFound()
+    key, person, manage, agree, me = match
+    if not manage:
+        raise common.Forbidden("Each person manages their own choices. Ask them to sign in and change them.")
+    now_set = _view(site_id, *match)
+    if "email_opt_out" in body or "email_chat" in body:
+        address = _address(person)
+        if not address:
+            raise common.Bad("This person has no email.")
+        if "email_opt_out" in body:
+            _put(site_id, address, email_opt_out=body["email_opt_out"] is True, email_opt_out_at=common.now_ms(),
+                 email_opt_out_source=f"family portal ({email})")
+        if "email_chat" in body:
+            _put(site_id, address, email_chat=body["email_chat"] is True)
+    _save_texts(site, email, key, person, agree, body)
     if any(k in body for k in (*REMIND, "remind_by")):
         wrong = _save_reminders(site_id, person, body, now_set)
         if wrong:

@@ -21,26 +21,44 @@ STAFF_LISTS = {"coach_emails": ("coach", "Coaches must be on the club staff with
 
 def _apply_fields(team, body, site, fields):
     """Copies the allowed fields from body onto team, or raises Bad."""
-    site_id = site["site_id"]
-    if "name" in fields and "name" in body:
+    wanted = {f for f in fields if f in body}  # what this caller may set and sent
+    _apply_details(team, body, site["site_id"], wanted)
+    _apply_staff_lists(team, body, site["site_id"], wanted)
+    if "scorekeeper_emails" in wanted:
+        _apply_scorekeepers(team, body.get("scorekeeper_emails") or [], site["site_id"])
+    if "team_parent_emails" in wanted:
+        _apply_team_parents(team, body.get("team_parent_emails") or [], site)
+    if not team.get("name"):
+        raise common.Bad("Give the team a name.")
+    if team.get("players_group") is True and not common.players_group_allowed(team):
+        raise common.Bad("Teams of 13U and younger can't have a Players + Coaches group. Turn it off or change the division.")
+
+
+def _apply_details(team, body, site_id, wanted):
+    """Name, season, division, description, photo and the players' group."""
+    if "name" in wanted:
         team["name"] = str(body.get("name") or "").strip()[:100]
-    if "season_id" in fields and "season_id" in body:
+    if "season_id" in wanted:
         season_id = body.get("season_id") or ""
         if season_id and not db.seasons.get_item(Key={"site_id": site_id, "season_id": season_id}).get("Item"):
             raise common.Bad("That season doesn't exist.")
         team["season_id"] = season_id
-    if "division" in fields and "division" in body:
+    if "division" in wanted:
         team["division"] = str(body.get("division") or "").strip()[:60]
-    if "description" in fields and "description" in body:
+    if "description" in wanted:
         team["description"] = str(body.get("description") or "")[:2000]
-    if "photo" in fields and "photo" in body:
+    if "photo" in wanted:
         team["photo"] = str(body.get("photo") or "")[:500]
     # Players + Coaches messaging (the messages Lambda): admins switch it on
-    # per team, usually high-school teams; never 13U or younger (checked below).
-    if "players_group" in fields and "players_group" in body:
+    # per team, usually high-school teams; never 13U or younger (checked after).
+    if "players_group" in wanted:
         team["players_group"] = body.get("players_group") is True
+
+
+def _apply_staff_lists(team, body, site_id, wanted):
+    """Coaches and Team Managers: staff with the role."""
     for field, (role, message) in STAFF_LISTS.items():
-        if field not in fields or field not in body:
+        if field not in wanted:
             continue
         emails = body.get(field) or []
         if not isinstance(emails, list):
@@ -55,39 +73,41 @@ def _apply_fields(team, body, site, fields):
         if any(e not in holders and e not in (team.get(field) or []) for e in emails):
             raise common.Bad(message)
         team[field] = emails
-    # Scorekeepers aren't staff (decided 2026-12-26): any email, tagged like a
-    # Team Parent; one whose access the club disabled can't be added.
-    if "scorekeeper_emails" in fields and "scorekeeper_emails" in body:
-        emails = body.get("scorekeeper_emails") or []
-        if not isinstance(emails, list) or len(emails) > common.MAX_SCOREKEEPERS:
-            raise common.Bad(f"Up to {common.MAX_SCOREKEEPERS} scorekeepers.")
-        emails = sorted({str(e).strip().lower() for e in emails} - {""})
-        if any(not common.EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
-            raise common.Bad("Check the scorekeepers' emails.")
-        kept = set(team.get("scorekeeper_emails") or [])
-        if any(e not in kept and common.access_blocked(site_id, e) for e in emails):
-            raise common.Bad("That person's access to the club is disabled (Edit Access).")
-        team["scorekeeper_emails"] = emails
-    if "team_parent_emails" in fields and "team_parent_emails" in body:
-        emails = body.get("team_parent_emails") or []
-        if not isinstance(emails, list) or len(emails) > common.MAX_TEAM_PARENTS:
-            raise common.Bad(f"Up to {common.MAX_TEAM_PARENTS} team parents.")
-        emails = sorted({str(e).strip().lower() for e in emails} - {""})
-        if any(not common.EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
-            raise common.Bad("Check the team parents' emails.")
-        if emails:
-            roster = {p["player_id"] for p in common.query_all(db.players, site_id) if p.get("team_id") == team["team_id"]}
-            today = common.club_today(site)
-            parents = {email for family in common.query_all(db.families, site_id)
-                       if common.family_open(family, today) and roster.intersection(common.family_players(family))
-                       for email in common.family_sign_in_emails(family)}
-            if any(e not in parents or common.access_blocked(site_id, e) for e in emails):
-                raise common.Bad("Select active parents with a child on this team. Check sign-in access in Parents.")
-        team["team_parent_emails"] = emails
-    if not team.get("name"):
-        raise common.Bad("Give the team a name.")
-    if team.get("players_group") is True and not common.players_group_allowed(team):
-        raise common.Bad("Teams of 13U and younger can't have a Players + Coaches group. Turn it off or change the division.")
+
+
+def _email_list(emails, most, what):
+    """A list of up to `most` emails, lowercased, once each, sorted."""
+    if not isinstance(emails, list) or len(emails) > most:
+        raise common.Bad(f"Up to {most} {what}.")
+    emails = sorted({str(e).strip().lower() for e in emails} - {""})
+    if any(not common.EMAIL_RE.fullmatch(e) or len(e) > 254 for e in emails):
+        raise common.Bad(f"Check the {what}' emails.")
+    return emails
+
+
+def _apply_scorekeepers(team, emails, site_id):
+    """Scorekeepers aren't staff (decided 2026-12-26): any email, tagged like a
+    Team Parent; one whose access the club disabled can't be added."""
+    emails = _email_list(emails, common.MAX_SCOREKEEPERS, "scorekeepers")
+    kept = set(team.get("scorekeeper_emails") or [])
+    if any(e not in kept and common.access_blocked(site_id, e) for e in emails):
+        raise common.Bad("That person's access to the club is disabled (Edit Access).")
+    team["scorekeeper_emails"] = emails
+
+
+def _apply_team_parents(team, emails, site):
+    """Team Parents: active parents with a child on the team."""
+    site_id = site["site_id"]
+    emails = _email_list(emails, common.MAX_TEAM_PARENTS, "team parents")
+    if emails:
+        roster = {p["player_id"] for p in common.query_all(db.players, site_id) if p.get("team_id") == team["team_id"]}
+        today = common.club_today(site)
+        parents = {email for family in common.query_all(db.families, site_id)
+                   if common.family_open(family, today) and roster.intersection(common.family_players(family))
+                   for email in common.family_sign_in_emails(family)}
+        if any(e not in parents or common.access_blocked(site_id, e) for e in emails):
+            raise common.Bad("Select active parents with a child on this team. Check sign-in access in Parents.")
+    team["team_parent_emails"] = emails
 
 
 def _sync_family(team, before, after, kind="team_parent"):

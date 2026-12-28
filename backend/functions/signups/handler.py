@@ -118,22 +118,38 @@ def _clean(club, sheet, body):
     for field, limit in (("title", 100), ("location", 200), ("notes", 2000)):
         if field in body:
             sheet[field] = str(body.get(field) or "").strip()[:limit]
-    if "game_id" in body:
-        game_id = str(body.get("game_id") or "")
-        game = _game(club["site"]["site_id"], game_id)
-        if game_id and (not game or (game.get("team_id") or CLUB) not in (sheet.get("team_id"), CLUB)
-                        or (sheet.get("team_id") == CLUB and game.get("team_id"))):
-            return "Pick a game or event of this sign-up's team."
-        sheet["game_id"] = game_id
-        if game and not sheet.get("title"):
-            sheet["title"] = _game_label(game)[:100]
-        if game:  # the game's date, time and place, unless the body sets its own
-            for field, source in (("date", "date"), ("start_time", "time"), ("end_time", "end_time"), ("location_id", "location_id")):
-                timed = field in ("start_time", "end_time")
-                if not body.get(field) and game.get(source) and (not timed or common.TIME_RE.fullmatch(str(game[source]))):
-                    body = {**body, field: game[source]}
+    error, body = _clean_game(club, sheet, body)
+    if error:
+        return error
     if not sheet.get("title"):
         return "Give the sign-up a title, like \"Home game vs Eagles\"."
+    return _clean_when(club, sheet, body) or ("slots" in body and _clean_slots(sheet, body.get("slots"))) or None
+
+
+def _clean_game(club, sheet, body):
+    """The game or event it's for: (error, body with the game's date, time
+    and place filled in where the body sets none)."""
+    if "game_id" not in body:
+        return None, body
+    game_id = str(body.get("game_id") or "")
+    game = _game(club["site"]["site_id"], game_id)
+    if game_id and (not game or (game.get("team_id") or CLUB) not in (sheet.get("team_id"), CLUB)
+                    or (sheet.get("team_id") == CLUB and game.get("team_id"))):
+        return "Pick a game or event of this sign-up's team.", body
+    sheet["game_id"] = game_id
+    if not game:
+        return None, body
+    if not sheet.get("title"):
+        sheet["title"] = _game_label(game)[:100]
+    for field, source in (("date", "date"), ("start_time", "time"), ("end_time", "end_time"), ("location_id", "location_id")):
+        timed = field in ("start_time", "end_time")
+        if not body.get(field) and game.get(source) and (not timed or common.TIME_RE.fullmatch(str(game[source]))):
+            body = {**body, field: game[source]}
+    return None, body
+
+
+def _clean_when(club, sheet, body):
+    """Date, start and end time, and place."""
     if "date" in body:
         sheet["date"] = str(body.get("date") or "")
     if not common.valid_date(sheet.get("date")):
@@ -152,32 +168,36 @@ def _clean(club, sheet, body):
         if location_id and not db.locations.get_item(Key={"site_id": site_id, "location_id": location_id}).get("Item"):
             return "That location doesn't exist."
         sheet["location_id"] = location_id
-    if "slots" in body:
-        wanted = body.get("slots")
-        if not isinstance(wanted, list) or not 1 <= len(wanted) <= MAX_SLOTS or not all(isinstance(s, dict) for s in wanted):
-            return f"Add 1 to {MAX_SLOTS} things to volunteer for."
-        current = {s["slot_id"]: s for s in sheet.get("slots") or []}
-        slots = []
-        for item in wanted:
-            task = str(item.get("task") or "").strip()[:100]
-            try:
-                needed = int(item.get("needed"))
-            except (TypeError, ValueError):
-                needed = 0
-            if not task:
-                return "Say what each volunteer is for, like \"Snacks\"."
-            if not 1 <= needed <= MAX_NEEDED:
-                return f"Each slot needs 1 to {MAX_NEEDED} volunteers."
-            old = current.pop(str(item.get("slot_id") or ""), None)
-            volunteers = (old or {}).get("volunteers") or []
-            if needed < len(volunteers):
-                return f"{task} already has {len(volunteers)} volunteers. Remove some before lowering the number."
-            slots.append({"slot_id": old["slot_id"] if old else uuid.uuid4().hex[:12], "task": task, "needed": needed,
-                          "volunteers": volunteers})
-        taken = next((s for s in current.values() if s.get("volunteers")), None)
-        if taken:
-            return f"{taken.get('task') or 'A slot'} has volunteers. Remove them before taking it off."
-        sheet["slots"] = slots
+    return None
+
+
+def _clean_slots(sheet, wanted):
+    """The things to volunteer for, keeping each one's volunteers; a slot
+    with volunteers can't go or drop below their count."""
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= MAX_SLOTS or not all(isinstance(s, dict) for s in wanted):
+        return f"Add 1 to {MAX_SLOTS} things to volunteer for."
+    current = {s["slot_id"]: s for s in sheet.get("slots") or []}
+    slots = []
+    for item in wanted:
+        task = str(item.get("task") or "").strip()[:100]
+        try:
+            needed = int(item.get("needed"))
+        except (TypeError, ValueError):
+            needed = 0
+        if not task:
+            return "Say what each volunteer is for, like \"Snacks\"."
+        if not 1 <= needed <= MAX_NEEDED:
+            return f"Each slot needs 1 to {MAX_NEEDED} volunteers."
+        old = current.pop(str(item.get("slot_id") or ""), None)
+        volunteers = (old or {}).get("volunteers") or []
+        if needed < len(volunteers):
+            return f"{task} already has {len(volunteers)} volunteers. Remove some before lowering the number."
+        slots.append({"slot_id": old["slot_id"] if old else uuid.uuid4().hex[:12], "task": task, "needed": needed,
+                      "volunteers": volunteers})
+    taken = next((s for s in current.values() if s.get("volunteers")), None)
+    if taken:
+        return f"{taken.get('task') or 'A slot'} has volunteers. Remove them before taking it off."
+    sheet["slots"] = slots
     return None
 
 

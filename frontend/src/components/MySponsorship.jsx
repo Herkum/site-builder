@@ -92,7 +92,7 @@ function Listing({ siteId, sponsor, onSaved }) {
   const [draft, setDraft] = useState({ name: shown.name || "", logo: shown.logo || "", website: shown.website || "" });
   const { busy, error, save } = useSave(onSaved);
   return (
-    <form className="sponsorship-part" onSubmit={(e) => { e.preventDefault(); save(() => api.updateSponsorship(siteId, sponsor.sponsor_id, draft)); }}>
+    <form className="sponsorship-part" onSubmit={(e) => { e.preventDefault(); void save(() => api.updateSponsorship(siteId, sponsor.sponsor_id, draft)); }}>
       <h2>Name, logo and link <Status pending={sponsor.listing_pending} rejected={sponsor.listing_rejected} approvedText={sponsor.approved ? "On the website" : ""} /></h2>
       <p className="muted small">The club approves these before they show, and again after a change; until then the approved ones stay.</p>
       <label className="field"><span>Name to show</span><input value={draft.name} maxLength={100} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>

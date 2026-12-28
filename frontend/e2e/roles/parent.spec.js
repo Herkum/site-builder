@@ -1,12 +1,12 @@
 // Parent (docs/workflows/parent.md).
 import { test, expect, homeToolLabels, shows } from "../fixtures.js";
-import { PEOPLE, addFile, api } from "../support.js";
+import { PEOPLE, addFile, api, byText } from "../support.js";
 
 test.describe("Parent", () => {
   test("Home: the family's tools (Store while something is for sale)", async ({ as, page }) => {
     await as("parent");
     expect(await homeToolLabels(page)).toEqual(
-      ["Billing", "Messages", "My Family", "Players", "Registration", "Store", "Team Albums", "Volunteer Sign-up"].sort()
+      ["Billing", "Messages", "My Family", "Players", "Registration", "Store", "Team Albums", "Volunteer Sign-up"].sort(byText)
     );
   });
 

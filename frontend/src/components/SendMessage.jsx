@@ -95,7 +95,8 @@ export function Composer({ siteId, data, row, onSaved, onClose }) {
         const { outbox } = await api.postMessage(siteId, values.team_id, "announcements", withSubject(false, values.subject.trim(), values.body.trim()).body, null, [],
           { also: { email: true, sms: !values.later, text: body.text, send_at: body.send_at } });
         if (outbox?.error) throw new Error(`Posted to the team, but no emails or texts went out: ${outbox.error}`);
-        return onSaved(outbox);
+        onSaved(outbox);
+        return;
       }
       onSaved(row ? await api.updateOutbox(siteId, row.outbox_id, body) : await api.sendOutbox(siteId, body));
     } catch (e) {
@@ -240,6 +241,43 @@ const dayOf = (ms) => toLocalInput(ms).slice(0, 10);
 const timeOf = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const rowTime = (row) => (row.status === "scheduled" ? row.send_at : row.sent_at || row.canceled_at || row.send_at);
 
+// One announcement: when, subject, to whom, by whom, and what it reached
+// (or, while waiting, Edit and Cancel).
+function AnnouncementRow({ row, waiting, setReading, onEdit, onCancel }) {
+  return (
+    <tr className={row.status === "canceled" ? "past" : ""}>
+      <td><DateCell date={dayOf(rowTime(row))} /></td>
+      <td><span className="one-line">{timeOf(rowTime(row))}</span></td>
+      <td className="home-table-lead">
+        <span className="game-name">
+          <button type="button" className="link-button" onClick={() => setReading(row)}>{row.subject || row.body.slice(0, 60)}</button>
+          <NoteIcon text={row.body} />
+          {!waiting && row.status !== "sent" ? <span className={`pill${row.status === "failed" ? " pill-warn" : ""}`}>{STATUS[row.status] || row.status}</span> : null}
+        </span>
+        {row.warning ? <span className="warn-text small">{row.warning}</span> : null}
+      </td>
+      <td>{row.audience}</td>
+      <td>{row.created_by_name || "—"}</td>
+      {!waiting && (
+        <>
+          <td>{row.results?.people ?? "—"}</td>
+          <td>{row.results && row.channels.includes("email") ? row.results.emails : "—"}</td>
+          <td>
+            {row.results && row.channels.includes("sms") ? row.results.texts : "—"}
+            {skippedPhones(row) ? <> <InfoTip>{`No text for ${skippedPhones(row)}.`}</InfoTip></> : null}
+          </td>
+        </>
+      )}
+      {waiting ? <td className="home-table-actions">
+          <div className="home-list-actions">
+            <IconButton icon="edit" label="Edit" onClick={() => onEdit(row)} />
+            <IconButton icon="trash" label="Cancel sending" className="danger" onClick={() => onCancel(row)} />
+          </div>
+        </td> : null}
+    </tr>
+  );
+}
+
 // Messages › Announcements. `rows` from getOutbox; `onEdit(row)` opens
 // the composer, `onChanged(row)` takes a canceled one.
 export function Announcements({ siteId, data, onEdit, onChanged }) {
@@ -276,36 +314,7 @@ export function Announcements({ siteId, data, onEdit, onChanged }) {
       </thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.outbox_id} className={row.status === "canceled" ? "past" : ""}>
-            <td><DateCell date={dayOf(rowTime(row))} /></td>
-            <td><span className="one-line">{timeOf(rowTime(row))}</span></td>
-            <td className="home-table-lead">
-              <span className="game-name">
-                <button type="button" className="link-button" onClick={() => setReading(row)}>{row.subject || row.body.slice(0, 60)}</button>
-                <NoteIcon text={row.body} />
-                {!waiting && row.status !== "sent" && <span className={`pill${row.status === "failed" ? " pill-warn" : ""}`}>{STATUS[row.status] || row.status}</span>}
-              </span>
-              {row.warning ? <span className="warn-text small">{row.warning}</span> : null}
-            </td>
-            <td>{row.audience}</td>
-            <td>{row.created_by_name || "—"}</td>
-            {!waiting && (
-              <>
-                <td>{row.results?.people ?? "—"}</td>
-                <td>{row.results && row.channels.includes("email") ? row.results.emails : "—"}</td>
-                <td>
-                  {row.results && row.channels.includes("sms") ? row.results.texts : "—"}
-                  {skippedPhones(row) && <> <InfoTip>{`No text for ${skippedPhones(row)}.`}</InfoTip></>}
-                </td>
-              </>
-            )}
-            {waiting ? <td className="home-table-actions">
-                <div className="home-list-actions">
-                  <IconButton icon="edit" label="Edit" onClick={() => onEdit(row)} />
-                  <IconButton icon="trash" label="Cancel sending" className="danger" onClick={() => { setCancelError(""); setCanceling(row); }} />
-                </div>
-              </td> : null}
-          </tr>
+          <AnnouncementRow key={row.outbox_id} row={row} waiting={waiting} setReading={setReading} onEdit={onEdit} onCancel={(r) => { setCancelError(""); setCanceling(r); }} />
         ))}
       </tbody>
     </table>

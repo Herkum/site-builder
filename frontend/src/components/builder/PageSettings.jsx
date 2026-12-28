@@ -25,23 +25,29 @@ function AddressField({ page, pages, slug, onChange }) {
     );
   }
 
-  function apply(e) {
-    e?.preventDefault();
-    const next = draft.trim().toLowerCase();
-    if (next === page.path) return setProblem(null);
-    if (!PATH_RE.test(next)) return setProblem({ message: "Addresses use lowercase letters, numbers, and dashes." });
+  // What's wrong with a new address, or null.
+  function addressProblem(next) {
+    if (next === page.path) return null;
+    if (!PATH_RE.test(next)) return { message: "Addresses use lowercase letters, numbers, and dashes." };
     if (pages.some((p) => p.page_id !== page.page_id && p.path === next)) {
-      return setProblem({ message: `Another page already uses /${next}/.` });
+      return { message: `Another page already uses /${next}/.` };
     }
     const links = linksTo(slug, page.path, pages);
     if (links.length) {
-      return setProblem({
+      return {
         message: `These blocks link to /${slug}/${page.path}/, and the links would break. Change or remove them first, then change the address.`,
         links,
-      });
+      };
     }
-    setProblem(null);
-    onChange(next);
+    return null;
+  }
+
+  function apply(e) {
+    e?.preventDefault();
+    const next = draft.trim().toLowerCase();
+    const found = addressProblem(next);
+    setProblem(found);
+    if (!found && next !== page.path) onChange(next);
   }
 
   const changed = draft.trim().toLowerCase() !== page.path;

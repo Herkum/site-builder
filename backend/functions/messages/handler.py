@@ -97,6 +97,23 @@ def _club(site_id):
     staff = {common.lower(m.get("email")): m for m in common.query_all(db.staff, site_id) if m.get("disabled") is not True}
     teams = {t["team_id"]: t for t in common.query_all(db.teams, site_id)}
     players = {p["player_id"]: p for p in common.query_all(db.players, site_id)}
+    members, families = _members(site_id, today, staff, teams, players, blocked)
+    # Admins and Club Managers read every team and remove messages.
+    admins = {e for e, m in staff.items() if common.staff_roles(m) & common.RUNS_CLUB and e not in blocked}
+    seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
+    staff = {e: m for e, m in staff.items() if e not in blocked}
+    club = {"site": site, "today": today, "teams": teams, "members": members, "admins": admins, "staff": staff, "seasons": seasons,
+            "families": families, "players": players, "blocked": blocked,
+            # Families who owe / are overdue (outbox.py), read only then.
+            "load_ledger": lambda: common.query_all(db.ledger, site_id)}
+    club["in_app"] = lambda row, emails: _in_app(club, row, emails)
+    return club
+
+
+def _members(site_id, today, staff, teams, players, blocked):
+    """({team_id: {email: {roles, name}}}, open families): coaches and Team
+    Managers, parents, players who sign in, and Team Parents, worked out
+    from club data; disabled emails are in no team."""
     members = {team_id: {} for team_id in teams}
 
     def add(team_id, email, role, name):
@@ -126,21 +143,17 @@ def _club(site_id):
         if player.get("team_id") and common.player_may_sign_in(player, utc_today):
             name = common.full_name(player)
             add(player["team_id"], common.lower(player.get("email")), "player", name)
+    _flag_team_parents(members, teams)
+    return members, families
+
+
+def _flag_team_parents(members, teams):
+    """A team's Team Parents: flagged emails that are its parents now."""
     for team_id, team in teams.items():
         for email in map(common.lower, team.get("team_parent_emails") or []):
             member = members[team_id].get(email)
             if member and "parent" in member["roles"]:
                 member["roles"].add("team_parent")
-    # Admins and Club Managers read every team and remove messages.
-    admins = {e for e, m in staff.items() if common.staff_roles(m) & common.RUNS_CLUB and e not in blocked}
-    seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
-    staff = {e: m for e, m in staff.items() if e not in blocked}
-    club = {"site": site, "today": today, "teams": teams, "members": members, "admins": admins, "staff": staff, "seasons": seasons,
-            "families": families, "players": players, "blocked": blocked,
-            # Families who owe / are overdue (outbox.py), read only then.
-            "load_ledger": lambda: common.query_all(db.ledger, site_id)}
-    club["in_app"] = lambda row, emails: _in_app(club, row, emails)
-    return club
 
 
 def _season_state(team, seasons, today):
@@ -542,61 +555,16 @@ def _list(club, email, team_id, channel, before):
 
 def _post(club, email, team_id, channel, body):
     site_id = club["site"]["site_id"]
-    text = str(body.get("body") or "").strip()
-    wanted = body.get("attachments") or []
-    if not isinstance(wanted, list) or len(wanted) > MAX_ATTACHMENTS or not all(isinstance(a, str) for a in wanted):
-        return common.json_response(400, {"error": f"Up to {MAX_ATTACHMENTS} files per message."})
-    if not text and not wanted:
-        return common.json_response(400, {"error": "Write a message first."})
-    if len(text) > common.MAX_BODY:
-        return common.json_response(400, {"error": f"Messages can be up to {common.MAX_BODY} characters."})
+    text, wanted = _message_text(body)
     subject = " ".join(str(body.get("subject") or "").split())[:common.MAX_SUBJECT]
     mail = str(body.get("thread") or "")  # the thread it answers
-    members = club["members"].get(team_id, {})
-    me = members.get(email)
-    if channel == "direct":
-        # To one or more other adults on the team, who then share the thread.
-        wanted_ids = body.get("to") if isinstance(body.get("to"), list) else [body.get("to")]
-        if len(wanted_ids) > MAX_RECIPIENTS:
-            return common.json_response(400, {"error": f"Up to {MAX_RECIPIENTS} people. Write to the group instead."})
-        by_id = {common.person_id(site_id, e): e for e, m in members.items() if e != email and m["roles"] & ADULT_ROLES}
-        to = {by_id.get(i) if isinstance(i, str) else None for i in wanted_ids}
-        if not me or not me["roles"] & ADULT_ROLES or not to or None in to:
-            return common.json_response(403, {"error": "You can message coaches and parents on your own teams."})
-        channel = _direct_id(team_id, {email, *to})
-        if _season_state(club["teams"][team_id], club["seasons"], club["today"])[0] != "open":
-            return common.json_response(403, {"error": "This team's season has ended: its messages are read-only."})
-        thread = _thread(site_id, team_id, channel) or {
-            "site_id": site_id, "msg_key": f"t#{team_id}#{channel}", "team_id": team_id, "members": sorted({email, *to}),
-        }
-        thread["names"] = {e: _name(members[e]) for e in (email, *to)}
-    else:
-        can_read, can_post, _roles = _access(club, email, team_id, channel)
-        if not can_post:
-            team = club["teams"].get(team_id)
-            if team and can_read and _season_state(team, club["seasons"], club["today"])[0] == "closed":
-                return common.json_response(403, {"error": "This team's season has ended: its messages are read-only."})
-            return common.json_response(403, {"error": "You can't post here."})
-        thread = _thread(site_id, team_id, channel) if channel.startswith("dm-") else None
+    me = club["members"].get(team_id, {}).get(email)
+    channel, thread = _post_where(club, email, team_id, channel, body)
     answered = db.messages.get_item(Key={"site_id": site_id, "msg_key": f"h#{team_id}#{channel}#{mail}"},
                                        ConsistentRead=True).get("Item") if mail and not _alone(channel) else None
     if mail and not answered:
-        return common.json_response(404, {"error": "That message isn't there to answer."})
-    attachments, rows = [], []
-    if wanted:
-        if channel not in ATTACH_CHANNELS or "coach" not in (me or {}).get("roles", set()):
-            return common.json_response(403, {"error": "Only coaches attach files, in Players + Coaches."})
-        for attachment_id in dict.fromkeys(wanted):
-            row = _attachment_row(site_id, team_id, attachment_id)
-            if not row or row.get("uploader") != email or row.get("status") != "uploading" or row.get("channel") != channel:
-                return common.json_response(400, {"error": "A file isn't ready. Attach it again."})
-            try:
-                head = s3.head_object(Bucket=common.FILES_BUCKET, Key=row["s3_key"])
-            except Exception:  # noqa: BLE001 - not uploaded (yet)
-                return common.json_response(400, {"error": f"{row.get('name') or 'A file'} didn't finish uploading. Attach it again."})
-            rows.append((row, head))
-            attachments.append({"id": attachment_id, "name": row.get("name") or "file", "content_type": row.get("content_type"),
-                                "size": int(head.get("ContentLength") or 0), "version_id": head.get("VersionId", "")})
+        raise common.NotFound("That message isn't there to answer.")
+    attachments, rows = _post_attachments(site_id, email, me, team_id, channel, wanted)
     # Ids sort by time: a reply always comes after what it answers.
     now, message_id = _new_message_id(int(answered["at"]) + 1 if answered else 0)
     item = {"site_id": site_id, "msg_key": _prefix(team_id, channel) + message_id, "team_id": team_id, "channel": channel,
@@ -624,20 +592,100 @@ def _post(club, email, team_id, channel, body):
     if channel != "announcements":
         _notify_chat(club, email, team_id, channel, thread, mail, message_id, item["author_name"])
     result = {"channel": channel, "thread": mail, "message": _view(site_id, item, email)}
-    also = body.get("also") if channel == "announcements" else None
-    also = also if isinstance(also, dict) and (also.get("email") or also.get("sms")) else None
-    if also or (channel == "announcements" and body.get("notify") is True):
-        # Also to the team's email or phones, the way each person chose. (An
-        # editor from before that names the ways, and maybe a time.)
-        team = club["teams"][team_id]
-        also = also or {}
-        status, sent = outbox.create(db.outbox, club, email, _name(me) if me else "", {
-            "channels": [c for c in ("email", "sms") if also.get(c)] or None, "team_id": team_id,
-            "groups": list(outbox.TEAM_GROUPS), "subject": subject or f"{team.get('name') or 'Team'}: announcement",
-            "body": text, "text": also.get("text") or "", "send_at": also.get("send_at")},
-            source="announcement", message_id=message_id, skip_check=True)
-        result["outbox"] = sent if status == 201 else {"error": sent["error"]}
+    if channel == "announcements":
+        sent = _announce_too(club, email, me, team_id, body, subject, text, message_id)
+        if sent is not None:
+            result["outbox"] = sent
     return common.json_response(201, result)
+
+
+def _message_text(body):
+    """(text, attachment ids), or Bad."""
+    text = str(body.get("body") or "").strip()
+    wanted = body.get("attachments") or []
+    if not isinstance(wanted, list) or len(wanted) > MAX_ATTACHMENTS or not all(isinstance(a, str) for a in wanted):
+        raise common.Bad(f"Up to {MAX_ATTACHMENTS} files per message.")
+    if not text and not wanted:
+        raise common.Bad("Write a message first.")
+    if len(text) > common.MAX_BODY:
+        raise common.Bad(f"Messages can be up to {common.MAX_BODY} characters.")
+    return text, wanted
+
+
+ENDED = "This team's season has ended: its messages are read-only."
+
+
+def _post_where(club, email, team_id, channel, body):
+    """(channel, conversation row or None) the caller may post in, or
+    Forbidden. "direct" starts or continues a conversation with the people
+    in body["to"]."""
+    site_id = club["site"]["site_id"]
+    if channel != "direct":
+        can_read, can_post, _roles = _access(club, email, team_id, channel)
+        if not can_post:
+            team = club["teams"].get(team_id)
+            if team and can_read and _season_state(team, club["seasons"], club["today"])[0] == "closed":
+                raise common.Forbidden(ENDED)
+            raise common.Forbidden("You can't post here.")
+        return channel, _thread(site_id, team_id, channel) if channel.startswith("dm-") else None
+    # To one or more other adults on the team, who then share the thread.
+    members = club["members"].get(team_id, {})
+    me = members.get(email)
+    wanted_ids = body.get("to") if isinstance(body.get("to"), list) else [body.get("to")]
+    if len(wanted_ids) > MAX_RECIPIENTS:
+        raise common.Bad(f"Up to {MAX_RECIPIENTS} people. Write to the group instead.")
+    by_id = {common.person_id(site_id, e): e for e, m in members.items() if e != email and m["roles"] & ADULT_ROLES}
+    to = {by_id.get(i) if isinstance(i, str) else None for i in wanted_ids}
+    if not me or not me["roles"] & ADULT_ROLES or not to or None in to:
+        raise common.Forbidden("You can message coaches and parents on your own teams.")
+    channel = _direct_id(team_id, {email, *to})
+    if _season_state(club["teams"][team_id], club["seasons"], club["today"])[0] != "open":
+        raise common.Forbidden(ENDED)
+    thread = _thread(site_id, team_id, channel) or {
+        "site_id": site_id, "msg_key": f"t#{team_id}#{channel}", "team_id": team_id, "members": sorted({email, *to}),
+    }
+    thread["names"] = {e: _name(members[e]) for e in (email, *to)}
+    return channel, thread
+
+
+def _post_attachments(site_id, email, me, team_id, channel, wanted):
+    """(attachments for the message, [(upload row, S3 head)]): a coach's own
+    finished uploads for this channel."""
+    attachments, rows = [], []
+    if not wanted:
+        return attachments, rows
+    if channel not in ATTACH_CHANNELS or "coach" not in (me or {}).get("roles", set()):
+        raise common.Forbidden("Only coaches attach files, in Players + Coaches.")
+    for attachment_id in dict.fromkeys(wanted):
+        row = _attachment_row(site_id, team_id, attachment_id)
+        if not row or row.get("uploader") != email or row.get("status") != "uploading" or row.get("channel") != channel:
+            raise common.Bad("A file isn't ready. Attach it again.")
+        try:
+            head = s3.head_object(Bucket=common.FILES_BUCKET, Key=row["s3_key"])
+        except Exception:  # noqa: BLE001 - not uploaded (yet)
+            raise common.Bad(f"{row.get('name') or 'A file'} didn't finish uploading. Attach it again.") from None
+        rows.append((row, head))
+        attachments.append({"id": attachment_id, "name": row.get("name") or "file", "content_type": row.get("content_type"),
+                            "size": int(head.get("ContentLength") or 0), "version_id": head.get("VersionId", "")})
+    return attachments, rows
+
+
+def _announce_too(club, email, me, team_id, body, subject, text, message_id):
+    """An Announcement also goes to the team's email or phones, the way each
+    person chose (an editor from before that names the ways, and maybe a
+    time): what the outbox did, or None when not asked."""
+    also = body.get("also")
+    also = also if isinstance(also, dict) and (also.get("email") or also.get("sms")) else None
+    if not also and body.get("notify") is not True:
+        return None
+    team = club["teams"][team_id]
+    also = also or {}
+    status, sent = outbox.create(db.outbox, club, email, _name(me) if me else "", {
+        "channels": [c for c in ("email", "sms") if also.get(c)] or None, "team_id": team_id,
+        "groups": list(outbox.TEAM_GROUPS), "subject": subject or f"{team.get('name') or 'Team'}: announcement",
+        "body": text, "text": also.get("text") or "", "send_at": also.get("send_at")},
+        source="announcement", message_id=message_id, skip_check=True)
+    return sent if status == 201 else {"error": sent["error"]}
 
 
 def _remove(club, email, team_id, channel, message_id):

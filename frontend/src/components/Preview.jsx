@@ -311,6 +311,89 @@ function selectionCss(blockId, insertable, label) {
   return `[data-block-id]{cursor:pointer}[data-block-id]:hover{outline:2px dashed #2f5bea88;outline-offset:-2px}${selected}${inserts}${tools}`;
 }
 
+// The club data a preview draws, as renderPage's options.
+function renderOptions(site, today, d) {
+  return {
+    basePath: "/",
+    inlineCss: siteCss,
+    preview: true,
+    year: Number(today.slice(0, 4)),
+    today,
+    signInUrl: `${window.location.origin}/#/club/${site.site_id}`,
+    info: site.info,
+    news: d.news,
+    staff: d.staff,
+    schedule: d.schedule,
+    teams: d.teams,
+    players: d.players,
+    locations: d.locations,
+    albums: d.albums,
+    // A sponsorship bought online shows once an admin approves it.
+    sponsors: withLevelDates({ sponsor_tiers: d.sponsorTiers, sponsor_levels: d.sponsorLevels }, d.sponsors.filter((s) => s.approval !== "pending")),
+    sponsor_tiers: d.sponsorTiers,
+    sponsor_levels: d.sponsorLevels,
+    programs: d.programs,
+  };
+}
+
+// Today in the club's time zone (YYYY-MM-DD), checked every minute.
+function useClubToday(site) {
+  const zone = clubTimeZone(site.info?.timezone);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  return now.toLocaleDateString("sv-SE", { timeZone: zone });
+}
+
+// Desktop draws at a real desktop width scaled to fit; Phone is actual
+// size. [the stage's ref, the frame's style]
+function useStage(device) {
+  const stageRef = useRef(null);
+  const [stage, setStage] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const el = stageRef.current;
+    const observer = el ? new ResizeObserver(([entry]) => setStage({ width: entry.contentRect.width, height: entry.contentRect.height })) : null;
+    if (el) observer.observe(el);
+    return () => observer?.disconnect();
+  }, []);
+  const scale = device === "desktop" && stage.width ? Math.min(1, stage.width / DESKTOP_WIDTH) : 1;
+  const style = scale < 1 ? { width: DESKTOP_WIDTH, height: stage.height / scale, transform: `scale(${scale})`, transformOrigin: "0 0" } : undefined;
+  return [stageRef, style];
+}
+
+// What a message from the preview's script does, by its `sb`.
+function frameMessage(d, h) {
+  const edit = () => {
+    const ok = h.onEditText ? h.onEditText(d) : false;
+    if (!ok && d.sb === "edit-start") h.send({ sb: "edit-refused" });
+  };
+  const acts = {
+    ready: () => {
+      h.loaded.current.ready = true;
+      if (h.loaded.current.pending) h.send(h.loaded.current.pending);
+      h.loaded.current.pending = null;
+    },
+    scroll: () => {
+      h.scrollRef.current.y = d.y;
+    },
+    block: () => h.onSelectBlock(d.id),
+    page: () => {
+      h.setAlbumId(null);
+      h.onSelectPage(d.id);
+    },
+    album: () => h.setAlbumId(String(d.id || "")),
+    insert: () => h.onInsertBlock?.(String(d.after || "")),
+    "block-action": () => h.onBlockAction?.(String(d.action), String(d.id || "")),
+    move: () => h.onDropBlock?.(String(d.id || ""), String(d.target || ""), d.after === true),
+    "edit-start": edit,
+    edit,
+    "edit-end": edit,
+  };
+  if (Object.hasOwn(acts, d.sb)) acts[d.sb]();
+}
+
 export default function Preview({
   site,
   pages,
@@ -365,38 +448,9 @@ export default function Preview({
     [players]
   );
 
-  const zone = clubTimeZone(site.info?.timezone);
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(timer);
-  }, []);
-  const today = now.toLocaleDateString("sv-SE", { timeZone: zone });
+  const today = useClubToday(site);
   const rendered = useMemo(
-    () =>
-      page
-        ? renderPage(site, pages, page, {
-            basePath: "/",
-            inlineCss: siteCss,
-            preview: true,
-            year: Number(today.slice(0, 4)),
-            today,
-            signInUrl: `${window.location.origin}/#/club/${site.site_id}`,
-            info: site.info,
-            news,
-            staff,
-            schedule,
-            teams,
-            players: previewPlayers,
-            locations,
-            albums,
-            // A sponsorship bought online shows once an admin approves it.
-            sponsors: withLevelDates({ sponsor_tiers: sponsorTiers, sponsor_levels: sponsorLevels }, sponsors.filter((s) => s.approval !== "pending")),
-            sponsor_tiers: sponsorTiers,
-            sponsor_levels: sponsorLevels,
-            programs,
-          })
-        : "",
+    () => (page ? renderPage(site, pages, page, renderOptions(site, today, { news, staff, schedule, teams, players: previewPlayers, locations, albums, sponsors, sponsorTiers, sponsorLevels, programs })) : ""),
     [site, pages, page, news, staff, schedule, teams, previewPlayers, locations, albums, sponsors, sponsorTiers, sponsorLevels, programs, today]
   );
 
@@ -443,46 +497,13 @@ export default function Preview({
   useEffect(() => {
     function onMessage(e) {
       if (e.source !== iframeRef.current?.contentWindow || !e.data?.sb) return;
-      if (e.data.sb === "ready") {
-        loaded.current.ready = true;
-        if (loaded.current.pending) send(loaded.current.pending);
-        loaded.current.pending = null;
-      }
-      if (e.data.sb === "scroll") scrollRef.current.y = e.data.y;
-      if (e.data.sb === "block") onSelectBlock(e.data.id);
-      if (e.data.sb === "page") {
-        setAlbumId(null);
-        onSelectPage(e.data.id);
-      }
-      if (e.data.sb === "album") setAlbumId(String(e.data.id || ""));
-      if (e.data.sb === "insert" && onInsertBlock) onInsertBlock(String(e.data.after || ""));
-      if (e.data.sb === "block-action" && onBlockAction) onBlockAction(String(e.data.action), String(e.data.id || ""));
-      if (e.data.sb === "move" && onDropBlock) onDropBlock(String(e.data.id || ""), String(e.data.target || ""), e.data.after === true);
-      if (["edit-start", "edit", "edit-end"].includes(e.data.sb)) {
-        const ok = onEditText ? onEditText(e.data) : false;
-        if (!ok && e.data.sb === "edit-start") send({ sb: "edit-refused" });
-      }
+      frameMessage(e.data, { loaded, send, scrollRef, setAlbumId, onSelectBlock, onSelectPage, onInsertBlock, onBlockAction, onDropBlock, onEditText });
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onSelectBlock, onSelectPage, onInsertBlock, onEditText, onBlockAction, onDropBlock, setAlbumId]);
 
-  // Desktop draws at a real desktop width scaled to fit; Phone is actual
-  // size.
-  const stageRef = useRef(null);
-  const [stage, setStage] = useState({ width: 0, height: 0 });
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setStage({ width: entry.contentRect.width, height: entry.contentRect.height }));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const scale = device === "desktop" && stage.width ? Math.min(1, stage.width / DESKTOP_WIDTH) : 1;
-  const frameStyle =
-    scale < 1
-      ? { width: DESKTOP_WIDTH, height: stage.height / scale, transform: `scale(${scale})`, transformOrigin: "0 0" }
-      : undefined;
+  const [stageRef, frameStyle] = useStage(device);
 
   return (
     <div ref={stageRef} className={`preview-stage preview-${device}`}>

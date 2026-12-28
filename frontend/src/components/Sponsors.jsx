@@ -242,6 +242,101 @@ export function SponsorsSection(props) {
   return view === "levels" ? <LevelsList {...props} tabs={tabs} /> : <SponsorsList {...props} tabs={tabs} />;
 }
 
+// Dropped on `target`: takes its place. Only the moved sponsor's order
+// changes (between its neighbours), unless they're too close and the tier
+// is renumbered.
+async function moveSponsor(sorted, rank, save, dragged, target) {
+  const tier = sorted.filter((s) => rank(s) === rank(dragged) && s !== dragged);
+  const at = tier.indexOf(target) + (sorted.indexOf(dragged) < sorted.indexOf(target) ? 1 : 0);
+  const before = tier[at - 1]?.order;
+  const after = tier[at]?.order;
+  let order;
+  if (before === undefined && after === undefined) return;
+  if (before === undefined) order = after - 1000;
+  else if (after === undefined) order = before + 1000;
+  else if (after - before >= 2) order = Math.floor((before + after) / 2);
+  if (order !== undefined) {
+    await save(dragged, { order });
+    return;
+  }
+  const next = [...tier.slice(0, at), dragged, ...tier.slice(at)];
+  for (const [i, s] of next.entries()) {
+    if (s.order !== (i + 1) * 1000) await save(s, { order: (i + 1) * 1000 });
+  }
+}
+
+function sponsorColumns(club) {
+  return [
+    {
+      label: "Sponsor",
+      lead: true,
+      render: (s) => (
+        <span className="sponsor-cell">
+          {s.logo ? <img className="home-list-media home-list-logo" src={s.logo} alt="" /> : <IconTile icon="star" />}
+          <span>
+            <strong>{s.name}</strong>
+            {s.owner_email ? <span className={`pill${s.approval === "pending" ? " pill-warn" : ""}`}>{s.approval === "pending" ? "Bought online: waiting for approval (Tasks)" : "Bought online"}</span> : null}
+            {s.message ? <span className="home-list-clip">{s.message}</span> : null}
+          </span>
+        </span>
+      ),
+    },
+    ...DATE_COLUMNS("Not started", todayIso()),
+    { label: "Events", named: true, render: (s) => eventUsage(club, s) || "—" },
+    { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(HTTP_PREFIX_RE, "")}</a> : "—") },
+  ];
+}
+
+// ": <its dates>" for a level that has them.
+function levelWhen(level) {
+  const when = level && whenText(level.start_date, level.end_date);
+  return when ? `: ${when}` : "";
+}
+
+// The Level choices: each level (with "upcoming" or "ended"), and the
+// sponsor's old tier when it isn't a level any more.
+function levelChoices(levels, today, sponsor) {
+  return [
+    ...levels.map((l) => {
+      const status = levelStatus(l, today);
+      return [l.level_id, status ? `${levelLabel(l)} (${status.toLowerCase()})` : levelLabel(l)];
+    }),
+    ...((sponsor && !sponsor.level) || !levels.length ? [["", sponsor?.tier ? `${sponsor.tier} (not a level)` : "No level"]] : []),
+  ];
+}
+
+// The sponsor form; the message's limit follows the level picked.
+function sponsorFields(levels, today, byId, messageLimit) {
+  return (sponsor, values) => {
+    const limit = messageLimit(values?.level);
+    const length = (values?.message || "").trim().length;
+    return [
+      { name: "name", label: "Sponsor name", type: "text" },
+      {
+        name: "level",
+        label: "Level",
+        type: "select",
+        options: levelChoices(levels, today, sponsor),
+        hint: `The sponsor shows on the website for its level's dates${levelWhen(byId(values?.level))}.`,
+      },
+      { name: "kind", label: "Business", type: "text", placeholder: "e.g. Orthodontics · Thousand Oaks" },
+      { name: "website", label: "Website", type: "url", placeholder: "https://…" },
+      {
+        name: "message",
+        label: `Message (${length} of ${limit} characters${length > limit ? ": too long for this level" : ""})`,
+        type: "textarea",
+        rows: 3,
+        placeholder: limit ? "e.g. Proud to support our players. Show your team shirt for 10% off!" : "This level doesn't include a message.",
+        hint: "Shown on the sponsor's card in Sponsors blocks (plain text; a blank line starts a new paragraph). The limit comes from the level.",
+      },
+      ...(sponsor?.own_dates && values?.level === sponsor.level
+        ? [{ name: "own_dates", type: "checkbox", text: `Keep the dates it had before: ${whenText(sponsor.start_date, sponsor.end_date)}`, hint: "From before dates moved to the levels. Without them it shows for as long as its level does." }]
+        : []),
+      { name: "logo", label: "Logo", type: "image", whole: true },
+    ];
+  };
+}
+
 // Searchable table by level then order; click to edit, drag ☰ to reorder
 // within a level.
 function SponsorsList({ club, setClub, tabs }) {
@@ -269,25 +364,7 @@ function SponsorsList({ club, setClub, tabs }) {
     setClub((c) => ({ ...c, sponsors: replaceIn(c.sponsors || [], "sponsor_id", saved) }));
   };
 
-  // Dropped on `target`: takes its place. Only the moved sponsor's order
-  // changes (between its neighbours), unless they're too close and the tier
-  // is renumbered.
-  async function move(dragged, target) {
-    const tier = sorted.filter((s) => rank(s) === rank(dragged) && s !== dragged);
-    const at = tier.indexOf(target) + (sorted.indexOf(dragged) < sorted.indexOf(target) ? 1 : 0);
-    const before = tier[at - 1]?.order;
-    const after = tier[at]?.order;
-    let order;
-    if (before === undefined && after === undefined) return;
-    if (before === undefined) order = after - 1000;
-    else if (after === undefined) order = before + 1000;
-    else if (after - before >= 2) order = Math.floor((before + after) / 2);
-    if (order !== undefined) return save(dragged, { order });
-    const next = [...tier.slice(0, at), dragged, ...tier.slice(at)];
-    for (const [i, s] of next.entries()) {
-      if (s.order !== (i + 1) * 1000) await save(s, { order: (i + 1) * 1000 });
-    }
-  }
+  const move = (dragged, target) => moveSponsor(sorted, rank, save, dragged, target);
 
   const byId = (id) => levels.find((l) => l.level_id === id);
   // The message box's limit and hint follow the level picked in the form.
@@ -319,59 +396,8 @@ function SponsorsList({ club, setClub, tabs }) {
         // Reordering is within a level, and not while a search hides rows.
         canMove={q ? () => false : (dragged, target) => rank(dragged) === rank(target)}
         onMove={q ? undefined : move}
-        columns={[
-          {
-            label: "Sponsor",
-            lead: true,
-            render: (s) => (
-              <span className="sponsor-cell">
-                {s.logo ? <img className="home-list-media home-list-logo" src={s.logo} alt="" /> : <IconTile icon="star" />}
-                <span>
-                  <strong>{s.name}</strong>
-                  {s.owner_email ? <span className={`pill${s.approval === "pending" ? " pill-warn" : ""}`}>{s.approval === "pending" ? "Bought online: waiting for approval (Tasks)" : "Bought online"}</span> : null}
-                  {s.message ? <span className="home-list-clip">{s.message}</span> : null}
-                </span>
-              </span>
-            ),
-          },
-          ...DATE_COLUMNS("Not started", todayIso()),
-          { label: "Events", named: true, render: (s) => eventUsage(club, s) || "—" },
-          { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(HTTP_PREFIX_RE, "")}</a> : "—") },
-        ]}
-        fields={(sponsor, values) => {
-          const limit = messageLimit(values?.level);
-          const length = (values?.message || "").trim().length;
-          return [
-            { name: "name", label: "Sponsor name", type: "text" },
-            {
-              name: "level",
-              label: "Level",
-              type: "select",
-              options: [
-                ...levels.map((l) => {
-                  const status = levelStatus(l, today);
-                  return [l.level_id, status ? `${levelLabel(l)} (${status.toLowerCase()})` : levelLabel(l)];
-                }),
-                ...((sponsor && !sponsor.level) || !levels.length ? [["", sponsor?.tier ? `${sponsor.tier} (not a level)` : "No level"]] : []),
-              ],
-              hint: `The sponsor shows on the website for its level's dates${byId(values?.level) && whenText(byId(values.level).start_date, byId(values.level).end_date) ? `: ${whenText(byId(values.level).start_date, byId(values.level).end_date)}` : ""}.`,
-            },
-            { name: "kind", label: "Business", type: "text", placeholder: "e.g. Orthodontics · Thousand Oaks" },
-            { name: "website", label: "Website", type: "url", placeholder: "https://…" },
-            {
-              name: "message",
-              label: `Message (${length} of ${limit} characters${length > limit ? ": too long for this level" : ""})`,
-              type: "textarea",
-              rows: 3,
-              placeholder: limit ? "e.g. Proud to support our players. Show your team shirt for 10% off!" : "This level doesn't include a message.",
-              hint: "Shown on the sponsor's card in Sponsors blocks (plain text; a blank line starts a new paragraph). The limit comes from the level.",
-            },
-            ...(sponsor?.own_dates && values?.level === sponsor.level
-              ? [{ name: "own_dates", type: "checkbox", text: `Keep the dates it had before: ${whenText(sponsor.start_date, sponsor.end_date)}`, hint: "From before dates moved to the levels. Without them it shows for as long as its level does." }]
-              : []),
-            { name: "logo", label: "Logo", type: "image", whole: true },
-          ];
-        }}
+        columns={sponsorColumns(club)}
+        fields={sponsorFields(levels, today, byId, messageLimit)}
         newRecord={{
           name: "",
           level: first?.level_id || "",

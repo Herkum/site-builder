@@ -44,7 +44,7 @@ function buttonSummary(values) {
 // Settings under "Background and button": the button's, what goes
 // under the block's items, and (unless it is one) the banner's.
 const MORE_FIELDS = ["show_button", "buttonText", "buttonUrl", "moreText", "moreUrl", "note"];
-const BUTTON_FIELDS = MORE_FIELDS.slice(0, 5);
+const BUTTON_FIELDS = new Set(MORE_FIELDS.slice(0, 5));
 
 // Another block that opens a page: its heading in the club-color banner
 // (render.js isHeaded).
@@ -151,7 +151,7 @@ export default function BlockSettings({ block, opens = "", theme, clubData, onCh
   const isMore = (f) => MORE_FIELDS.includes(f.name) || (f.group === "banner" && !banner && values.banner !== "off");
   const main = fields.filter((f) => !isMore(f)).sort((a, b) => rank(a) - rank(b));
   const more = fields.filter(isMore);
-  const hasButton = more.some((f) => BUTTON_FIELDS.includes(f.name));
+  const hasButton = more.some((f) => BUTTON_FIELDS.has(f.name));
   const cards = cardFields(type, values, theme);
   const boxes = [
     ...["background", "border"].map((box) => (

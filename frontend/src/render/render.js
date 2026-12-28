@@ -213,15 +213,15 @@ export const LAYOUT_DEFAULTS = {
   // The gap between blocks sharing a row (`sb-gap-*` on <body>).
   block_gap: ["", "s", "m", "l"],
 };
-const LAYOUT_ALIGN = ["left", "center", "right"];
+const LAYOUT_ALIGN = new Set(["left", "center", "right"]);
 // The retired Content width (layout_width) is ignored, except that an old
 // Image block that had one set no longer uses its own width.
-const LAYOUT_WIDTH = ["narrow", "normal", "wide"];
-const LAYOUT_SPACING = ["compact", "normal", "roomy"];
+const LAYOUT_WIDTH = new Set(["narrow", "normal", "wide"]);
+const LAYOUT_SPACING = new Set(["compact", "normal", "roomy"]);
 // Block width (layout_span): a share of the 1080px column, "" = all of it.
-const LAYOUT_SPANS = ["2-3", "1-2", "1-3"];
+const LAYOUT_SPANS = new Set(["2-3", "1-2", "1-3"]);
 // A Background panel's title bar colors (`layout_bar`).
-const LAYOUT_BARS = ["black", "accent", "secondary", "custom"];
+const LAYOUT_BARS = new Set(["black", "accent", "secondary", "custom"]);
 const own = (o, key) => Object.hasOwn(o, key);
 
 // Heading and Body fonts, picked one by one (each has the 400/600/700 weights
@@ -585,19 +585,19 @@ const SITE_SCRIPT = `(function () {
 })();`;
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
-const IMAGE_WIDTHS = ["full", "wide", "narrow"];
+const IMAGE_WIDTHS = new Set(["full", "wide", "narrow"]);
 
 // An Image block's picture size: small or medium caps it (for headshots and
 // logos); unset (Large) fills the block's width.
-const IMAGE_SIZES = ["small", "medium"];
+const IMAGE_SIZES = new Set(["small", "medium"]);
 // Image alignment: where the picture, or each row of photos, sits
 // (`sb-imgal-*`); unset keeps the original look.
-const IMAGE_ALIGNS = ["left", "center", "right"];
+const IMAGE_ALIGNS = new Set(["left", "center", "right"]);
 
 // An old Image block's own width (narrow / wide / full), unless it had a
 // Content width set. Mirrors _image_own_width.
 function imageOwnWidth(p) {
-  return IMAGE_WIDTHS.includes(p.width) && !LAYOUT_WIDTH.includes(p.layout_width) ? p.width : "";
+  return IMAGE_WIDTHS.has(p.width) && !LAYOUT_WIDTH.has(p.layout_width) ? p.width : "";
 }
 
 // Block props come from user-edited JSON, so anything that isn't the
@@ -857,7 +857,7 @@ function section(block, classes, inner, extra = "") {
 // Heading size, in a colored strip across the top of the panel (renderBlock);
 // blockHeading then leaves it out. Mirrors _bar_on.
 function barOn(p) {
-  return p.layout_bg_on === true && LAYOUT_BARS.includes(p.layout_bar) && (p.layout_bar !== "custom" || HEX_COLOR.test(str(p.layout_bar_hex)));
+  return p.layout_bg_on === true && LAYOUT_BARS.has(p.layout_bar) && (p.layout_bar !== "custom" || HEX_COLOR.test(str(p.layout_bar_hex)));
 }
 
 // A custom title bar's color (`layout_bar_hex`) and words that read on it:
@@ -874,7 +874,7 @@ function barStyle(p) {
 // people marked show_on_site (with a name) appear, and their sign-in email
 // only with show_email.
 
-const STAFF_FILTERS = ["all", "coaches", "admins"];
+const STAFF_FILTERS = new Set(["all", "coaches", "admins"]);
 
 // A staff member's roles: `roles`, or the single `role` older rows have.
 function staffRoles(m) {
@@ -891,8 +891,8 @@ function roleTitle(m) {
 // The Staff block: people from the Staff table who chose to be on the site,
 // as photo cards, a compact list, or a table, with the fields the block
 // picks. Their email shows only with show_email, whatever the block says.
-const STAFF_LAYOUTS = ["cards", "list", "list2", "table"];
-const STAFF_FIELDS = ["photo", "title", "bio", "phone", "email"];
+const STAFF_LAYOUTS = new Set(["cards", "list", "list2", "table"]);
+const STAFF_FIELDS = new Set(["photo", "title", "bio", "phone", "email"]);
 
 // Scorekeepers keep score; they aren't public staff unless they hold
 // another role.
@@ -970,8 +970,8 @@ function staffCards(people, fields) {
 // mailing address, and social links (ctx.info). `show` picks which; blocks
 // from before it show email, phone, and mailing address. A block's own old
 // contact fields are ignored; its old `staff` list still renders.
-const CONTACT_SHOW = ["email", "phone", "street", "address", "socials"];
-const CONTACT_LAYOUTS = ["list", "cards", "inline"];
+const CONTACT_SHOW = new Set(["email", "phone", "street", "address", "socials"]);
+const CONTACT_LAYOUTS = new Set(["list", "cards", "inline"]);
 const SOCIAL_LINKS = [
   ["website", "Website"],
   ["instagram", "Instagram"],
@@ -997,8 +997,8 @@ const LONG_MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-const SCHEDULE_LAYOUTS = ["table", "cards", "compact"];
-const SCHEDULE_SHOW = ["upcoming", "results", "all"];
+const SCHEDULE_LAYOUTS = new Set(["table", "cards", "compact"]);
+const SCHEDULE_SHOW = new Set(["upcoming", "results", "all"]);
 
 // A real calendar date, or null. Years below 1000 are refused because
 // Date.UTC maps 0-99 to 1900-1999.
@@ -1016,7 +1016,7 @@ function parseDate(iso) {
 // from the first row's to the last's, behind a List / Calendar switch. One
 // month shows at a time (today's or the nearest end) with ‹ › and arrow keys;
 // without the script all show. The team filter hides rows, not months.
-const SCHEDULE_CALENDAR = ["list", "calendar"];
+const SCHEDULE_CALENDAR = new Set(["list", "calendar"]);
 
 // Rows ({g}) by date, then start time ("HH:MM" sorts as text; no time first).
 // Mirrors _by_date_time in renderer.py.
@@ -1098,7 +1098,7 @@ function calendar(gameRows, teamLabel, showTeam, today, popup = null) {
 const SCHEDULE_DAYS = [7, 14, 30, 60, 90];
 
 // Content block heading sizes besides the default (medium, h2).
-const CONTENT_HEADING_SIZES = ["small", "large", "xlarge"];
+const CONTENT_HEADING_SIZES = new Set(["small", "large", "xlarge"]);
 // "Black (14U)": a team's name and its division, wherever the website names
 // a team (as the editor's teamLabel does).
 const TRIM_RE = /^[ \t\n\r\f]+|[ \t\n\r\f]+$/g;
@@ -1386,7 +1386,7 @@ function renderSchedule(entries, layout, teamLabel, showTeam, places, photos, pa
 // Roster (ctx.players): only the public fields below are read, a birth date
 // only when marked public, height and weight only when the block opts in.
 
-const ROSTER_LAYOUTS = ["table", "cards"];
+const ROSTER_LAYOUTS = new Set(["table", "cards"]);
 
 function playerName(p) {
   return [str(p.first_name), str(p.last_name)].filter((part) => part).join(" ");
@@ -1426,7 +1426,7 @@ function sortRoster(players) {
 // optional end date, an event until its last day.
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const NEWS_LAYOUTS = ["list", "cards", "featured", "compact"];
+const NEWS_LAYOUTS = new Set(["list", "cards", "featured", "compact"]);
 
 function formatDate(iso) {
   const m = ISO_DATE_RE.exec(str(iso));
@@ -1717,8 +1717,8 @@ const HTML_DROP = new Set(["script", "style", "iframe", "object", "embed", "temp
   "form", "select", "button", "head"]);
 const HTML_ATTRS = { a: ["href", "title"], img: ["src", "alt", "width", "height", "title"], td: ["colspan", "rowspan"],
   th: ["colspan", "rowspan"], ol: ["start"] };
-const HTML_URL_ATTRS = ["href", "src"];
-const HTML_NUMBER_ATTRS = ["width", "height", "colspan", "rowspan", "start"];
+const HTML_URL_ATTRS = new Set(["href", "src"]);
+const HTML_NUMBER_ATTRS = new Set(["width", "height", "colspan", "rowspan", "start"]);
 const HTML_TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:[ \t\n\r\f]+[^ \t\n\r\f/>"'=]+(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"[^"]*"|'[^']*'|[^ \t\n\r\f"'=<>`]+))?)*)[ \t\n\r\f]*(\/?)>/y;
 const HTML_ATTR = /([^ \t\n\r\f/>"'=]+)(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"([^"]*)"|'([^']*)'|([^ \t\n\r\f"'=<>`]+)))?/g;
 const HTML_ENTITY = /&(?!(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});)/g;
@@ -1809,10 +1809,10 @@ export function sanitizeHtml(value) {
       seen.add(key);
       const raw = a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] || "";
       let attrValue = htmlAttrValue(raw);
-      if (HTML_URL_ATTRS.includes(key)) {
+      if (HTML_URL_ATTRS.has(key)) {
         attrValue = safeUrl(attrValue);
         if (!attrValue) continue;
-      } else if (HTML_NUMBER_ATTRS.includes(key) && !HTML_DIGITS.test(attrValue)) {
+      } else if (HTML_NUMBER_ATTRS.has(key) && !HTML_DIGITS.test(attrValue)) {
         continue;
       }
       attrs.push(` ${key}="${esc(attrValue)}"`);
@@ -1965,14 +1965,14 @@ const PHOTO_SOURCES = { upload: "gallery", album: "album", albums: "albums" };
 // for smaller or bigger tiles), `fit` (a square grid whose rows come out
 // even), `carousel` (moved by hand), `auto` (also moves on every 5 seconds,
 // or `seconds`).
-const IMAGE_DISPLAYS = ["fit", "carousel", "auto"];
-const TILE_SIZES = ["s", "l"];
+const IMAGE_DISPLAYS = new Set(["fit", "carousel", "auto"]);
+const TILE_SIZES = new Set(["s", "l"]);
 const IMAGE_CAROUSEL_MS = 5000;
 
 // The one uploaded image of an Images block shown in full (unset display):
 // drawn as the single picture. Mirrors _single_upload.
 function singleUpload(p) {
-  if (str(p.source) !== "upload" || IMAGE_DISPLAYS.includes(p.display)) return null;
+  if (str(p.source) !== "upload" || IMAGE_DISPLAYS.has(p.display)) return null;
   const images = list(p.images).filter((item) => safeUrl(item.src));
   return images.length === 1 ? images[0] : null;
 }
@@ -1999,12 +1999,12 @@ const SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
 // Lambda), all or one purpose. No money goes through us; each card says where
 // to pay.
 const PAYMENT_KINDS = { venmo: "Venmo", paypal: "PayPal", zelle: "Zelle", cashapp: "Cash App", check: "Check", link: "Pay online" };
-const PAYMENT_PURPOSES = ["support", "donation"];
-const PAYMENT_LAYOUTS = ["cards", "list"];
+const PAYMENT_PURPOSES = new Set(["support", "donation"]);
+const PAYMENT_LAYOUTS = new Set(["cards", "list"]);
 // The club's store (Club Info `store`, items `on`): a Buy button each to the
 // sign-in link + /store/<item_id>; buyers sign in and pay online.
-const STORE_LAYOUTS = ["cards", "list"];
-const PAYMENT_QR_KINDS = ["venmo", "paypal", "zelle", "cashapp"];
+const STORE_LAYOUTS = new Set(["cards", "list"]);
+const PAYMENT_QR_KINDS = new Set(["venmo", "paypal", "zelle", "cashapp"]);
 const PAYMENT_EXAMPLES = [
   { kind: "venmo", account: "YourClub", note: "Put your player's name in the memo." },
   { kind: "zelle", account: "treasurer@yourclub.org" },
@@ -2053,7 +2053,7 @@ function paymentCard(m, info) {
   const title = (kind === "link" ? str(m.label) : "") || PAYMENT_KINDS[kind];
   const detail = paymentDetail(m, info);
   // The app's QR code (an uploaded image), to scan with a phone.
-  const qr = PAYMENT_QR_KINDS.includes(kind) ? safeUrl(m.qr) : "";
+  const qr = PAYMENT_QR_KINDS.has(kind) ? safeUrl(m.qr) : "";
   return (
     `<div class="sb-pay-method sb-pay-${kind}"><h3>${esc(title)}</h3>` +
     (detail ? `<p class="sb-pay-account">${detail}</p>` : "") +
@@ -2063,13 +2063,13 @@ function paymentCard(m, info) {
   );
 }
 
-const SPONSOR_LAYOUTS = ["tiers", "cards", "spotlight", "carousel"];
+const SPONSOR_LAYOUTS = new Set(["tiers", "cards", "spotlight", "carousel"]);
 // A Sponsors carousel moves on one sponsor every 15 seconds.
 const SPONSOR_CAROUSEL_MS = 15000;
 // What each sponsor card shows besides its logo (`show`); unset = all.
 const SPONSOR_SHOW = ["tier", "name", "kind", "message"];
 // How tall logos may be (`logo_size`, `sb-logo-*`); unset = small (96px).
-const SPONSOR_LOGO_SIZES = ["m", "l"];
+const SPONSOR_LOGO_SIZES = new Set(["m", "l"]);
 function sponsorShow(p) {
   return Array.isArray(p.show) ? p.show.filter((x) => SPONSOR_SHOW.includes(x)) : SPONSOR_SHOW;
 }
@@ -2142,7 +2142,7 @@ function sponsorCard(s, cls, tier = "", hidden = false, show = SPONSOR_SHOW) {
 // (`buttonText`/`buttonUrl`, tags filled, so mailto:{{club.email}} works);
 // `note` Markdown under them. Nothing to show: the preview says so;
 // published pages skip the block.
-const PACKAGE_LAYOUTS = ["cards", "list"];
+const PACKAGE_LAYOUTS = new Set(["cards", "list"]);
 const PACKAGE_SHOW = ["dates", "price", "description", "benefits"];
 
 // Whole cents as "$1,500" or "$1,500.50"; "" unless a whole number 0 or more.
@@ -2197,7 +2197,7 @@ function packageWhen(level) {
 // form for a family the club doesn't have yet.
 // `include` "all" adds closed ones (unset: open and upcoming); `show` picks
 // season, dates, price, divisions, summary, location (unset = all).
-const REGISTRATION_LAYOUTS = ["cards", "list"];
+const REGISTRATION_LAYOUTS = new Set(["cards", "list"]);
 const REGISTRATION_SHOW = ["season", "dates", "price", "divisions", "summary", "location"];
 
 // "open", "upcoming" or "closed" on `today`.
@@ -2280,7 +2280,7 @@ function sponsorPackage(level, show, buy = "", label = "Buy") {
 export function isBanner(p, ctx) {
   if (p.banner === "off" || (p.layout_bg_on === true && !plainPanel(p))) return false;
   const opens = !!ctx.opens;
-  if (p.banner === "on") return opens || !LAYOUT_SPANS.includes(p.layout_span);
+  if (p.banner === "on") return opens || !LAYOUT_SPANS.has(p.layout_span);
   return opens && p.heading_size !== "small" && !!str(p.heading);
 }
 function plainPanel(p) {
@@ -2296,8 +2296,8 @@ function bannerRound(p) {
 // so. In a column (the row that opens a page), only its words: the row is the
 // banner (openingRow).
 function banner(block, p, classes, inner, ctx) {
-  const align = LAYOUT_ALIGN.includes(p.content_align) && p.content_align !== "left" ? [`sb-lay-${p.content_align}`] : [];
-  const column = LAYOUT_SPANS.includes(p.layout_span);
+  const align = LAYOUT_ALIGN.has(p.content_align) && p.content_align !== "left" ? [`sb-lay-${p.content_align}`] : [];
+  const column = LAYOUT_SPANS.has(p.layout_span);
   const small = ctx.opens === "page" ? ["sb-banner-page"] : [];
   const cls = ["sb-block", "sb-content", ...(column ? ["sb-banner-lead"] : ["sb-banner", ...small, ...bannerRound(p)]), ...classes, ...align].join(" ");
   const words = `<div class="sb-inner"><div class="sb-content-body">${inner}</div></div>`;
@@ -2311,12 +2311,12 @@ const bannerGame = (p, ctx) => (p.next_game === "off" || ctx.opens === "page" ? 
 
 // Whether the row that opens a page can be its banner: one line of short
 // blocks, not a main column and sidebar with more stacked under them.
-const BANNER_NEIGHBORS = ["content", "image", "photos", "sponsors", "video"];
+const BANNER_NEIGHBORS = new Set(["content", "image", "photos", "sponsors", "video"]);
 function rowCanOpen(blocks) {
   const run = [];
   for (const b of blocks) {
     const span = obj(b.props).layout_span;
-    if (!LAYOUT_SPANS.includes(span)) break;
+    if (!LAYOUT_SPANS.has(span)) break;
     run.push([str(b.type), span]);
   }
   let used = 0;
@@ -2326,7 +2326,7 @@ function rowCanOpen(blocks) {
     used += SPAN_SIXTHS[span];
     line.push([type, span]);
   }
-  return line.every(([type]) => BANNER_NEIGHBORS.includes(type)) && !run.slice(line.length).some(([, span]) => line.some((l) => l[1] === span));
+  return line.every(([type]) => BANNER_NEIGHBORS.has(type)) && !run.slice(line.length).some(([, span]) => line.some((l) => l[1] === span));
 }
 
 // [before, after] the row that opens a page with a banner's words in it.
@@ -2339,7 +2339,7 @@ function openingRow(p, ctx) {
 // the small banner, across the top of the block.
 function isHeaded(type, p, ctx) {
   return (
-    ctx.opens === "page" && !["content", "hero", "html", "legal"].includes(type) && p.banner !== "off" && !LAYOUT_SPANS.includes(p.layout_span) &&
+    ctx.opens === "page" && !["content", "hero", "html", "legal"].includes(type) && p.banner !== "off" && !LAYOUT_SPANS.has(p.layout_span) &&
     p.heading_size !== "small" && !!str(p.heading).replace(TRIM_RE, "") && (p.layout_bg_on !== true || plainPanel(p))
   );
 }
@@ -2391,13 +2391,13 @@ const RENDERERS = {
   // Image: one picture, or (`source`: upload / album / albums) the photos a
   // Photos block shows, drawn exactly as it draws them.
   image(block, p, ctx) {
-    const aligned = IMAGE_ALIGNS.includes(p.image_align) ? [`sb-imgal-${p.image_align}`] : [];
+    const aligned = IMAGE_ALIGNS.has(p.image_align) ? [`sb-imgal-${p.image_align}`] : [];
     const kind = drawnAs("image", p);
     if (kind !== "image") {
-      const display = IMAGE_DISPLAYS.includes(p.display) ? p.display : "";
+      const display = IMAGE_DISPLAYS.has(p.display) ? p.display : "";
       const items = display ? photoItems(kind, p, ctx) : [];
       if (items.length) return section({ ...block, type: kind }, aligned, photoHead(kind, p, ctx) + photoDisplay(display, items, p));
-      const tiles = !display && TILE_SIZES.includes(p.tile_size) ? [`sb-tiles-${p.tile_size}`] : [];
+      const tiles = !display && TILE_SIZES.has(p.tile_size) ? [`sb-tiles-${p.tile_size}`] : [];
       return RENDERERS[kind]({ ...block, type: kind, layout: [...(block.layout || []), ...aligned, ...tiles] }, p, ctx);
     }
     const single = singleUpload(p);
@@ -2406,7 +2406,7 @@ const RENDERERS = {
     const ownWidth = imageOwnWidth(p);
     const classes = [
       ...(ownWidth ? [`sb-width-${ownWidth}`] : []),
-      ...(IMAGE_SIZES.includes(p.image_size) ? [`sb-img-${p.image_size}`] : []),
+      ...(IMAGE_SIZES.has(p.image_size) ? [`sb-img-${p.image_size}`] : []),
       ...aligned,
     ];
     if (!src) {
@@ -2446,7 +2446,7 @@ const RENDERERS = {
 
   contact(block, p, ctx) {
     const info = obj(ctx.info);
-    const shown = Array.isArray(p.show) ? p.show.filter((v) => CONTACT_SHOW.includes(v)) : ["email", "phone", "address"];
+    const shown = Array.isArray(p.show) ? p.show.filter((v) => CONTACT_SHOW.has(v)) : ["email", "phone", "address"];
     // Always Club Info's; what older blocks typed in is ignored.
     const email = str(info.email);
     const phone = str(info.phone);
@@ -2470,7 +2470,7 @@ const RENDERERS = {
     if (shown.includes("address") && address && !same) {
       items.push(`<li><span>Mailing address</span><div>${lines(address)}</div></li>`);
     }
-    const layout = CONTACT_LAYOUTS.includes(p.layout) ? p.layout : "list";
+    const layout = CONTACT_LAYOUTS.has(p.layout) ? p.layout : "list";
     const cls = layout === "list" ? "sb-contact" : `sb-contact sb-contact-${layout}`;
     const details = items.length ? `<ul class="${cls}">${items.join("")}</ul>` : "";
     let socials = "";
@@ -2486,7 +2486,7 @@ const RENDERERS = {
   // text, and button, all optional. Replaces hero / text / cta, which still
   // render.
   content(block, p, ctx) {
-    const size = CONTENT_HEADING_SIZES.includes(p.heading_size) ? p.heading_size : "";
+    const size = CONTENT_HEADING_SIZES.has(p.heading_size) ? p.heading_size : "";
     const large = size === "large" || size === "xlarge";
     const text = markdown(p.text);
     const head = barOn(p) ? "" : heading(large ? "h1" : size === "small" ? "h3" : "h2", p.heading);
@@ -2512,8 +2512,8 @@ const RENDERERS = {
   },
   payments(block, p, ctx) {
     const info = obj(ctx.info);
-    const purpose = PAYMENT_PURPOSES.includes(p.purpose) ? p.purpose : "";
-    const layout = PAYMENT_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const purpose = PAYMENT_PURPOSES.has(p.purpose) ? p.purpose : "";
+    const layout = PAYMENT_LAYOUTS.has(p.layout) ? p.layout : "cards";
     let methods = list(info.payments).filter(
       (m) => typeof m.kind === "string" && Object.hasOwn(PAYMENT_KINDS, m.kind) && (!purpose || (Array.isArray(m.purposes) && m.purposes.includes(purpose)))
     );
@@ -2545,7 +2545,7 @@ const RENDERERS = {
       if (!ctx.preview) return "";
       return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Club Info › Store."));
     }
-    const layout = STORE_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const layout = STORE_LAYOUTS.has(p.layout) ? p.layout : "cards";
     const signIn = safeUrl(ctx.signInUrl);
     const label = str(p.buttonText) || "Buy";
     const cards = items.map((i) => {
@@ -2572,7 +2572,7 @@ const RENDERERS = {
       const state = programState(program, today);
       if (str(program.name) && (everything || state !== "closed")) items.push([program, state]);
     }
-    const layout = REGISTRATION_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const layout = REGISTRATION_LAYOUTS.has(p.layout) ? p.layout : "cards";
     const show = Array.isArray(p.show) ? p.show.filter((x) => REGISTRATION_SHOW.includes(x)) : REGISTRATION_SHOW;
     if (!items.length) {
       if (!ctx.preview) return "";
@@ -2589,7 +2589,7 @@ const RENDERERS = {
     let levels = offeredLevels(clubLevels(ctx.sponsor_tiers, ctx.sponsor_levels), str(ctx.today));
     const chosen = sponsorLevels(p.levels);
     if (chosen) levels = levels.filter((lv) => chosen.includes(str(lv.name)));
-    const layout = PACKAGE_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const layout = PACKAGE_LAYOUTS.has(p.layout) ? p.layout : "cards";
     const show = Array.isArray(p.show) ? p.show.filter((x) => PACKAGE_SHOW.includes(x)) : PACKAGE_SHOW;
     if (!levels.length) {
       if (!ctx.preview) return "";
@@ -2611,7 +2611,7 @@ const RENDERERS = {
     // `levels`: only sponsors at these levels (every level when empty).
     const levels = sponsorLevels(p.levels);
     const sponsors = liveSponsors(ctx, levels);
-    const layout = SPONSOR_LAYOUTS.includes(p.layout) ? p.layout : "tiers";
+    const layout = SPONSOR_LAYOUTS.has(p.layout) ? p.layout : "tiers";
     const shownTiers = levels ? tiers.filter((t) => levels.includes(t)) : tiers;
     const show = sponsorShow(p);
     // The text under the sponsors (`thanks`, Markdown, tags filled); blocks
@@ -2620,7 +2620,7 @@ const RENDERERS = {
     const thanksText = typeof p.thanks === "string" ? p.thanks : layout === "spotlight" && name ? `Thank you for supporting ${name}.` : "";
     const thanksHtml = markdown(thanksText);
     const thanks = thanksHtml ? `<div class="sb-sponsor-thanks">${thanksHtml}</div>` : "";
-    const classes = SPONSOR_LOGO_SIZES.includes(p.logo_size) ? [`sb-logo-${p.logo_size}`] : [];
+    const classes = SPONSOR_LOGO_SIZES.has(p.logo_size) ? [`sb-logo-${p.logo_size}`] : [];
     let body;
     if (!sponsors.length) {
       body = '<p class="sb-post-empty">No sponsors listed yet.</p>';
@@ -2657,9 +2657,9 @@ const RENDERERS = {
     return RENDERERS[kind]({ ...block, type: kind }, p, ctx);
   },
   staff(block, p, ctx) {
-    const which = STAFF_FILTERS.includes(p.which) ? p.which : "all";
-    const layout = STAFF_LAYOUTS.includes(p.layout) ? p.layout : "cards";
-    const fields = Array.isArray(p.fields) ? p.fields.filter((f) => STAFF_FIELDS.includes(f)) : [...STAFF_FIELDS];
+    const which = STAFF_FILTERS.has(p.which) ? p.which : "all";
+    const layout = STAFF_LAYOUTS.has(p.layout) ? p.layout : "cards";
+    const fields = Array.isArray(p.fields) ? p.fields.filter((f) => STAFF_FIELDS.has(f)) : [...STAFF_FIELDS];
     const people = staffPeople(ctx.staff, which);
     if (!people.length) {
       const empty = placeholder(ctx, "No staff to show yet: turn on “Show on the website” in Edit Access.");
@@ -2702,7 +2702,7 @@ const RENDERERS = {
     return section(block, [], blockHeading(p) + body);
   },
   news(block, p, ctx) {
-    const layout = NEWS_LAYOUTS.includes(p.layout) ? p.layout : "cards";
+    const layout = NEWS_LAYOUTS.has(p.layout) ? p.layout : "cards";
     const show = ["news", "events"].includes(p.show) ? p.show : "both";
     const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
     const current = currentPosts(ctx.news, ctx.schedule, str(ctx.today), ctx.locations);
@@ -2744,8 +2744,8 @@ const RENDERERS = {
     return section(block, [], blockHeading(p) + body + more);
   },
   schedule(block, p, ctx) {
-    const layout = SCHEDULE_LAYOUTS.includes(p.layout) ? p.layout : "table";
-    const show = SCHEDULE_SHOW.includes(p.show) ? p.show : "upcoming";
+    const layout = SCHEDULE_LAYOUTS.has(p.layout) ? p.layout : "table";
+    const show = SCHEDULE_SHOW.has(p.show) ? p.show : "upcoming";
     const limit = ONE_TO_99_RE.test(str(p.limit)) ? Number(p.limit) : 0;
     const today = str(ctx.today);
     const team = str(p.team);
@@ -2788,7 +2788,7 @@ const RENDERERS = {
       const [back, forward] = show === "results" ? ["‹ Newer", "Older ›"] : ["‹ Earlier", "Later ›"];
       body = `<div class="sb-paged">${body}</div>${pager(pages, pageSize, back, forward)}`;
     }
-    const first = SCHEDULE_CALENDAR.includes(p.calendar) ? p.calendar : "";
+    const first = SCHEDULE_CALENDAR.has(p.calendar) ? p.calendar : "";
     if (first && items.length) {
       const pane = (view, html) => `<div class="sb-view" data-view-pane="${view}"${first === view ? "" : " data-view-hidden"}>${html}</div>`;
       const toggle =
@@ -2926,7 +2926,7 @@ const RENDERERS = {
         : empty;
     }
     // A List / Calendar switch beside the list layouts (`calendar`: which first).
-    const first = layout !== "calendar" && SCHEDULE_CALENDAR.includes(p.calendar) ? p.calendar : "";
+    const first = layout !== "calendar" && SCHEDULE_CALENDAR.has(p.calendar) ? p.calendar : "";
     if (first && dated.length) {
       const pane = (view, html) => `<div class="sb-view" data-view-pane="${view}"${first === view ? "" : " data-view-hidden"}>${html}</div>`;
       const toggle =
@@ -2988,7 +2988,7 @@ const RENDERERS = {
   // Teams' rosters in the order picked (props.teams; older blocks have
   // props.team), each under its name when there are two or more.
   roster(block, p, ctx) {
-    const layout = ROSTER_LAYOUTS.includes(p.layout) ? p.layout : "table";
+    const layout = ROSTER_LAYOUTS.has(p.layout) ? p.layout : "table";
     const showSize = p.size === "show";
     const teams = rosterTeams(p);
     if (!teams.length) {
@@ -3102,7 +3102,7 @@ const LEGAL_LINKS = [
   ["terms", "Terms"],
   ["cookies", "Cookie policy"],
 ];
-const LEGAL_KEYS = LEGAL_LINKS.map(([key]) => key);
+const LEGAL_KEYS = new Set(LEGAL_LINKS.map(([key]) => key));
 
 // Site Builder's privacy policy, the same on every site (Markdown), with the
 // club's contact details added (privacyPolicy). Mirrors PRIVACY_POLICY in
@@ -3207,7 +3207,7 @@ export function clubTags(site, info) {
   info = obj(info);
   return {
     name: str(obj(site).name),
-    ...Object.fromEntries(CLUB_INFO_KEYS.filter((k) => !LEGAL_KEYS.includes(k)).map((k) => [k, str(info[k])])),
+    ...Object.fromEntries(CLUB_INFO_KEYS.filter((k) => !LEGAL_KEYS.has(k)).map((k) => [k, str(info[k])])),
   };
 }
 
@@ -3272,13 +3272,13 @@ function layoutClasses(type, p, theme) {
   // Text alignment (Content's content_align; blocks from before it keep
   // their Layout layout_align), else the site's.
   if (type !== "hero") {
-    const ownAlign = LAYOUT_ALIGN.includes(p.content_align) ? p.content_align : p.layout_align;
-    const align = LAYOUT_ALIGN.includes(ownAlign) ? ownAlign : theme.block_align;
+    const ownAlign = LAYOUT_ALIGN.has(p.content_align) ? p.content_align : p.layout_align;
+    const align = LAYOUT_ALIGN.has(ownAlign) ? ownAlign : theme.block_align;
     if (align !== "left") classes.push(`sb-lay-${align}`);
   }
-  const spacing = LAYOUT_SPACING.includes(p.layout_spacing) ? p.layout_spacing : theme.block_spacing;
+  const spacing = LAYOUT_SPACING.has(p.layout_spacing) ? p.layout_spacing : theme.block_spacing;
   if (spacing !== "normal") classes.push(`sb-lay-sp-${spacing}`);
-  if (LAYOUT_SPANS.includes(p.layout_span)) classes.push(`sb-span-${p.layout_span}`);
+  if (LAYOUT_SPANS.has(p.layout_span)) classes.push(`sb-span-${p.layout_span}`);
   return classes;
 }
 
@@ -3301,7 +3301,7 @@ function rows(rendered, opening = ["", ""]) {
   };
   for (const [block, html] of rendered) {
     const span = obj(block.props).layout_span;
-    if (!LAYOUT_SPANS.includes(span)) {
+    if (!LAYOUT_SPANS.has(span)) {
       close();
       out.push(html);
       continue;

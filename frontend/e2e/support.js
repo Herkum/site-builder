@@ -128,8 +128,11 @@ export async function signIn(page, email, siteId) {
 export async function homeToolLabels(page) {
   await page.locator("a.home-tool").first().waitFor();
   const texts = await page.locator("a.home-tool strong").allInnerTexts();
-  return texts.map((t) => t.replace(/\u2011/g, "-").replace("Coming soon", "").trim()).sort();
+  return texts.map((t) => t.replace(/\u2011/g, "-").replace("Coming soon", "").trim()).sort(byText);
 }
+
+// The order lists of names are compared in.
+export const byText = (a, b) => a.localeCompare(b);
 
 // A screen's address: #/sites/<site_id>/<role slug>/<action> (workspaces.js).
 export const screen = (siteId, slug, action) => `/#/sites/${siteId}/${slug}/${action}`;

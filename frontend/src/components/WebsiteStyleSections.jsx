@@ -422,67 +422,84 @@ export function TextStyles({ theme, setTheme }) {
           </button>
           {isOpen && (
           <div className="text-style-settings">
-            {row.settings.map(([key, label, options]) =>
-              options === FONT_ROLES ? (
-                // The site's heading or body font (they follow Colors & fonts), or any font.
-                <FontSelect
-                  key={key}
-                  label={label}
-                  value={theme[key] || "heading"}
-                  extra={[
-                    ["heading", "Heading default", fontStacks(theme).heading],
-                    ["body", "Body default", fontStacks(theme).body],
-                  ]}
-                  onChange={(v) => setTheme({ [key]: v })}
-                />
-              ) : ICON_SETS.has(options) ? (
-                <div key={key} className="field">
-                  <span>{label}</span>
-                  <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueFor(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
-                </div>
-              ) : options === "color" || options === "tagcolor" || options === "filtercolor" || options === "titlecolor" || options === "ontext" ? (
-                // Not a <label>: it would pass clicks to the drop-down's first button.
-                <div key={key} className="field">
-                  <span>{label}</span>
-                  <ColorChoice
-                    value={(options === "tagcolor" || options === "filtercolor" || options === "titlecolor" || options === "ontext") && !theme[key] ? "auto" : theme[key]}
-                    theme={theme}
-                    label={`${row.title} ${label.toLowerCase()}`}
-                    named={
-                      options === "tagcolor"
-                        ? colorOptions(theme, "", tagDefaults(theme)[key])
-                        : options === "filtercolor"
-                          ? key === "filter_text_color"
-                            ? colorOptions(theme, "", filterDefault(key, theme), "Text color", "Page text")
-                            : colorOptions(theme, "", filterDefault(key, theme), "Button color")
-                          : options === "ontext"
-                            ? colorOptions(theme, "", onPrimaryOf(theme), "Text color", "Page text")
-                            : options === "titlecolor"
-                              ? colorOptions(theme, "", headerColors(theme)[1], "Header color")
-                              : colorOptions(theme)
-                    }
-                    onChange={(v) => setTheme({ [key]: v })}
-                  />
-                </div>
-              ) : (
-                <label key={key} className="field">
-                  <span>{label}</span>
-                  <select value={valueFor(key)} onChange={(e) => setValue(key, e.target.value)}>
-                    {options.map(([v, text]) => (
-                      <option key={v} value={v}>
-                        {text}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ),
-            )}
+            {row.settings.map((setting) => (
+              <TextStyleSetting key={setting[0]} row={row} setting={setting} theme={theme} setTheme={setTheme} valueFor={valueFor} setValue={setValue} />
+            ))}
           </div>
           )}
         </div>
         );
       })}
     </section>
+  );
+}
+
+// Color choices whose unset value is "auto" (a color worked out from others).
+const AUTO_COLORS = new Set(["tagcolor", "filtercolor", "titlecolor", "ontext"]);
+
+// The named colors a Text styles color setting offers.
+function namedColors(options, key, theme) {
+  if (options === "tagcolor") return colorOptions(theme, "", tagDefaults(theme)[key]);
+  if (options === "filtercolor") {
+    return key === "filter_text_color"
+      ? colorOptions(theme, "", filterDefault(key, theme), "Text color", "Page text")
+      : colorOptions(theme, "", filterDefault(key, theme), "Button color");
+  }
+  if (options === "ontext") return colorOptions(theme, "", onPrimaryOf(theme), "Text color", "Page text");
+  if (options === "titlecolor") return colorOptions(theme, "", headerColors(theme)[1], "Header color");
+  return colorOptions(theme);
+}
+
+// One setting in a Text styles row: a font, icon choices, a color, or a list.
+function TextStyleSetting({ row, setting: [key, label, options], theme, setTheme, valueFor, setValue }) {
+  if (options === FONT_ROLES) {
+    // The site's heading or body font (they follow Colors & fonts), or any font.
+    return (
+      <FontSelect
+        label={label}
+        value={theme[key] || "heading"}
+        extra={[
+          ["heading", "Heading default", fontStacks(theme).heading],
+          ["body", "Body default", fontStacks(theme).body],
+        ]}
+        onChange={(v) => setTheme({ [key]: v })}
+      />
+    );
+  }
+  if (ICON_SETS.has(options)) {
+    return (
+      <div className="field">
+        <span>{label}</span>
+        <IconChoices label={`${row.title} ${label.toLowerCase()}`} options={options} value={valueFor(key)} icon={ICON_SETS.get(options)} onChange={(v) => setValue(key, v)} />
+      </div>
+    );
+  }
+  if (options === "color" || AUTO_COLORS.has(options)) {
+    // Not a <label>: it would pass clicks to the drop-down's first button.
+    return (
+      <div className="field">
+        <span>{label}</span>
+        <ColorChoice
+          value={AUTO_COLORS.has(options) && !theme[key] ? "auto" : theme[key]}
+          theme={theme}
+          label={`${row.title} ${label.toLowerCase()}`}
+          named={namedColors(options, key, theme)}
+          onChange={(v) => setTheme({ [key]: v })}
+        />
+      </div>
+    );
+  }
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select value={valueFor(key)} onChange={(e) => setValue(key, e.target.value)}>
+        {options.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -532,9 +549,8 @@ function FontSelect({ label, value, onChange, extra = [], hint = "" }) {
   const id = useId();
 
   useEffect(() => {
-    if (!open) return;
     const close = (e) => box.current && !box.current.contains(e.target) && setOpen(false);
-    document.addEventListener("mousedown", close);
+    if (open) document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
@@ -809,6 +825,18 @@ function chroma(hex) {
   return (Math.max(...v) - Math.min(...v)) / 255;
 }
 
+// A look's page and text colors from the club's near-white and near-black.
+function pageColors(light, dark, page) {
+  if (page === "dark") {
+    const background = dark || "#1f2329";
+    const choice = light || "#f3f4f6";
+    return [background, contrastRatio(choice, background) >= 7 ? choice : "#f3f4f6"];
+  }
+  const background = light && luminance(light) > 0.85 ? light : "#ffffff";
+  const choice = dark || "#1d2330";
+  return [background, contrastRatio(choice, background) >= 7 ? choice : "#1d2330"];
+}
+
 // "Your club colors": two or three colors in, a readable look out. Near-white
 // and near-black become page and text, colorful ones primary, secondary, and
 // the Event tag, darkened where words wouldn't read. page: "light" or "dark".
@@ -820,9 +848,7 @@ export function clubPalette(colors, page = "light") {
   // Greys in between (silver, grey) aren't a primary; they can be the secondary.
   const greys = all.filter((hex) => neutral(hex) && hex !== light && hex !== dark);
   const colorful = all.filter((hex) => !neutral(hex));
-  const background = page === "dark" ? (dark || "#1f2329") : light && luminance(light) > 0.85 ? light : "#ffffff";
-  const textChoice = page === "dark" ? light || "#f3f4f6" : dark || "#1d2330";
-  const text = contrastRatio(textChoice, background) >= 7 ? textChoice : page === "dark" ? "#f3f4f6" : "#1d2330";
+  const [background, text] = pageColors(light, dark, page);
   const readable = (fg, bg) => contrastRatio(fg, bg) >= CONTRAST_LABEL;
   // Nudge a color, keeping its hue, until `against` reads on it (or it
   // reads on `against`): darker by a light one, lighter by a dark one.
@@ -1046,40 +1072,9 @@ export function BlockLayoutDefaults({ theme, setTheme }) {
   );
 }
 
-// A block's own Layout fields (layout_*), defaulting to the site's.
-// Block width and spacing are icon buttons with the label as tooltip.
-export function blockLayoutFields(type, theme) {
-  const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
+// A block's Background box and Border box (the panel: _panel/panel()).
+function backgroundFields(type, theme) {
   return [
-    // Text alignment shows in the Content section and replaces the older
-    // layout_align (BlockSettings clears it on first change). Not on the
-    // Image, whose caption is always centered.
-    type !== "hero" && type !== "image" && {
-      content: true,
-      name: "content_align",
-      label: "Text alignment",
-      hint: "How the heading, text, and buttons line up inside the block.",
-      type: "select",
-      options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
-      icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
-    },
-    // The block's share of a row: blocks with one sit side by side, left to
-    // right (renderers' rows). Only per block, no site default.
-    {
-      name: "layout_span",
-      label: "Block width",
-      hint: "How much of a row the block takes. Blocks next to each other share a row, left to right, and the next one starts a new row when it doesn't fit. Phones show one block per row.",
-      type: "select",
-      options: Object.entries(SPAN_LABELS),
-      icons: { "": "span-full", "2-3": "span-2-3", "1-2": "span-1-2", "1-3": "span-1-3" },
-    },
-    {
-      name: "layout_spacing",
-      label: "Spacing",
-      type: "select",
-      options: [...site(SPACING_LABELS, "block_spacing"), ...Object.entries(SPACING_LABELS)],
-      icons: { "": "default", compact: "spacing-compact", normal: "spacing-normal", roomy: "spacing-roomy" },
-    },
     // Background panel (_panel/panel()): these `background` fields show in
     // the Content section as a Background box and a Border box, each switched
     // by its `toggle`.
@@ -1181,6 +1176,44 @@ export function blockLayoutFields(type, theme) {
       icons: { small: "radius-small", "": "radius-medium", large: "radius-large" },
       showIf: (p) => p.layout_bg_on === true && p.layout_rounded === true,
     },
+  ];
+}
+
+// A block's own Layout fields (layout_*), defaulting to the site's.
+// Block width and spacing are icon buttons with the label as tooltip.
+export function blockLayoutFields(type, theme) {
+  const site = (labels, key) => [["", `Site default (${labels[theme[key]]})`]];
+  return [
+    // Text alignment shows in the Content section and replaces the older
+    // layout_align (BlockSettings clears it on first change). Not on the
+    // Image, whose caption is always centered.
+    type !== "hero" && type !== "image" && {
+      content: true,
+      name: "content_align",
+      label: "Text alignment",
+      hint: "How the heading, text, and buttons line up inside the block.",
+      type: "select",
+      options: [...site(ALIGN_LABELS, "block_align"), ...Object.entries(ALIGN_LABELS)],
+      icons: { "": "default", left: "align-left", center: "align-center", right: "align-right" },
+    },
+    // The block's share of a row: blocks with one sit side by side, left to
+    // right (renderers' rows). Only per block, no site default.
+    {
+      name: "layout_span",
+      label: "Block width",
+      hint: "How much of a row the block takes. Blocks next to each other share a row, left to right, and the next one starts a new row when it doesn't fit. Phones show one block per row.",
+      type: "select",
+      options: Object.entries(SPAN_LABELS),
+      icons: { "": "span-full", "2-3": "span-2-3", "1-2": "span-1-2", "1-3": "span-1-3" },
+    },
+    {
+      name: "layout_spacing",
+      label: "Spacing",
+      type: "select",
+      options: [...site(SPACING_LABELS, "block_spacing"), ...Object.entries(SPACING_LABELS)],
+      icons: { "": "default", compact: "spacing-compact", normal: "spacing-normal", roomy: "spacing-roomy" },
+    },
+    ...backgroundFields(type, theme),
   ].filter(Boolean);
 }
 
@@ -1367,6 +1400,76 @@ export function PageBackground({ theme, setTheme }) {
   return <FieldList fields={PAGE_BG_FIELDS} values={values} onChange={(next) => setTheme(Object.fromEntries(PAGE_BG_FIELDS.map((f) => [f.name, next[f.name] || ""])))} />;
 }
 
+// A labelled setting in Header & footer.
+const settingRow = (label, control, hint) => (
+  <div className="field">
+    <TipLabel hint={hint}>{label}</TipLabel>
+    {control}
+  </div>
+);
+
+// The Header box: colors, title alignment, page title band, icon, tagline.
+// `h`: the header settings shown (the old bar or banner's until changed).
+function HeaderSettings({ site, theme, setTheme, h, setHeader }) {
+  const layout = theme.nav;
+  return (
+    <>
+      {/* The side menu shows the header across the top on phones, so its colors still apply there. */}
+      {settingRow(
+        "Background",
+        <ColorChoice label="Header background" value={h.header_bg} theme={theme} named={headerBgs(theme)} onChange={(v) => setHeader({ header_bg: v })} />,
+        "The header's fill: the page's Background (no fill), the Card color, Primary, Secondary, or your own." +
+          (layout === "side" ? " With the side menu it shows on phones, where the menu becomes a header across the top." : ""),
+      )}
+      {settingRow(
+        "Text color",
+        <ColorChoice label="Header text color" value={h.header_text} theme={theme} named={headerTexts(theme, h.header_bg)} onChange={(v) => setHeader({ header_text: v })} />,
+        "The club name, tagline, and menu links in the header. Default picks one that reads on the fill." +
+          (layout === "side" ? " With the side menu it shows on phones." : ""),
+      )}
+      <div className="field-grid visual">
+        {/* The title's size, font, and color are in Text > Site title. */}
+        {settingRow(
+          "Title alignment",
+          <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />,
+          "Where the club name sits in the header: on the left, or centered.",
+        )}
+        {settingRow(
+          "Page title band",
+          <ColorSelect
+            field={{ label: "Page title band", options: pageTitleBands(theme) }}
+            value={pageTitleBands(theme).some(([v]) => v === theme.page_title) ? theme.page_title : ""}
+            onChange={(v) => setTheme({ page_title: v })}
+          />,
+          "A band under the header with the page's name, on every page but Home, in one of the site's six colors (Colors tab).",
+        )}
+        <div className="field">
+          <span className="field-inline">
+            <label className="checkbox switch">
+              <input type="checkbox" checked={h.header_icon === "on"} onChange={(e) => setHeader({ header_icon: e.target.checked ? "on" : "off" })} />
+              Club icon
+              <InfoTip>The club's icon (from Club Info) beside its name, and how big.</InfoTip>
+            </label>
+            {h.header_icon === "on" && (
+              <span className="field-inline-extra">
+                <IconChoices label="Icon size" options={SIZE3} value={h.header_icon_size} icon={(v) => `box-${v}`} onChange={(v) => setHeader({ header_icon_size: v })} />
+              </span>
+            )}
+          </span>
+          {h.header_icon === "on" && !site.logo && <small className="muted">This club has no icon yet: add one in Club Info.</small>}
+        </div>
+        {/* Only differs with a centered title (not in the side menu). */}
+        {h.header_icon === "on" && h.header_title_align === "center" && layout !== "side" &&
+          settingRow("Icon position", <Segmented label="Icon position" options={ICON_PLACES} value={h.header_icon_place} onChange={(v) => setHeader({ header_icon_place: v })} />)}
+      </div>
+      <label className="field">
+        <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
+        <input value={h.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setHeader({ header_tagline: e.target.value })} />
+      </label>
+    </>
+  );
+}
+
 // `show`: which of its three boxes, the first one open.
 export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", "footer"] }) {
   // Until a club changes its header here, its settings show (and start
@@ -1403,12 +1506,6 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
       {label}
     </label>
   );
-  const row = (label, control, hint) => (
-    <div className="field">
-      <TipLabel hint={hint}>{label}</TipLabel>
-      {control}
-    </div>
-  );
   // Three folding boxes: header (open), menu, footer.
   const box = (id, title, children) => {
     if (!show.includes(id)) return null;
@@ -1430,60 +1527,7 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
     {box(
       "header",
       "Header",
-      <>
-      {/* The side menu shows the header across the top on phones, so its colors still apply there. */}
-      {row(
-        "Background",
-        <ColorChoice label="Header background" value={h.header_bg} theme={theme} named={headerBgs(theme)} onChange={(v) => setHeader({ header_bg: v })} />,
-        "The header's fill: the page's Background (no fill), the Card color, Primary, Secondary, or your own." +
-          (layout === "side" ? " With the side menu it shows on phones, where the menu becomes a header across the top." : ""),
-      )}
-      {row(
-        "Text color",
-        <ColorChoice label="Header text color" value={h.header_text} theme={theme} named={headerTexts(theme, h.header_bg)} onChange={(v) => setHeader({ header_text: v })} />,
-        "The club name, tagline, and menu links in the header. Default picks one that reads on the fill." +
-          (layout === "side" ? " With the side menu it shows on phones." : ""),
-      )}
-      <div className="field-grid visual">
-        {/* The title's size, font, and color are in Text > Site title. */}
-        {row(
-          "Title alignment",
-          <IconChoices label="Title alignment" options={TITLE_ALIGNS} value={h.header_title_align} icon={(v) => `align-${v}`} onChange={(v) => setHeader({ header_title_align: v })} />,
-          "Where the club name sits in the header: on the left, or centered.",
-        )}
-        {row(
-          "Page title band",
-          <ColorSelect
-            field={{ label: "Page title band", options: pageTitleBands(theme) }}
-            value={pageTitleBands(theme).some(([v]) => v === theme.page_title) ? theme.page_title : ""}
-            onChange={(v) => setTheme({ page_title: v })}
-          />,
-          "A band under the header with the page's name, on every page but Home, in one of the site's six colors (Colors tab).",
-        )}
-        <div className="field">
-          <span className="field-inline">
-            <label className="checkbox switch">
-              <input type="checkbox" checked={h.header_icon === "on"} onChange={(e) => setHeader({ header_icon: e.target.checked ? "on" : "off" })} />
-              Club icon
-              <InfoTip>The club's icon (from Club Info) beside its name, and how big.</InfoTip>
-            </label>
-            {h.header_icon === "on" && (
-              <span className="field-inline-extra">
-                <IconChoices label="Icon size" options={SIZE3} value={h.header_icon_size} icon={(v) => `box-${v}`} onChange={(v) => setHeader({ header_icon_size: v })} />
-              </span>
-            )}
-          </span>
-          {h.header_icon === "on" && !site.logo && <small className="muted">This club has no icon yet: add one in Club Info.</small>}
-        </div>
-        {/* Only differs with a centered title (not in the side menu). */}
-        {h.header_icon === "on" && h.header_title_align === "center" && layout !== "side" &&
-          row("Icon position", <Segmented label="Icon position" options={ICON_PLACES} value={h.header_icon_place} onChange={(v) => setHeader({ header_icon_place: v })} />)}
-      </div>
-      <label className="field">
-        <TipLabel hint="Under the club name. Leave empty for none.">Tagline</TipLabel>
-        <input value={h.header_tagline} maxLength={120} placeholder="e.g. Play hard. Play together." onChange={(e) => setHeader({ header_tagline: e.target.value })} />
-      </label>
-      </>,
+      <HeaderSettings site={site} theme={theme} setTheme={setTheme} h={h} setHeader={setHeader} />,
     )}
     {box(
       "menu",
@@ -1518,25 +1562,25 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
         </InfoTip>
       </label>
       {layout === "top" &&
-        row(
+        settingRow(
           "Page links",
           <Segmented label="Page links" options={LINK_PLACES} value={h.header_links} onChange={(v) => setHeader({ header_links: v })} />,
           "Where the menu's page links sit: beside the club name, or on their own row below it.",
         )}
       <h3 className="style-subheading">Sign-in link</h3>
-      {row(
+      {settingRow(
         "Where",
         <Segmented label="Sign-in link" options={signInPlaces} value={signInPlace} onChange={(v) => setTheme({ header_signin: v })} />,
         "For families and staff: it opens this club's sign-in page, which also offers creating an account.",
       )}
       {signInPlace !== "hidden" &&
-        row(
+        settingRow(
           "Words",
           <Segmented label="Sign-in link words" options={SIGNIN_LABEL_CHOICES} value={theme.header_signin_label} onChange={(v) => setTheme({ header_signin_label: v })} />,
           "What the link says. Each one opens the same sign-in page, which also offers creating an account.",
         )}
       {signInPlace !== "hidden" &&
-        row(
+        settingRow(
           "Icon",
           <Segmented label="Sign-in link icon" options={SIGNIN_ICON_CHOICES} value={theme.header_signin_icon || ""} onChange={(v) => setTheme({ header_signin_icon: v })} />,
           "An account icon before the words, or the icon alone (the words stay for screen readers).",
@@ -1547,12 +1591,12 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
       "footer",
       "Footer",
       <>
-      {row(
+      {settingRow(
         "Background",
         <ColorChoice label="Footer background" value={theme.footer_bg || "page"} theme={theme} named={headerBgs(theme)} onChange={(v) => setTheme({ footer_bg: v === "page" ? "" : v })} />,
         "The footer's fill: the page's Background (no fill), the Card color, Primary, Secondary, or your own.",
       )}
-      {row(
+      {settingRow(
         "Text color",
         <ColorChoice
           label="Footer text color"

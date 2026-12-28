@@ -71,7 +71,7 @@ export function ImpersonationPanel() {
         className="dev-impersonation-form"
         onSubmit={(e) => {
           e.preventDefault();
-          switchTo();
+          void switchTo();
         }}
       >
         <select value={picked} aria-label="Account" onChange={(e) => setPicked(e.target.value)}>

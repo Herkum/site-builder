@@ -59,7 +59,7 @@ export default function Activity({ site }) {
   const shown = entries.filter(
     (r) => (!area || r.function === area) && (!term || [r.actor, r.route, OUTCOMES[r.outcome], r.reason, r.about, r.last4, ...(r.fields || []), ...Object.values(r.targets || {})].join(" ").toLowerCase().includes(term)),
   );
-  const areas = [...new Set(entries.map((r) => r.function))].filter(Boolean).sort();
+  const areas = [...new Set(entries.map((r) => r.function))].filter(Boolean).sort((a, b) => a.localeCompare(b));
 
   const [rows, pager] = usePages(shown, `${area}|${term}`, 25);
 

@@ -55,6 +55,179 @@ const isoDay = (ms) => (ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "
 const optionLabel = (options) => (v) => options.find(([value]) => value === v)?.[1] || "—";
 const locked = (field, display = (v) => v || "—") => ({ ...field, readOnly: true, display });
 
+// When a program takes registrations, from it or its season.
+function programWindow(p, seasons) {
+  const season = seasons.find((s) => s.season_id === p.season_id) || {};
+  const opens = p.registration_opens || season.registration_opens;
+  const closes = p.registration_closes || season.registration_closes;
+  if (opens && closes) return dateRange(opens, closes);
+  return opens || closes ? `${formatDate(opens) || "Now"} – ${formatDate(closes) || "No end"}` : "Any time";
+}
+
+// A program as the form edits it: fees in dollars, numbers as text and
+// divisions as their names (`divisionName`).
+function programItem(p, divisionName) {
+  const kept = (p.divisions || []).filter(divisionName);
+  return {
+    ...p,
+    listed: byAge((p.divisions || []).map((d) => d.name)),
+    fee: toDollars(p.fee_cents),
+    monthly: toDollars(p.monthly_cents),
+    months: p.months ? String(p.months) : "",
+    capacity: String((p.capacity ?? oldCapacity(kept)) || ""),
+    schedule: p.schedule ?? oldSchedule(kept),
+    divisions: byAge([...new Set(kept.map(divisionName))]),
+    waivers: p.waivers || [],
+    questions: (p.questions || []).map((q) => ({ ...q, options: (q.options || []).join("\n") })),
+    donation_on: !!p.donation?.on,
+    donation_amounts: (p.donation?.amounts || []).map((a) => toDollars(a)).join(", "),
+    donation_message: p.donation?.message || "",
+    invite_only: !!p.invite_only,
+    invited_families: p.invited_families || [],
+    invited_teams: p.invited_teams || [],
+  };
+}
+
+function programColumns(seasons, seasonName, counts) {
+  return [
+    {
+      label: "Program",
+      lead: true,
+      render: (p) => (
+        <span className="game-name">
+          <strong>{p.name}</strong>
+          {p.summary ? <NoteIcon text={p.summary} /> : null}
+          {p.schedule ? <IconLabel className="grid-icon" icon="clock" label={p.schedule} /> : null}
+          {p.invite_only ? <IconLabel className="grid-icon" icon="lock" label="Invite only: not on the website" /> : null}
+        </span>
+      ),
+    },
+    { label: "Season", render: (p) => <span className="clip">{seasonName(p.season_id)}</span> },
+    { label: "Status", render: (p) => <span className={p.status === "open" ? "pill pill-live" : "pill"}>{PROGRAM_STATUSES.find(([s]) => s === p.status)?.[1].split(" (")[0]}</span> },
+    {
+      label: "Registration",
+      render: (p) => <span className="one-line">{programWindow(p, seasons)}</span>,
+    },
+    { label: "Fees", named: true, render: (p) => <span className="one-line">{priceText(p, true)}</span> },
+    { label: "Divisions", named: true, render: (p) => shortList(p.listed) },
+    { label: "Capacity", named: true, render: (p) => p.capacity || "No limit" },
+    { label: "Registered", named: true, render: (p) => counts(p.program_id) },
+  ];
+}
+
+function programFields({ lock, seasons, seasonName, feeLock, teams, familyOptions, canManage, nonprofit }) {
+  return (p) => [
+      lock({ name: "name", label: "Program name", placeholder: "e.g. Spring club teams", half: true }),
+      lock({ name: "season_id", label: "Season", type: "select", half: true, options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])] }, seasonName),
+      lock({ name: "divisions", label: "Divisions", type: "checklist", chips: true, options: divisionOptions(...(p?.divisions || [])),
+        hint: "What families choose from when they register. Pick at least one." }, (v) => (v?.length ? v.join(", ") : "—")),
+      lock({ name: "status", label: "Status", type: "select", half: true, options: PROGRAM_STATUSES }, optionLabel(PROGRAM_STATUSES)),
+      lock({ name: "capacity", label: "Capacity", type: "number", min: 0, placeholder: "No limit", half: true, hint: "For the whole program. Once this many are accepted, new registrations join the waitlist." }, (v) => v || "No limit"),
+      lock({ name: "registration_opens", label: "Registration opens", type: "date", half: true, hint: "Blank = the season's date (or now)." }, (v) => formatDate(v) || "—"),
+      lock({ name: "registration_closes", label: "Registration closes", type: "date", half: true, hint: "Blank = the season's date (or no end)." }, (v) => formatDate(v) || "—"),
+      { name: "fee", label: "Registration fee ($)", placeholder: "e.g. 150", half: true, hint: "Paid once when registering.", ...feeLock },
+      { name: "monthly", label: "Monthly fee ($)", placeholder: "e.g. 90", half: true, ...feeLock },
+      { name: "months", label: "Months", type: "number", min: 0, placeholder: "Until they withdraw", half: true, hint: "How many monthly payments. Blank = every month until they withdraw.", ...feeLock },
+      lock({ name: "schedule", label: "Schedule", placeholder: "e.g. Mon & Wed · 5:30–7 PM", half: true }),
+      lock({ name: "location", label: "Location", placeholder: "e.g. Northside Fieldhouse", half: true }),
+      lock({ name: "invite_only", label: "Who can register", type: "checkbox", text: "Invite only (not on the website)", half: true,
+        hint: "Only invited families see it, and they get an email while it's open." }, (v) => (v ? "Invite only" : "Every family")),
+      lock({ name: "invited_teams", label: "Invite families on these teams", type: "checklist", options: teams.map((t) => [t.team_id, teamLabel(t)]),
+        showIf: (v) => v.invite_only }, (v) => (v?.length ? `${v.length} team(s)` : "—")),
+      lock({ name: "invited_families", label: "Invite these families", type: "checklist", options: familyOptions,
+        showIf: (v) => v.invite_only }, (v) => (v?.length ? `${v.length} family(ies)` : "—")),
+      lock({ name: "summary", label: "Description", type: "textarea", rows: 2, placeholder: "What's included, what to bring" }),
+      {
+        name: "waivers",
+        tab: "waivers",
+        label: "Families sign these when they register",
+        hint: "Families read each one, tick “I agree” and type their name when they register. The registration keeps who signed, when, and which version.",
+        type: "list",
+        itemLabel: "Waiver",
+        addLabel: "Add waiver",
+        collapsible: true,
+        fixed: !canManage,
+        max: 5,
+        itemTitle: (w) => w.title,
+        newItem: { waiver_id: "", title: "", text: "" },
+        fields: [
+          lock({ name: "title", label: "Title", placeholder: "e.g. Liability waiver" }),
+          lock({ name: "text", label: "Text", type: "textarea", rows: 6, placeholder: "The full waiver families agree to" }, (v) => v || "—"),
+        ],
+      },
+      {
+        name: "questions",
+        tab: "questions",
+        label: "Asked on the registration form",
+        hint: "Asked on the registration form, e.g. shirt size or allergies. Answers show on each registration.",
+        type: "list",
+        itemLabel: "Question",
+        addLabel: "Add question",
+        collapsible: true,
+        fixed: !canManage,
+        max: 10,
+        itemTitle: (q) => q.label,
+        newItem: { question_id: "", label: "", kind: "text", options: "", required: false },
+        fields: [
+          lock({ name: "label", label: "Question", placeholder: "e.g. Shirt size", half: true }),
+          lock({ name: "kind", label: "Answer", type: "select", options: QUESTION_KINDS, half: true }, optionLabel(QUESTION_KINDS)),
+          lock({ name: "options", label: "Choices (one per line)", type: "textarea", rows: 3, showIf: (q) => q.kind === "choice" }),
+          lock({ name: "required", type: "checkbox", text: "Required" }, (v) => (v ? "Required" : "Optional")),
+        ],
+      },
+      ...(nonprofit ? [
+        lock({
+          name: "donation_on",
+          tab: "donations",
+          type: "checkbox",
+          text: "Ask for a donation when families pay at registration",
+          hint: "Optional for families, paid only at checkout, never billed.",
+        }, (v) => (v ? "Asks for a donation" : "No donation ask")),
+        lock({ name: "donation_amounts", tab: "donations", label: "Suggested amounts ($)", placeholder: "e.g. 25, 50, 100", half: true, showIf: (v) => v.donation_on }),
+        lock({ name: "donation_message", tab: "donations", label: "Message", placeholder: "e.g. Help a family that can't afford fees", half: true, showIf: (v) => v.donation_on }),
+      ] : []),
+  ];
+}
+
+// Saves a program from the form and puts it in the club.
+async function saveProgram({ site, programs, setClub, setNotice, canManage, canSetFees, nonprofit, divisionName }, values, program) {
+    const { name, season_id, status, registration_opens, registration_closes, location, schedule, summary } = values;
+    // Divisions are only names: a picked one keeps its id (registrations
+    // point to it) and team, and an older one's own fees go (for who may
+    // set fees); its own capacity and schedule go below.
+    const before = programs.find((p) => p.program_id === program?.program_id)?.divisions || [];
+    const plain = ({ fee_cents, monthly_cents, ...d }) => (canSetFees ? d : { ...d, fee_cents, monthly_cents });
+    const divisions = canManage
+      ? byAge(values.divisions).map((divName) => plain({ ...(before.find((d) => d.name === divName) || before.find((d) => divisionName(d) === divName) || { division_id: "" }), name: divName }))
+      : before.map(plain);
+    const amounts = values.donation_amounts.split(",").map((a) => a.trim()).filter(Boolean).map((a) => toCents(a, "Suggested donation"));
+    const body = {
+      name, season_id, status, registration_opens, registration_closes, location, summary, divisions,
+      ...(canManage ? { schedule, capacity: Number(values.capacity) || 0 } : {}),
+      waivers: values.waivers.map(({ waiver_id, title, text }) => ({ waiver_id, title, text })),
+      questions: values.questions.map(({ question_id, label, kind, options, required }) => ({
+        question_id, label, kind, required: !!required,
+        options: kind === "choice" ? String(options || "").split("\n").map((o) => o.trim()).filter(Boolean) : [],
+      })),
+      ...(nonprofit ? { donation: { on: !!values.donation_on, amounts, message: values.donation_message } } : {}),
+      invite_only: !!values.invite_only,
+      invited_families: values.invited_families || [],
+      invited_teams: values.invited_teams || [],
+      fee_cents: toCents(values.fee, "Registration fee"),
+      monthly_cents: toCents(values.monthly, "Monthly fee"),
+      months: Number(values.months) || 0,
+    };
+    let saved = program ? await api.updateProgram(site.site_id, program.program_id, body) : await api.createProgram(site.site_id, body);
+    // Only once the program holds them (an older server doesn't keep them).
+    if (canManage && saved.capacity !== undefined && saved.divisions.some((d) => Number(d.capacity) || d.schedule)) {
+      saved = await api.updateProgram(site.site_id, saved.program_id, { divisions: saved.divisions.map((d) => ({ ...d, capacity: 0, schedule: "" })) });
+    }
+    setClub((c) => ({ ...c, programs: replaceIn(c.programs || [], "program_id", saved) }));
+    // A server from before programs had these drops them.
+    setNotice(canManage && saved.capacity === undefined && (body.capacity || schedule)
+      ? `${saved.name} is saved, but not its capacity or schedule: the server needs this update deployed first.` : "");
+}
+
 function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
   const { site, seasons = [], teams = [], programs = [], registrations = [], families = [] } = club;
   const familyOptions = families.map((f) => [f.family_id, f.parent?.name || f.parent?.email || "Family"])
@@ -74,25 +247,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
     const level = `${divisionAge(d.name)}U`;
     return DIVISIONS.includes(level) ? level : "";
   };
-  const kept = (p) => (p.divisions || []).filter(divisionName);
-  const items = programs.map((p) => ({
-    ...p,
-    listed: byAge((p.divisions || []).map((d) => d.name)),
-    fee: toDollars(p.fee_cents),
-    monthly: toDollars(p.monthly_cents),
-    months: p.months ? String(p.months) : "",
-    capacity: String((p.capacity ?? oldCapacity(kept(p))) || ""),
-    schedule: p.schedule ?? oldSchedule(kept(p)),
-    divisions: byAge([...new Set(kept(p).map(divisionName))]),
-    waivers: p.waivers || [],
-    questions: (p.questions || []).map((q) => ({ ...q, options: (q.options || []).join("\n") })),
-    donation_on: !!p.donation?.on,
-    donation_amounts: (p.donation?.amounts || []).map((a) => toDollars(a)).join(", "),
-    donation_message: p.donation?.message || "",
-    invite_only: !!p.invite_only,
-    invited_families: p.invited_families || [],
-    invited_teams: p.invited_teams || [],
-  }));
+  const items = programs.map((p) => programItem(p, divisionName));
   // Donations: only for clubs marked non-profit in Club Info (no tab, and
   // nothing saved, otherwise).
   const nonprofit = site.info?.nonprofit === "on";
@@ -110,106 +265,8 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
       formTabs={(v) => programTabs(v, nonprofit)}
       items={items}
       rowKey={(p) => p.program_id}
-      columns={[
-        {
-          label: "Program",
-          lead: true,
-          render: (p) => (
-            <span className="game-name">
-              <strong>{p.name}</strong>
-              {p.summary ? <NoteIcon text={p.summary} /> : null}
-              {p.schedule ? <IconLabel className="grid-icon" icon="clock" label={p.schedule} /> : null}
-              {p.invite_only ? <IconLabel className="grid-icon" icon="lock" label="Invite only: not on the website" /> : null}
-            </span>
-          ),
-        },
-        { label: "Season", render: (p) => <span className="clip">{seasonName(p.season_id)}</span> },
-        { label: "Status", render: (p) => <span className={p.status === "open" ? "pill pill-live" : "pill"}>{PROGRAM_STATUSES.find(([s]) => s === p.status)?.[1].split(" (")[0]}</span> },
-        {
-          label: "Registration",
-          render: (p) => {
-            const season = seasons.find((s) => s.season_id === p.season_id) || {};
-            const opens = p.registration_opens || season.registration_opens;
-            const closes = p.registration_closes || season.registration_closes;
-            return <span className="one-line">{opens && closes ? dateRange(opens, closes) : opens || closes ? `${formatDate(opens) || "Now"} – ${formatDate(closes) || "No end"}` : "Any time"}</span>;
-          },
-        },
-        { label: "Fees", named: true, render: (p) => <span className="one-line">{priceText(p, true)}</span> },
-        { label: "Divisions", named: true, render: (p) => shortList(p.listed) },
-        { label: "Capacity", named: true, render: (p) => p.capacity || "No limit" },
-        { label: "Registered", named: true, render: (p) => counts(p.program_id) },
-      ]}
-      fields={(p) => [
-        lock({ name: "name", label: "Program name", placeholder: "e.g. Spring club teams", half: true }),
-        lock({ name: "season_id", label: "Season", type: "select", half: true, options: [["", "No season"], ...seasons.map((s) => [s.season_id, s.name])] }, seasonName),
-        lock({ name: "divisions", label: "Divisions", type: "checklist", chips: true, options: divisionOptions(...(p?.divisions || [])),
-          hint: "What families choose from when they register. Pick at least one." }, (v) => (v?.length ? v.join(", ") : "—")),
-        lock({ name: "status", label: "Status", type: "select", half: true, options: PROGRAM_STATUSES }, optionLabel(PROGRAM_STATUSES)),
-        lock({ name: "capacity", label: "Capacity", type: "number", min: 0, placeholder: "No limit", half: true, hint: "For the whole program. Once this many are accepted, new registrations join the waitlist." }, (v) => v || "No limit"),
-        lock({ name: "registration_opens", label: "Registration opens", type: "date", half: true, hint: "Blank = the season's date (or now)." }, (v) => formatDate(v) || "—"),
-        lock({ name: "registration_closes", label: "Registration closes", type: "date", half: true, hint: "Blank = the season's date (or no end)." }, (v) => formatDate(v) || "—"),
-        { name: "fee", label: "Registration fee ($)", placeholder: "e.g. 150", half: true, hint: "Paid once when registering.", ...feeLock },
-        { name: "monthly", label: "Monthly fee ($)", placeholder: "e.g. 90", half: true, ...feeLock },
-        { name: "months", label: "Months", type: "number", min: 0, placeholder: "Until they withdraw", half: true, hint: "How many monthly payments. Blank = every month until they withdraw.", ...feeLock },
-        lock({ name: "schedule", label: "Schedule", placeholder: "e.g. Mon & Wed · 5:30–7 PM", half: true }),
-        lock({ name: "location", label: "Location", placeholder: "e.g. Northside Fieldhouse", half: true }),
-        lock({ name: "invite_only", label: "Who can register", type: "checkbox", text: "Invite only (not on the website)", half: true,
-          hint: "Only invited families see it, and they get an email while it's open." }, (v) => (v ? "Invite only" : "Every family")),
-        lock({ name: "invited_teams", label: "Invite families on these teams", type: "checklist", options: teams.map((t) => [t.team_id, teamLabel(t)]),
-          showIf: (v) => v.invite_only }, (v) => (v?.length ? `${v.length} team(s)` : "—")),
-        lock({ name: "invited_families", label: "Invite these families", type: "checklist", options: familyOptions,
-          showIf: (v) => v.invite_only }, (v) => (v?.length ? `${v.length} family(ies)` : "—")),
-        lock({ name: "summary", label: "Description", type: "textarea", rows: 2, placeholder: "What's included, what to bring" }),
-        {
-          name: "waivers",
-          tab: "waivers",
-          label: "Families sign these when they register",
-          hint: "Families read each one, tick “I agree” and type their name when they register. The registration keeps who signed, when, and which version.",
-          type: "list",
-          itemLabel: "Waiver",
-          addLabel: "Add waiver",
-          collapsible: true,
-          fixed: !canManage,
-          max: 5,
-          itemTitle: (w) => w.title,
-          newItem: { waiver_id: "", title: "", text: "" },
-          fields: [
-            lock({ name: "title", label: "Title", placeholder: "e.g. Liability waiver" }),
-            lock({ name: "text", label: "Text", type: "textarea", rows: 6, placeholder: "The full waiver families agree to" }, (v) => v || "—"),
-          ],
-        },
-        {
-          name: "questions",
-          tab: "questions",
-          label: "Asked on the registration form",
-          hint: "Asked on the registration form, e.g. shirt size or allergies. Answers show on each registration.",
-          type: "list",
-          itemLabel: "Question",
-          addLabel: "Add question",
-          collapsible: true,
-          fixed: !canManage,
-          max: 10,
-          itemTitle: (q) => q.label,
-          newItem: { question_id: "", label: "", kind: "text", options: "", required: false },
-          fields: [
-            lock({ name: "label", label: "Question", placeholder: "e.g. Shirt size", half: true }),
-            lock({ name: "kind", label: "Answer", type: "select", options: QUESTION_KINDS, half: true }, optionLabel(QUESTION_KINDS)),
-            lock({ name: "options", label: "Choices (one per line)", type: "textarea", rows: 3, showIf: (q) => q.kind === "choice" }),
-            lock({ name: "required", type: "checkbox", text: "Required" }, (v) => (v ? "Required" : "Optional")),
-          ],
-        },
-        ...(nonprofit ? [
-          lock({
-            name: "donation_on",
-            tab: "donations",
-            type: "checkbox",
-            text: "Ask for a donation when families pay at registration",
-            hint: "Optional for families, paid only at checkout, never billed.",
-          }, (v) => (v ? "Asks for a donation" : "No donation ask")),
-          lock({ name: "donation_amounts", tab: "donations", label: "Suggested amounts ($)", placeholder: "e.g. 25, 50, 100", half: true, showIf: (v) => v.donation_on }),
-          lock({ name: "donation_message", tab: "donations", label: "Message", placeholder: "e.g. Help a family that can't afford fees", half: true, showIf: (v) => v.donation_on }),
-        ] : []),
-      ]}
+      columns={programColumns(seasons, seasonName, counts)}
+      fields={programFields({ lock, seasons, seasonName, feeLock, teams, familyOptions, canManage, nonprofit })}
       newRecord={{ name: "", season_id: seasons[0]?.season_id || "", status: "draft", registration_opens: "", registration_closes: "", location: "", schedule: "", capacity: "", summary: "", divisions: [], waivers: [], questions: [], donation_on: false, donation_amounts: "", donation_message: "", invite_only: false, invited_families: [], invited_teams: [] }}
       addLabel="Program"
       emptyText="No programs yet. Add one, give it divisions, then set it to Open."
@@ -217,43 +274,7 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
       canEdit={() => canManage || canSetFees} // Accounting reads programs in the table
       canDelete={(p) => canManage && !registrations.some((r) => r.program_id === p.program_id)}
       deleteMessage={(p) => `“${p.name}” will be deleted.`}
-      onSave={async (values, program) => {
-        const { name, season_id, status, registration_opens, registration_closes, location, schedule, summary } = values;
-        // Divisions are only names: a picked one keeps its id (registrations
-        // point to it) and team, and an older one's own fees go (for who may
-        // set fees); its own capacity and schedule go below.
-        const before = programs.find((p) => p.program_id === program?.program_id)?.divisions || [];
-        const plain = ({ fee_cents, monthly_cents, ...d }) => (canSetFees ? d : { ...d, fee_cents, monthly_cents });
-        const divisions = canManage
-          ? byAge(values.divisions).map((divName) => plain({ ...(before.find((d) => d.name === divName) || before.find((d) => divisionName(d) === divName) || { division_id: "" }), name: divName }))
-          : before.map(plain);
-        const amounts = values.donation_amounts.split(",").map((a) => a.trim()).filter(Boolean).map((a) => toCents(a, "Suggested donation"));
-        const body = {
-          name, season_id, status, registration_opens, registration_closes, location, summary, divisions,
-          ...(canManage ? { schedule, capacity: Number(values.capacity) || 0 } : {}),
-          waivers: values.waivers.map(({ waiver_id, title, text }) => ({ waiver_id, title, text })),
-          questions: values.questions.map(({ question_id, label, kind, options, required }) => ({
-            question_id, label, kind, required: !!required,
-            options: kind === "choice" ? String(options || "").split("\n").map((o) => o.trim()).filter(Boolean) : [],
-          })),
-          ...(nonprofit ? { donation: { on: !!values.donation_on, amounts, message: values.donation_message } } : {}),
-          invite_only: !!values.invite_only,
-          invited_families: values.invited_families || [],
-          invited_teams: values.invited_teams || [],
-          fee_cents: toCents(values.fee, "Registration fee"),
-          monthly_cents: toCents(values.monthly, "Monthly fee"),
-          months: Number(values.months) || 0,
-        };
-        let saved = program ? await api.updateProgram(site.site_id, program.program_id, body) : await api.createProgram(site.site_id, body);
-        // Only once the program holds them (an older server doesn't keep them).
-        if (canManage && saved.capacity !== undefined && saved.divisions.some((d) => Number(d.capacity) || d.schedule)) {
-          saved = await api.updateProgram(site.site_id, saved.program_id, { divisions: saved.divisions.map((d) => ({ ...d, capacity: 0, schedule: "" })) });
-        }
-        setClub((c) => ({ ...c, programs: replaceIn(c.programs || [], "program_id", saved) }));
-        // A server from before programs had these drops them.
-        setNotice(canManage && saved.capacity === undefined && (body.capacity || schedule)
-          ? `${saved.name} is saved, but not its capacity or schedule: the server needs this update deployed first.` : "");
-      }}
+      onSave={(values, program) => saveProgram({ site, programs, setClub, setNotice, canManage, canSetFees, nonprofit, divisionName }, values, program)}
       onDelete={async (program) => {
         await api.deleteProgram(site.site_id, program.program_id);
         setClub((c) => ({ ...c, programs: (c.programs || []).filter((p) => p.program_id !== program.program_id) }));
@@ -264,21 +285,16 @@ function ProgramsView({ club, setClub, canSetFees, canManage, tabs }) {
 
 // canManage: admins and Club Managers (move, add, delete); canDecide also
 // Accounting (accept, waitlist, decline, notes); canSetFees: admins.
-function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = canManage, tabs }) {
-  const { site, programs = [], registrations = [], families = [], players = [], teams = [] } = club;
-  const [program, setProgram] = useState("");
-  const [status, setStatus] = useState("active");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  // registration_id -> its live fee charge in Billing (status, paid_cents).
-  // From Billing: each registration's fee charge, and which were paid at
-  // registration. Club Managers can't read Billing (billingOff).
+// From Billing: each registration's live fee charge (status, paid_cents),
+// and which were paid at registration. Club Managers can't read Billing
+// (billingOff).
+function useCharges(siteId) {
   const [charges, setCharges] = useState({});
   const [prepaid, setPrepaid] = useState(new Set());
   const [billingOff, setBillingOff] = useState(false);
   const loadCharges = useCallback(
     () =>
-      api.getBilling(site.site_id).then(
+      api.getBilling(siteId).then(
         (data) => {
           const live = data.entries.filter((e) => e.registration_id && !e.voided_at);
           setCharges(Object.fromEntries(live.filter((e) => e.kind === "charge").map((e) => [e.registration_id, e])));
@@ -289,11 +305,226 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = c
           setBillingOff(true);
         }
       ),
-    [site.site_id]
+    [siteId]
   );
   useEffect(() => {
     loadCharges();
   }, [loadCharges]);
+  return { charges, prepaid, billingOff, loadCharges };
+}
+
+// A registration's fee as Billing has it.
+function BillingCell({ r, charges, prepaid, billingOff }) {
+  const charge = charges[r.registration_id];
+  if (billingOff) return <span className="muted small">{r.discount_code ? `Code ${r.discount_code}` : "—"}</span>;
+  if (!charge && prepaid.has(r.registration_id)) {
+    return <span className="pill pill-live">{ACTIVE_REGISTRATIONS.includes(r.status) ? "Paid ahead" : "Paid ahead · refund?"}</span>;
+  }
+  if (charge) return <span className={CHARGE_CLASS[charge.status] || "pill"}>{FEE_LABELS[charge.status] || "Billed"}</span>;
+  if (!r.fee_cents) return <span className="muted small">—</span>;
+  return r.status === "accepted" ? <span className="muted small one-line">Not in Billing</span> : <WithTooltip className="muted small one-line" label="Billed when accepted">On accept</WithTooltip>;
+}
+
+function registrationColumns(x) {
+  return [
+    {
+      label: "Child",
+      lead: true,
+      render: (r) => (
+        <span className="game-name">
+          <strong>{lastFirst({ name: personName(r) })}</strong>
+          {r.birth_date ? <IconLabel className="grid-icon" icon="calendar" label={`Born ${formatDate(r.birth_date)}`} /> : null}
+          {r.note ? <NoteIcon text={r.note} /> : null}
+        </span>
+      ),
+    },
+    { label: "Family", render: (r) => <span className="clip">{x.familyName(r.family_id)}</span> },
+    {
+      label: "Program",
+      render: (r) => <span className="clip">{x.programById[r.program_id]?.name || "Deleted program"}</span>,
+    },
+    { label: "Division", render: (r) => <span className="clip">{x.division(r)?.name || "Removed division"}</span> },
+    { label: "Submitted", named: true, render: (r) => <span className="one-line">{formatDate(isoDay(r.created_at))}</span> },
+    { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
+    { label: "Fees", named: true, render: (r) => <span className="one-line">{priceText(r, true)}</span> },
+    {
+      label: "Billing",
+      render: (r) => <BillingCell r={r} charges={x.charges} prepaid={x.prepaid} billingOff={x.billingOff} />,
+    },
+  ];
+}
+
+function DecideButtons({ r, busy, accept, quick }) {
+  return (
+    <>
+      <button type="button" className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => accept(r)}>
+        Accept
+      </button>
+      {r.status === "pending" ? (
+        <IconButton icon="clock" label="Waitlist" disabled={busy === r.registration_id} onClick={() => quick(r, { status: "waitlisted" })} />
+      ) : null}
+      <IconButton icon="x" label="Decline" className="danger" disabled={busy === r.registration_id} onClick={() => quick(r, { status: "declined" })} />
+    </>
+  );
+}
+
+const answerText = (value) => ({ yes: "Yes", no: "No" }[value] || value || "—");
+
+// A registration's form: what staff may change, the rest read only.
+function editFields(x, r, values) {
+  return [
+    { name: "child", label: "Child", readOnly: true, display: () => personName(r), half: true },
+    { name: "family", label: "Family", readOnly: true, display: () => x.familyName(r.family_id), half: true },
+    { name: "program", label: "Program", readOnly: true, display: () => x.programById[r.program_id]?.name || "Deleted program" },
+    { name: "division_id", label: "Division", type: "select", options: x.optionsFor(r.program_id), half: true, readOnly: !x.canManage,
+      display: () => x.division(r)?.name || "—" },
+    x.canDecide
+      ? { name: "status", label: "Status", type: "select", options: REGISTRATION_STATUSES, half: true,
+          hint: "Accepting puts the child on the team you pick. Declining later leaves the roster alone." }
+      : locked({ name: "status", label: "Status", half: true, hint: "Club Managers and Accounting accept, waitlist and decline." }, optionLabel(REGISTRATION_STATUSES)),
+    ...(x.canDecide && x.needsTeam(r, values || r)
+      ? [{ name: "join_team", label: "Team they join", type: "select", options: x.withTeam(x.teamChoices(r, (values || r).division_id)) }]
+      : []),
+    // Once billed, the fee changes in Billing (void and re-bill).
+    x.charges[r.registration_id] || !x.canSetFees
+      ? { name: "fee", label: "Registration fee ($)", half: true, readOnly: true,
+          display: () =>
+            x.charges[r.registration_id]
+              ? `${toDollars(r.fee_cents) || "0"} (in Billing: ${FEE_LABELS[x.charges[r.registration_id].status] || "billed"})`
+              : toDollars(r.fee_cents) || "0" }
+      : { name: "fee", label: "Registration fee ($)", half: true, hint: "Posted to the family's Billing when accepted." },
+    x.canSetFees
+      ? { name: "monthly", label: "Monthly fee ($)", half: true, hint: "Not billed automatically yet: bill it in Billing." }
+      : { name: "monthly", label: "Monthly fee ($)", half: true, readOnly: true, display: () => toDollars(r.monthly_cents) || "0" },
+    ...(r.discount_code
+      ? [{ name: "discount", label: "Discount code", readOnly: true, half: true,
+           display: () => `${r.discount_code}: −$${toDollars(r.discount_cents) || "0"} off $${toDollars(r.list_fee_cents) || "0"}` }]
+      : []),
+    ...(x.prepaid.has(r.registration_id)
+      ? [{ name: "prepaid", label: "Paid at registration", readOnly: true, half: true,
+           display: () => (ACTIVE_REGISTRATIONS.includes(r.status) ? "Yes: covers the fee once accepted" : "Yes: credit on the family's account (refund it in Billing)") }]
+      : []),
+    { name: "note", label: "Family's note", readOnly: true },
+    ...((r.answers || []).length
+      ? [{ name: "answers", label: "Answers", readOnly: true,
+           display: () => (
+             <ul className="reg-answers">
+               {r.answers.map((a) => <li key={a.question_id}><strong>{a.label}:</strong> {answerText(a.value)}</li>)}
+             </ul>
+           ) }]
+      : []),
+    ...((r.waivers || []).length
+      ? [{ name: "waivers", label: "Waivers signed", readOnly: true,
+           display: () => (
+             <ul className="reg-answers">
+               {r.waivers.map((w) => <li key={w.waiver_id}>{w.title}: signed “{w.signed_name}” on {formatDate(isoDay(w.signed_at))}</li>)}
+             </ul>
+           ) }]
+      : x.programById[r.program_id]?.waivers?.length
+        ? [{ name: "waivers", label: "Waivers signed", readOnly: true, display: () => "None (entered by staff): ask the family to sign" }]
+        : []),
+    x.canDecide
+      ? { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" }
+      : locked({ name: "admin_note", label: "Admin note (not shown to the family)" }),
+  ];
+}
+
+// Staff entering a registration for a family.
+function newFields(x, values) {
+  return [
+    { name: "family_id", label: "Family", type: "select", half: true, options: [["", "Choose a family"], ...x.families.map((f) => [f.family_id, x.familyName(f.family_id)])] },
+    { name: "player_id", label: "Child", type: "select", half: true, options: [["", "Choose a child"], ...x.childrenOf(values?.family_id)], hint: "Add a new child in Parents first." },
+    { name: "program_id", label: "Program", type: "select", half: true, options: [["", "Choose a program"], ...x.programs.map((p) => [p.program_id, p.name])] },
+    { name: "division_id", label: "Division", type: "select", half: true, options: [["", "Choose a division"], ...x.optionsFor(values?.program_id)] },
+    { name: "note", label: "Note", type: "textarea" },
+  ];
+}
+
+async function saveRegistration(x, values, r) {
+  if (r) {
+    const { division_id, status: next, admin_note, fee, monthly, join_team } = values;
+    const pick = x.needsTeam(r, values);
+    if (pick && !join_team) throw new Error("Choose the team they join.");
+    const team = pick ? x.teamBody(join_team) : {};
+    const fees = division_id === r.division_id
+      ? {
+          ...(x.charges[r.registration_id] || !x.canSetFees ? {} : { fee_cents: toCents(fee, "Registration fee") }),
+          ...(x.canSetFees ? { monthly_cents: toCents(monthly, "Monthly fee") } : {}),
+        }
+      : {}; // a new division brings its own fees
+    x.placed(r, await api.updateRegistration(x.site.site_id, r.registration_id, {
+      division_id, status: next, admin_note, ...fees, ...team, revision: r.revision,
+    }), team.team_id);
+  } else {
+    const { family_id, player_id, program_id, division_id, note } = values;
+    const valid = (options, value) => options.some(([v]) => v && v === value);
+    if (!valid(x.childrenOf(family_id), player_id) || !valid(x.optionsFor(program_id), division_id)) {
+      throw new Error("Choose a family, one of its children, a program, and a division.");
+    }
+    x.keep(await api.createRegistration(x.site.site_id, { family_id, player_id, program_id, division_id, note }));
+  }
+}
+
+function RegFilters({ programs, program, setProgram, status, setStatus }) {
+  return (
+    <div className="list-filters">
+        <select aria-label="Program" value={program} onChange={(e) => setProgram(e.target.value)}>
+          <option value="">All programs</option>
+          {programs.map((p) => (
+            <option key={p.program_id} value={p.program_id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <select className="wide" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="active">Pending, accepted, waitlisted</option>
+          <option value="">All</option>
+          {REGISTRATION_STATUSES.map(([s, label]) => (
+            <option key={s} value={s}>
+              {label}
+            </option>
+          ))}
+        </select>
+    </div>
+  );
+}
+
+// Accept: which team the child joins.
+function AcceptModal({ asking, setAsking, x, quick }) {
+  return (
+<Modal
+      title={`Accept ${personName(asking.r)}`}
+      onClose={() => setAsking(null)}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={() => setAsking(null)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={!asking.picked}
+            onClick={() => {
+              setAsking(null);
+              void quick(asking.r, { status: "accepted", ...x.teamBody(asking.picked) });
+            }}>
+            Accept
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        {`Team they join (${x.division(asking.r)?.name})`}
+        {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
+        <select autoFocus value={asking.picked} onChange={(e) => setAsking({ ...asking, picked: e.target.value })}>
+          {x.withTeam(x.teamChoices(asking.r)).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+    </Modal>  );
+}
+
+function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = canManage, tabs }) {
+  const { site, programs = [], registrations = [], families = [], players = [], teams = [] } = club;
+  const [program, setProgram] = useState("");
+  const [status, setStatus] = useState("active");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const { charges, prepaid, billingOff, loadCharges } = useCharges(site.site_id);
   const programById = Object.fromEntries(programs.map((p) => [p.program_id, p]));
   const division = (r) => (programById[r.program_id]?.divisions || []).find((d) => d.division_id === r.division_id);
   const familyName = (id) => {
@@ -365,6 +596,8 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = c
     ]);
   };
 
+  const x = { site, programs, families, programById, division, familyName, charges, prepaid, billingOff, canManage, canDecide, canSetFees, needsTeam, teamChoices, withTeam, teamBody, childrenOf, optionsFor, placed, keep };
+
   return (
     <>
       <RecordSection
@@ -375,202 +608,26 @@ function RegistrationsView({ club, setClub, canManage, canSetFees, canDecide = c
         listTitle="Registrations"
         rowOpens
         rowClass={(r) => (ACTIVE_REGISTRATIONS.includes(r.status) ? "" : "past")}
-        toolbar={
-          <div className="list-filters">
-              <select aria-label="Program" value={program} onChange={(e) => setProgram(e.target.value)}>
-                <option value="">All programs</option>
-                {programs.map((p) => (
-                  <option key={p.program_id} value={p.program_id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <select className="wide" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="active">Pending, accepted, waitlisted</option>
-                <option value="">All</option>
-                {REGISTRATION_STATUSES.map(([s, label]) => (
-                  <option key={s} value={s}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-          </div>
-        }
+        toolbar={<RegFilters programs={programs} program={program} setProgram={setProgram} status={status} setStatus={setStatus} />}
         items={shown}
         rowKey={(r) => r.registration_id}
         compact
-        columns={[
-          {
-            label: "Child",
-            lead: true,
-            render: (r) => (
-              <span className="game-name">
-                <strong>{lastFirst({ name: personName(r) })}</strong>
-                {r.birth_date ? <IconLabel className="grid-icon" icon="calendar" label={`Born ${formatDate(r.birth_date)}`} /> : null}
-                {r.note ? <NoteIcon text={r.note} /> : null}
-              </span>
-            ),
-          },
-          { label: "Family", render: (r) => <span className="clip">{familyName(r.family_id)}</span> },
-          {
-            label: "Program",
-            render: (r) => <span className="clip">{programById[r.program_id]?.name || "Deleted program"}</span>,
-          },
-          { label: "Division", render: (r) => <span className="clip">{division(r)?.name || "Removed division"}</span> },
-          { label: "Submitted", named: true, render: (r) => <span className="one-line">{formatDate(isoDay(r.created_at))}</span> },
-          { label: "Status", render: (r) => <span className={statusClass(r.status)}>{statusLabel(r.status)}</span> },
-          { label: "Fees", named: true, render: (r) => <span className="one-line">{priceText(r, true)}</span> },
-          {
-            label: "Billing",
-            render: (r) => {
-              const charge = charges[r.registration_id];
-              if (billingOff) return <span className="muted small">{r.discount_code ? `Code ${r.discount_code}` : "—"}</span>;
-              if (!charge && prepaid.has(r.registration_id)) {
-                return <span className="pill pill-live">{ACTIVE_REGISTRATIONS.includes(r.status) ? "Paid ahead" : "Paid ahead · refund?"}</span>;
-              }
-              if (charge) return <span className={CHARGE_CLASS[charge.status] || "pill"}>{FEE_LABELS[charge.status] || "Billed"}</span>;
-              if (!r.fee_cents) return <span className="muted small">—</span>;
-              return r.status === "accepted" ? <span className="muted small one-line">Not in Billing</span> : <WithTooltip className="muted small one-line" label="Billed when accepted">On accept</WithTooltip>;
-            },
-          },
-        ]}
-        rowActions={(r) =>
-          canDecide && ["pending", "waitlisted"].includes(r.status) && (
-            <>
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy === r.registration_id} onClick={() => accept(r)}>
-                Accept
-              </button>
-              {r.status === "pending" && (
-                <IconButton icon="clock" label="Waitlist" disabled={busy === r.registration_id} onClick={() => quick(r, { status: "waitlisted" })} />
-              )}
-              <IconButton icon="x" label="Decline" className="danger" disabled={busy === r.registration_id} onClick={() => quick(r, { status: "declined" })} />
-            </>
-          )
-        }
-        fields={(r, values) =>
-          r
-            ? [
-                { name: "child", label: "Child", readOnly: true, display: () => personName(r), half: true },
-                { name: "family", label: "Family", readOnly: true, display: () => familyName(r.family_id), half: true },
-                { name: "program", label: "Program", readOnly: true, display: () => programById[r.program_id]?.name || "Deleted program" },
-                { name: "division_id", label: "Division", type: "select", options: optionsFor(r.program_id), half: true, readOnly: !canManage,
-                  display: () => division(r)?.name || "—" },
-                canDecide
-                  ? { name: "status", label: "Status", type: "select", options: REGISTRATION_STATUSES, half: true,
-                      hint: "Accepting puts the child on the team you pick. Declining later leaves the roster alone." }
-                  : locked({ name: "status", label: "Status", half: true, hint: "Club Managers and Accounting accept, waitlist and decline." }, optionLabel(REGISTRATION_STATUSES)),
-                ...(canDecide && needsTeam(r, values || r)
-                  ? [{ name: "join_team", label: "Team they join", type: "select", options: withTeam(teamChoices(r, (values || r).division_id)) }]
-                  : []),
-                // Once billed, the fee changes in Billing (void and re-bill).
-                charges[r.registration_id] || !canSetFees
-                  ? { name: "fee", label: "Registration fee ($)", half: true, readOnly: true,
-                      display: () =>
-                        charges[r.registration_id]
-                          ? `${toDollars(r.fee_cents) || "0"} (in Billing: ${FEE_LABELS[charges[r.registration_id].status] || "billed"})`
-                          : toDollars(r.fee_cents) || "0" }
-                  : { name: "fee", label: "Registration fee ($)", half: true, hint: "Posted to the family's Billing when accepted." },
-                canSetFees
-                  ? { name: "monthly", label: "Monthly fee ($)", half: true, hint: "Not billed automatically yet: bill it in Billing." }
-                  : { name: "monthly", label: "Monthly fee ($)", half: true, readOnly: true, display: () => toDollars(r.monthly_cents) || "0" },
-                ...(r.discount_code
-                  ? [{ name: "discount", label: "Discount code", readOnly: true, half: true,
-                       display: () => `${r.discount_code}: −$${toDollars(r.discount_cents) || "0"} off $${toDollars(r.list_fee_cents) || "0"}` }]
-                  : []),
-                ...(prepaid.has(r.registration_id)
-                  ? [{ name: "prepaid", label: "Paid at registration", readOnly: true, half: true,
-                       display: () => (ACTIVE_REGISTRATIONS.includes(r.status) ? "Yes: covers the fee once accepted" : "Yes: credit on the family's account (refund it in Billing)") }]
-                  : []),
-                { name: "note", label: "Family's note", readOnly: true },
-                ...((r.answers || []).length
-                  ? [{ name: "answers", label: "Answers", readOnly: true,
-                       display: () => (
-                         <ul className="reg-answers">
-                           {r.answers.map((a) => <li key={a.question_id}><strong>{a.label}:</strong> {a.value === "yes" ? "Yes" : a.value === "no" ? "No" : a.value || "—"}</li>)}
-                         </ul>
-                       ) }]
-                  : []),
-                ...((r.waivers || []).length
-                  ? [{ name: "waivers", label: "Waivers signed", readOnly: true,
-                       display: () => (
-                         <ul className="reg-answers">
-                           {r.waivers.map((w) => <li key={w.waiver_id}>{w.title}: signed “{w.signed_name}” on {formatDate(isoDay(w.signed_at))}</li>)}
-                         </ul>
-                       ) }]
-                  : programById[r.program_id]?.waivers?.length
-                    ? [{ name: "waivers", label: "Waivers signed", readOnly: true, display: () => "None (entered by staff): ask the family to sign" }]
-                    : []),
-                canDecide
-                  ? { name: "admin_note", label: "Admin note (not shown to the family)", type: "textarea" }
-                  : locked({ name: "admin_note", label: "Admin note (not shown to the family)" }),
-              ]
-            : [
-                { name: "family_id", label: "Family", type: "select", half: true, options: [["", "Choose a family"], ...families.map((f) => [f.family_id, familyName(f.family_id)])] },
-                { name: "player_id", label: "Child", type: "select", half: true, options: [["", "Choose a child"], ...childrenOf(values?.family_id)], hint: "Add a new child in Parents first." },
-                { name: "program_id", label: "Program", type: "select", half: true, options: [["", "Choose a program"], ...programs.map((p) => [p.program_id, p.name])] },
-                { name: "division_id", label: "Division", type: "select", half: true, options: [["", "Choose a division"], ...optionsFor(values?.program_id)] },
-                { name: "note", label: "Note", type: "textarea" },
-              ]
-        }
+        columns={registrationColumns(x)}
+        rowActions={(r) => (canDecide && ["pending", "waitlisted"].includes(r.status) ? <DecideButtons r={r} busy={busy} accept={accept} quick={quick} /> : null)}
+        fields={(r, values) => (r ? editFields(x, r, values) : newFields(x, values))}
         newRecord={{ family_id: "", player_id: "", program_id: "", division_id: "", note: "" }}
         addLabel="Registration"
         canAdd={canManage}
         canDelete={() => canManage}
         emptyText={registrations.length ? "No registrations match." : "No registrations yet. Families register from their portal once a program is Open."}
         deleteMessage={(r) => `${personName(r)}'s registration will be deleted. Decline keeps a record instead.`}
-        onSave={async (values, r) => {
-          if (r) {
-            const { division_id, status: next, admin_note, fee, monthly, join_team } = values;
-            const pick = needsTeam(r, values);
-            if (pick && !join_team) throw new Error("Choose the team they join.");
-            const team = pick ? teamBody(join_team) : {};
-            const fees = division_id === r.division_id
-              ? {
-                  ...(charges[r.registration_id] || !canSetFees ? {} : { fee_cents: toCents(fee, "Registration fee") }),
-                  ...(canSetFees ? { monthly_cents: toCents(monthly, "Monthly fee") } : {}),
-                }
-              : {}; // a new division brings its own fees
-            placed(r, await api.updateRegistration(site.site_id, r.registration_id, {
-              division_id, status: next, admin_note, ...fees, ...team, revision: r.revision,
-            }), team.team_id);
-          } else {
-            const { family_id, player_id, program_id, division_id, note } = values;
-            const valid = (options, value) => options.some(([v]) => v && v === value);
-            if (!valid(childrenOf(family_id), player_id) || !valid(optionsFor(program_id), division_id)) {
-              throw new Error("Choose a family, one of its children, a program, and a division.");
-            }
-            keep(await api.createRegistration(site.site_id, { family_id, player_id, program_id, division_id, note }));
-          }
-        }}
+        onSave={(values, r) => saveRegistration(x, values, r)}
         onDelete={async (r) => {
           await api.deleteRegistration(site.site_id, r.registration_id);
-          setClub((c) => ({ ...c, registrations: (c.registrations || []).filter((x) => x.registration_id !== r.registration_id) }));
+          setClub((c) => ({ ...c, registrations: (c.registrations || []).filter((row) => row.registration_id !== r.registration_id) }));
         }}
       />
-      {asking ? <Modal
-          title={`Accept ${personName(asking.r)}`}
-          onClose={() => setAsking(null)}
-          footer={
-            <>
-              <button type="button" className="btn" onClick={() => setAsking(null)}>Cancel</button>
-              <button type="button" className="btn btn-primary" disabled={!asking.picked}
-                onClick={() => {
-                  setAsking(null);
-                  quick(asking.r, { status: "accepted", ...teamBody(asking.picked) });
-                }}>
-                Accept
-              </button>
-            </>
-          }
-        >
-          <label className="field">
-            {`Team they join (${division(asking.r)?.name})`}
-            {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
-            <select autoFocus value={asking.picked} onChange={(e) => setAsking({ ...asking, picked: e.target.value })}>
-              {withTeam(teamChoices(asking.r)).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-            </select>
-          </label>
-        </Modal> : null}
+      {asking ? <AcceptModal asking={asking} setAsking={setAsking} x={x} quick={quick} /> : null}
     </>
   );
 }

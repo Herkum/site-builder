@@ -49,6 +49,94 @@ const Handle = () => (
   </span>
 );
 
+// Dropping a dragged block on another page moves it there.
+function blockDrop(id, setOverId, onDropBlock) {
+  return {
+    onDragOver: (e) => {
+      e.preventDefault();
+      setOverId(id);
+    },
+    onDragLeave: (e) => !e.currentTarget.contains(e.relatedTarget) && setOverId(null),
+    onDrop: (e) => {
+      e.preventDefault();
+      onDropBlock(id);
+    },
+  };
+}
+
+// A page row's ⋯ menu.
+function pageMenu({ p, i, all, divider, child, canIndent, above, onPageSettings, onMovePage, onToggleChild, onDeletePage }) {
+  return [
+    !divider && { label: "Page settings", onClick: () => onPageSettings(p.page_id) },
+    { label: "Move up", disabled: i === 0, onClick: () => onMovePage(p.page_id, -1) },
+    { label: "Move down", disabled: i === all.length - 1, onClick: () => onMovePage(p.page_id, 1) },
+    child && { label: "Move out of the sub-menu", onClick: () => onToggleChild(p.page_id) },
+    !child && canIndent && { label: `Put under “${pageName(above)}”`, onClick: () => onToggleChild(p.page_id) },
+    {
+      label: divider ? "Delete divider" : "Delete page",
+      danger: true,
+      disabled: p.path === "" && !divider,
+      title: p.path === "" && !divider ? "The home page can't be deleted" : undefined,
+      onClick: () => onDeletePage(p.page_id),
+    },
+  ];
+}
+
+// A divider's label, typed in place (empty: just a line), or the page's
+// name and address.
+function PageLabel({ p, divider, pageId, onSelectPage, onRenameDivider }) {
+  if (divider) {
+    return (
+      <span className="item-main divider-main">
+        <input
+          className="divider-label"
+          value={p.title || ""}
+          placeholder="Line (or type a label)"
+          aria-label="Divider label"
+          maxLength={100}
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+          onChange={(e) => onRenameDivider(p.page_id, e.target.value)}
+        />
+        <span className="divider-line" aria-hidden="true" />
+      </span>
+    );
+  }
+  return (
+    <button type="button" className="item-main" aria-current={p.page_id === pageId || undefined} onClick={() => onSelectPage(p.page_id)}>
+      <span>{pageName(p)}</span>
+      <small>
+        {p.link ? `↗ ${p.link}` : `/${p.path}`}
+        {p.showInNav === false ? " · not in the menu" : ""}
+      </small>
+    </button>
+  );
+}
+
+function PageRow({ p, i, all, pageId, drag, setDrag, overId, setOverId, blockDragged, actions }) {
+  const { onSelectPage, onPageSettings, onDeletePage, onMovePage, onMovePageTo, onRenameDivider, onToggleChild, onDropBlock } = actions;
+  const divider = p.divider === true;
+  const child = p.child === true && !divider;
+  // A sub-page needs a page, or a divider with a label (a menu heading),
+  // above it to sit under.
+  const above = all[i - 1];
+  const canIndent = !divider && p.path !== "" && above && (above.divider !== true || !!above.title);
+  return (
+    <li
+      className={[p.page_id === pageId ? "selected" : "", child ? "child" : "", dropClass(drag, i, all.length), blockDragged && overId === p.page_id ? "drop-into" : ""].join(" ").trim()}
+      {...dragHandlers(drag, setDrag, i, p.page_id, onMovePageTo)}
+      {...(blockDragged && p.page_id !== pageId && !p.link && !divider ? blockDrop(p.page_id, setOverId, onDropBlock) : {})}
+    >
+      <Handle />
+      <PageLabel p={p} divider={divider} pageId={pageId} onSelectPage={onSelectPage} onRenameDivider={onRenameDivider} />
+      <RowMenu
+        label={divider ? "Divider options" : `Options for ${pageName(p)}`}
+        items={pageMenu({ p, i, all, divider, child, canIndent, above, onPageSettings, onMovePage, onToggleChild, onDeletePage })}
+      />
+    </li>
+  );
+}
+
 // Every page and divider in menu order: choose one to edit, drag to reorder,
 // and the rest in each row's ⋯. While a block is dragged, dropping it on a
 // page moves it there.
@@ -59,77 +147,10 @@ function PageList({ listId, pages, pageId, onSelectPage, onPageSettings, onDelet
   return (
     <div className="page-list" id={listId}>
       <ul className="item-list">
-        {all.map((p, i) => {
-          const divider = p.divider === true;
-          const child = p.child === true && !divider;
-          // A sub-page needs a page, or a divider with a label (a menu
-          // heading), above it to sit under.
-          const above = all[i - 1];
-          const canIndent = !divider && p.path !== "" && above && (above.divider !== true || !!above.title);
-          return (
-            <li
-              key={p.page_id}
-              className={[p.page_id === pageId ? "selected" : "", child ? "child" : "", dropClass(drag, i, all.length), blockDragged && overId === p.page_id ? "drop-into" : ""].join(" ").trim()}
-              {...dragHandlers(drag, setDrag, i, p.page_id, onMovePageTo)}
-              {...(blockDragged && p.page_id !== pageId && !p.link && !divider
-                ? {
-                    onDragOver: (e) => {
-                      e.preventDefault();
-                      setOverId(p.page_id);
-                    },
-                    onDragLeave: (e) => !e.currentTarget.contains(e.relatedTarget) && setOverId(null),
-                    onDrop: (e) => {
-                      e.preventDefault();
-                      onDropBlock(p.page_id);
-                    },
-                  }
-                : {})}
-            >
-              <Handle />
-              {divider ? (
-                // A divider: its label, typed in place (empty: just a line).
-                <span className="item-main divider-main">
-                  <input
-                    className="divider-label"
-                    value={p.title || ""}
-                    placeholder="Line (or type a label)"
-                    aria-label="Divider label"
-                    maxLength={100}
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
-                    onChange={(e) => onRenameDivider(p.page_id, e.target.value)}
-                  />
-                  <span className="divider-line" aria-hidden="true" />
-                </span>
-              ) : (
-                <button type="button" className="item-main" aria-current={p.page_id === pageId || undefined} onClick={() => onSelectPage(p.page_id)}>
-                  <span>{pageName(p)}</span>
-                  <small>
-                    {p.link ? `↗ ${p.link}` : `/${p.path}`}
-                    {p.showInNav === false ? " · not in the menu" : ""}
-                  </small>
-                </button>
-              )}
-              <RowMenu
-                label={divider ? "Divider options" : `Options for ${pageName(p)}`}
-                items={[
-                  !divider && { label: "Page settings", onClick: () => onPageSettings(p.page_id) },
-                  { label: "Move up", disabled: i === 0, onClick: () => onMovePage(p.page_id, -1) },
-                  { label: "Move down", disabled: i === all.length - 1, onClick: () => onMovePage(p.page_id, 1) },
-                  child && { label: "Move out of the sub-menu", onClick: () => onToggleChild(p.page_id) },
-                  !child && canIndent && { label: `Put under “${pageName(above)}”`, onClick: () => onToggleChild(p.page_id) },
-                  {
-                    label: divider ? "Delete divider" : "Delete page",
-                    danger: true,
-                    disabled: p.path === "" && !divider,
-                    title: p.path === "" && !divider ? "The home page can't be deleted" : undefined,
-                    onClick: () => onDeletePage(p.page_id),
-                  },
-                ]}
-              />
-            </li>
-          );
-        })}
+        {all.map((p, i) => (
+          <PageRow key={p.page_id} p={p} i={i} all={all} pageId={pageId} drag={drag} setDrag={setDrag} overId={overId} setOverId={setOverId} blockDragged={blockDragged}
+            actions={{ onSelectPage, onPageSettings, onDeletePage, onMovePage, onMovePageTo, onRenameDivider, onToggleChild, onDropBlock }} />
+        ))}
       </ul>
       <div className="page-list-add">
         <button type="button" className="btn btn-sm" onClick={onAddPage}>

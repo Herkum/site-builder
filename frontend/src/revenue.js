@@ -74,6 +74,72 @@ function chargeSource(e, { programs, registrations, schedules }) {
   return { key: "other", name: "Other bills", type: "Bills" };
 }
 
+const AHEAD = { key: "ahead", name: "Paid ahead (not used yet)", type: "Credit" };
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const byDue = (a, b) => byText(a.due_date || a.date, b.due_date || b.date) || (a.created_at || 0) - (b.created_at || 0);
+const byDay = (a, b) => byText(a.date, b.date) || (a.created_at || 0) - (b.created_at || 0);
+
+// Gifts and store sales: outside every family's balance. True if `e` is one.
+function countGift(e, row, within) {
+  if (e.kind === "donation") {
+    const source = e.purpose === "support" ? { key: "support", name: "Support payments", type: "Giving" } : { key: "donation", name: "Donations", type: "Giving" };
+    if (within(e.date)) row(source).received_cents += e.amount_cents;
+    return true;
+  }
+  if (e.kind === "sale") {
+    if (within(e.date)) row({ key: "sale", name: "Store sales", type: "Store" }).received_cents += e.amount_cents;
+    return true;
+  }
+  return false;
+}
+
+// Money back: what was paid ahead first, then the last covered.
+function refund(e, used, count) {
+  let left = e.amount_cents;
+  while (left > 0 && used.length) {
+    const last = used.at(-1);
+    const cents = Math.min(left, last.cents);
+    if (last.charge) last.charge.left += cents;
+    count(last.charge?.source || AHEAD, "payment", -cents, e.date);
+    last.cents -= cents;
+    left -= cents;
+    if (!last.cents) used.pop();
+  }
+}
+
+// A payment or credit covers the oldest charges left; the rest is paid ahead.
+function cover(e, charges, used, count) {
+  let left = e.amount_cents;
+  for (const charge of charges) {
+    const cents = Math.min(left, charge.left);
+    if (cents <= 0) continue;
+    charge.left -= cents;
+    left -= cents;
+    count(charge.source, e.kind, cents, e.date);
+    used.push({ charge, kind: e.kind, cents });
+  }
+  if (left > 0) {
+    if (e.kind === "payment") count(AHEAD, "payment", left, e.date);
+    used.push({ charge: null, kind: e.kind, cents: left });
+  }
+}
+
+// One family's entries onto the sources' rows.
+function familyRevenue(own, club, row, within) {
+  const charges = own.filter((e) => e.kind === "charge").sort(byDue)
+    .map((e) => ({ source: row(chargeSource(e, club)), left: e.amount_cents, e }));
+  for (const c of charges) if (within(c.e.date)) c.source.billed_cents += c.e.amount_cents;
+  const used = []; // { charge or null (paid ahead), kind, cents }, in order
+  const count = (source, kind, cents, date) => {
+    if (within(date)) row(source)[kind === "payment" ? "received_cents" : "credited_cents"] += cents;
+  };
+  for (const e of own.filter((x) => x.kind !== "charge").sort(byDay)) {
+    if (e.kind === "refund") refund(e, used, count);
+    else cover(e, charges, used, count);
+  }
+  for (const c of charges) c.source.owed_cents += c.left;
+}
+
 // What each source billed and brought in from `from` to `to`. A family's
 // payments cover its charges oldest first, as the Lambda's `statement` does,
 // so a payment counts for the program whose charge it covered, on the day it
@@ -85,56 +151,12 @@ export function revenue(entries, club, [from, to]) {
     if (!rows.has(s.key)) rows.set(s.key, { ...s, billed_cents: 0, credited_cents: 0, received_cents: 0, owed_cents: 0 });
     return rows.get(s.key);
   };
-  const AHEAD = { key: "ahead", name: "Paid ahead (not used yet)", type: "Credit" };
   const byFamily = new Map();
   for (const e of entries) {
-    if (e.voided_at) continue;
-    if (e.kind === "donation") {
-      if (within(e.date)) row(e.purpose === "support" ? { key: "support", name: "Support payments", type: "Giving" } : { key: "donation", name: "Donations", type: "Giving" }).received_cents += e.amount_cents;
-    } else if (e.kind === "sale") {
-      if (within(e.date)) row({ key: "sale", name: "Store sales", type: "Store" }).received_cents += e.amount_cents;
-    } else byFamily.set(e.family_id, [...(byFamily.get(e.family_id) || []), e]);
+    if (e.voided_at || countGift(e, row, within)) continue;
+    byFamily.set(e.family_id, [...(byFamily.get(e.family_id) || []), e]);
   }
-  const by = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  for (const own of byFamily.values()) {
-    const charges = own.filter((e) => e.kind === "charge")
-      .sort((a, b) => by(a.due_date || a.date, b.due_date || b.date) || (a.created_at || 0) - (b.created_at || 0))
-      .map((e) => ({ source: row(chargeSource(e, club)), left: e.amount_cents, e }));
-    for (const c of charges) if (within(c.e.date)) c.source.billed_cents += c.e.amount_cents;
-    const used = []; // { charge or null (paid ahead), kind, cents }, in order
-    const count = (source, kind, cents, date) => {
-      if (within(date)) source[kind === "payment" ? "received_cents" : "credited_cents"] += cents;
-    };
-    for (const e of own.filter((x) => x.kind !== "charge").sort((a, b) => by(a.date, b.date) || (a.created_at || 0) - (b.created_at || 0))) {
-      let left = e.amount_cents;
-      if (e.kind === "refund") {
-        // Money back: what was paid ahead first, then the last covered.
-        while (left > 0 && used.length) {
-          const last = used.at(-1);
-          const cents = Math.min(left, last.cents);
-          if (last.charge) last.charge.left += cents;
-          count(last.charge?.source || row(AHEAD), "payment", -cents, e.date);
-          last.cents -= cents;
-          left -= cents;
-          if (!last.cents) used.pop();
-        }
-        continue;
-      }
-      for (const charge of charges) {
-        const cents = Math.min(left, charge.left);
-        if (cents <= 0) continue;
-        charge.left -= cents;
-        left -= cents;
-        count(charge.source, e.kind, cents, e.date);
-        used.push({ charge, kind: e.kind, cents });
-      }
-      if (left > 0) {
-        if (e.kind === "payment") count(row(AHEAD), "payment", left, e.date);
-        used.push({ charge: null, kind: e.kind, cents: left });
-      }
-    }
-    for (const c of charges) c.source.owed_cents += c.left;
-  }
+  for (const own of byFamily.values()) familyRevenue(own, club, row, within);
   return [...rows.values()].filter((r) => r.billed_cents || r.received_cents || r.credited_cents || r.owed_cents)
     .sort((a, b) => b.received_cents - a.received_cents || b.billed_cents - a.billed_cents || a.name.localeCompare(b.name));
 }

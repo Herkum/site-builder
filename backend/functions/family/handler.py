@@ -254,74 +254,23 @@ def _update_family(site_id, family, kids, body, email):
     hand someone the family's access); sign-in settings and teams are
     admins'."""
     if body.get("family_revision", family.get("family_revision")) != family.get("family_revision"):
-        return common.json_response(409, {"error": "Family contacts changed. Reload before editing."})
+        raise common.Conflict("Family contacts changed. Reload before editing.")
     original = dict(family)
-    parent = body.get("parent", {})
     contacts = family.get("contacts") or []
-    edits = body.get("contacts", [{} for _ in contacts])
-    removed = body.get("remove_contacts") or []
-    added = body.get("add_contacts") or []
-    new_kids = body.get("add_children") or []
-    if (not isinstance(parent, dict) or not isinstance(edits, list) or len(edits) != len(contacts)
-            or not all(isinstance(c, dict) for c in edits)
-            or not isinstance(removed, list) or not all(isinstance(i, int) and 0 <= i < len(contacts) for i in removed)
-            or not isinstance(added, list) or not all(isinstance(c, dict) for c in added)
-            or not isinstance(new_kids, list) or not all(isinstance(c, dict) for c in new_kids)):
-        return common.json_response(400, {"error": "Reload the family before editing contacts."})
-    head = is_head(family, email)
-    people_before = [family["parent"], *contacts]
-    for index, changes in enumerate([parent, *edits]):
-        # The original parent sets every contact's relationship (a pick list:
-        # it decides who sees the statement); the rest is each person's own.
-        relationship = "relationship" in changes and str(changes["relationship"] or "").strip() != str(
-            people_before[index].get("relationship") or "").strip()
-        if relationship and not head:
-            return common.json_response(403, {"error": f"Only {family['parent'].get('name') or 'the family’s main parent'} sets relationships."})
-        others = {k for k in changes if k != "relationship"}
-        if others and not may_edit_person(family, index, email):
-            return common.json_response(403, {"error": "Each person manages their own details. Ask them to sign in and change them."})
-    if not head and (added or new_kids or any(not may_edit_person(family, i + 1, email) for i in removed)):
-        return common.json_response(403, {"error": f"Only {family['parent'].get('name') or 'the family’s main parent'} adds or removes "
-                                            "people here. You can remove yourself."})
+    parent, edits, removed, added, new_kids = _family_changes(body, contacts)
+    _check_family_rights(family, email, [parent, *edits], removed, added or new_kids)
     people = [dict(family["parent"]), *(dict(c) for c in contacts)]
     for person, changes in zip(people, [parent, *edits]):
-        for field, limit in (("phone", 40), ("name", 100), ("relationship", 30), ("contact_email", 254)):
-            if field in changes:
-                value = str(changes[field] or "").strip()[:limit]
-                if field == "contact_email" and value and not common.EMAIL_RE.fullmatch(value):
-                    return common.json_response(400, {"error": "Check the contact email."})
-                if field == "relationship":
-                    try:
-                        value = common.clean_relationship(value, person.get("relationship"))
-                    except ValueError as e:
-                        return common.json_response(400, {"error": str(e)})
-                person[field] = value
-        if "hide_contact" in changes:
-            person["hide_contact"] = changes["hide_contact"] is True
-        person.update(common.guardian_extras(changes, person))
+        _apply_person(person, changes)
     kept = [c for i, c in enumerate(people[1:]) if i not in set(removed)]
     try:
         kept += [_new_contact(c) for c in added]
         children = [_new_child(site_id, c) for c in new_kids]
     except ValueError as e:
-        return common.json_response(400, {"error": str(e)})
-    # Up to 3; a family that had more from before keeps them but can't add.
-    if len(kept) > max(common.MAX_CONTACTS, len(contacts)):
-        return common.json_response(400, {"error": f"A family can have up to {common.MAX_CONTACTS} other contacts."})
-    if common.spouse_count(kept) > max(common.MAX_SPOUSES, common.spouse_count(contacts)):
-        return common.json_response(400, {"error": "A family can have one Spouse; the other contacts are someone else."})
-    emails = [e.lower() for e in [people[0].get("email"), *(c.get("email") for c in kept)] if e]
-    if len(set(emails)) != len(emails):
-        return common.json_response(400, {"error": "Each person in a family needs their own email."})
-    names = {(str(k.get("first_name", "")).lower(), str(k.get("last_name", "")).lower()) for k in kids}
-    for child in children:
-        name = (child["first_name"].lower(), child["last_name"].lower())
-        if name in names:
-            return common.json_response(400, {"error": f"{child['first_name']} is already in your family."})
-        names.add(name)
+        raise common.Bad(str(e)) from None
+    _check_people(people[0], kept, contacts)
+    _check_children(kids, children, family)
     player_ids = common.family_players(family)
-    if len(player_ids) + len(children) > common.MAX_PLAYERS:
-        return common.json_response(400, {"error": "Ask the club to add more children."})
     family.update(parent=people[0], contacts=kept, updated_at=common.now_ms(), updated_by=email)
     if children:
         family["player_ids"] = player_ids + [c["player_id"] for c in children]
@@ -331,6 +280,84 @@ def _update_family(site_id, family, kids, body, email):
     if error:
         return error
     return common.json_response(200, {**_family_view(family), "added_children": [_child_view(c, _today()) for c in children]})
+
+
+def _family_changes(body, contacts):
+    """(parent edits, contact edits, removed indexes, added contacts, added
+    children), checked for shape."""
+    parent = body.get("parent", {})
+    edits = body.get("contacts", [{} for _ in contacts])
+    removed = body.get("remove_contacts") or []
+    added = body.get("add_contacts") or []
+    new_kids = body.get("add_children") or []
+    if (not isinstance(parent, dict) or not isinstance(edits, list) or len(edits) != len(contacts)
+            or not all(isinstance(c, dict) for c in edits)
+            or not isinstance(removed, list) or not all(isinstance(i, int) and 0 <= i < len(contacts) for i in removed)
+            or not isinstance(added, list) or not all(isinstance(c, dict) for c in added)
+            or not isinstance(new_kids, list) or not all(isinstance(c, dict) for c in new_kids)):
+        raise common.Bad("Reload the family before editing contacts.")
+    return parent, edits, removed, added, new_kids
+
+
+def _check_family_rights(family, email, changes_by_person, removed, adding):
+    """Each person edits their own details; the original parent sets
+    relationships (a pick list: it decides who sees the statement), adds
+    and removes people. Anyone may remove themselves."""
+    head = is_head(family, email)
+    main = family["parent"].get("name") or "the family’s main parent"
+    people_before = [family["parent"], *(family.get("contacts") or [])]
+    for index, changes in enumerate(changes_by_person):
+        relationship = "relationship" in changes and str(changes["relationship"] or "").strip() != str(
+            people_before[index].get("relationship") or "").strip()
+        if relationship and not head:
+            raise common.Forbidden(f"Only {main} sets relationships.")
+        if {k for k in changes if k != "relationship"} and not may_edit_person(family, index, email):
+            raise common.Forbidden("Each person manages their own details. Ask them to sign in and change them.")
+    if not head and (adding or any(not may_edit_person(family, i + 1, email) for i in removed)):
+        raise common.Forbidden(f"Only {main} adds or removes people here. You can remove yourself.")
+
+
+def _apply_person(person, changes):
+    """One person's own fields from `changes`."""
+    for field, limit in (("phone", 40), ("name", 100), ("relationship", 30), ("contact_email", 254)):
+        if field not in changes:
+            continue
+        value = str(changes[field] or "").strip()[:limit]
+        if field == "contact_email" and value and not common.EMAIL_RE.fullmatch(value):
+            raise common.Bad("Check the contact email.")
+        if field == "relationship":
+            try:
+                value = common.clean_relationship(value, person.get("relationship"))
+            except ValueError as e:
+                raise common.Bad(str(e)) from None
+        person[field] = value
+    if "hide_contact" in changes:
+        person["hide_contact"] = changes["hide_contact"] is True
+    person.update(common.guardian_extras(changes, person))
+
+
+def _check_people(parent, kept, contacts):
+    """Up to 3 contacts (a family that had more from before keeps them but
+    can't add), one Spouse, an email each."""
+    if len(kept) > max(common.MAX_CONTACTS, len(contacts)):
+        raise common.Bad(f"A family can have up to {common.MAX_CONTACTS} other contacts.")
+    if common.spouse_count(kept) > max(common.MAX_SPOUSES, common.spouse_count(contacts)):
+        raise common.Bad("A family can have one Spouse; the other contacts are someone else.")
+    emails = [e.lower() for e in [parent.get("email"), *(c.get("email") for c in kept)] if e]
+    if len(set(emails)) != len(emails):
+        raise common.Bad("Each person in a family needs their own email.")
+
+
+def _check_children(kids, children, family):
+    """New children: not a name the family has, within the limit."""
+    names = {(str(k.get("first_name", "")).lower(), str(k.get("last_name", "")).lower()) for k in kids}
+    for child in children:
+        name = (child["first_name"].lower(), child["last_name"].lower())
+        if name in names:
+            raise common.Bad(f"{child['first_name']} is already in your family.")
+        names.add(name)
+    if len(common.family_players(family)) + len(children) > common.MAX_PLAYERS:
+        raise common.Bad("Ask the club to add more children.")
 
 
 def _joined_today(email, since):

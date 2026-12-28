@@ -492,6 +492,84 @@ function Box({ title, tip, className = "", children }) {
   );
 }
 
+// Payments or the store, on their own: the rest is sent as last saved, so
+// a draft in the other tabs isn't.
+async function saveClubList(site, key, list, onSaved) {
+  let saved;
+  try {
+    saved = await api.updateSite(site.site_id, { ...clubIdentity(site), info: { ...site.info, [key]: list }, base_info_updated_at: site.info_updated_at ?? null });
+  } catch (e) {
+    if (e.status === 409 && e.data?.conflict) {
+      throw new Error(`Club Info was changed ${e.data.updated_by ? `by ${e.data.updated_by}` : "in another window"} since you opened it. Reload the page, then try again.`, { cause: e });
+    }
+    throw e;
+  }
+  if (list.length && !Array.isArray(saved.info?.[key])) throw new Error("The server didn't keep this: it needs the latest deploy.");
+  onSaved(saved);
+  if (key === "store" && list.some((item, i) => choices(item).length !== choices(saved.info.store[i] || {}).length)) {
+    throw new Error("Saved, but without its sizes, colors or dates: they need the latest backend deploy. You can close this window.");
+  }
+}
+
+const LOCKED = {
+  payments: "Only Admins change payment methods, since this is where families send money.",
+  store: "Only Admins change the store, since it sets prices.",
+};
+
+// Web & social: the website, social accounts and analytics.
+function LinksPanel({ values, editInfo }) {
+  return (
+    <>
+      <Box title="Website">
+        <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
+      </Box>
+      <Box title="Social accounts" className="info-thirds" tip="Enter an account name or paste a profile link. Leave unused accounts blank.">
+        <div className="field-grid">
+          {SOCIAL_FIELDS.map((field) => (
+            <SocialAccount
+              key={field.name}
+              field={field}
+              value={values[field.name] || ""}
+              onChange={(url) => editInfo({ [field.name]: url })}
+            />
+          ))}
+        </div>
+      </Box>
+      <Box title="Visitor analytics"
+        tip="Optional. Added to the published site only; the site's Cookie policy then says which are on. Some places require a cookie-consent banner for these: check with the club's advisor before turning them on.">
+        <FieldList fields={ANALYTICS_FIELDS} values={values} onChange={editInfo} />
+      </Box>
+    </>
+  );
+}
+
+// The bar at the bottom while the draft has changes: Save, an error, a
+// conflict, or "Saved".
+function SaveBar({ changed, error, message, conflictBy, busy, save }) {
+  let body;
+  if (message && !changed && !error) {
+    body = <span role="status">{message}</span>;
+  } else if (conflictBy !== null) {
+    body = (
+      <>
+        <span role="alert">
+          Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren&apos;t saved.
+        </span>
+        <button type="button" className="btn" disabled={busy} onClick={() => save(true)}>Save mine anyway</button>
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload to see theirs</button>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {error ? <span className="error-text" role="alert">{error}</span> : <span>Unsaved changes</span>}
+        <button type="button" className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
+      </>
+    );
+  }
+  return <section className="settings-save" aria-label="Unsaved changes">{body}</section>;
+}
+
 // In Home's look. Payments and Store save each change as it's made; the
 // rest is one draft, saved from the bar that shows while it has changes.
 // canEditPayments: admins only (where families send money).
@@ -573,24 +651,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     }
   }
 
-  // Payments or the store, on their own: the rest is sent as last saved, so
-  // a draft in the other tabs isn't.
-  async function saveList(key, list) {
-    let saved;
-    try {
-      saved = await api.updateSite(site.site_id, { ...clubIdentity(site), info: { ...site.info, [key]: list }, base_info_updated_at: site.info_updated_at ?? null });
-    } catch (e) {
-      if (e.status === 409 && e.data?.conflict) {
-        throw new Error(`Club Info was changed ${e.data.updated_by ? `by ${e.data.updated_by}` : "in another window"} since you opened it. Reload the page, then try again.`, { cause: e });
-      }
-      throw e;
-    }
-    if (list.length && !Array.isArray(saved.info?.[key])) throw new Error("The server didn't keep this: it needs the latest deploy.");
-    onSaved(saved);
-    if (key === "store" && list.some((item, i) => choices(item).length !== choices(saved.info.store[i] || {}).length)) {
-      throw new Error("Saved, but without its sizes, colors or dates: they need the latest backend deploy. You can close this window.");
-    }
-  }
+  const saveList = (key, list) => saveClubList(site, key, list, onSaved);
 
   const { payments = [], store = [] } = site.info || {};
   const mark = (key, count) => (changes[key] ? "Unsaved" : count);
@@ -638,31 +699,13 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
           </div>
         </div>
         <div {...panel("links")}>
-          <Box title="Website">
-            <FieldList fields={WEBSITE_FIELDS} values={values} onChange={editInfo} />
-          </Box>
-          <Box title="Social accounts" className="info-thirds" tip="Enter an account name or paste a profile link. Leave unused accounts blank.">
-            <div className="field-grid">
-              {SOCIAL_FIELDS.map((field) => (
-                <SocialAccount
-                  key={field.name}
-                  field={field}
-                  value={values[field.name] || ""}
-                  onChange={(url) => editInfo({ [field.name]: url })}
-                />
-              ))}
-            </div>
-          </Box>
-          <Box title="Visitor analytics"
-            tip="Optional. Added to the published site only; the site's Cookie policy then says which are on. Some places require a cookie-consent banner for these: check with the club's advisor before turning them on.">
-            <FieldList fields={ANALYTICS_FIELDS} values={values} onChange={editInfo} />
-          </Box>
+          <LinksPanel values={values} editInfo={editInfo} />
         </div>
-        {!canEditPayments && (tab === "payments" || tab === "store") && (
+        {!canEditPayments && LOCKED[tab] ? (
           <section className="home-needs info-locked">
-            <p>{tab === "payments" ? "Only Admins change payment methods, since this is where families send money." : "Only Admins change the store, since it sets prices."}</p>
+            <p>{LOCKED[tab]}</p>
           </section>
-        )}
+        ) : null}
         <div {...panel("policies")}>
           <Box title="Club terms"
             tip="Every page's footer also links to Site Builder's privacy and cookie policies, which Site Builder writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
@@ -670,24 +713,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
           </Box>
         </div>
       </div>
-      {changed || error || message ? <section className="settings-save" aria-label="Unsaved changes">
-          {message && !changed && !error ? (
-            <span role="status">{message}</span>
-          ) : conflictBy !== null ? (
-            <>
-              <span role="alert">
-                Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren&apos;t saved.
-              </span>
-              <button type="button" className="btn" disabled={busy} onClick={() => save(true)}>Save mine anyway</button>
-              <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload to see theirs</button>
-            </>
-          ) : (
-            <>
-              {error ? <span className="error-text" role="alert">{error}</span> : <span>Unsaved changes</span>}
-              <button type="button" className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
-            </>
-          )}
-        </section> : null}
+      {changed || error || message ? <SaveBar changed={changed} error={error} message={message} conflictBy={conflictBy} busy={busy} save={save} /> : null}
     </div>
   );
 }

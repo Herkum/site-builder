@@ -1,10 +1,11 @@
 // Coach (docs/workflows/coach.md).
 import { test, expect, homeToolLabels, shows } from "../fixtures.js";
+import { byText } from "../support.js";
 
 test.describe("Coach", () => {
   test("Home: their teams' tools", async ({ as, page }) => {
     await as("coach");
-    expect(await homeToolLabels(page)).toEqual(["Content", "Messages", "Players", "Team Albums", "Teams", "Volunteer Sign-up"].sort());
+    expect(await homeToolLabels(page)).toEqual(["Content", "Messages", "Players", "Team Albums", "Teams", "Volunteer Sign-up"].sort(byText));
   });
 
   test("03 reads the club's teams (edits only their own: backend/tests)", async ({ as, open, page }) => {

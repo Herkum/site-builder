@@ -135,22 +135,29 @@ def _clean_level(raw):
         return None, f"Up to {MAX_BENEFITS} benefits per level."
     if benefits:
         level["benefits"] = benefits
+    error = _level_numbers(level, raw)
+    return (None, error) if error else (level, None)
+
+
+def _level_numbers(level, raw):
+    """A level's limits, price and dates onto `level`; returns an error or None."""
+    name = level["name"] or "A level"
     for field, top in LEVEL_NUMBERS.items():
         value = raw.get(field)
         if value is None or value == "":
             continue
         if isinstance(value, bool) or not isinstance(value, (int, Decimal)) or not 0 <= value <= top:
-            return None, f"{level['name'] or 'A level'}: {field.replace('_', ' ')} must be a whole number from 0 to {top}."
+            return f"{name}: {field.replace('_', ' ')} must be a whole number from 0 to {top}."
         level[field] = int(value)
     for field in DATE_FIELDS:
         value = str(raw.get(field) or "").strip()
         if value:
             if not _iso_date(value):
-                return None, f"{level['name'] or 'A level'}: dates look like 2026-09-01."
+                return f"{name}: dates look like 2026-09-01."
             level[field] = value
     if level.get("start_date") and level.get("end_date") and level["end_date"] < level["start_date"]:
-        return None, f"{level['name'] or 'A level'}: the end date can't be before the start date."
-    return level, None
+        return f"{name}: the end date can't be before the start date."
+    return None
 
 
 def _clean_levels(raw, before):

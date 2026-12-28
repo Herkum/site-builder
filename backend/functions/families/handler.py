@@ -49,27 +49,9 @@ def _apply_fields(family, body, site_id):
             family["parent"]["hide_contact"] = body["parent"].get("hide_contact") is True
             family["parent"].update(common.guardian_extras(body["parent"], previous))
         if "contacts" in body:
-            contacts = body.get("contacts") or []
-            # Up to 3; a family that had more from before keeps them but can't add.
-            limit = max(common.MAX_CONTACTS, len(family.get("contacts") or []))
-            if not isinstance(contacts, list) or len(contacts) > limit or not all(isinstance(c, dict) for c in contacts):
-                return f"Up to {common.MAX_CONTACTS} other contacts."
-            cleaned = []
-            old_contacts = family.get("contacts") or []
-            for i, c in enumerate(contacts):
-                entry = _person(c, old_contacts[i] if i < len(old_contacts) else None)
-                if not any(entry.values()):
-                    continue
-                entry["notify"] = c.get("notify") is True
-                entry["can_sign_in"] = c.get("can_sign_in") is True
-                entry["hide_contact"] = c.get("hide_contact") is True
-                entry.update(common.guardian_extras(c))
-                if entry["can_sign_in"] and not entry["email"]:
-                    return f"{entry['name'] or 'A contact'} needs an email to sign in."
-                cleaned.append(entry)
-            if common.spouse_count(cleaned) > max(common.MAX_SPOUSES, common.spouse_count(old_contacts)):
-                return "One Spouse at most; the other contacts are someone else."
-            family["contacts"] = cleaned
+            error = _apply_contacts(family, body.get("contacts") or [])
+            if error:
+                return error
         # Older rows kept `children` [{player_ids}].
         if "children" in family:
             family["player_ids"] = common.family_players(family)
@@ -96,6 +78,32 @@ def _apply_fields(family, body, site_id):
     emails = [e for e in [parent.get("email")] + [c["email"] for c in family.get("contacts") or []] if e]
     if len({e.lower() for e in emails}) != len(emails):
         return "Each person in a family needs their own email."
+    return None
+
+
+def _apply_contacts(family, contacts):
+    """The other contacts (raises ValueError from _person); returns an error
+    or None. Up to 3; a family that had more from before keeps them but
+    can't add."""
+    old_contacts = family.get("contacts") or []
+    limit = max(common.MAX_CONTACTS, len(old_contacts))
+    if not isinstance(contacts, list) or len(contacts) > limit or not all(isinstance(c, dict) for c in contacts):
+        return f"Up to {common.MAX_CONTACTS} other contacts."
+    cleaned = []
+    for i, c in enumerate(contacts):
+        entry = _person(c, old_contacts[i] if i < len(old_contacts) else None)
+        if not any(entry.values()):
+            continue
+        entry["notify"] = c.get("notify") is True
+        entry["can_sign_in"] = c.get("can_sign_in") is True
+        entry["hide_contact"] = c.get("hide_contact") is True
+        entry.update(common.guardian_extras(c))
+        if entry["can_sign_in"] and not entry["email"]:
+            return f"{entry['name'] or 'A contact'} needs an email to sign in."
+        cleaned.append(entry)
+    if common.spouse_count(cleaned) > max(common.MAX_SPOUSES, common.spouse_count(old_contacts)):
+        return "One Spouse at most; the other contacts are someone else."
+    family["contacts"] = cleaned
     return None
 
 

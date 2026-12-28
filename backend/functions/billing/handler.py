@@ -385,43 +385,22 @@ def _create(site, email, body):
     site_id = site["site_id"]
     kind = body.get("kind")
     if kind not in KINDS:
-        return common.json_response(400, {"error": "Choose a charge, a payment, a credit, a donation or a refund."})
+        raise common.Bad("Choose a charge, a payment, a credit, a donation or a refund.")
     amount = common.cents(body.get("amount_cents"))
     if amount is None:
-        return common.json_response(400, {"error": "Enter an amount up to $100,000."})
+        raise common.Bad("Enter an amount up to $100,000.")
     date = str(body.get("date") or common.club_today(site))
     if not common.valid_date(date):
-        return common.json_response(400, {"error": "Choose a date."})
+        raise common.Bad("Choose a date.")
     description = str(body.get("description") or "").strip()[:200]
     entry = {"kind": kind, "amount_cents": amount, "date": date, "description": description,
              "note": str(body.get("note") or "").strip()[:1000], "created_at": common.now_ms(), "created_by": email}
     if kind == "charge":
-        if not description:
-            return common.json_response(400, {"error": "Say what the charge is for, like \"Spring uniform\"."})
-        due = str(body.get("due_date") or "")
-        if due and not common.valid_date(due):
-            return common.json_response(400, {"error": "Choose a valid due date."})
-        entry["due_date"] = due
-        targets, skipped, error = _targets(site_id, body)
+        targets, skipped, error = _charge_targets(site_id, entry, body)
     else:
-        if kind in ("payment", "donation", "refund"):
-            method = body.get("method") or "other"
-            if method not in METHODS:
-                return common.json_response(400, {"error": "Choose how it was paid." if kind != "refund" else "Choose how it was refunded."})
-            entry.update(method=method, reference=str(body.get("reference") or "").strip()[:100])
-        if kind == "refund":
-            if body.get("registration_id"):
-                entry["registration_id"] = str(body["registration_id"])[:64]
-            credit = -_balance(site, str(body.get("family_id") or ""))
-            if amount > credit:
-                return common.json_response(400, {"error": f"Refund at most the family's credit ({_dollars(max(credit, 0))})."})
-        elif kind == "credit" and not description:
-            return common.json_response(400, {"error": "Say what the credit is for, like \"Sibling discount\"."})
-        if body.get("team_id") or body.get("all") is True:
-            return common.json_response(400, {"error": "Payments, credits, donations and refunds go to one family."})
-        targets, skipped, error = _targets(site_id, {"family_id": body.get("family_id")})
+        targets, skipped, error = _family_entry(site, entry, body)
     if error:
-        return common.json_response(400, {"error": error})
+        raise common.Bad(error)
     batch = uuid.uuid4().hex if len(targets) > 1 else ""
     made = []
     with db.ledger.batch_writer() as writer:
@@ -434,6 +413,40 @@ def _create(site, email, body):
             writer.put_item(Item=row)
             made.append({k: v for k, v in row.items() if k != "site_id"})
     return common.json_response(201, {"entries": made, "skipped": skipped})
+
+
+def _charge_targets(site_id, entry, body):
+    """A charge: its due date, and who it goes to (a family, a team's
+    families or every family)."""
+    if not entry["description"]:
+        raise common.Bad("Say what the charge is for, like \"Spring uniform\".")
+    due = str(body.get("due_date") or "")
+    if due and not common.valid_date(due):
+        raise common.Bad("Choose a valid due date.")
+    entry["due_date"] = due
+    return _targets(site_id, body)
+
+
+def _family_entry(site, entry, body):
+    """A payment, credit, donation or refund: to one family; how it was paid
+    (or refunded); a refund at most the family's credit."""
+    kind = entry["kind"]
+    if kind in ("payment", "donation", "refund"):
+        method = body.get("method") or "other"
+        if method not in METHODS:
+            raise common.Bad("Choose how it was paid." if kind != "refund" else "Choose how it was refunded.")
+        entry.update(method=method, reference=str(body.get("reference") or "").strip()[:100])
+    if kind == "refund":
+        if body.get("registration_id"):
+            entry["registration_id"] = str(body["registration_id"])[:64]
+        credit = -_balance(site, str(body.get("family_id") or ""))
+        if entry["amount_cents"] > credit:
+            raise common.Bad(f"Refund at most the family's credit ({_dollars(max(credit, 0))}).")
+    elif kind == "credit" and not entry["description"]:
+        raise common.Bad("Say what the credit is for, like \"Sibling discount\".")
+    if body.get("team_id") or body.get("all") is True:
+        raise common.Bad("Payments, credits, donations and refunds go to one family.")
+    return _targets(site["site_id"], {"family_id": body.get("family_id")})
 
 
 def _update(site, email, entry_id, body):
