@@ -100,6 +100,7 @@ const PATHS = {
   cart: <path d="M3 4h2l2.5 11h10L20 7H6M9 20h.01M17 20h.01" />,
   refresh: <path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6" />,
   open: <path d="M5 12h14M13 6l6 6-6 6" />,
+  external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
   users: <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M19 15a7 7 0 0 1 3 6" />,
   shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
   clipboard: <path d="M6 4h12v17H6zM9 2h6v4H9zM9 14l2 2 4-4" />,

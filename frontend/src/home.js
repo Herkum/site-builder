@@ -193,8 +193,9 @@ export function addDays(iso, days) {
 const lastDay = (e) => (e.end_date > e.date ? e.end_date : e.date);
 
 // Monday to Sunday around `today`; an event of several days is on each.
-export function weekDays(events, today) {
-  const monday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+// `from`: a day in the week to show (another week: Home's arrows).
+export function weekDays(events, today, from = today) {
+  const monday = addDays(from, -((new Date(`${from}T00:00:00Z`).getUTCDay() + 6) % 7));
   return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map((date) => ({
     date,
     today: date === today,

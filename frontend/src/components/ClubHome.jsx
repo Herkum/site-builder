@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   MY_CLUBS, addDays, api, bandColors, clubRoles, eventDetail, eventTitle, homeTools, mySchedule,
-  publishedUrl, scheduleSources, taskRows, timeRange, todayIso, toolGroups, upcoming, weekDays, workspaceHref,
+  scheduleSources, taskRows, timeRange, todayIso, toolGroups, upcoming, weekDays, workspaceHref,
 } from "../common.js";
 import { Icon } from "./ui.js";
 
@@ -43,10 +43,10 @@ function useSchedule(site, email) {
 }
 
 // Monday to Sunday, for roles that run every team's schedule.
-function WeekStrip({ events, today }) {
+function WeekStrip({ events, today, from }) {
   return (
     <ol className="home-week">
-      {weekDays(events, today).map((d) => (
+      {weekDays(events, today, from).map((d) => (
         <li key={d.date} className={d.today ? "today" : ""}>
           <div className="home-day">
             <strong>{day(d.date, { day: "numeric" })}</strong>
@@ -65,12 +65,14 @@ function WeekStrip({ events, today }) {
   );
 }
 
-function EventCards({ events, today, limit, className = "" }) {
-  const { soon, next } = upcoming(events, today);
+// The 7 days from `from` (today, or a week the arrows moved to).
+function EventCards({ events, today, from = today, limit, className = "" }) {
+  const { soon, next } = upcoming(events, from);
+  const span = from === today ? "in the next 7 days" : "that week";
   if (!soon.length) {
     return (
       <p className={`home-quiet ${className}`}>
-        Nothing in the next 7 days.{next ? ` Next: ${eventTitle(next, true)}, ${eventWhen(next, today)}.` : null}
+        Nothing {span}.{next ? ` Next: ${eventTitle(next, true)}, ${eventWhen(next, today)}.` : null}
       </p>
     );
   }
@@ -83,7 +85,7 @@ function EventCards({ events, today, limit, className = "" }) {
           <span>{eventDetail(e)}</span>
         </li>
       ))}
-      {soon.length > limit && <li className="home-events-more">{soon.length - limit} more in the next 7 days</li>}
+      {soon.length > limit && <li className="home-events-more">{soon.length - limit} more {span}</li>}
     </ul>
   );
 }
@@ -207,13 +209,6 @@ function Tools({ site, tools, coached }) {
   );
 }
 
-function PublishStatus({ site }) {
-  if (site.takedown) return <>Website taken down{site.takedown.reason ? `: ${site.takedown.reason}` : ""}</>;
-  if (site.approval === "pending") return <>Waiting for approval. You can build the website now and publish it once Site Builder approves the club.</>;
-  if (!site.published_at) return <>Website not published yet</>;
-  return <>Website live, last published {new Date(Number(site.published_at)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</>;
-}
-
 // Stopped for not renewing (the club list's `stopped`): its website is
 // offline and nobody gets in until a Club Manager renews it in My Clubs.
 function StoppedClub({ site }) {
@@ -253,43 +248,54 @@ function ClubHomeLive({ site, email }) {
   const { clubWide, staff, family } = scheduleSources(site);
   // The browser's day, as the schedule's times are (format.js localRow).
   const today = todayIso();
-  const pages = tools.find((t) => t.action === "pages");
+  // Weeks the arrows moved: 0 = this one, 1 = next, -1 = last.
+  const [week, setWeek] = useState(0);
+  const from = addDays(today, 7 * week);
   const fullSchedule = tools.find((t) => t.action === "schedule");
-  const personal = !clubWide && (staff || family);
-  const heading = !personal ? site.name : roles.length === 1 && roles[0] === "parent" ? "Your family's week" : "Your week";
-  const live = site.published_at && !site.takedown;
+  const parentOnly = roles.length === 1 && roles[0] === "parent";
+  // Club-wide roles see Monday to Sunday; everyone else their next 7 days.
+  const monday = weekDays([], today, from)[0].date;
+  const title =
+    week === 0 ? (clubWide ? "This week" : parentOnly ? "Your family's week" : "Your week")
+      : week === 1 ? "Next week"
+        : week === -1 ? "Last week"
+          : `Week of ${longDay(clubWide ? monday : from)}`;
 
   return (
     <>
-      <section className="home-band" style={bandColors(site.theme?.primary)}>
-        <div className="home-inner">
-          <div className="home-band-head">
-            {site.logo ? <img className="home-logo" src={site.logo} alt="" /> : null}
-            <div className="home-title">
-              <h1>{heading}</h1>
+      {staff || family ? <section className="home-band" style={bandColors(site.theme?.primary)}>
+          <div className="home-inner">
+            <div className="home-schedule">
+              <div className="home-schedule-head">
+                <h2>{title}</h2>
+                <div className="home-week-nav">
+                  {clubWide && fullSchedule ? <a href={workspaceHref(site.site_id, fullSchedule.role, "schedule")}>Full schedule</a> : null}
+                  <button type="button" className="home-week-arrow" aria-label="Previous week" onClick={() => setWeek(week - 1)}>
+                    <span aria-hidden="true">‹</span>
+                  </button>
+                  {week !== 0 && (
+                    <button type="button" className="home-week-today" onClick={() => setWeek(0)}>
+                      {clubWide ? "This week" : "Today"}
+                    </button>
+                  )}
+                  <button type="button" className="home-week-arrow" aria-label="Next week" onClick={() => setWeek(week + 1)}>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                </div>
+              </div>
               {site.family_pending ? <p>The club hasn't approved your family yet. You can register your children and pay until then.</p> : null}
-              {roles.some((r) => r !== "parent" && r !== "player" && r !== "coach") && <p><PublishStatus site={site} /></p>}
-            </div>
-            <div className="home-band-actions">
-              {live ? <a className="home-band-button" href={publishedUrl(site)} target="_blank" rel="noreferrer">View website</a> : null}
-              {pages && <a className="home-band-button solid" href={workspaceHref(site.site_id, pages.role, "pages")}>Open Web Builder</a>}
-            </div>
-          </div>
-          {staff || family ? <div className="home-schedule">
-              {clubWide ? <div className="home-schedule-head">
-                  <h2>This week</h2>
-                  <a href={workspaceHref(site.site_id, fullSchedule.role, "schedule")}>Full schedule</a>
-                </div> : null}
               {error ? <p role="alert">{error}</p> : null}
               {!schedule && !error && <p>Loading the schedule…</p>}
               {schedule && clubWide ? <>
-                  <WeekStrip events={schedule.events} today={today} />
-                  <EventCards className="phone-only" events={schedule.events} today={today} limit={4} />
+                  <WeekStrip events={schedule.events} today={today} from={from} />
+                  {/* Phones list the same week: from today, or from Monday of another week. */}
+                  <EventCards className="phone-only" events={schedule.events} today={today} from={week === 0 ? today : monday} limit={4} />
                 </> : null}
-              {schedule && !clubWide && <EventCards events={schedule.events} today={today} limit={6} />}
-            </div> : null}
-        </div>
-      </section>
+              {schedule && !clubWide && <EventCards events={schedule.events} today={today} from={from} limit={6} />}
+            </div>
+          </div>
+        </section> : null}
+      {/* Tasks on the left, the tools on the right (one column on phones, or without tasks). */}
       <div className="home-inner home-body">
         <NeedsYou site={site} tools={tools} />
         <Tools site={site} tools={tools} coached={schedule?.coached || []} />

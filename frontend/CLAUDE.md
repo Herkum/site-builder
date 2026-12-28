@@ -45,12 +45,18 @@ shows one club at a time (the last one chosen, `home_club` in
 localStorage), combining all the person's roles, no role picker:
 
 - **Band** in the club's `theme.primary` (`bandColors` picks readable
-  words). Club-wide roles (Admin, Content Editor) get
-  Monday-Sunday for every team; coaches, parents and
+  words): just the schedule, no heading or logo. Club-wide roles (Admin,
+  Content Editor) get Monday-Sunday for every team; coaches, parents and
   players get their own next 7 days in one list, each event saying who it's
-  for. From `getSite` (staff) and/or `getFamily` (family), so opening Home
+  for. ‹ › move a week at a time (`weekDays(events, today, from)`), with a
+  button back to this week. Times and "today" are the browser's
+  (format.js `localRow`). From `getSite` (staff) and/or `getFamily` (family), so opening Home
   counts as the family's "Last signed in". Web Builder and Accounting: no
   schedule.
+- **View website** is in the top bar (`TopBar.jsx` `WebsiteLink`) for
+  people with Web Builder: a link once the site is live, else why not.
+- **Body**: Needs you on the left, Tools on the right (960px and wider;
+  Tools take the width when there's no Needs you).
 - **Needs you**: open tasks (Approve a family right there; the rest link to
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.

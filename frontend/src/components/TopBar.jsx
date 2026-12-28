@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { MY_CLUBS, WORKSPACES, api, clubPriceCents, clubRoles, currentEmail, logout, rolesOf, workspaceHref } from "../common.js";
+import { MY_CLUBS, WORKSPACES, api, clubPriceCents, clubRoles, currentEmail, logout, publishedUrl, rolesOf, workspaceHref } from "../common.js";
 import { Icon } from "./Icons.jsx";
 
 // The bar at the top of Home and of every screen but Web Builder, which has
@@ -81,6 +81,22 @@ function ClubSwitcher({ sites, site, onChoose }) {
   );
 }
 
+// The club's website, for people who build it (Web Builder): a link once
+// it's live, else why it isn't.
+function WebsiteLink({ club }) {
+  if (!clubRoles(club).some((r) => WORKSPACES[r]?.actions.includes("pages"))) return null;
+  if (club.takedown) return <span className="home-site-status muted small" title={club.takedown.reason || ""}>Website taken down</span>;
+  if (club.approval === "pending") return <span className="home-site-status muted small" title="You can build the website now and publish it once Site Builder approves the club.">Waiting for approval</span>;
+  if (!club.published_at) return <span className="home-site-status muted small">Website not published yet</span>;
+  const when = new Date(Number(club.published_at)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return (
+    <a className="btn home-site-link" href={publishedUrl(club)} target="_blank" rel="noreferrer" title={`Last published ${when}`}>
+      <Icon name="external" />
+      <span>View website</span>
+    </a>
+  );
+}
+
 // `sites`: the person's clubs, null while they load. `task` (screens, not
 // Home): { name, role }, what's open, beside a Home button.
 export function TopBar({ site, sites, platform, email, onChoose, task }) {
@@ -103,7 +119,9 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
               </div>
             </> : null}
         </div>
-        <Menu
+        <div className="home-topbar-end">
+          {mine ? <WebsiteLink club={mine} /> : null}
+          <Menu
           align="right"
           className="home-account"
           label={
@@ -117,7 +135,8 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
           {clubPriceCents() > 0 && sites?.some((s) => rolesOf(s).includes("club_manager")) && <a href={MY_CLUBS}>My Clubs</a>}
           {platform ? <a href="#/platform">Platform</a> : null}
           <button type="button" onClick={logout}>Sign out</button>
-        </Menu>
+          </Menu>
+        </div>
       </div>
     </header>
   );

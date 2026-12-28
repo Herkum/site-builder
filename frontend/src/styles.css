@@ -1405,6 +1405,20 @@ textarea {
   flex: none;
 }
 
+.home-topbar-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.home-site-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
 .home-menu {
   position: relative;
   min-width: 0;
@@ -1608,7 +1622,8 @@ textarea {
   background: var(--subtle);
 }
 
-.home-band a:focus-visible {
+.home-band a:focus-visible,
+.home-band button:focus-visible {
   outline-color: currentcolor;
 }
 
@@ -1618,6 +1633,7 @@ textarea {
 
 .home-schedule-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1625,6 +1641,44 @@ textarea {
 
 .home-schedule-head h2 {
   font-size: var(--fs-lg);
+}
+
+.home-week-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.home-week-nav a {
+  margin-right: 8px;
+}
+
+.home-week-arrow,
+.home-week-today {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.home-week-arrow {
+  padding: 0;
+  font-size: var(--fs-xl);
+  line-height: 1;
+}
+
+.home-week-arrow:hover,
+.home-week-today:hover {
+  background: var(--band-cell);
 }
 
 .home-schedule-head a {
@@ -1721,12 +1775,20 @@ textarea {
   display: none;
 }
 
+/* Tasks on the left, the tools on the right; the tools alone take the width. */
 .home-body {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 32px;
   padding-top: 28px;
   padding-bottom: 48px;
+}
+
+@media (min-width: 960px) {
+  .home-body:has(> .home-needs) {
+    grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
+  }
 }
 
 .home-body h2 {
@@ -1880,7 +1942,9 @@ a.home-tool:hover {
 
   .home-email,
   .home-topbar .task-title,
-  .home-topbar .home-button span {
+  .home-topbar .home-button span,
+  .home-site-link span,
+  .home-site-status {
     display: none;
   }
 
