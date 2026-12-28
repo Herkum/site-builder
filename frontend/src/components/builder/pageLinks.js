@@ -12,11 +12,11 @@ function mentions(value, pattern) {
   return false;
 }
 
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Where blocks link to the page at `path`: ["“Join us” on Home", ...].
 export function linksTo(slug, path, pages) {
-  const pattern = new RegExp(`/${escape(slug)}/${escape(path)}(?=[/?#"'\\s<>)]|$)`);
+  const pattern = new RegExp(`/${escapeRegExp(slug)}/${escapeRegExp(path)}(?=[/?#"'\\s<>)]|$)`);
   const found = [];
   for (const page of sortPages(pages)) {
     for (const block of page.blocks || []) {
