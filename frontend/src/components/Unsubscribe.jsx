@@ -35,8 +35,8 @@ export default function Unsubscribe({ token }) {
         ) : (
           <>
             <p>Stop club update emails to this address? Emails about your account, registrations and payments still come.</p>
-            {state.error && <p className="error-text">{state.error}</p>}
-            <button className="btn btn-primary" disabled={state.busy} onClick={unsubscribe}>
+            {state.error ? <p className="error-text">{state.error}</p> : null}
+            <button type="button" className="btn btn-primary" disabled={state.busy} onClick={unsubscribe}>
               {state.busy ? "Unsubscribing…" : "Unsubscribe"}
             </button>
           </>

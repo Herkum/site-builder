@@ -113,10 +113,11 @@ export function savedClub() {
 export async function signIn(page, email, siteId) {
   const { idToken, expiresAt } = await tokenFor(email);
   await page.addInitScript(
-    ({ idToken, expiresAt, siteId }) => {
-      localStorage.setItem("id_token", idToken);
-      localStorage.setItem("expires_at", String(expiresAt));
-      if (siteId) localStorage.setItem("home_club", siteId);
+    ({ idToken: token, expiresAt: expires, siteId: site }) => {
+      if (window !== window.top) return; // the sandboxed preview has no storage (and needs none)
+      localStorage.setItem("id_token", token);
+      localStorage.setItem("expires_at", String(expires));
+      if (site) localStorage.setItem("home_club", site);
     },
     { idToken, expiresAt, siteId }
   );

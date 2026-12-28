@@ -106,7 +106,7 @@ FILES_BUCKET = os.environ.get("FILES_BUCKET", "")
 
 def now_ms():
     """Now, epoch milliseconds (how rows store times)."""
-    return now_ms()
+    return int(time.time() * 1000)
 
 
 def person_id(site_id, email):
@@ -652,7 +652,7 @@ def apply_roster(player, body):
     ):
         if field in body:
             value = str(body[field] if body[field] is not None else "").strip()
-            if value and not re.fullmatch(r"[0-9]{1,%d}" % size, value):
+            if value and not re.fullmatch(rf"[0-9]{{1,{size}}}", value):
                 return message
             player[field] = value
     for field, limit in (("position", 30), ("height", 12)):
@@ -752,8 +752,8 @@ def _linked_actions(table_env, id_field, row, before, after, delete, actor, orig
     table = os.environ["FAMILY_TABLE_NAME"]
     for kind in before.keys() | after.keys():
         link = f"{site_id}#{kind}#{ref_id}"
-        for email in before.get(kind, set()) - after.get(kind, set()):
-            actions.append({"Delete": {"TableName": table, "Key": {"email": email, "link": link}}})
+        actions.extend({"Delete": {"TableName": table, "Key": {"email": email, "link": link}}}
+                       for email in before.get(kind, set()) - after.get(kind, set()))
         for email in after.get(kind, set()):
             item = {"email": email, "link": link, "site_id": site_id, "kind": kind, "ref_id": ref_id}
             actions.append({"Put": {"TableName": table, "Item": item}})
@@ -1075,17 +1075,172 @@ def club_staff_emails(site_id, roles):
 # at paying the same thing) is logged when the handler's response has `audit`:
 # {outcome, reason, ...}, kept on the row. It never reaches the caller.
 
-def audited(handler):
-    @functools.wraps(handler)
-    def wrapper(event, context):
-        response = handler(event, context)
-        note = response.pop("audit", None) if isinstance(response, dict) else None
+def _logged(event, response, module):
+    """Writes the response's audit line (if any), then returns it."""
+    note = response.pop("audit", None) if isinstance(response, dict) else None
+    try:
+        _audit(event, response, module, note)
+    except Exception as e:  # noqa: BLE001 - logging never fails the request
+        print(json.dumps({"audit_failed": repr(e)}))
+    return response
+
+
+# ---- Routes: each Lambda lists its routes instead of branching ----
+#
+#   api = common.Api(__name__)
+#
+#   @api.route("PUT /sites/{site_id}/news/{post_id}", who=("content_editor",))
+#   def update(req):
+#       post = req.get_or_404(db.news, post_id=req.params["post_id"])
+#       ...
+#       return 200, post
+#
+#   handler = api
+#
+# A route is API Gateway's own `routeKey` (infra/api.tf). `who` is required,
+# so no route is open by accident: a tuple of staff roles (Admins always;
+# not on the staff = 404, the wrong role = 403, `req.site` set), SIGNED_IN
+# (any verified email), PUBLIC (no sign-in), or a function of the request
+# that returns the site or raises: `staff(...)` (roles, with its own 403
+# message; sets `req.member` and `req.roles`), `club_exists` (any signed-in
+# person: the route decides), or the handler's own, which may keep what it
+# looked up on the request. Every route but PUBLIC ones needs a
+# verified email first (401). A route returns (status, body) or a
+# json_response, or raises an HttpError (Bad, Forbidden, NotFound, ...),
+# answered as {"error": message}. Jobs (`@api.job("monthly_fees")`) run only
+# on a direct invoke ({"monthly_fees": true}, no requestContext); with
+# `payload=True` the value is data, not just true ({"site_id": "..."}). The
+# audit log is written for every answer (_logged).
+
+SIGNED_IN = "signed in"
+PUBLIC = "public"
+
+
+class HttpError(Exception):
+    """Raised in a route: answered as {"error": message, **extra}."""
+    status, default = 400, "bad request"
+
+    def __init__(self, message=None, **extra):
+        super().__init__(message or self.default)
+        self.message, self.extra = message or self.default, extra
+
+
+class Bad(HttpError):
+    status, default = 400, "bad request"
+
+
+class Unauthorized(HttpError):
+    status, default = 401, "unauthorized"
+
+
+class Forbidden(HttpError):
+    status, default = 403, "Your role in this club can't do that."
+
+
+class NotFound(HttpError):
+    status, default = 404, "not found"
+
+
+class Conflict(HttpError):
+    status, default = 409, "conflict"
+
+
+class Request:
+    """One API call: method, route, path ids, query, body, caller."""
+
+    def __init__(self, event):
+        self.event = event
+        self.method = ((event.get("requestContext") or {}).get("http") or {}).get("method")
+        self.route = event.get("routeKey") or ""
+        self.params = event.get("pathParameters") or {}
+        self.query = event.get("queryStringParameters") or {}
+        self.site_id = self.params.get("site_id")
+        self.site = None  # what `who` returned
+        self.member, self.roles = None, frozenset()  # set by staff(...)
+
+    @functools.cached_property
+    def body(self):
+        return json_body(self.event)
+
+    @functools.cached_property
+    def email(self):
+        return caller_email(self.event)
+
+    def get_or_404(self, table, **key):
+        """The club's row with this key (site_id added), or NotFound."""
+        item = table.get_item(Key={"site_id": self.site_id, **key}).get("Item") if all(key.values()) else None
+        if item is None:
+            raise NotFound()
+        return item
+
+
+def club_exists(req):
+    """`who`: anyone signed in, if there is such a club."""
+    site = db.sites.get_item(Key={"site_id": req.site_id}).get("Item") if req.site_id else None
+    if not site:
+        raise NotFound()
+    return site
+
+
+def staff(*roles, error=None):
+    """`who`: staff with one of these roles (Admins always), as a tuple of
+    roles does, but with `req.member` and `req.roles` set, and `error` as the
+    403's message."""
+    def who(req):
+        member = staff_member(req.site_id, req.email) if req.site_id else None
+        if member is None:
+            raise NotFound()
+        site = club_exists(req)
+        req.member, req.roles = member, staff_roles(member)
+        if not req.roles & (RUNS_CLUB | set(roles)):
+            raise Forbidden(error)
+        return site
+    return who
+
+
+class Api:
+    def __init__(self, module):
+        self.module, self.routes, self.jobs = module, {}, {}
+
+    def route(self, key, *, who):
+        def add(fn):
+            if key in self.routes:
+                raise ValueError(f"route listed twice: {key}")
+            self.routes[key] = (fn, who)
+            return fn
+        return add
+
+    def job(self, name, *, payload=False):
+        def add(fn):
+            self.jobs[name] = (fn, payload)
+            return fn
+        return add
+
+    def __call__(self, event, context):
+        if "requestContext" not in event:  # a direct invoke: only IAM principals
+            for name, (fn, payload) in self.jobs.items():
+                if event.get(name) is True or (payload and event.get(name) is not None):
+                    return fn(event)
+            return json_response(400, {"error": "unsupported request"})
+        return _logged(event, self._answer(Request(event)), self.module)
+
+    def _answer(self, req):
+        fn, who = self.routes.get(req.route, (None, None))
         try:
-            _audit(event, response, handler.__module__, note)
-        except Exception as e:  # noqa: BLE001 - logging never fails the request
-            print(json.dumps({"audit_failed": repr(e)}))
-        return response
-    return wrapper
+            if who != PUBLIC and not req.email:
+                raise Unauthorized()
+            if fn is None:
+                raise Bad("unsupported request")
+            if isinstance(who, tuple):
+                req.site, error = club_for_role(req.event, req.site_id, allowed=who)
+                if error:
+                    return error
+            elif callable(who):
+                req.site = who(req)
+            out = fn(req)
+        except HttpError as e:
+            return json_response(e.status, {"error": e.message, **e.extra})
+        return json_response(*out) if isinstance(out, tuple) else out
 
 
 def _audit(event, response, module, note=None):

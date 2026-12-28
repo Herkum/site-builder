@@ -5,7 +5,7 @@ import re
 
 PACIFIC = "America/Los_Angeles"
 
-# Club Info's sport (Sport in Club Info; labels in frontend/src/clubSports.js).
+# Club Info's sport (Sport in Club Info; labels in CLUB_SPORTS, frontend/src/constants.js).
 CLUB_SPORTS = ("", "baseball", "basketball", "bowling", "cheer", "cross_country", "dance", "field_hockey", "flag_football", "football", "golf", "gymnastics", "ice_hockey", "lacrosse", "rugby", "skiing", "soccer", "softball", "swimming", "tennis", "track", "volleyball", "beach_volleyball", "water_polo", "wrestling", "multi", "other")
 
 CLUB_TIME_ZONES = (
@@ -105,7 +105,7 @@ SMS_CONSENT_TEXT = ("I agree to receive text messages from {club} about my famil
 
 SMS_HOURS = (8, 21)  # outside 8:00-20:59 club time, senders get a warning
 
-# Methods the audit log records (common.audited).
+# Methods the audit log records (common.Api).
 AUDIT_METHODS = ("POST", "PUT", "DELETE")
 
 # Shared by several Lambdas.

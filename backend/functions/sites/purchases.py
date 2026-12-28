@@ -183,7 +183,7 @@ def _finish_stuck(row, new_club):
         _finish(row, new_club)
 
 
-def _overview(email, new_club):
+def overview(email, new_club):
     rows = db.club_purchases.query(KeyConditionExpression=Key("email").eq(email), ConsistentRead=True).get("Items", [])
     paid = [r for r in rows if r["status"] == "paid"]
     for row in paid:
@@ -196,7 +196,7 @@ def _overview(email, new_club):
     })
 
 
-def _start(email, body, check_new):
+def start(email, body, check_new):
     """Opens a checkout for a new club, or another year of one they manage."""
     if not price_cents():
         return common.json_response(400, {"error": "Buying a club isn't turned on."})
@@ -254,17 +254,21 @@ def _pay(row, card, new_club):
     return common.json_response(200, _view(row))
 
 
-def handle(email, method, purchase_id, body, check_new, new_club):
-    """/purchases routes: everyone sees and pays only their own."""
-    if not purchase_id:
-        return _overview(email, new_club) if method == "GET" else _start(email, body, check_new)
+def _own(email, purchase_id):
     row = _get(email, purchase_id)
     if not row:
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET":
-        _finish_stuck(row, new_club)
-        return common.json_response(200, _view(row))
-    return _pay(row, body.get("card_number"), new_club)
+        raise common.NotFound()
+    return row
+
+
+def read(email, purchase_id, new_club):
+    row = _own(email, purchase_id)
+    _finish_stuck(row, new_club)
+    return 200, _view(row)
+
+
+def pay(email, purchase_id, body, new_club):
+    return _pay(_own(email, purchase_id), body.get("card_number"), new_club)
 
 
 # --- The daily subscription check (EventBridge {"subscriptions_daily": true}) --

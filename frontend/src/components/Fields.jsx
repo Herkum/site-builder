@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { api, tooLarge } from "../api.js";
+import { api, tooLarge } from "../common.js";
 import { imagePreview, videoStill } from "../media.js";
 import { InfoTip, TipLabel } from "./InfoTip.jsx";
 import { CropDialog } from "./CropDialog.jsx";
 import { IconButton } from "./Icons.jsx";
+
+const HEX_DIGITS_RE = /^[0-9a-f]{3}([0-9a-f]{3})?$/i;
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const LABEL_PARTS_RE = /^([^:(,]+?)\s*(?:[:,]\s*|\(\s*)(.+?)\)?$/;
 
 // A typed color (hex with or without #, or a CSS name) as #rrggbb, via the
 // browser's parser; "" if it isn't one.
 export function parseColor(text) {
   let t = String(text || "").trim();
   if (!t) return "";
-  if (/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(t)) t = `#${t}`;
+  if (HEX_DIGITS_RE.test(t)) t = `#${t}`;
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return "";
   // Set two different colors first: one that doesn't parse leaves the
@@ -22,7 +26,7 @@ export function parseColor(text) {
   };
   const a = read("#000000");
   const b = read("#ffffff");
-  return a === b && /^#[0-9a-f]{6}$/i.test(a) ? a.toLowerCase() : "";
+  return a === b && HEX_COLOR_RE.test(a) ? a.toLowerCase() : "";
 }
 
 // What a color field shows before one is picked.
@@ -31,7 +35,7 @@ const CUSTOM_START = "#eef1f6";
 // A color picker plus a box for a name or hex (applied on Enter or blur;
 // invalid shows red). `typed: false` leaves out the box.
 export function ColorInput({ value, onChange, label, fallback = "#000000", typed = true }) {
-  const hex = /^#[0-9a-f]{6}$/i.test(value || "") ? value.toLowerCase() : "";
+  const hex = HEX_COLOR_RE.test(value || "") ? value.toLowerCase() : "";
   const [draft, setDraft] = useState(null); // what's being typed
   const shown = draft ?? hex;
   const bad = draft !== null && draft.trim() !== "" && !parseColor(draft);
@@ -48,8 +52,7 @@ export function ColorInput({ value, onChange, label, fallback = "#000000", typed
   return (
     <span className="color-input">
       <input type="color" value={hex || fallback} aria-label={label} onChange={(e) => onChange(e.target.value)} />
-      {typed && (
-      <input
+      {typed ? <input
         type="text"
         className={bad ? "color-input-text bad" : "color-input-text"}
         value={shown}
@@ -68,8 +71,7 @@ export function ColorInput({ value, onChange, label, fallback = "#000000", typed
             setDraft(null);
           }
         }}
-      />
-      )}
+      /> : null}
     </span>
   );
 }
@@ -124,8 +126,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
 
   return (
     <div className="image-field">
-      {cropping && (
-        <CropDialog
+      {cropping ? <CropDialog
           file={cropping}
           aspect={field.crop === "any" ? 1 : field.crop}
           shapes={field.crop === "any" ? IMAGE_SHAPES : null}
@@ -134,16 +135,13 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
             setCropping(null);
             upload(cropped);
           }}
-        />
-      )}
+        /> : null}
       {value ? <img src={value} alt="" className={field.whole ? "image-thumb whole" : "image-thumb"} /> : <div className="image-thumb empty">No image</div>}
       <div className="image-actions">
         <button type="button" className="btn btn-sm" onClick={() => inputRef.current.click()} disabled={busy}>
           {busy ? "Uploading…" : value ? "Replace" : "Upload"}
         </button>
-        {value && (
-          <IconButton icon="trash" label="Remove picture" className="danger" onClick={() => onChange("", "")} />
-        )}
+        {value ? <IconButton icon="trash" label="Remove picture" className="danger" onClick={() => onChange("", "")} /> : null}
       </div>
       <input
         ref={inputRef}
@@ -161,7 +159,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
       />}
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
     </div>
   );
 }
@@ -170,7 +168,7 @@ export function ImageField({ field = {}, value, onChange, onBusy }) {
 // Too-large files and any past `max` are turned away first. `uploadOne(file)`
 // resolves to the item, `picture(item, index)` draws its tile, `caption`
 // names its text field.
-function UploadGrid({ items, onChange, max = Infinity, overMax, accept, note, uploadOne, picture, caption }) {
+function UploadGrid({ items, onChange, max = Number.POSITIVE_INFINITY, overMax, accept, note, uploadOne, picture, caption }) {
   const inputRef = useRef(null);
   const [progress, setProgress] = useState(null); // { done, total }
   const [error, setError] = useState("");
@@ -218,11 +216,13 @@ function UploadGrid({ items, onChange, max = Infinity, overMax, accept, note, up
         <span className="muted small">{note}</span>
       </div>
       <input ref={inputRef} type="file" accept={accept} multiple hidden onChange={(e) => e.target.files.length && upload(e.target.files)} />
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
       {items.length > 0 && (
         <ul className="photos-grid">
           {items.map((item, index) => (
-            <li key={`${item.src}-${index}`} className="photo-tile">
+            <li
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id, and one made from the row would change as it's typed in
+              key={`${item.src}-${index}`} className="photo-tile">
               {picture(item, index)}
               <div className="photo-tile-actions">
                 <button type="button" className="icon-btn" title="Move earlier" disabled={index === 0} onClick={() => move(index, -1)}>
@@ -371,7 +371,8 @@ function ListField({ field, value, onChange }) {
   };
   const toggle = (index) => setOpen((was) => {
     const next = new Set(was);
-    next.has(index) ? next.delete(index) : next.add(index);
+    if (next.has(index)) next.delete(index);
+    else next.add(index);
     return next;
   });
 
@@ -381,7 +382,10 @@ function ListField({ field, value, onChange }) {
         const shut = field.collapsible && !open.has(index);
         const name = String((field.itemTitle ? field.itemTitle(item || {}) : item?.[field.fields[0].name]) || "").trim();
         return (
-          <div key={index} className={shut ? "list-item shut" : "list-item"} role="group" aria-label={`${field.itemLabel} ${index + 1}`}>
+          // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows have no id, and one made from the row would change as it's typed in
+            key={index} className={shut ? "list-item shut" : "list-item"} role="group" aria-label={`${field.itemLabel} ${index + 1}`}>
             <div className="list-item-head">
               {field.collapsible ? (
                 <button type="button" className="list-item-toggle" aria-expanded={!shut} onClick={() => toggle(index)}>
@@ -439,7 +443,7 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
   const picker = useRef(null);
   const current = field.options.find(([v]) => v === value) || field.options[0];
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) return ;
     const close = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
@@ -454,7 +458,7 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
   const pick = (v) => {
     setOpen(false);
     if (v === "custom" && onCustom && picker.current) {
-      picker.current.value = /^#[0-9a-f]{6}$/i.test(customColor) ? customColor : "#000000";
+      picker.current.value = HEX_COLOR_RE.test(customColor) ? customColor : "#000000";
       if (picker.current.showPicker) picker.current.showPicker();
       else picker.current.click();
       return;
@@ -462,36 +466,33 @@ export function ColorSelect({ field, value, onChange, onCustom, customColor = "#
     onChange(v);
   };
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing)
     <div className="color-select" ref={ref} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
-      <button type="button" className="color-select-button" aria-haspopup="listbox" aria-expanded={open} aria-label={field.label} onClick={() => setOpen(!open)}>
+      <button type="button" className="color-select-button" aria-haspopup="true" aria-expanded={open} aria-label={field.label} onClick={() => setOpen(!open)}>
         {swatch(current[2])}
         <span className="color-select-label">{current[1]}</span>
         <span className="color-select-caret" aria-hidden="true">
           ▾
         </span>
       </button>
-      {open && (
-        <ul className="color-select-menu" role="listbox" aria-label={field.label}>
+      {open ? <ul className="color-select-menu" aria-label={field.label}>
           {field.options.map(([v, label, color]) => (
-            <li key={v} role="option" aria-selected={v === current[0]}>
-              <button type="button" className={v === current[0] ? "on" : ""} onClick={() => pick(v)}>
+            <li key={v}>
+              <button type="button" className={v === current[0] ? "on" : ""} aria-pressed={v === current[0]} onClick={() => pick(v)}>
                 {swatch(color)}
                 {label}
               </button>
             </li>
           ))}
-        </ul>
-      )}
-      {onCustom && (
-        <input
+        </ul> : null}
+      {onCustom ? <input
           ref={picker}
           type="color"
           className="color-select-picker"
           tabIndex={-1}
           aria-hidden="true"
           onChange={(e) => onCustom(e.target.value)}
-        />
-      )}
+        /> : null}
     </div>
   );
 }
@@ -520,7 +521,7 @@ function TypedEmails({ field, selected, onChange }) {
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
       <datalist id={listId}>{field.options.filter(([v]) => !selected.includes(v)).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</datalist>
       <button type="button" className="btn btn-sm" disabled={field.disabled || full || !text.trim()} onClick={add}>Add</button>
-      {error && <span className="error-text small" role="alert">{error}</span>}
+      {error ? <span className="error-text small" role="alert">{error}</span> : null}
     </div>
   );
 }
@@ -554,9 +555,9 @@ function MultiSelectField({ field, value, onChange }) {
       ) : (
         <select aria-label={field.label} value="" disabled={field.disabled || full || remaining.length === 0} onChange={(e) => e.target.value && onChange([...selected, e.target.value])}>
           <option value="">{full ? `Up to ${field.max}` : remaining.length ? field.placeholder || "Add…" : field.allSelectedText || "Everyone is added"}</option>
-          {remaining.map(([v, label, disabled]) => (
+          {remaining.map(([v, optionLabel, disabled]) => (
             <option key={v} value={v} disabled={disabled}>
-              {label}
+              {optionLabel}
             </option>
           ))}
         </select>
@@ -571,7 +572,7 @@ function MultiSelectField({ field, value, onChange }) {
 // "Table: number, name, ..." -> "Table" and "number, name, ...";
 // "Normal (a section heading)" -> "Normal" and "a section heading".
 function splitLabel(label) {
-  const m = String(label).match(/^([^:(,]+?)\s*(?:[:,]\s*|\(\s*)(.+?)\)?$/);
+  const m = String(label).match(LABEL_PARTS_RE);
   return m ? [m[1], m[2]] : [String(label), ""];
 }
 
@@ -595,7 +596,9 @@ function LayoutPicture({ kind }) {
   return (
     <span className="pic" aria-hidden="true">
       {PICTURES[kind].map((part, i) => (
-        <span key={i} className={`pic-${part}`}>
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+          key={i} className={`pic-${part}`}>
           {part === "cards" && [0, 1, 2, 3].map((n) => <i key={n} />)}
           {part === "pills" && [0, 1, 2].map((n) => <i key={n} />)}
           {part === "tier-big" && [0, 1].map((n) => <i key={n} />)}
@@ -630,7 +633,7 @@ export function ChoiceIcon({ kind }) {
   const box = { width: 20, height: 16, viewBox: "0 0 20 16", "aria-hidden": true, className: "choice-icon" };
   if (ICONS[kind]) {
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         {ICONS[kind].map(([x, y, w]) => (
           <rect key={y} x={x} y={y} width={w} height="2" rx="1" fill="currentColor" />
         ))}
@@ -656,7 +659,7 @@ export function ChoiceIcon({ kind }) {
   if (letters[kind]) {
     const [letter, size, weight, stroke = 0] = letters[kind];
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <text
           x="10"
           y="14"
@@ -678,7 +681,7 @@ export function ChoiceIcon({ kind }) {
   const radii = { "radius-small": 2, "radius-medium": 5, "radius-large": 9 };
   if (radii[kind]) {
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <path d={`M4 15 V${3 + radii[kind]} Q4 3 ${4 + radii[kind]} 3 H17`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
       </svg>
     );
@@ -687,7 +690,7 @@ export function ChoiceIcon({ kind }) {
   const spans = { "span-full": 16, "span-2-3": 10.5, "span-1-2": 8, "span-1-3": 5.5 };
   if (spans[kind]) {
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x="0.5" y="1.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" opacity="0.45" />
         <rect x="2" y="4" width={spans[kind]} height="8" rx="1" fill="currentColor" />
       </svg>
@@ -698,7 +701,7 @@ export function ChoiceIcon({ kind }) {
   if (boxes[kind]) {
     const b = boxes[kind];
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x={10 - b / 2} y={8 - b / 2} width={b} height={b} rx="2" fill="currentColor" />
       </svg>
     );
@@ -711,7 +714,7 @@ export function ChoiceIcon({ kind }) {
     const x = 10 - w / 2;
     const y = 8 - h / 2;
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x={x + 0.5} y={y + 0.5} width={w - 1} height={h - 1} rx="1.5" fill="none" stroke="currentColor" strokeWidth="1" />
         <path d={`M${x + 1.5} ${y + h - 1.5} L${x + w * 0.4} ${y + h * 0.45} L${x + w * 0.6} ${y + h * 0.7} L${x + w * 0.72} ${y + h * 0.55} L${x + w - 1.5} ${y + h - 1.5} Z`} fill="currentColor" />
       </svg>
@@ -730,11 +733,11 @@ export function ChoiceIcon({ kind }) {
     const row = kind === "display-carousel" || kind === "display-auto";
     const y = kind === "display-auto" ? 5.5 : 8;
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         {displays[kind].map(([x, ty, w, h]) => (
           <rect key={`${x}-${ty}`} x={x} y={ty} width={w} height={h} rx="1" fill="currentColor" />
         ))}
-        {row && <path d={`M3 ${y - 2} L1 ${y} L3 ${y + 2} M17 ${y - 2} L19 ${y} L17 ${y + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />}
+        {row ? <path d={`M3 ${y - 2} L1 ${y} L3 ${y + 2} M17 ${y - 2} L19 ${y} L17 ${y + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /> : null}
         {kind === "display-auto" && <path d="M8.5 11 L12.5 13 L8.5 15 Z" fill="currentColor" />}
       </svg>
     );
@@ -746,7 +749,7 @@ export function ChoiceIcon({ kind }) {
     const [arrows, dots] = scrolls[kind];
     const h = dots ? 8 : 11;
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x="5" y="1.5" width="10" height={h} rx="1" fill="currentColor" />
         {arrows ? (
           <path d={`M3 ${1.5 + h / 2 - 2} L1 ${1.5 + h / 2} L3 ${1.5 + h / 2 + 2} M17 ${1.5 + h / 2 - 2} L19 ${1.5 + h / 2} L17 ${1.5 + h / 2 + 2}`} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
@@ -760,7 +763,7 @@ export function ChoiceIcon({ kind }) {
   // The site default: a blank square.
   if (kind === "default") {
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x="3.5" y="1.5" width="13" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
       </svg>
     );
@@ -770,7 +773,7 @@ export function ChoiceIcon({ kind }) {
   if (gaps[kind] !== undefined) {
     const g = gaps[kind];
     return (
-      <svg {...box}>
+      <svg {...box} aria-hidden="true">
         <rect x="2" y="1" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
         <rect x="2" y="13.5" width="16" height="1.5" rx="0.75" fill="currentColor" opacity="0.45" />
         <rect x="5" y={2.5 + g} width="10" height={11 - 2 * g} rx="1" fill="currentColor" />
@@ -795,6 +798,7 @@ function Choices({ field, value, onChange, kind }) {
         const [title] = splitLabel(label);
         const on = optionValue === current;
         return (
+          // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
           <button
             key={optionValue}
             type="button"
@@ -810,7 +814,10 @@ function Choices({ field, value, onChange, kind }) {
             {kind === "icons" ? (
               field.icons[optionValue] ? <ChoiceIcon kind={field.icons[optionValue]} /> : <span className="choice-title">{SHORT_TITLES[title] || title}</span>
             ) : (
-              <span className="choice-title">{kind === "segmented" ? SHORT_TITLES[title] || title : title}</span>
+              <span className="choice-title">
+                {/* biome-ignore lint/suspicious/noLeakedRender: text either way, never a stray 0 */}
+                {kind === "segmented" ? SHORT_TITLES[title] || title : title}
+              </span>
             )}
           </button>
         );
@@ -825,6 +832,7 @@ function Stepper({ field, value, onChange }) {
   const index = Math.max(0, steps.findIndex(([v]) => v === (value ?? "")));
   const go = (i) => onChange(steps[Math.max(0, Math.min(steps.length - 1, i))][0]);
   return (
+    // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
     <div className="stepper" role="group" aria-label={field.label}>
       <button type="button" aria-label="Fewer" disabled={index === 0} onClick={() => go(index - 1)}>
         −
@@ -849,6 +857,7 @@ function ToggleChips({ field, value, onChange }) {
     onChange(field.emptyIsAll && next.length === all.length ? [] : next);
   };
   return (
+    // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
     <div className="toggle-chips" role="group" aria-label={field.label}>
       {field.options.map(([optionValue, label]) => {
         const on = selected.includes(optionValue);
@@ -956,7 +965,7 @@ function SwitchRow({ field, value, onChange }) {
     <label className="switch-row">
       <span className="label-with-tip">
         <span>{field.label}</span>
-        {field.hint && <InfoTip>{field.hint}</InfoTip>}
+        {field.hint ? <InfoTip>{field.hint}</InfoTip> : null}
       </span>
       <span className="checkbox switch">
         <input type="checkbox" checked={(value ?? "") === on} onChange={(e) => onChange(e.target.checked ? on : off)} />
@@ -1080,7 +1089,7 @@ export function FieldList({ fields, values, onChange, visual = false }) {
   const shown = fields.filter((f) => !f.showIf || f.showIf(values || {})).map((f) => resolveField(f, values));
   const rows = [];
   for (const field of shown) {
-    if (field.inline && rows.length) rows[rows.length - 1].inline.push(field);
+    if (field.inline && rows.length) rows.at(-1).inline.push(field);
     else rows.push({ field, inline: [] });
   }
   // Picking Custom starts its color (the field named by `custom`) at the one

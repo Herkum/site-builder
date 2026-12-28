@@ -1,7 +1,10 @@
-import { actionsFor, clubRoles } from "./workspaces.js";
-import { teamLabel } from "./teams.js";
-import { money } from "./registration.js";
 import { cartCount, readCart } from "./cart.js";
+import { localRow } from "./format.js";
+import { money } from "./registration.js";
+import { teamLabel } from "./teams.js";
+import { actionsFor, clubRoles } from "./workspaces.js";
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 // A store item on sale: switched on, from its start date through its end date.
 export const forSale = (item, today = new Date().toLocaleDateString("en-CA")) =>
@@ -111,7 +114,7 @@ export function scheduleSources(site) {
   };
 }
 
-const listNames = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const listNames = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 const lower = (value) => String(value || "").trim().toLowerCase();
 
 // The person's schedule from what was loaded: every event for club-wide
@@ -141,7 +144,8 @@ export function mySchedule({ club, family, email, clubWide }) {
       const kids = g.team_id
         ? [...new Set((family?.children || []).filter((c) => c.team_id === g.team_id).map((c) => c.first_name).filter(Boolean))]
         : [];
-      return { ...g, team, kids, coaching: coached.has(g.team_id), place: places.get(g.location_id) || g.location || "" };
+      // By the browser's clock, so a late game can land on the next day.
+      return { ...localRow(g), team, kids, coaching: coached.has(g.team_id), place: places.get(g.location_id) || g.location || "" };
     })
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""));
   return { events, coached: [...coached].map((id) => teamLabel(teams.get(id))).filter(Boolean) };
@@ -185,6 +189,7 @@ export function addDays(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+// biome-ignore lint/complexity/useMathMinMax: ISO date strings, not numbers
 const lastDay = (e) => (e.end_date > e.date ? e.end_date : e.date);
 
 // Monday to Sunday around `today`; an event of several days is on each.
@@ -239,7 +244,7 @@ export function taskRows(tasks) {
 
 // WCAG contrast between two #rrggbb colors (1 to 21).
 export function luminance(hex) {
-  const n = parseInt(String(hex).slice(1), 16);
+  const n = Number.parseInt(String(hex).slice(1), 16);
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
     v /= 255;
     return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -256,7 +261,7 @@ export function contrastRatio(a, b) {
 // better, on day cards shaded so the words never lose contrast.
 const DARK = "#1d2330";
 export function bandColors(primary) {
-  const band = /^#[0-9a-f]{6}$/i.test(primary || "") ? primary : "#2f5bea";
+  const band = HEX_COLOR_RE.test(primary || "") ? primary : "#2f5bea";
   const white = contrastRatio("#ffffff", band) >= Math.min(4.5, contrastRatio(DARK, band));
   const cell = !white ? "rgba(255, 255, 255, 0.35)" : luminance(band) < 0.08 ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.2)";
   return { "--band": band, "--band-text": white ? "#ffffff" : DARK, "--band-cell": cell };

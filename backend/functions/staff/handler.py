@@ -3,8 +3,7 @@ from urllib.parse import unquote
 import common
 from common import db
 
-
-
+api = common.Api(__name__)
 
 # Public profile shown by the Contact block when show_on_site is true. The
 # sign-in email is only shown with show_email; nothing else here is private.
@@ -13,7 +12,7 @@ PROFILE_FLAGS = ("show_on_site", "show_email")
 
 
 def _apply_profile(member, body):
-    """Copies profile fields from body onto member; returns an error or None."""
+    """Copies profile fields from body onto member, or raises Bad."""
     for field, limit in PROFILE_TEXT.items():
         if field in body:
             value = str(body.get(field) or "")
@@ -23,8 +22,7 @@ def _apply_profile(member, body):
         if flag in body:
             member[flag] = body.get(flag) is True
     if member.get("show_on_site") and not member.get("name"):
-        return "Add their name to show them on the website."
-    return None
+        raise common.Bad("Add their name to show them on the website.")
 
 
 def _admin_count(site_id):
@@ -37,12 +35,12 @@ def _set_access(site_id, email, disabled, caller):
     deleting nothing: the Staff row's `disabled` (staff checks) and an
     AccessBlocks row (family checks)."""
     if not common.EMAIL_RE.match(email) or len(email) > 254:
-        return common.json_response(400, {"error": "Enter a valid email address."})
+        raise common.Bad("Enter a valid email address.")
     if email == caller:
-        return common.json_response(400, {"error": "You can't disable your own access."})
+        raise common.Bad("You can't disable your own access.")
     member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item")
     if disabled and member and "admin" in common.staff_roles(member) and member.get("disabled") is not True and _admin_count(site_id) <= 1:
-        return common.json_response(400, {"error": "A club needs at least one admin with access."})
+        raise common.Bad("A club needs at least one admin with access.")
     now = common.now_ms()
     if disabled:
         block = {"site_id": site_id, "email": email, "disabled_at": now, "disabled_by": caller}
@@ -57,7 +55,7 @@ def _set_access(site_id, email, disabled, caller):
                 member.pop(field, None)
         db.staff.put_item(Item=member)
         common.refresh_site(site_id)  # disabled staff leave the Contact block
-    return common.json_response(200, {"email": email, "disabled": disabled, "staff": member})
+    return 200, {"email": email, "disabled": disabled, "staff": member}
 
 
 def _parse_roles(body, adding=False):
@@ -101,25 +99,22 @@ MANAGER_ERROR = "A Club Manager adds and removes the club's Admins, nothing else
 CLUB_MANAGER_ERROR = "Club Managers come from buying a club or from Site Builder, not from Edit Access."
 
 
-def _manager_change(method, route, member, body):
+def _manager_change(method, member, body):
     """A Club Manager who isn't the club's Admin (decided 2026-12-26) only
-    adds Admins and removes the Admin role. An error or None."""
-    if "/access/" in route:
-        return common.json_response(403, {"error": MANAGER_ERROR})
+    adds Admins and removes the Admin role: anything else is refused."""
     if method == "POST":
         roles, _ = _parse_roles(body)
-        return None if roles == ["admin"] else common.json_response(403, {"error": MANAGER_ERROR})
-    if member is None:
-        return None  # 404 below
-    before = common.staff_roles(member)
-    if method == "PUT":
+        allowed = roles == ["admin"]
+    elif member is None:
+        allowed = True  # 404 later
+    elif method == "PUT":
         roles, _ = _parse_roles(body) if {"roles", "role"} & body.keys() else (None, None)
-        changes_only_admin = roles is not None and (set(roles) ^ before) <= {"admin"}
-        profile = set(body) - {"roles", "role"}
-        return None if changes_only_admin and not profile else common.json_response(403, {"error": MANAGER_ERROR})
-    if method == "DELETE":
-        return None if before <= {"admin"} else common.json_response(403, {"error": MANAGER_ERROR})
-    return common.json_response(403, {"error": MANAGER_ERROR})
+        changes_only_admin = roles is not None and (set(roles) ^ common.staff_roles(member)) <= {"admin"}
+        allowed = changes_only_admin and not set(body) - {"roles", "role"}
+    else:
+        allowed = common.staff_roles(member) <= {"admin"}
+    if not allowed:
+        raise common.Forbidden(MANAGER_ERROR)
 
 
 def _protected(member):
@@ -139,128 +134,152 @@ def _invite(site, member):
                f"{common.app_link('#/club/' + site['site_id'])}\n\n{club}")
 
 
-@common.audited
-def handler(event, context):
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id = params.get("site_id")
-    target = unquote(params.get("email") or "").strip().lower()
+def _target(req):
+    return unquote(req.params.get("email") or "").strip().lower()
 
-    # Any staff member edits their own public profile (name, title, photo,
-    # bio, phone, whether it shows on the website); never their roles.
-    # Staff who don't run the club (admins and Club Managers use the normal
-    # path below) edit only their own profile here.
-    me = common.caller_email(event)
-    if method == "PUT" and target and target == me and "/access/" not in event.get("routeKey", ""):
-        member = common.staff_member(site_id, me)
-        if member and not common.staff_roles(member) & common.RUNS_CLUB:
-            body = common.json_body(event)
-            if {"roles", "role"} & body.keys():
-                return common.json_response(403, {"error": "Your roles are set by the club's admins."})
-            error = _apply_profile(member, body)
-            if error:
-                return common.json_response(400, {"error": error})
-            db.staff.put_item(Item=member)
-            common.refresh_site(site_id)
-            return common.json_response(200, member)
 
-    # Admins; a Club Manager who isn't one only adds and removes Admins.
-    caller_roles = common.staff_roles(common.staff_member(site_id, me))
-    manager_only = "club_manager" in caller_roles and not caller_roles & common.RUNS_CLUB
-    site, error = common.club_for_role(event, site_id, allowed=("club_manager",) if manager_only else ())
-    if error:
-        return error
-    body = common.json_body(event)
-    existing = db.staff.get_item(Key={"site_id": site_id, "email": target}).get("Item") if target else None
-    if manager_only:
-        error = _manager_change(method, event.get("routeKey", ""), existing, body)
-        if error:
-            return error
+def _manager(req):
+    """`who`: Admins; and a Club Manager who isn't one, who only adds and
+    removes Admins (`req.manager_only`; _manager_change)."""
+    roles = common.staff_roles(common.staff_member(req.site_id, req.email))
+    req.manager_only = "club_manager" in roles and not roles & common.RUNS_CLUB
+    req.own_profile = False
+    return common.staff(*(("club_manager",) if req.manager_only else ()))(req)
+
+
+def _manager_or_self(req):
+    """`who`: as _manager, and any staff member for their own public profile
+    (name, title, photo, bio, phone, whether it shows on the website), never
+    their roles. Those who run the club edit theirs the normal way."""
+    member = common.staff_member(req.site_id, req.email) if _target(req) == req.email else None
+    if member and not common.staff_roles(member) & common.RUNS_CLUB:
+        req.member, req.own_profile = member, True
+        return None
+    return _manager(req)
+
+
+def _allowed_change(req, existing):
+    """The request's body, once this caller may make this change to this
+    staff row (`existing`, None = adding or not there)."""
+    body, method = req.body if req.method != "DELETE" else {}, req.method
+    if req.manager_only:
+        _manager_change(method, existing, body)
     # The Club Manager role isn't granted, taken or deleted here: asking for
     # it is refused; leaving it out keeps it (Edit Access doesn't show it).
-    if {"roles", "role"} & body.keys() and method in ("POST", "PUT"):
+    if {"roles", "role"} & body.keys():
         wanted, _ = _parse_roles(body)
         if wanted is not None and "club_manager" in wanted and "club_manager" not in common.staff_roles(existing):
-            return common.json_response(403, {"error": CLUB_MANAGER_ERROR})
+            raise common.Forbidden(CLUB_MANAGER_ERROR)
         if wanted is not None and "club_manager" in common.staff_roles(existing) and "club_manager" not in wanted:
             body = {**body, "roles": [*wanted, "club_manager"]}
             body.pop("role", None)
     if method == "DELETE" and "club_manager" in common.staff_roles(existing):
-        return common.json_response(403, {"error": CLUB_MANAGER_ERROR})
-    is_admin = "admin" in caller_roles or manager_only
-    if not is_admin and target:
-        existing = db.staff.get_item(Key={"site_id": site_id, "email": target}).get("Item")
-        if existing and _protected(existing):
-            return common.json_response(403, {"error": PROTECTED_ERROR})
+        raise common.Forbidden(CLUB_MANAGER_ERROR)
+    if existing and not _grants_protected(req) and _protected(existing):
+        raise common.Forbidden(PROTECTED_ERROR)
+    return body
 
-    if method == "PUT" and "/access/" in event.get("routeKey", ""):
-        return _set_access(site_id, target, common.json_body(event).get("disabled") is True, common.caller_email(event))
 
-    # Adding someone writes their row and emails them an invite (test mode:
-    # common.send_email); they see the club when they sign in with this email.
-    if method == "POST" and not target:
-        email = common.lower(body.get("email"))
-        roles, error = _parse_roles(body, adding=True)
-        if not common.EMAIL_RE.match(email) or len(email) > 254:
-            return common.json_response(400, {"error": "Enter a valid email address."})
-        if error:
-            return common.json_response(400, {"error": error})
-        if not is_admin and set(roles) & common.PROTECTED_ROLES:
-            return common.json_response(403, {"error": PROTECTED_ERROR})
-        if db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item"):
-            return common.json_response(409, {"error": f"{email} is already on the staff."})
-        block = db.access_blocks.get_item(Key={"site_id": site_id, "email": email}).get("Item")
-        member = {
-            "site_id": site_id,
-            "email": email,
-            "roles": roles,
-            **{field: "" for field in PROFILE_TEXT},
-            **{flag: False for flag in PROFILE_FLAGS},
-            "added_at": common.now_ms(),
-            "added_by": common.caller_email(event),
-        }
-        error = _apply_profile(member, body)
-        if error:
-            return common.json_response(400, {"error": error})
-        if block:
-            # Their access was disabled: adding them as staff doesn't undo that.
-            member.update(disabled=True, disabled_at=block.get("disabled_at"), disabled_by=block.get("disabled_by"))
-        db.staff.put_item(Item=member)
-        common.refresh_site(site_id)
-        if not block:
-            _invite(site, member)
-        return common.json_response(201, member)
+def _grants_protected(req):
+    """Whether they may grant, change or remove the protected roles."""
+    return "admin" in req.roles or req.manager_only
 
-    member = db.staff.get_item(Key={"site_id": site_id, "email": target}).get("Item") if target else None
+
+def _existing(req):
+    return db.staff.get_item(Key={"site_id": req.site_id, "email": _target(req)}).get("Item") if _target(req) else None
+
+
+# Adding someone writes their row and emails them an invite (test mode:
+# common.send_email); they see the club when they sign in with this email.
+@api.route("POST /sites/{site_id}/staff", who=_manager)
+def add(req):
+    body = _allowed_change(req, None)
+    email = common.lower(body.get("email"))
+    roles, error = _parse_roles(body, adding=True)
+    if not common.EMAIL_RE.match(email) or len(email) > 254:
+        raise common.Bad("Enter a valid email address.")
+    if error:
+        raise common.Bad(error)
+    if not _grants_protected(req) and set(roles) & common.PROTECTED_ROLES:
+        raise common.Forbidden(PROTECTED_ERROR)
+    if db.staff.get_item(Key={"site_id": req.site_id, "email": email}).get("Item"):
+        raise common.Conflict(f"{email} is already on the staff.")
+    block = db.access_blocks.get_item(Key={"site_id": req.site_id, "email": email}).get("Item")
+    member = {
+        "site_id": req.site_id,
+        "email": email,
+        "roles": roles,
+        **dict.fromkeys(PROFILE_TEXT, ""),
+        **dict.fromkeys(PROFILE_FLAGS, False),
+        "added_at": common.now_ms(),
+        "added_by": req.email,
+    }
+    _apply_profile(member, body)
+    if block:
+        # Their access was disabled: adding them as staff doesn't undo that.
+        member.update(disabled=True, disabled_at=block.get("disabled_at"), disabled_by=block.get("disabled_by"))
+    db.staff.put_item(Item=member)
+    common.refresh_site(req.site_id)
+    if not block:
+        _invite(req.site, member)
+    return 201, member
+
+
+def _own_profile(req):
+    if {"roles", "role"} & req.body.keys():
+        raise common.Forbidden("Your roles are set by the club's admins.")
+    _apply_profile(req.member, req.body)
+    db.staff.put_item(Item=req.member)
+    common.refresh_site(req.site_id)
+    return 200, req.member
+
+
+@api.route("PUT /sites/{site_id}/staff/{email}", who=_manager_or_self)
+def update(req):
+    if req.own_profile:
+        return _own_profile(req)
+    member = _existing(req)
+    body = _allowed_change(req, member)
     if member is None:
-        return common.json_response(404, {"error": "not found"})
-
-    if method == "PUT":
-        if "roles" in body or "role" in body:
-            had = member.get("roles") if isinstance(member.get("roles"), list) else [member.get("role")]
-            roles, error = _parse_roles(body, adding="scorekeeper" not in had)
-            if error:
-                return common.json_response(400, {"error": error})
-            if not is_admin and set(roles) & common.PROTECTED_ROLES:
-                return common.json_response(403, {"error": PROTECTED_ERROR})
-            if "admin" in common.staff_roles(member) and "admin" not in roles and _admin_count(site_id) <= 1:
-                return common.json_response(400, {"error": "A club needs at least one admin."})
-            member["roles"] = roles
-            member.pop("role", None)
-        error = _apply_profile(member, body)
+        raise common.NotFound()
+    if "roles" in body or "role" in body:
+        had = member.get("roles") if isinstance(member.get("roles"), list) else [member.get("role")]
+        roles, error = _parse_roles(body, adding="scorekeeper" not in had)
         if error:
-            return common.json_response(400, {"error": error})
-        db.staff.put_item(Item=member)
-        _unassign_from_teams(site_id, target, common.staff_roles(member))
-        common.refresh_site(site_id)
-        return common.json_response(200, member)
+            raise common.Bad(error)
+        if not _grants_protected(req) and set(roles) & common.PROTECTED_ROLES:
+            raise common.Forbidden(PROTECTED_ERROR)
+        if "admin" in common.staff_roles(member) and "admin" not in roles and _admin_count(req.site_id) <= 1:
+            raise common.Bad("A club needs at least one admin.")
+        member["roles"] = roles
+        member.pop("role", None)
+    _apply_profile(member, body)
+    db.staff.put_item(Item=member)
+    _unassign_from_teams(req.site_id, member["email"], common.staff_roles(member))
+    common.refresh_site(req.site_id)
+    return 200, member
 
-    if method == "DELETE":
-        if "admin" in common.staff_roles(member) and _admin_count(site_id) <= 1:
-            return common.json_response(400, {"error": "A club needs at least one admin."})
-        db.staff.delete_item(Key={"site_id": site_id, "email": target})
-        _unassign_from_teams(site_id, target)
-        common.refresh_site(site_id)
-        return common.json_response(204, {})
 
-    return common.json_response(400, {"error": "unsupported request"})
+@api.route("DELETE /sites/{site_id}/staff/{email}", who=_manager)
+def remove(req):
+    member = _existing(req)
+    _allowed_change(req, member)
+    if member is None:
+        raise common.NotFound()
+    if "admin" in common.staff_roles(member) and _admin_count(req.site_id) <= 1:
+        raise common.Bad("A club needs at least one admin.")
+    db.staff.delete_item(Key={"site_id": req.site_id, "email": member["email"]})
+    _unassign_from_teams(req.site_id, member["email"])
+    common.refresh_site(req.site_id)
+    return 204, {}
+
+
+@api.route("PUT /sites/{site_id}/access/{email}", who=_manager)
+def access(req):
+    if req.manager_only:
+        raise common.Forbidden(MANAGER_ERROR)
+    _allowed_change(req, _existing(req))
+    return _set_access(req.site_id, _target(req), req.body.get("disabled") is True, req.email)
+
+
+handler = api

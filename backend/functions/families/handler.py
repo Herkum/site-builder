@@ -4,6 +4,7 @@ import uuid
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Families (admins only; the Parents section): a household the club keeps.
 # - parent: the main parent, who signs in with their email
@@ -285,52 +286,42 @@ def _save(site, family, body, actor, *, creating=False):
     return common.json_response(201 if creating else 200, response)
 
 
-@common.audited
-def handler(event, context):
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
+# Admins and Club Managers manage family membership and sign-in settings.
+MANAGERS = common.staff(error="Only Club Managers can manage families.")
 
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, family_id = params.get("site_id"), params.get("family_id")
 
-    member = common.staff_member(site_id, email)
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if not site:
-        return common.json_response(404, {"error": "not found"})
-    # Admins and Club Managers manage family membership and sign-in settings.
-    if not common.runs_club(member):
-        return common.json_response(403, {"error": "Only Club Managers can manage families."})
+@api.route("POST /sites/{site_id}/families", who=MANAGERS)
+def create(req):
+    family = {
+        "site_id": req.site_id,
+        "family_id": str(uuid.uuid4()),
+        "parent": dict.fromkeys(PERSON_TEXT, ""),
+        "contacts": [],
+        "player_ids": [],
+        "sign_in": "on",
+        "access_until": "",
+        "created_at": common.now_ms(),
+        "created_by": req.email,
+    }
+    return _save(req.site, family, req.body, req.email, creating=True)
 
-    if method == "POST" and not family_id:
-        family = {
-            "site_id": site_id,
-            "family_id": str(uuid.uuid4()),
-            "parent": {field: "" for field in PERSON_TEXT},
-            "contacts": [],
-            "player_ids": [],
-            "sign_in": "on",
-            "access_until": "",
-            "created_at": common.now_ms(),
-            "created_by": email,
-        }
-        return _save(site, family, common.json_body(event), email, creating=True)
 
-    family = db.families.get_item(Key={"site_id": site_id, "family_id": family_id}).get("Item") if family_id else None
-    if family is None:
-        return common.json_response(404, {"error": "not found"})
+@api.route("PUT /sites/{site_id}/families/{family_id}", who=MANAGERS)
+def update(req):
+    family = req.get_or_404(db.families, family_id=req.params.get("family_id"))
+    return _save(req.site, family, req.body, req.email)
 
-    if method == "PUT":
-        return _save(site, family, common.json_body(event), email)
 
-    if method == "DELETE":
-        # Files are records (contracts): an admin deletes them first, and
-        # their history stays in the log.
-        count = sum(1 for f in common.owner_files(db.player_files, "family_id", family_id) if f.get("status") == "ready")
-        if count:
-            return common.json_response(400, {"error": f"This family has {count} file(s). Delete them first."})
-        error = common.save_family(db.resource, family, _links(family), {}, actor=email, delete=True)
-        return error or common.json_response(204, {})
+@api.route("DELETE /sites/{site_id}/families/{family_id}", who=MANAGERS)
+def delete(req):
+    family = req.get_or_404(db.families, family_id=req.params.get("family_id"))
+    # Files are records (contracts): an admin deletes them first, and
+    # their history stays in the log.
+    count = sum(1 for f in common.owner_files(db.player_files, "family_id", family["family_id"]) if f.get("status") == "ready")
+    if count:
+        raise common.Bad(f"This family has {count} file(s). Delete them first.")
+    error = common.save_family(db.resource, family, _links(family), {}, actor=req.email, delete=True)
+    return error or (204, {})
 
-    return common.json_response(400, {"error": "unsupported request"})
+
+handler = api

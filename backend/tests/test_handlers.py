@@ -478,8 +478,23 @@ def event(method, user=ALICE, body=None, verified="true", **path):
     }
 
 
+def with_route(handler, e):
+    """A handler with routes (common.Api) is called as API Gateway does,
+    with the routeKey: the route of this method whose path ids are the ones
+    given. Several fit: the handler's own (`/sites` for sites, not
+    `/purchases`), the shortest. None: left out, so the call fails."""
+    routes = getattr(getattr(handler, "api", None), "routes", None)
+    if routes and "routeKey" not in e:
+        method, given = e["requestContext"]["http"]["method"], {k for k, v in (e["pathParameters"] or {}).items() if v}
+        fits = [key for key in routes if key.split(" ")[0] == method and set(re.findall(r"{(\w+)}", key)) == given]
+        own = "/" + handler.__name__.removesuffix("_handler")
+        if fits:
+            e["routeKey"] = min(fits, key=lambda key: (own not in key, len(key)))
+    return e
+
+
 def call(handler, *args, **kwargs):
-    result = handler.handler(event(*args, **kwargs), None)
+    result = handler.handler(with_route(handler, event(*args, **kwargs)), None)
     return result["statusCode"], json.loads(result["body"])
 
 
@@ -707,7 +722,7 @@ class HandlerTest(unittest.TestCase):
     def test_delete_needs_current_version_and_no_inbound_links(self):
         sid, _ = self.create_club()
         page = call(self.pages, "POST", site_id=sid, body={"title": "Camps", "path": "camps"})[1]
-        ids = dict(site_id=sid, page_id=page["page_id"])
+        ids = {"site_id": sid, "page_id": page["page_id"]}
         updated = call(self.pages, "PUT", body={"title": "Updated"}, **ids)[1]
         self.assertEqual(call(self.pages, "DELETE", **ids)[0], 400)
         self.assertEqual(call(self.pages, "DELETE", body={"base_updated_at": page["updated_at"]}, **ids)[0], 409)
@@ -720,7 +735,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_concurrent_page_creation(self):
         sid, _ = self.create_club()
-        args = dict(site_id=sid, body={"title": "Camps", "path": "camps"})
+        args = {"site_id": sid, "body": {"title": "Camps", "path": "camps"}}
         put = self.pages.db.pages.put_item
 
         def overlap(**kwargs):
@@ -920,7 +935,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "site_builder")
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         seen = home.get("updated_at")
         # Alice saves on top of the version she saw: fine.
         status, mine = call(self.pages, "PUT", body={"title": "One", "base_updated_at": seen}, **ids)
@@ -952,7 +967,7 @@ class HandlerTest(unittest.TestCase):
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "admin")
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         pages = self.tables["Pages"]
         real_put = pages.put_item
 
@@ -1072,7 +1087,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_blocks_are_validated(self):
         sid, _ = self.create_club()
-        ids = dict(site_id=sid, page_id=self.home_page(sid)["page_id"])
+        ids = {"site_id": sid, "page_id": self.home_page(sid)["page_id"]}
         for bad in ("nope", [{"type": "text"}], [{"id": "a", "type": "text", "props": []}], [{"id": "a", "type": "x"}] * 201):
             self.assertEqual(call(self.pages, "PUT", body={"blocks": bad}, **ids)[0], 400)
         status, body = call(self.pages, "PUT", body={"blocks": [{"id": "a", "type": "text", "props": {"body": "hi"}}]}, **ids)
@@ -1109,7 +1124,7 @@ class HandlerTest(unittest.TestCase):
         changes = lambda: call(self.publish, "GET", site_id=sid)[1]
         self.assertEqual(changes(), {"published": False, "page_count": 8, "pages": [], "style": [], "count": 0})
         home = self.home_page(sid)
-        ids = dict(site_id=sid, page_id=home["page_id"])
+        ids = {"site_id": sid, "page_id": home["page_id"]}
         a = {"id": "a", "type": "text", "props": {"heading": "Hi", "body": "one"}}
         b = {"id": "b", "type": "text", "props": {"body": "two"}}
         call(self.pages, "PUT", body={"blocks": [a, b]}, **ids)
@@ -1190,6 +1205,28 @@ class HandlerTest(unittest.TestCase):
         ):
             status, _ = call(module, method, user=BOB, body=body_, site_id=sid, **extra)
             self.assertEqual(status, 403, (module.__name__, method))
+
+    def test_routes(self):
+        """common.Api (news is the first Lambda on it): API Gateway's route
+        keys only; sign-in first; who may call is on every route; errors
+        raised are answered; jobs only on a direct invoke; audit logged."""
+        sid, _ = self.create_club()
+        self.assertEqual(sorted(self.news.api.routes), ["DELETE /sites/{site_id}/news/{post_id}", "POST /sites/{site_id}/news",
+                                                        "PUT /sites/{site_id}/news/{post_id}"])
+        e = event("POST", body={"title": "Hi", "date": "2026-12-01"}, site_id=sid)
+        self.assertEqual(self.news.handler(e, None)["statusCode"], 400)  # no routeKey: not one of its routes
+        e["routeKey"] = "POST /sites/{site_id}/news"
+        self.assertEqual(self.news.handler(e, None)["statusCode"], 201)
+        self.assertEqual(call(self.news, "PUT", user=None, site_id=sid, post_id="x")[0], 401)  # signed in, before anything
+        self.assertEqual(call(self.news, "PUT", site_id=sid, post_id="nope", body={})[0], 404)
+        self.assertEqual(call(self.news, "POST", site_id=sid, body={"date": "2026-12-01"}), (400, {"error": "Give it a title."}))
+        self.assertEqual(call(self.news, "POST", user=BOB, site_id=sid, body={})[0], 404)  # not on the staff
+        self.assertEqual(self.news.handler({"monthly_fees": True}, None)["statusCode"], 400)  # no such job
+        logged = [r for r in self.tables["AuditLog"].items.values() if r["route"] == "POST /sites/{site_id}/news"]
+        self.assertEqual(len(logged), 1)
+        self.assertEqual(logged[0]["fields"], ["date", "title"])
+        with self.assertRaises(TypeError):  # who is required
+            self.news.api.route("GET /x")(lambda req: None)
 
     def test_content_editors_manage_schedule_and_news_for_every_team(self):
         sid, body = self.create_club()
@@ -2203,7 +2240,7 @@ class HandlerTest(unittest.TestCase):
         path = {k: v for k, v in (("site_id", sid), ("team_id", team_id), ("channel", channel), ("message_id", message_id)) if v}
         e = event(method, user=user, body=body, **path)
         e["queryStringParameters"] = query
-        result = self.messages.handler(e, None)
+        result = self.messages.handler(with_route(self.messages, e), None)
         return result["statusCode"], json.loads(result["body"])
 
     def outbox(self, method, user, sid, outbox_id=None, body=None):
@@ -2503,7 +2540,7 @@ class HandlerTest(unittest.TestCase):
         # Admins read every team's groups but post only through a membership.
         admin = self.team_view(ALICE, sid, tid)
         self.assertEqual({c["id"]: (c["joined"], c["can_post"]) for c in admin["channels"]},
-                         {k: (False, False) for k in ("announcements", "team", "parents", "coaches")})
+                         dict.fromkeys(("announcements", "team", "parents", "coaches"), (False, False)))
         self.assertIsNotNone(self.team_view(ALICE, sid, other["team_id"]))
         self.assertIsNone(self.team_view(DAN, sid, other["team_id"]))
         self.assertEqual([t["name"] for t in self.msg("GET", "x@y.com", sid)[1]["teams"]], ["U14"])
@@ -2803,7 +2840,7 @@ class HandlerTest(unittest.TestCase):
         path = {k: v for k, v in (("site_id", sid), ("sheet_id", sheet_id), ("slot_id", slot_id)) if v}
         e = event(method, user=user, body=body, **path)
         e["queryStringParameters"] = query
-        result = self.signups.handler(e, None)
+        result = self.signups.handler(with_route(self.signups, e), None)
         return result["statusCode"], json.loads(result["body"]) if result["body"] else {}
 
     def test_signups_club_wide_games_reminders_and_messages(self):
@@ -2970,7 +3007,7 @@ class HandlerTest(unittest.TestCase):
     def bill(self, method, user, sid, entry_id=None, body=None, family=False):
         path = {k: v for k, v in (("site_id", sid), ("entry_id", entry_id)) if v}
         e = event(method, user=user, body=body, **path)
-        e["routeKey"] = f"{method} /sites/{{site_id}}/{'family/billing' if family else 'billing'}"
+        e["routeKey"] = f"{method} /sites/{{site_id}}/{'family/billing' if family else 'billing'}{'/{entry_id}' if entry_id else ''}"
         result = self.billing.handler(e, None)
         return result["statusCode"], json.loads(result["body"])
 
@@ -3157,8 +3194,8 @@ class HandlerTest(unittest.TestCase):
         [entry] = ledger()
         self.assertEqual((entry["amount_cents"], entry["method"], entry["payment_id"], entry["family_id"]), (5000, "card", pid, fid))
         # The Activity log has the decline and the second try, without card numbers.
-        failed = lambda: sorted(((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
-                                 if r.get("outcome")))
+        failed = lambda: sorted((r["outcome"], r["last4"], r["amount_cents"], r["actor"]) for r in self.tables["AuditLog"].items.values()  # noqa: E731
+                                 if r.get("outcome"))
         self.assertEqual(failed(), [("declined", "0002", 5000, DAN), ("stopped", "", 5000, DAN)])
         self.assertNotIn("4242424242424242", json.dumps(list(self.tables["AuditLog"].items.values()), default=str))
         self.assertNotIn("audit", body)
@@ -3303,7 +3340,7 @@ class HandlerTest(unittest.TestCase):
         # A cleanup call can't come through the API.
         e = event("GET", user=ALICE, site_id=sid)
         e["cleanup"] = True
-        self.assertEqual(self.messages.handler(e, None)["statusCode"], 200)
+        self.assertEqual(self.messages.handler(with_route(self.messages, e), None)["statusCode"], 200)
 
     def test_sponsor_levels_and_messages(self):
         sid = self.published_club()
@@ -3680,6 +3717,13 @@ class HandlerTest(unittest.TestCase):
         self.assertTrue(any("New club to approve" in m["subject"] for m in SNS.sent))
         self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 403)  # builds, can't publish yet
         self.assertEqual(platform("GET", user=ALICE)[0], 404)  # not a platform admin
+        # Home asks GET /sites?me=1 whether to link Platform, never /platform/clubs.
+        def me(user):
+            e = event("GET", user=user)
+            e["routeKey"], e["queryStringParameters"] = "GET /sites", {"me": "1"}
+            return json.loads(self.sites.handler(e, None)["body"])
+        self.assertEqual((me(BOB)["platform_admin"], me(ALICE)["platform_admin"]), (True, False))
+        self.assertEqual(me(ALICE)["clubs"][0]["site_id"], sid)
         self.assertEqual(platform("GET")[1]["clubs"][0]["site_id"], sid)
         status, club = platform("PUT", site_id=sid, body={"action": "approve"})
         self.assertEqual((status, "approval" in club, club["approved_by"]), (200, False, BOB.lower()))
@@ -3799,7 +3843,7 @@ class HandlerTest(unittest.TestCase):
             e = event(method, user=user, body=body or {}, site_id=sid, family_id=fid, file_id=file_id)
             if download:
                 e["routeKey"] = "POST /sites/{site_id}/families/{family_id}/files/{file_id}/download"
-            result = self.files.handler(e, None)
+            result = self.files.handler(with_route(self.files, e), None)
             return result["statusCode"], json.loads(result["body"])
 
         status, started = files_call("POST", body={"name": "Release form", "filename": "release.pdf", "content_type": "application/pdf"})

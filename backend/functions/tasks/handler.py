@@ -1,8 +1,7 @@
-
-
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Tasks (docs/architecture.md, Tasks): what needs someone's action, worked
 # out from club data on every request (nothing stored, nothing to dismiss:
@@ -55,11 +54,10 @@ def _tasks(site, roles):
             if message:
                 tasks.append({"kind": "sponsor_review", "id": f"{sid}-message", "sponsor_id": sid, "part": "message",
                               "title": name, "detail": f"Message: {message.get('text', '')}"[:300], "at": message.get("at", 0)})
-            for e in s.get("events") or []:
-                if e.get("status") == "pending":
-                    tasks.append({"kind": "sponsor_review", "id": f"{sid}-{e['event_id']}", "sponsor_id": sid, "part": "event",
-                                  "event_id": e["event_id"], "title": name,
-                                  "detail": f"Event: {e.get('title', '')}, {e.get('date', '')}", "at": e.get("at", 0)})
+            tasks.extend({"kind": "sponsor_review", "id": f"{sid}-{e['event_id']}", "sponsor_id": sid, "part": "event",
+                          "event_id": e["event_id"], "title": name,
+                          "detail": f"Event: {e.get('title', '')}, {e.get('date', '')}", "at": e.get("at", 0)}
+                         for e in s.get("events") or [] if e.get("status") == "pending")
     registrations = common.query_all(db.registrations, site_id) if runs or money else []
     # Accounting accepts, waitlists and declines too (decided 2026-12-26).
     if runs or "accounting" in roles:
@@ -123,19 +121,12 @@ def _tasks(site, roles):
     return sorted(tasks, key=lambda t: (order[t["kind"]], t.get("at") or 0, t["title"].lower()))
 
 
-def handler(event, context):
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    member = common.staff_member(site_id, email) if site_id else None
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if not site:
-        return common.json_response(404, {"error": "not found"})
-    roles = common.staff_roles(member)
-    if not roles & (common.RUNS_CLUB | MONEY):
-        return common.json_response(403, {"error": "Tasks are for Club Managers and Accounting."})
-    tasks = _tasks(site, roles)
-    if ((event.get("queryStringParameters") or {}).get("summary")) == "1":
-        return common.json_response(200, {"count": len(tasks)})
-    return common.json_response(200, {"today": common.club_today(site), "tasks": tasks})
+@api.route("GET /sites/{site_id}/tasks", who=common.staff(*MONEY, error="Tasks are for Club Managers and Accounting."))
+def tasks(req):
+    found = _tasks(req.site, req.roles)
+    if req.query.get("summary") == "1":
+        return 200, {"count": len(found)}
+    return 200, {"today": common.club_today(req.site), "tasks": found}
+
+
+handler = api

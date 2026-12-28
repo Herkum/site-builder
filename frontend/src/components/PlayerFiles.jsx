@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { FILE_TYPES, api } from "../api.js";
-import { IconButton } from "./Icons.jsx";
-import { Modal } from "./Modal.jsx";
+import { FILE_ACCEPT, api } from "../common.js";
+import { IconButton, Modal } from "./ui.js";
 
 // Private files of a player or a family (files Lambda; `owner` is
 // playerFiles(id) or familyFiles(id) from api.js). Admins add, replace,
@@ -9,7 +8,6 @@ import { Modal } from "./Modal.jsx";
 // player's coaches and families, or the family itself, download the current
 // version. Linked parents can also add new documents. Every download is logged.
 
-const ACCEPT = Object.keys(FILE_TYPES).join(",");
 const ACTION_LABELS = {
   player_created: "Player added", player_updated: "Player edited", player_deleted: "Player deleted",
   team_parent_updated: "Team parent changed",
@@ -39,7 +37,7 @@ function PickFile({ label, className = "btn btn-sm", disabled, onPick }) {
       <input
         ref={input}
         type="file"
-        accept={ACCEPT}
+        accept={FILE_ACCEPT}
         hidden
         onChange={(e) => {
           const file = e.target.files[0];
@@ -78,7 +76,7 @@ export function FilesList({ siteId, owner, files, actions, emptyText = "No files
           </li>
         ))}
       </ul>
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
     </>
   );
 }
@@ -91,7 +89,7 @@ export function FilesModal({ siteId, owner, title, who, emptyText, isAdmin, canA
       wide
       onClose={onClose}
       footer={
-        <button className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={onClose}>
           Close
         </button>
       }
@@ -111,6 +109,7 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
   const [renaming, setRenaming] = useState(null); // { file_id, name }
   const [deleting, setDeleting] = useState(null); // file_id awaiting confirmation
   const load = () => api.listFiles(siteId, owner).then(setData, (e) => setError(e.message));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when the person or club changes (load is new every render)
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,10 +131,10 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
   const adminActions = (f) =>
     deleting === f.file_id ? (
       <>
-        <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => run(() => api.deleteFile(siteId, owner, f.file_id)).then(() => setDeleting(null))}>
+        <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => run(() => api.deleteFile(siteId, owner, f.file_id)).then(() => setDeleting(null))}>
           Delete
         </button>
-        <button className="btn btn-sm" onClick={() => setDeleting(null)}>
+        <button type="button" className="btn btn-sm" onClick={() => setDeleting(null)}>
           Keep
         </button>
       </>
@@ -146,7 +145,7 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
           disabled={busy}
           onPick={(file) => run(() => api.uploadFile(siteId, owner, file, { fileId: f.file_id }))}
         />
-        <button className="btn btn-sm" disabled={busy} onClick={() => setRenaming({ file_id: f.file_id, name: f.name })}>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setRenaming({ file_id: f.file_id, name: f.name })}>
           Rename
         </button>
         <IconButton icon="trash" label={`Delete ${f.name}`} className="danger" disabled={busy} onClick={() => setDeleting(f.file_id)} />
@@ -159,34 +158,29 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
         Private: {who} {isAdmin ? `Every change and download is logged ${showLog ? "below" : "in Access/Logs"}.` : "Downloads are logged."}
       </p>
       {!data && !error && <p className="muted">Loading…</p>}
-      {data && (
-        <FilesList
+      {data ? <FilesList
           siteId={siteId}
           owner={owner}
           files={data.files}
           actions={isAdmin ? adminActions : undefined}
           emptyText={isAdmin ? emptyText : "No files."}
-        />
-      )}
+        /> : null}
 
-      {renaming && (
-        <div className="file-add">
+      {renaming ? <div className="file-add">
           <input value={renaming.name} maxLength={100} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} />
-          <button
+          <button type="button"
             className="btn btn-sm btn-primary"
             disabled={busy || !renaming.name.trim()}
             onClick={() => run(() => api.renameFile(siteId, owner, renaming.file_id, renaming.name)).then(() => setRenaming(null))}
           >
             Save name
           </button>
-          <button className="btn btn-sm" onClick={() => setRenaming(null)}>
+          <button type="button" className="btn btn-sm" onClick={() => setRenaming(null)}>
             Cancel
           </button>
-        </div>
-      )}
+        </div> : null}
 
-      {(isAdmin || canAdd) && data && (
-        <div className="file-add">
+      {(isAdmin || canAdd) && data ? <div className="file-add">
           <input
             aria-label="Document name"
             value={newName}
@@ -201,12 +195,10 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
             onPick={(file) => run(() => api.uploadFile(siteId, owner, file, { name: newName.trim() })).then(() => setNewName(""))}
           />
           <span className="muted small">PDF, JPEG, or PNG up to 10 MB. {!isAdmin && "Only admins can replace existing documents."}</span>
-        </div>
-      )}
-      {error && <p className="error-text">{error}</p>}
+        </div> : null}
+      {error ? <p className="error-text">{error}</p> : null}
 
-      {isAdmin && data && (
-        <>
+      {isAdmin && data ? <>
           {(data.files.some((f) => f.versions.length > 1) || data.deleted.length > 0) && (
             <details className="file-history">
               <summary>Old versions and deleted files</summary>
@@ -236,14 +228,11 @@ export function FilesPanel({ siteId, owner, who, emptyText, isAdmin, canAdd, sho
               </ul>
             </details>
           )}
-          {showLog && (
-            <details className="file-history">
+          {showLog ? <details className="file-history">
               <summary>Log ({data.log.length})</summary>
               <FileLogTable log={data.log} />
-            </details>
-          )}
-        </>
-      )}
+            </details> : null}
+        </> : null}
     </>
   );
 }

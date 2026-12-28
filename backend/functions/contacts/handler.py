@@ -3,6 +3,7 @@ import re
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Email and text choices (docs/architecture.md, Email and texts), one
 # ContactPrefs row per club + address (an email, or a phone in E.164):
@@ -39,8 +40,10 @@ def _put(site_id, address, **changes):
     return row
 
 
-def _inbound(message):
+@api.job("inbound_sms", payload=True)
+def inbound(event):
     """STOP / START / HELP from a phone (carrier rules: these must work)."""
+    message = event["inbound_sms"]
     phone = common.normalize_phone(message.get("from"))
     # The first word, letters only: "Stop.", "STOP!" and "stop\nthanks" all count.
     first = re.match(r"[A-Za-z]+", str(message.get("text") or "").strip())
@@ -58,14 +61,15 @@ def _inbound(message):
     return {"reply": ""}
 
 
-def _unsubscribe(body):
-    found = common.read_email_token(body.get("token"))
+@api.route("POST /unsubscribe", who=common.PUBLIC)
+def unsubscribe(req):
+    found = common.read_email_token(req.body.get("token"))
     if not found:
-        return common.json_response(400, {"error": "This unsubscribe link isn't valid."})
+        raise common.Bad("This unsubscribe link isn't valid.")
     site_id, email = found
     site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
     _put(site_id, email, email_opt_out=True, email_chat=False, email_remind=False, email_opt_out_at=common.now_ms(), email_opt_out_source="unsubscribe link")
-    return common.json_response(200, {"club": site.get("name", ""), "email": email})
+    return 200, {"club": site.get("name", ""), "email": email}
 
 
 def _entries(site_id, families, email):
@@ -152,27 +156,41 @@ def _save_reminders(site_id, person, body, now_set):
     return ""
 
 
-def _family_prefs(site, email, method, body):
-    site_id = site["site_id"]
-    families = common.caller_families(site, email, pending=True)
-    entries = _entries(site_id, families, email)
-    entries += _staff_entry(common.staff_member(site_id, email), email, entries)
-    if not entries:
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET":
-        return common.json_response(200, {"consent_text": common.SMS_CONSENT_TEXT.format(club=site.get("name") or "the club"),
-                                   "people": [_view(site_id, *e) for e in entries]})
-    match = next((e for e in entries if e[0] == body.get("key")), None)
+def _chooser(req):
+    """`who`: someone with choices to see here (theirs, their children's:
+    `req.entries`), from a family or the staff."""
+    site = common.club_exists(req)
+    families = common.caller_families(site, req.email, pending=True)
+    entries = _entries(req.site_id, families, req.email)
+    req.entries = entries + _staff_entry(common.staff_member(req.site_id, req.email), req.email, entries)
+    if not req.entries:
+        raise common.NotFound()
+    return site
+
+
+def _consent_text(site):
+    return common.SMS_CONSENT_TEXT.format(club=site.get("name") or "the club")
+
+
+@api.route("GET /sites/{site_id}/family/preferences", who=_chooser)
+def my_choices(req):
+    return 200, {"consent_text": _consent_text(req.site), "people": [_view(req.site_id, *e) for e in req.entries]}
+
+
+@api.route("PUT /sites/{site_id}/family/preferences", who=_chooser)
+def save_choices(req):
+    site, site_id, email, body = req.site, req.site_id, req.email, req.body
+    match = next((e for e in req.entries if e[0] == body.get("key")), None)
     if match is None:
-        return common.json_response(404, {"error": "not found"})
+        raise common.NotFound()
     key, person, manage, agree, me = match
     if not manage:
-        return common.json_response(403, {"error": "Each person manages their own choices. Ask them to sign in and change them."})
+        raise common.Forbidden("Each person manages their own choices. Ask them to sign in and change them.")
     now_set = _view(site_id, *match)
     if "email_opt_out" in body or "email_chat" in body:
         address = _address(person)
         if not address:
-            return common.json_response(400, {"error": "This person has no email."})
+            raise common.Bad("This person has no email.")
         if "email_opt_out" in body:
             _put(site_id, address, email_opt_out=body["email_opt_out"] is True, email_opt_out_at=common.now_ms(),
                  email_opt_out_source=f"family portal ({email})")
@@ -181,16 +199,16 @@ def _family_prefs(site, email, method, body):
     if "sms_opt_in" in body:
         phone = common.normalize_phone(person.get("phone"))
         if not phone:
-            return common.json_response(400, {"error": "Add a US mobile number first."})
+            raise common.Bad("Add a US mobile number first.")
         if body["sms_opt_in"] is True:
             if not agree:
-                return common.json_response(403, {"error": "Only the phone's owner (or a child's parent) can agree to texts."})
+                raise common.Forbidden("Only the phone's owner (or a child's parent) can agree to texts.")
             if body.get("agree") is not True:
-                return common.json_response(400, {"error": "Tick the box to agree to texts."})
+                raise common.Bad("Tick the box to agree to texts.")
             _put(site_id, phone, sms_opt_in=True, sms_updates=body.get("sms_updates") is not False,
                  sms_chat=body.get("sms_chat") is True, sms_remind=False, sms_consent={
                 "at": common.now_ms(), "by": email, "source": "family portal" + (" (parent for child)" if key.startswith("child:") else ""),
-                "text": common.SMS_CONSENT_TEXT.format(club=site.get("name") or "the club")})
+                "text": _consent_text(site)})
             # A STOP is undone only by START from that phone: a typed number
             # proves nothing about who owns it (the STOP covers every club).
         else:
@@ -198,52 +216,39 @@ def _family_prefs(site, email, method, body):
     elif "sms_updates" in body or "sms_chat" in body:
         phone = common.normalize_phone(person.get("phone"))
         if not common.contact_pref(site_id, phone).get("sms_opt_in"):
-            return common.json_response(400, {"error": "Agree to texts first."})
+            raise common.Bad("Agree to texts first.")
         _put(site_id, phone, **{k: body[k] is True for k in ("sms_updates", "sms_chat") if k in body})
     if any(k in body for k in (*REMIND, "remind_by")):
         wrong = _save_reminders(site_id, person, body, now_set)
         if wrong:
-            return common.json_response(400, {"error": wrong})
-    return common.json_response(200, _view(site_id, key, person, manage, agree, me))
+            raise common.Bad(wrong)
+    return 200, _view(site_id, key, person, manage, agree, me)
 
 
-def _club_prefs(site, member, method, body, email):
-    """Admins and Club Managers: every recorded choice; record written
-    consent the club collected (paper or its own form)."""
-    site_id = site["site_id"]
-    if method == "GET":
-        return common.json_response(200, {"prefs": [{k: v for k, v in r.items() if k != "site_id"} for r in common.query_all(db.contact_prefs, site_id)]})
+# Admins and Club Managers: every recorded choice; record written consent the
+# club collected (paper or its own form).
+CLUB = common.staff(error="Only Club Managers see contact preferences.")
+
+
+def _shown(row):
+    return {k: v for k, v in row.items() if k != "site_id"}
+
+
+@api.route("GET /sites/{site_id}/preferences", who=CLUB)
+def club_choices(req):
+    return 200, {"prefs": [_shown(r) for r in common.query_all(db.contact_prefs, req.site_id)]}
+
+
+@api.route("POST /sites/{site_id}/preferences", who=CLUB)
+def record_consent(req):
+    body = req.body
     phone = common.normalize_phone(body.get("phone"))
     if not phone or body.get("sms_opt_in") is not True or not str(body.get("note") or "").strip():
-        return common.json_response(400, {"error": "Give the phone and a note saying how the club got written consent."})
-    row = _put(site_id, phone, sms_opt_in=True, sms_consent={
-        "at": common.now_ms(), "by": email, "source": "club", "note": str(body["note"]).strip()[:300],
-        "text": common.SMS_CONSENT_TEXT.format(club=site.get("name") or "the club")})
-    return common.json_response(200, {k: v for k, v in row.items() if k != "site_id"})
+        raise common.Bad("Give the phone and a note saying how the club got written consent.")
+    row = _put(req.site_id, phone, sms_opt_in=True, sms_consent={
+        "at": common.now_ms(), "by": req.email, "source": "club", "note": str(body["note"]).strip()[:300],
+        "text": _consent_text(req.site)})
+    return 200, _shown(row)
 
 
-@common.audited
-def handler(event, context):
-    if "inbound_sms" in event and "requestContext" not in event:
-        return _inbound(event["inbound_sms"] or {})
-    method = event["requestContext"]["http"]["method"]
-    route = event.get("routeKey") or ""
-    if route.endswith("/unsubscribe"):
-        return _unsubscribe(common.json_body(event))
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-    if not site:
-        return common.json_response(404, {"error": "not found"})
-    body = common.json_body(event) if method in ("PUT", "POST") else {}
-    if "/family/" in route:
-        return _family_prefs(site, email, method, body)
-    member = common.staff_member(site_id, email)
-    if member is None:
-        return common.json_response(404, {"error": "not found"})
-    if not common.staff_roles(member) & common.RUNS_CLUB:
-        return common.json_response(403, {"error": "Only Club Managers see contact preferences."})
-    return _club_prefs(site, member, method, body, email)
-
+handler = api

@@ -99,33 +99,30 @@ def _events_used(ctx, site_id, sponsor, start, end):
     return len(linked) + len(waiting)
 
 
-def own_route(ctx, event, site, email, method, params, body):
-    """GET/PUT/POST .../sponsorship...: the Sponsor's own screen."""
+def mine(site, rows):
+    """GET .../sponsorship: the Sponsor's own screen."""
+    return common.json_response(200, {"club": site.get("name", ""), "sponsorships": [_view(site, s) for s in rows]})
+
+
+def add_event(ctx, site, sponsor, body):
+    """POST .../sponsorship/{sponsor_id}/events."""
     site_id = site["site_id"]
-    if common.access_blocked(site_id, email):
-        return common.json_response(404, {"error": "not found"})
-    rows = owned(ctx, site_id, email)
-    if method == "GET":
-        return common.json_response(200, {"club": site.get("name", ""), "sponsorships": [_view(site, s) for s in rows]})
-    sponsor = next((s for s in rows if s["sponsor_id"] == params.get("sponsor_id")), None)
-    if sponsor is None:
-        return common.json_response(404, {"error": "not found"})
-    now = common.now_ms()
+    start, end = _dates(site, sponsor)
+    posted, error = _clean_event(body, start, end)
+    if error:
+        return common.json_response(400, {"error": error})
+    limit = _level(site, sponsor).get("event_limit")
+    if isinstance(limit, (int, Decimal)) and _events_used(ctx, site_id, sponsor, start, end) >= int(limit):
+        return common.json_response(400, {"error": f"Your sponsorship includes up to {int(limit)} events."})
+    sponsor.setdefault("events", []).append({**posted, "event_id": uuid.uuid4().hex[:12], "status": "pending", "at": common.now_ms()})
+    ctx["sponsors"].put_item(Item=sponsor)
+    return common.json_response(201, _view(site, sponsor))
 
-    if method == "POST" and (event.get("routeKey") or "").endswith("/events"):
-        start, end = _dates(site, sponsor)
-        posted, error = _clean_event(body, start, end)
-        if error:
-            return common.json_response(400, {"error": error})
-        limit = _level(site, sponsor).get("event_limit")
-        if isinstance(limit, (int, Decimal)) and _events_used(ctx, site_id, sponsor, start, end) >= int(limit):
-            return common.json_response(400, {"error": f"Your sponsorship includes up to {int(limit)} events."})
-        sponsor.setdefault("events", []).append({**posted, "event_id": uuid.uuid4().hex[:12], "status": "pending", "at": now})
-        ctx["sponsors"].put_item(Item=sponsor)
-        return common.json_response(201, _view(site, sponsor))
 
-    if method != "PUT":
-        return common.json_response(405, {"error": "method not allowed"})
+def update(ctx, req, sponsor):
+    """PUT .../sponsorship/{sponsor_id}: a message or their listing, each
+    waiting for the club's approval."""
+    site, site_id, email, body, now = req.site, req.site_id, req.email, req.body, common.now_ms()
     if "message" in body:
         if sponsor.get("message_pending"):
             return common.json_response(409, {"error": "Your message is waiting for the club's approval: it can't be changed."})
@@ -145,7 +142,7 @@ def own_route(ctx, event, site, email, method, params, body):
             return common.json_response(400, {"error": "Give the name to show."})
         if listing["website"] and not common.LINK_RE.fullmatch(listing["website"]):
             return common.json_response(400, {"error": "The website must start with http:// or https://"})
-        sub = str(common.caller_claims(event).get("sub") or "")
+        sub = str(common.caller_claims(req.event).get("sub") or "")
         if listing["logo"] and listing["logo"] != sponsor.get("logo") and not common.own_upload(site_id, listing["logo"], email, sub):
             return common.json_response(400, {"error": "Upload your logo here."})
         sponsor["listing_pending"] = {**listing, "at": now}

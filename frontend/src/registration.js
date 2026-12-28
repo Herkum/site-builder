@@ -1,14 +1,10 @@
 // Shared by the admins' Registration section and the parents' portal tab.
 // Fees are whole cents (registrations Lambda); forms take dollars.
+import { REGISTRATION_STATUSES } from "./constants.js";
 
-export const STATUSES = [
-  ["pending", "Pending"],
-  ["accepted", "Accepted"],
-  ["waitlisted", "Waitlisted"],
-  ["declined", "Declined"],
-  ["withdrawn", "Withdrawn"],
-];
-export const statusLabel = (status) => STATUSES.find(([s]) => s === status)?.[1] || status;
+const DOLLARS_RE = /^\d{1,6}(\.\d{1,2})?$/;
+
+export const statusLabel = (status) => REGISTRATION_STATUSES.find(([s]) => s === status)?.[1] || status;
 export const statusClass = (status) =>
   ({ accepted: "pill pill-live", declined: "pill pill-danger", withdrawn: "pill reg-muted" })[status] || "pill reg-waiting";
 
@@ -21,7 +17,7 @@ export function money(cents) {
 export function toCents(text, what) {
   const clean = String(text ?? "").replace(/[$,\s]/g, "");
   if (!clean) return 0;
-  if (!/^\d{1,6}(\.\d{1,2})?$/.test(clean)) throw new Error(`${what}: enter a dollar amount, like 900 or 950.50.`);
+  if (!DOLLARS_RE.test(clean)) throw new Error(`${what}: enter a dollar amount, like 900 or 950.50.`);
   return Math.round(Number(clean) * 100);
 }
 

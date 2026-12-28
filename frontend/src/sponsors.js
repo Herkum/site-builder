@@ -5,16 +5,11 @@
 // order) beside them. The same name can be there more than once, for
 // different dates. Levels saved before ids go by their name; clubs that saved
 // only names, or nothing, have levels without details: no limits.
-
-export const DEFAULT_SPONSOR_TIERS = ["Banner", "Court", "Friend of the Program"];
-// Mirrors the sponsors Lambda.
-export const MAX_LEVELS = 30;
-export const MAX_BENEFITS = 12;
-export const MESSAGE_MAX = 1000;
+import { DEFAULT_SPONSOR_TIERS } from "./constants.js";
 
 export function clubLevels(club) {
   const names = club.sponsor_tiers || DEFAULT_SPONSOR_TIERS;
-  const levels = (club.sponsor_levels || []).filter((l) => l && l.name).map((l) => ({ ...l, level_id: l.level_id || l.name }));
+  const levels = (club.sponsor_levels || []).filter((l) => l?.name).map((l) => ({ ...l, level_id: l.level_id || l.name }));
   const known = new Set(levels.map((l) => l.name));
   return [...levels, ...names.filter((name) => !known.has(name)).map((name) => ({ level_id: name, name }))];
 }
@@ -43,7 +38,7 @@ export function withLevelDates(club, sponsors) {
     const level = levelOf(club, s) || {};
     const starts = [level.start_date, s.start_date].filter(Boolean).sort();
     const ends = [level.end_date, s.end_date].filter(Boolean).sort();
-    return { ...s, start_date: starts[starts.length - 1] || "", end_date: ends[0] || "" };
+    return { ...s, start_date: starts.at(-1) || "", end_date: ends[0] || "" };
   });
 }
 

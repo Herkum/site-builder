@@ -17,7 +17,18 @@ Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `activity`, `player_files`/`owner_files`, `apply_roster`, and for parents
 `caller_families`, `family_open` (false while `family_pending`: joined online, not approved), `family_players`/`family_player_ids`,
 `team_parent_ids`, `family_sign_in_emails`, `family_guardians`,
-`save_player`, `save_family`; `send_email`/`send_sms`/`send_sms_bulk`/`sms_quiet_warning`/`app_link`/`club_staff_emails` (test-mode email and texts, with the rules), `audited` (on every handler: the audit log); `statement` (ledger balance, overdue; billing and tasks). `PERSON_FIELDS`/`person_of`/`person_rows`/`sync_person` (one player across teams: call `sync_person` after saving a player row).
+`save_player`, `save_family`; `send_email`/`send_sms`/`send_sms_bulk`/`sms_quiet_warning`/`app_link`/`club_staff_emails` (test-mode email and texts, with the rules), `Api` (routes, below; it writes the audit log); `statement` (ledger balance, overdue; billing and tasks). `PERSON_FIELDS`/`person_of`/`person_rows`/`sync_person` (one player across teams: call `sync_person` after saving a player row).
+
+Every API Lambda is a `common.Api`: one function per `routeKey`, with
+`@api.route("PUT /sites/{site_id}/news/{post_id}", who=...)` and
+`handler = api` at the end; don't branch on the method or path. `who` (roles,
+`common.staff(...)`, `common.club_exists`, `SIGNED_IN`, `PUBLIC`, or the
+handler's own function) decides who gets in; routes return `(status, body)`
+or raise `common.Bad`/`Forbidden`/`NotFound`/`Conflict`. Direct invokes are
+`@api.job("name")`. Rules in common.py, "Routes". `tests/test_routes.py`
+fails when a Lambda's routes and `infra/api.tf` differ. (`authorizer`,
+`impersonate` and `media` aren't API Lambdas, so stay plain functions.)
+
 Fixed values (roles, limits, shared regexes such as `EMAIL_RE`,
 `LINK_RE`, `TIME_RE`) live in **`backend/common/constants.py`**; settings from
 the environment (`SITES_BUCKET`, `SITES_ORIGIN`, `FILES_BUCKET`) and small
@@ -91,7 +102,7 @@ theme).
 - **S3 presigning needs an explicit region and SigV4** (uploads Lambda), or
   the browser hits a redirect it can't follow. Uploads are presigned POSTs
   so S3 enforces size caps (images 10 MB, videos 30 MB; match
-  `UPLOAD_LIMITS` in api.js). SVG is refused (it can carry script).
+  `UPLOAD_LIMITS` in the editor's constants.js). SVG is refused (it can carry script).
 - **Album and legal pages aren't in Pages**: `album_pages()` and
   `legal_pages()` add them on every publish and refresh (so `_write_site`'s
   cleanup keeps them); anything that renders the site must too.
@@ -110,7 +121,7 @@ theme).
   `_sync_family`).
 - **Player files never touch the sites bucket or CloudFront**; keep FileLog
   append-only (no `UpdateItem`/`DeleteItem` in IAM) and `FILE_TYPES` in
-  api.js matching the Lambda's `TYPES`.
+  constants.js matching the Lambda's `TYPES`.
 - **A custom auth challenge needs parameters**: empty
   `publicChallengeParameters`/`privateChallengeParameters` fail the sign-in.
 - **Cognito usernames aren't emails**: emails match case-sensitively, so

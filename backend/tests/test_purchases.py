@@ -102,9 +102,8 @@ class PurchasesTest(unittest.TestCase):
 
     def test_a_crash_after_the_charge_is_finished_later(self):
         _, checkout = self.start()
-        with mock.patch.object(self.sites, "_new_club", side_effect=RuntimeError):
-            with self.assertRaises(RuntimeError):
-                self.pay(checkout["purchase_id"])
+        with mock.patch.object(self.sites, "_new_club", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.pay(checkout["purchase_id"])
         self.assertEqual(self.tables["Sites"].items, {})
         row = next(iter(self.tables["ClubPurchases"].items.values()))
         self.assertEqual(row["status"], "paid")

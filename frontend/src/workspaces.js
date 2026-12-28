@@ -7,6 +7,7 @@
 // - teamsAll: add, rename, assign coaches
 // - pages: page editor and design
 // - publish: the Publish button
+import { FAMILY_ROLES, ROLE_ORDER } from "./constants.js";
 
 // What each action is called and does. A role can describe an action
 // differently (a coach's Content is just their teams' schedule).
@@ -190,13 +191,6 @@ export const WORKSPACES = {
     sponsor: true,
   },
 };
-
-// Staff roles, as stored in the Staff table. (Scorekeeper isn't one: a
-// team tag. A coach who keeps score for another team scores it in Content,
-// Editor's gamesAll.)
-export const ROLE_ORDER = ["admin", "club_manager", "site_builder", "content_editor", "team_manager", "coach", "accounting"];
-// Family roles, as the sites and family Lambdas return them.
-export const FAMILY_ROLES = ["parent", "player", "sponsor", "scorekeeper"];
 
 // Every role someone holds in a club (from the club list): staff, then family.
 export function clubRoles(site) {

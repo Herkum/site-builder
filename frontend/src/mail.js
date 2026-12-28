@@ -1,11 +1,12 @@
 // The inbox (messages Lambda): a message with a subject starts a thread, its
 // replies stay in it. Tests: scripts/mail.test.js.
 
-export const CLUB = "club"; // the person's own club announcements, as a team with one channel
 
 // Threads with where they are (their team and channel), newest first. A
 // backend from before threads has one running list a channel: each is a
 // thread, named for its channel.
+const SPACES_RE = /\s+/;
+
 export function inboxOf(data) {
   const places = new Map(data.teams.flatMap((t) => t.channels.map((c) => [`${t.team_id}/${c.id}`, { team: t, channel: c }])));
   const rows = data.threads || data.teams.flatMap((t) => t.channels.filter((c) => c.last_at > 0).map((c) => ({
@@ -37,7 +38,7 @@ export const peopleIn = (channelId, people) => people.filter((p) => !IN_GROUP[ch
 // missing name, stays as it is.
 const SUFFIX = /^(jr|sr|ii|iii|iv)\.?$/i;
 export function lastFirst(person) {
-  const words = String(person.name || "").trim().split(/\s+/);
+  const words = String(person.name || "").trim().split(SPACES_RE);
   const last = words.length > 2 && SUFFIX.test(words.at(-1)) ? words.length - 2 : words.length - 1;
   if (last < 1 || person.name === person.role) return words.join(" ");
   return `${words.slice(last).join(" ")}, ${words.slice(0, last).join(" ")}`;
@@ -53,7 +54,6 @@ export function byPosition(people) {
 
 // "All groups": every team's Parents & Coaches (all its adults), and Players
 // + Coaches where the writer posts there. `book`: [{ team, groups, people }].
-export const ALL = "all";
 export const allGroups = (book) => book.flatMap(({ team, groups }) =>
   groups.filter((c) => c.id === "team" || c.id === "players").map((channel) => ({ team, channel })));
 
@@ -75,7 +75,7 @@ export function sharedBy(book, ids) {
       .reduce((best, t) => (t.ids.length > best.ids.length ? t : best), { ids: [] });
     if (!on.ids.length) break;
     out.push(on);
-    on.ids.forEach((id) => left.delete(id));
+    on.ids.forEach((id) => { left.delete(id); });
   }
   return out;
 }

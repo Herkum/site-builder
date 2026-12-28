@@ -13,6 +13,7 @@ import purchases
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Players' contact details and birth dates (see the players Lambda), and
 # `guardians`, their families' people (made from Families on every GET).
@@ -438,7 +439,9 @@ def _family_roles(email):
     }
 
 
-def _list_clubs(email):
+def _list_clubs(email, me=False):
+    """The caller's clubs. With `me`, {clubs, platform_admin}: Home links
+    Platform without asking /platform/clubs, which is 404 for everyone else."""
     memberships = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
     family = _family_roles(email)
     clubs = []
@@ -457,6 +460,8 @@ def _list_clubs(email):
             public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
             clubs.append({**public, "roles": [], **access})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
+    if me:
+        return common.json_response(200, {"clubs": clubs, "platform_admin": email in common.platform_admins()})
     return common.json_response(200, clubs)
 
 
@@ -803,23 +808,43 @@ def _remove_club_manager(site, body):
     return None
 
 
-def _platform(email, method, site_id, body):
-    """Platform admins: every club with its Club Managers; approve new ones,
-    take sites down and restore them, add and remove Club Managers. Anyone
-    else: 404."""
-    if email not in common.platform_admins():
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET" and not site_id:
-        staff = {}
-        for m in _scan(db.staff):
-            if "club_manager" in common.staff_roles(m):
-                staff.setdefault(m["site_id"], []).append(m)
-        clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in _scan(db.sites)]
-        clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
-        return common.json_response(200, {"clubs": clubs})
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id and method == "PUT" else None
-    if not site:
-        return common.json_response(404, {"error": "not found"})
+def _unpublish(site_id):
+    boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
+                                  Payload=json.dumps({"unpublish": site_id}))
+
+
+@api.job("subscriptions_daily")
+def subscriptions_daily(event):
+    """The daily subscription check (EventBridge)."""
+    return purchases.daily(_scan, _unpublish, _delete_club)
+
+
+# --- platform admins ---
+
+
+def _platform_admin(req):
+    """`who`: Platform Admins; anyone else sees nothing here."""
+    if req.email not in common.platform_admins():
+        raise common.NotFound()
+
+
+@api.route("GET /platform/clubs", who=_platform_admin)
+def platform_clubs(req):
+    """Every club with its Club Managers."""
+    staff = {}
+    for m in _scan(db.staff):
+        if "club_manager" in common.staff_roles(m):
+            staff.setdefault(m["site_id"], []).append(m)
+    clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in _scan(db.sites)]
+    clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
+    return 200, {"clubs": clubs}
+
+
+@api.route("PUT /platform/clubs/{site_id}", who=_platform_admin)
+def platform_change(req):
+    """Approve new clubs, take sites down and restore them, add and remove
+    Club Managers."""
+    site, site_id, email, body = common.club_exists(req), req.site_id, req.email, req.body
     action, now = body.get("action"), common.now_ms()
     name = site.get("name") or "Your club"
     admins = common.club_staff_emails(site_id, {"admin"})
@@ -830,7 +855,7 @@ def _platform(email, method, site_id, body):
     elif action == "takedown":
         reason = " ".join(str(body.get("reason") or "").split())[:500]
         if not reason:
-            return common.json_response(400, {"error": "Say why it's taken down (the club's admins are told)."})
+            raise common.Bad("Say why it's taken down (the club's admins are told).")
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET takedown = :d",
                                 ExpressionAttributeValues={":d": {"at": now, "by": email, "reason": reason}})
         boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
@@ -844,7 +869,7 @@ def _platform(email, method, site_id, body):
         # No more renewals: the paid year stays, then grace, stopped, deleted.
         reason = " ".join(str(body.get("reason") or "").split())[:500]
         if not reason:
-            return common.json_response(400, {"error": "Say why it's canceled (the Club Managers are told)."})
+            raise common.Bad("Say why it's canceled (the Club Managers are told).")
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET subscription_canceled = :c",
                                 ExpressionAttributeValues={":c": {"at": now, "by": email, "reason": reason}})
         common.send_email(common.club_staff_emails(site_id, {"club_manager"}), f"{name}'s subscription was canceled",
@@ -860,139 +885,157 @@ def _platform(email, method, site_id, body):
         return common.json_response(400, {"error": "Pick approve, takedown, restore, cancel_subscription, resume_subscription, club_manager "
                                             "or remove_club_manager."})
     site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
-    return common.json_response(200, _platform_club(site, common.query_all(db.staff, site_id)))
+    return 200, _platform_club(site, common.query_all(db.staff, site_id))
 
 
-def _unpublish(site_id):
-    boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
-                                  Payload=json.dumps({"unpublish": site_id}))
+@api.route("GET /platform/purchases", who=_platform_admin)
+def platform_purchases(req):
+    """Platform › Purchases: every purchase and free set-up."""
+    return 200, purchases.platform_overview(_scan)
 
 
-def _platform_purchases(email, method, route, params, body):
-    """Platform › Purchases: every purchase and free set-up; refunds, and
-    letting someone set up a club free."""
-    if email not in common.platform_admins():
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET":
-        return common.json_response(200, purchases.platform_overview(_scan))
-    if method == "POST" and route.endswith("/grants"):
-        return purchases.grant(body.get("email"), email)
-    if method == "PUT" and params.get("purchase_id") and body.get("action") == "refund":
-        return purchases.refund(body.get("email"), params["purchase_id"], body, email)
-    return common.json_response(400, {"error": "unsupported request"})
+@api.route("PUT /platform/purchases/{purchase_id}", who=_platform_admin)
+def refund(req):
+    if req.body.get("action") != "refund":
+        raise common.Bad("unsupported request")
+    return purchases.refund(req.body.get("email"), req.params["purchase_id"], req.body, req.email)
 
 
-@common.audited
-def handler(event, context):
-    # The daily subscription check (EventBridge; no requestContext).
-    if event.get("subscriptions_daily") is True and "requestContext" not in event:
-        return purchases.daily(_scan, _unpublish, _delete_club)
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
+@api.route("POST /platform/grants", who=_platform_admin)
+def grant(req):
+    """Lets someone set up a club free."""
+    return purchases.grant(req.body.get("email"), req.email)
 
-    method = event["requestContext"]["http"]["method"]
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    route = str(event.get("routeKey", "")).split(" ")[-1]
-    if route.startswith("/platform/purchases") or route.startswith("/platform/grants"):
-        return _platform_purchases(email, method, route, event.get("pathParameters") or {}, common.json_body(event) if method != "GET" else {})
-    if route.startswith("/platform"):
-        return _platform(email, method, site_id, common.json_body(event) if method == "PUT" else {})
-    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/purchases"):
-        return purchases.handle(email, method, (event.get("pathParameters") or {}).get("purchase_id"),
-                                common.json_body(event) if method == "POST" else {}, _check_new_club, _new_club)
 
-    if not site_id:
-        if method == "GET":
-            return _list_clubs(email)
-        if method == "POST":
-            return _create_club(email, common.json_body(event))
-        return common.json_response(400, {"error": "unsupported request"})
+# --- buying a club: everyone sees and pays only their own (purchases.py) ---
 
-    # Not on the club's staff looks the same as no such club.
-    member = common.staff_member(site_id, email)
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if member else None
-    if site is None:
-        return common.json_response(404, {"error": "not found"})
 
+@api.route("GET /purchases", who=common.SIGNED_IN)
+def my_purchases(req):
+    return purchases.overview(req.email, _new_club)
+
+
+@api.route("POST /purchases", who=common.SIGNED_IN)
+def start_purchase(req):
+    return purchases.start(req.email, req.body, _check_new_club)
+
+
+@api.route("GET /purchases/{purchase_id}", who=common.SIGNED_IN)
+def read_purchase(req):
+    return purchases.read(req.email, req.params["purchase_id"], _new_club)
+
+
+@api.route("POST /purchases/{purchase_id}/pay", who=common.SIGNED_IN)
+def pay_purchase(req):
+    return purchases.pay(req.email, req.params["purchase_id"], req.body, _new_club)
+
+
+# --- clubs ---
+
+
+@api.route("GET /sites", who=common.SIGNED_IN)
+def my_clubs(req):
+    return _list_clubs(req.email, me=req.query.get("me") == "1")
+
+
+@api.route("POST /sites", who=common.SIGNED_IN)
+def create(req):
+    return _create_club(req.email, req.body)
+
+
+def _staff_member(req):
+    """`who`: anyone on the club's staff; the route checks the roles."""
+    req.member = common.staff_member(req.site_id, req.email)
+    if req.member is None:
+        raise common.NotFound()
+    req.roles = _roles(req.member)
+    site = common.club_exists(req)
     site["info"] = {**(site.get("info") or {}), "timezone": common.club_timezone(site)}
-    if method == "GET":
-        teams = common.query_all(db.teams, site_id)
-        families = common.query_all(db.families, site_id)
-        players = [{**p, "guardians": common.family_guardians(families, p["player_id"])} for p in common.query_all(db.players, site_id)]
-        roles = _roles(member)
-        seasons = common.query_all(db.seasons, site_id)
-        to_place = []
-        if not common.RUNS_CLUB & set(roles):
-            # Coaches and Team Managers: their teams' private details and
-            # guardians; only those teams' players at all, unless they also
-            # build the website (which shows every roster).
-            mine = {t["team_id"] for t in teams
-                    if common.coaches_team(t, member["email"], roles) or common.manages_team(t, member["email"], roles)}
-            limited = bool({"coach", "team_manager"} & set(roles)) and "site_builder" not in roles
-            if "team_manager" in roles and mine:
-                to_place = _to_place(site_id, players, seasons)
-            players = [
-                p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
-                for p in players if not limited or p.get("team_id") in mine
-            ]
-        return common.json_response(200, {
-            "site": site,
-            "roles": _roles(member),
-            "pages": common.query_all(db.pages, site_id),
-            "seasons": seasons,
-            "teams": teams,
-            "news": common.query_all(db.news, site_id),
-            "schedule": common.query_all(db.schedule, site_id),
-            "players": players,
-            "locations": common.query_all(db.locations, site_id),
-            "albums": common.query_all(db.albums, site_id),
-            "sponsors": common.query_all(db.sponsors, site_id),
-            "staff": common.query_all(db.staff, site_id),
-            # Emails whose access an admin disabled (Edit Access).
-            "blocks": common.query_all(db.access_blocks, site_id) if common.RUNS_CLUB & set(roles) else [],
-            # The day each family sign-in email last opened the portal
-            # (family Lambda): admins spot emails nobody uses (typos).
-            "seen": _seen(site_id) if common.RUNS_CLUB & set(roles) else {},
-            # Parents' records (the Parents section): admins and Club
-            # Managers; Accounting reads them for Registration.
-            "families": families if REGISTRATION_ROLES & set(roles) else [],
-            # Registration (the registrations Lambda): the same.
-            "programs": common.query_all(db.programs, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            "registrations": common.query_all(db.registrations, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            "discounts": common.query_all(db.discounts, site_id) if REGISTRATION_ROLES & set(roles) else [],
-            # Registration blocks: open programs as the public site shows them.
-            "public_programs": common.public_programs(common.query_all(db.programs, site_id), seasons),
-            # Team Managers: accepted children on no team yet, to place.
-            "to_place": to_place,
-        })
+    return site
 
-    # Club settings (name, description, icon, theme) are design: admins and
-    # site builders. Deleting the club is admins only.
-    roles = _roles(member)
-    if method == "PUT" and not {"admin", "site_builder"} & set(roles):
-        return common.json_response(403, {"error": "Only Club Managers and Web Builders can change club settings."})
-    body = common.json_body(event) if method == "PUT" else {}
-    # Club Info (identity and contacts) is admins' and Club Managers'; the
-    # look is Site Builders' too. Payment methods (where families send
-    # money) stay admin-only.
-    if method == "PUT" and {"info", "name", "description", "logo"} & set(body) and not common.RUNS_CLUB & set(roles):
-        return common.json_response(403, {"error": "Only Club Managers can change the club's info."})
-    if method == "PUT" and isinstance(body.get("info"), dict) and "admin" not in roles:
+
+@api.route("GET /sites/{site_id}", who=_staff_member)
+def read(req):
+    site, site_id, member, roles = req.site, req.site_id, req.member, req.roles
+    teams = common.query_all(db.teams, site_id)
+    families = common.query_all(db.families, site_id)
+    players = [{**p, "guardians": common.family_guardians(families, p["player_id"])} for p in common.query_all(db.players, site_id)]
+    seasons = common.query_all(db.seasons, site_id)
+    to_place = []
+    if not common.RUNS_CLUB & set(roles):
+        # Coaches and Team Managers: their teams' private details and
+        # guardians; only those teams' players at all, unless they also
+        # build the website (which shows every roster).
+        mine = {t["team_id"] for t in teams
+                if common.coaches_team(t, member["email"], roles) or common.manages_team(t, member["email"], roles)}
+        limited = bool({"coach", "team_manager"} & set(roles)) and "site_builder" not in roles
+        if "team_manager" in roles and mine:
+            to_place = _to_place(site_id, players, seasons)
+        players = [
+            p if p.get("team_id") in mine else {k: v for k, v in p.items() if k not in PLAYER_PRIVATE_FIELDS}
+            for p in players if not limited or p.get("team_id") in mine
+        ]
+    return 200, {
+        "site": site,
+        "roles": roles,
+        "pages": common.query_all(db.pages, site_id),
+        "seasons": seasons,
+        "teams": teams,
+        "news": common.query_all(db.news, site_id),
+        "schedule": common.query_all(db.schedule, site_id),
+        "players": players,
+        "locations": common.query_all(db.locations, site_id),
+        "albums": common.query_all(db.albums, site_id),
+        "sponsors": common.query_all(db.sponsors, site_id),
+        "staff": common.query_all(db.staff, site_id),
+        # Emails whose access an admin disabled (Edit Access).
+        "blocks": common.query_all(db.access_blocks, site_id) if common.RUNS_CLUB & set(roles) else [],
+        # The day each family sign-in email last opened the portal
+        # (family Lambda): admins spot emails nobody uses (typos).
+        "seen": _seen(site_id) if common.RUNS_CLUB & set(roles) else {},
+        # Parents' records (the Parents section): admins and Club
+        # Managers; Accounting reads them for Registration.
+        "families": families if REGISTRATION_ROLES & set(roles) else [],
+        # Registration (the registrations Lambda): the same.
+        "programs": common.query_all(db.programs, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        "registrations": common.query_all(db.registrations, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        "discounts": common.query_all(db.discounts, site_id) if REGISTRATION_ROLES & set(roles) else [],
+        # Registration blocks: open programs as the public site shows them.
+        "public_programs": common.public_programs(common.query_all(db.programs, site_id), seasons),
+        # Team Managers: accepted children on no team yet, to place.
+        "to_place": to_place,
+    }
+
+
+@api.route("PUT /sites/{site_id}", who=_staff_member)
+def update(req):
+    """Club settings (name, description, icon, theme) are design: admins and
+    site builders. Club Info (identity and contacts) is admins' and Club
+    Managers'. Payment methods (where families send money) stay admin-only."""
+    site, body, roles = req.site, req.body, set(req.roles)
+    if not {"admin", "site_builder"} & roles:
+        raise common.Forbidden("Only Club Managers and Web Builders can change club settings.")
+    if {"info", "name", "description", "logo"} & set(body) and not common.RUNS_CLUB & roles:
+        raise common.Forbidden("Only Club Managers can change the club's info.")
+    if isinstance(body.get("info"), dict) and "admin" not in roles:
         wanted, _error = _clean_payments(body["info"].get("payments"))
         if wanted != ((site.get("info") or {}).get("payments") or []):
-            return common.json_response(403, {"error": "Only Admins change payment methods."})
+            raise common.Forbidden("Only Admins change payment methods.")
         store, _error = _clean_store(body["info"].get("store"))
         if store != ((site.get("info") or {}).get("store") or []):
-            return common.json_response(403, {"error": "Only Admins change the store."})
-    if method == "DELETE" and "admin" not in roles:
-        return common.json_response(403, {"error": "Only Admins can delete the club."})
-    if method == "PUT":
-        return _update_club(site, body, email)
-    if method == "DELETE":
-        try:
-            with common.club_lock(db.sites, site_id, "publish_lease"), common.club_lock(db.sites, site_id, "page_lease"):
-                return _delete_club(site, email)
-        except common.ClubBusy:
-            return common.json_response(409, {"error": "The site is being updated. Try again in a moment."})
-    return common.json_response(400, {"error": "unsupported request"})
+            raise common.Forbidden("Only Admins change the store.")
+    return _update_club(site, body, req.email)
+
+
+@api.route("DELETE /sites/{site_id}", who=_staff_member)
+def delete(req):
+    if "admin" not in req.roles:
+        raise common.Forbidden("Only Admins can delete the club.")
+    try:
+        with common.club_lock(db.sites, req.site_id, "publish_lease"), common.club_lock(db.sites, req.site_id, "page_lease"):
+            return _delete_club(req.site, req.email)
+    except common.ClubBusy:
+        raise common.Conflict("The site is being updated. Try again in a moment.") from None
+
+
+handler = api

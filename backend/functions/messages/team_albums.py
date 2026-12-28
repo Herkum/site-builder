@@ -81,7 +81,7 @@ def _may_manage(club, email, album):
     return album.get("created_by") == email and "team_parent" in _roles(club, email, album["team_id"])
 
 
-def _list(ctx, club, email, team_id):
+def list_albums(ctx, club, email, team_id):
     site_id = club["site"]["site_id"]
     albums = sorted(_albums(ctx, site_id, team_id), key=lambda a: a.get("created_at", 0), reverse=True)
     roles = _roles(club, email, team_id)
@@ -91,7 +91,7 @@ def _list(ctx, club, email, team_id):
                                           "image_mb": IMAGE_MAX_BYTES // 2**20, "video_mb": VIDEO_MAX_BYTES // 2**20}})
 
 
-def _create(ctx, club, email, team_id, body):
+def create(ctx, club, email, team_id, body):
     site_id = club["site"]["site_id"]
     if "team_parent" not in _roles(club, email, team_id):
         return common.json_response(403, {"error": "Only the team's Team Parents create albums."})
@@ -112,7 +112,7 @@ def _create(ctx, club, email, team_id, body):
     return common.json_response(201, _view(ctx, album, email, club))
 
 
-def _update(ctx, club, email, album, body):
+def update(ctx, club, email, album, body):
     """Title, and the items' order and captions; items left out are removed
     (every version of their file)."""
     if "title" in body:
@@ -139,7 +139,7 @@ def _update(ctx, club, email, album, body):
     return common.json_response(200, _view(ctx, album, email, club))
 
 
-def _start_upload(ctx, club, email, album, body):
+def start_upload(ctx, club, email, album, body):
     content_type = str(body.get("content_type") or "")
     if content_type in IMAGE_TYPES:
         kind, limit = "image", IMAGE_MAX_BYTES
@@ -164,7 +164,7 @@ def _start_upload(ctx, club, email, album, body):
     return common.json_response(201, {"item_id": item_id, "upload": upload})
 
 
-def _confirm(ctx, club, email, album, item_id, body):
+def confirm(ctx, club, email, album, item_id, body):
     """Adds an uploaded file to the album, once (the upload must be there)."""
     site_id, team_id = club["site"]["site_id"], album["team_id"]
     table = ctx["table"]
@@ -189,34 +189,22 @@ def _confirm(ctx, club, email, album, item_id, body):
     return common.json_response(200, _view(ctx, album, email, club))
 
 
-def route(ctx, club, email, method, path, body):
-    """`.../team-albums/{team_id}[/{album_id}[/uploads | /items/{item_id}]]`."""
-    team_id, album_id, item_id = path.get("team_id"), path.get("album_id"), path.get("item_id")
-    route_key = ctx["route"]
-    site_id = club["site"]["site_id"]
-    if team_id not in club["teams"] or not (email in club["admins"] or _member(club, email, team_id)):
-        return common.json_response(404, {"error": "not found"})
-    if not album_id:
-        if method == "GET":
-            return _list(ctx, club, email, team_id)
-        if method == "POST":
-            return _create(ctx, club, email, team_id, body)
-        return common.json_response(405, {"error": "method not allowed"})
-    if not ID_RE.fullmatch(str(album_id)):
-        return common.json_response(404, {"error": "not found"})
-    album = ctx["table"].get_item(Key=_key(site_id, team_id, album_id)).get("Item")
+def may_see(club, email, team_id):
+    return team_id in club["teams"] and bool(email in club["admins"] or _member(club, email, team_id))
+
+
+def managed_album(ctx, club, email, team_id, album_id):
+    """The album, for who may change it."""
+    album = ctx["table"].get_item(Key=_key(club["site"]["site_id"], team_id, album_id)).get("Item") if ID_RE.fullmatch(str(album_id)) else None
     if not album:
-        return common.json_response(404, {"error": "not found"})
+        raise common.NotFound()
     if not _may_manage(club, email, album):
-        return common.json_response(403, {"error": "Only the Team Parent who made this album changes it."})
-    if method == "POST" and route_key.endswith("/uploads"):
-        return _start_upload(ctx, club, email, album, body)
-    if method == "POST" and item_id:
-        return _confirm(ctx, club, email, album, str(item_id), body)
-    if method == "PUT":
-        return _update(ctx, club, email, album, body)
-    if method == "DELETE":
-        ctx["delete_versions"](f"files/{site_id}/teams/{team_id}/albums/{album_id}/")
-        ctx["table"].delete_item(Key=_key(site_id, team_id, album_id))
-        return common.json_response(204, {})
-    return common.json_response(405, {"error": "method not allowed"})
+        raise common.Forbidden("Only the Team Parent who made this album changes it.")
+    return album
+
+
+def delete(ctx, club, team_id, album_id):
+    site_id = club["site"]["site_id"]
+    ctx["delete_versions"](f"files/{site_id}/teams/{team_id}/albums/{album_id}/")
+    ctx["table"].delete_item(Key=_key(site_id, team_id, album_id))
+    return 204, {}

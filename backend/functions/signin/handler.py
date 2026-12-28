@@ -11,6 +11,8 @@ import boto3
 import session
 import common
 
+api = common.Api(__name__)
+
 # Sign-in with Google, Microsoft or Amazon, straight with them, not through
 # Cognito (which keeps email + password). The app sends the person to the
 # provider (auth.js) and gets back a code; this trades it, with our secret,
@@ -51,7 +53,8 @@ def _parameter(env_name):
 def _fetch(url, form=None, token=None):
     headers = {"Accept": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
     data = urllib.parse.urlencode(form).encode() if form else None
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:
+    # noqa below: `url` is always one of the providers' fixed https endpoints.
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=5) as response:  # noqa: S310
         return json.load(response)
 
 
@@ -114,11 +117,14 @@ def _sign_in(body):
     return {"id_token": session.make(f"{provider}:{sub}", email, _parameter("SESSION_SECRET_PARAM")), "expires_in": session.HOURS * 3600}
 
 
-def handler(event, context):
+@api.route("POST /signin", who=common.PUBLIC)
+def sign_in(req):
     try:
-        body = json.loads(event.get("body") or "{}")
-        return common.json_response(200, _sign_in(body if isinstance(body, dict) else {}))
+        return 200, _sign_in(req.body if isinstance(req.body, dict) else {})
     except Refused as e:
-        return common.json_response(400, {"error": str(e)})
+        raise common.Bad(str(e)) from e
     except ValueError:
-        return common.json_response(400, {"error": "Sign-in didn't finish. Please try again."})
+        raise common.Bad("Sign-in didn't finish. Please try again.") from None
+
+
+handler = api

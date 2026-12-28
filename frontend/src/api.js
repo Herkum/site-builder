@@ -1,5 +1,8 @@
-import { imagePreview } from "./media.js";
 import { getIdToken, logout } from "./auth.js";
+import { FILE_LIMIT, FILE_TYPES, TEAM_ALBUM_TYPES, UPLOAD_LIMITS } from "./constants.js";
+import { imagePreview } from "./media.js";
+
+const SITE_ACTION_RE = /^#\/sites\/([\w-]+)(?:\/[\w-]+)?(?:\/([\w-]+))?/;
 
 async function apiFetch(path, { method = "GET", body } = {}) {
   const response = await fetch(`${window.APP_CONFIG.apiBase}${path}`, {
@@ -31,16 +34,7 @@ async function apiFetch(path, { method = "GET", body } = {}) {
   return data;
 }
 
-// Upload size limits, matching the uploads Lambda (S3 enforces them; the
-// editor checks first so nobody waits through an upload that will fail).
-export const UPLOAD_LIMITS = { image: 10 * 1024 * 1024, video: 30 * 1024 * 1024 };
-// Team albums' types (team_albums.py IMAGE_TYPES, VIDEO_TYPES).
-export const TEAM_ALBUM_TYPES = { image: ["image/jpeg", "image/png", "image/webp"], video: ["video/mp4", "video/quicktime"] };
-
-// Player and family files (the files Lambda's TYPES and MAX_BYTES), and
-// the owners that hold them.
-export const FILE_TYPES = { "application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG" };
-const FILE_LIMIT = 10 * 1024 * 1024;
+// The owners that hold private files.
 export const playerFiles = (playerId) => `players/${playerId}`;
 export const familyFiles = (familyId) => `families/${familyId}`;
 
@@ -55,6 +49,9 @@ export function tooLarge(file) {
 
 export const api = {
   listSites: () => apiFetch("/sites"),
+  // The clubs and whether this person is a Platform admin: { clubs, platform_admin }.
+  // (A backend from before `me` answers the list alone: not a Platform admin.)
+  listSitesAndMe: () => apiFetch("/sites?me=1").then((me) => (Array.isArray(me) ? { clubs: me, platform_admin: false } : me)),
   createSite: (site) => apiFetch("/sites", { method: "POST", body: site }),
   getSite: (siteId) => apiFetch(`/sites/${siteId}`),
   updateSite: (siteId, fields) => apiFetch(`/sites/${siteId}`, { method: "PUT", body: fields }),
@@ -389,16 +386,16 @@ export const api = {
 const UPLOAD_CATEGORIES = { info: "info", pages: "pages", teams: "teams", staff: "staff", schedule: "news", sponsors: "sponsors",
   players: "players", family: "players", me: "players", team: "teams", sponsorship: "sponsors" };
 function uploadPlace(category) {
-  const [, siteId = "", action = ""] = window.location.hash.match(/^#\/sites\/([\w-]+)(?:\/[\w-]+)?(?:\/([\w-]+))?/) || [];
+  const [, siteId = "", action = ""] = window.location.hash.match(SITE_ACTION_RE) || [];
   return { site_id: siteId, category: category || UPLOAD_CATEGORIES[action] || "other", screen: action };
 }
 
-async function postToS3(upload, file, tooLarge) {
+async function postToS3(upload, file, oversize) {
   const form = new FormData();
-  Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
+  Object.entries(upload.fields).forEach(([key, value]) => { form.append(key, value); });
   form.append("file", file);
   const response = await fetch(upload.url, { method: "POST", body: form });
-  if (!response.ok) throw new Error(response.status === 400 && tooLarge ? tooLarge : `Upload failed (${response.status})`);
+  if (!response.ok) throw new Error(response.status === 400 && oversize ? oversize : `Upload failed (${response.status})`);
 }
 
 export function publishedUrl(site) {

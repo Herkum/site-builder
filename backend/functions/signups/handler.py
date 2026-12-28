@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 
 from botocore.exceptions import ClientError
@@ -7,6 +8,7 @@ from datetime import date, timedelta
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Volunteer sign-up sheets (docs/access.md, Volunteer sign-up). One sheet =
 # one team, one date/time and place, and slots: what's needed ("Snacks")
@@ -360,7 +362,8 @@ def _reachable(site):
     return {e: p for e, p in people.items() if not common.access_blocked(site_id, e)}
 
 
-def _remind():
+@api.job("reminders")
+def remind(event):
     """Daily: email (and text, where the phone agreed to texts) each
     volunteer of tomorrow's sign-ups (club time zone), once per sheet and
     date."""
@@ -394,10 +397,8 @@ def _remind():
                                 f"{sheet.get('title') or 'sign-up'}, {_when(sheet)}" + (f", {place}" if place else "") + ".")
                         texts += len(common.send_sms_bulk(site, numbers, text[:400])[0])
                 sheet["reminded_on"] = tomorrow
-                try:
+                with contextlib.suppress(ClientError):  # changed meanwhile; the reminders went
                     _write(sheet, int(sheet.get("revision", 0)))
-                except ClientError:
-                    pass  # changed meanwhile; the reminders went
         if "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -424,31 +425,48 @@ def _message(club, email, sheet_id, body):
     return common.json_response(200, {"sent": sent, "volunteers": len(emails)})
 
 
-@common.audited
-def handler(event, context):
-    if event.get("reminders") is True and "requestContext" not in event:
-        return _remind()
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-    method = event.get("requestContext", {}).get("http", {}).get("method")
-    path = event.get("pathParameters") or {}
-    club = _club(path.get("site_id"), email)
-    # Not a manager, parent or coach of any team looks the same as no such club.
-    if not club or not _visible(club) and not club["admin"]:
-        return common.json_response(404, {"error": "not found"})
-    sheet_id, slot_id = path.get("sheet_id"), path.get("slot_id")
-    if sheet_id and method == "POST" and str(event.get("routeKey", "")).endswith("/message"):
-        return _message(club, email, sheet_id, common.json_body(event))
-    if slot_id and method in ("POST", "DELETE"):
-        person = (event.get("queryStringParameters") or {}).get("person")
-        return _volunteer(club, email, sheet_id, slot_id, method == "POST", person)
-    if method == "GET" and not sheet_id:
-        return _list(club, email)
-    if method == "POST" and not sheet_id:
-        return _save(club, email, None, common.json_body(event))
-    if method == "PUT" and sheet_id:
-        return _save(club, email, sheet_id, common.json_body(event))
-    if method == "DELETE" and sheet_id:
-        return _delete(club, sheet_id)
-    return common.json_response(405, {"error": "method not allowed"})
+def _member(req):
+    """`who`: a manager, parent or coach of a team (`req.club`, _club);
+    anyone else sees no such club."""
+    req.club = _club(req.site_id, req.email)
+    if not req.club or not _visible(req.club) and not req.club["admin"]:
+        raise common.NotFound()
+    return req.club["site"]
+
+
+@api.route("GET /sites/{site_id}/signups", who=_member)
+def sheets(req):
+    return _list(req.club, req.email)
+
+
+@api.route("POST /sites/{site_id}/signups", who=_member)
+def create(req):
+    return _save(req.club, req.email, None, req.body)
+
+
+@api.route("PUT /sites/{site_id}/signups/{sheet_id}", who=_member)
+def update(req):
+    return _save(req.club, req.email, req.params["sheet_id"], req.body)
+
+
+@api.route("DELETE /sites/{site_id}/signups/{sheet_id}", who=_member)
+def delete(req):
+    return _delete(req.club, req.params["sheet_id"])
+
+
+@api.route("POST /sites/{site_id}/signups/{sheet_id}/message", who=_member)
+def message(req):
+    return _message(req.club, req.email, req.params["sheet_id"], req.body)
+
+
+@api.route("POST /sites/{site_id}/signups/{sheet_id}/slots/{slot_id}", who=_member)
+def volunteer(req):
+    return _volunteer(req.club, req.email, req.params["sheet_id"], req.params["slot_id"], True, req.query.get("person"))
+
+
+@api.route("DELETE /sites/{site_id}/signups/{sheet_id}/slots/{slot_id}", who=_member)
+def give_up(req):
+    return _volunteer(req.club, req.email, req.params["sheet_id"], req.params["slot_id"], False, req.query.get("person"))
+
+
+handler = api

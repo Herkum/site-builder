@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { clubTimeZone } from "../clubTimeZones.js";
-import { teamLabel } from "../teams.js";
-import { todayIn } from "../home.js";
-import { ScreenBar } from "./TopBar.jsx";
+import { api, clubTimeZone, localDate, setClubZone, teamLabel, timeRange, todayIn } from "../common.js";
+import { ScreenBar } from "./ui.js";
 
 // A Scorekeeper's screen (#/sites/<id>/scorekeeper/scores): the games of the
 // teams that tag them (the schedule Lambda's GET .../scores), each with its
@@ -16,6 +13,7 @@ export default function Scores({ siteId }) {
     api.getScores(siteId).then(setData, (e) => setError(e.message === "not found" ? "You don't keep score for any of this club's teams." : e.message));
   }, [siteId]);
   const site = data?.club || { site_id: siteId, name: "" };
+  setClubZone(data?.club?.timezone); // times show in the browser's zone (format.js)
   const replace = (game) => setData((d) => ({ ...d, games: d.games.map((g) => (g.game_id === game.game_id ? { ...g, ...game } : g)) }));
 
   let body;
@@ -83,13 +81,13 @@ function ScoreRow({ siteId, game, place, onSaved }) {
   const matchup = `${game.home_away === "away" ? "at" : "vs"} ${game.opponent || "TBD"}`;
   return (
     <tr>
-      <td><span className="one-line">{day(game.date)}{game.time ? ` · ${game.time}` : ""}</span></td>
+      <td><span className="one-line">{day(localDate(game))}{game.time ? ` · ${timeRange(game)}` : ""}</span></td>
       <td>{matchup}</td>
       <td>{place || "—"}</td>
       <td><input className="score-input" inputMode="numeric" aria-label={`Our score ${matchup}`} value={ours} onChange={digits(setOurs)} /></td>
       <td><input className="score-input" inputMode="numeric" aria-label={`Their score ${matchup}`} value={theirs} onChange={digits(setTheirs)} /></td>
       <td>
-        <button className="btn btn-sm btn-primary" disabled={!changed || state === "saving"} onClick={save}>{state === "saving" ? "Saving…" : "Save"}</button>
+        <button type="button" className="btn btn-sm btn-primary" disabled={!changed || state === "saving"} onClick={save}>{state === "saving" ? "Saving…" : "Save"}</button>
         {state === "saved" && !changed && <span className="muted small"> Saved</span>}
         {state && !["saving", "saved"].includes(state) && <span className="error-text small" role="alert"> {state}</span>}
       </td>

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, publishedUrl } from "../api.js";
-import { MY_CLUBS } from "../buying.js";
-import { clubTimeZone } from "../clubTimeZones.js";
-import { addDays, bandColors, eventDetail, eventTitle, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../home.js";
-import { clubRoles, workspaceHref } from "../workspaces.js";
-import { timeRange } from "./ClubSections.jsx";
-import { Icon } from "./Icons.jsx";
+import {
+  MY_CLUBS, addDays, api, bandColors, clubRoles, eventDetail, eventTitle, homeTools, mySchedule,
+  publishedUrl, scheduleSources, taskRows, timeRange, todayIso, toolGroups, upcoming, weekDays, workspaceHref,
+} from "../common.js";
+import { Icon } from "./ui.js";
 
 // Home for one club: the person's week in the club's color, what needs them,
 // and their tools from every role, grouped (home.js decides all three).
@@ -72,7 +70,7 @@ function EventCards({ events, today, limit, className = "" }) {
   if (!soon.length) {
     return (
       <p className={`home-quiet ${className}`}>
-        Nothing in the next 7 days.{next && ` Next: ${eventTitle(next, true)}, ${eventWhen(next, today)}.`}
+        Nothing in the next 7 days.{next ? ` Next: ${eventTitle(next, true)}, ${eventWhen(next, today)}.` : null}
       </p>
     );
   }
@@ -140,8 +138,8 @@ function NeedsYou({ site, tools }) {
         <h2>{rows.length ? `${rows.length} ${rows.length === 1 ? "thing needs" : "things need"} you` : "Needs you"}</h2>
         {tasksHref && <a href={tasksHref}>All tasks</a>}
       </header>
-      {error && <p className="error-text" role="alert">{error}</p>}
-      {loading && <p className="muted">Loading…</p>}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      {loading ? <p className="muted">Loading…</p> : null}
       {!loading && !error && !rows.length && <p className="muted">Nothing needs you right now.</p>}
       {rows.length > 0 && (
         <ul>
@@ -149,10 +147,10 @@ function NeedsYou({ site, tools }) {
             <li key={row.key}>
               <div>
                 <strong>{row.title}</strong>
-                {row.detail && <span>{row.detail}</span>}
+                {row.detail ? <span>{row.detail}</span> : null}
               </div>
               {row.approve ? (
-                <button className="btn btn-primary" disabled={!!busy} aria-label={row.title} onClick={() => approve(row.approve)}>
+                <button type="button" className="btn btn-primary" disabled={!!busy} aria-label={row.title} onClick={() => approve(row.approve)}>
                   {busy === row.approve.id ? "Approving…" : "Approve"}
                 </button>
               ) : (
@@ -185,7 +183,7 @@ function Tools({ site, tools, coached }) {
                     <Icon name={TOOL_ICONS[action] || "file"} size={20} />
                     <span>
                       <strong>
-                        {label.replace("-", "\u2011")} {soon && <span className="pill">Coming soon</span>}
+                        {label.replace("-", "\u2011")} {soon ? <span className="pill">Coming soon</span> : null}
                       </strong>
                       <span className="home-tool-hint">{description}</span>
                     </span>
@@ -224,7 +222,7 @@ function StoppedClub({ site }) {
     <section className="home-band" style={bandColors(site.theme?.primary)}>
       <div className="home-inner">
         <div className="home-band-head">
-          {site.logo && <img className="home-logo" src={site.logo} alt="" />}
+          {site.logo ? <img className="home-logo" src={site.logo} alt="" /> : null}
           <div className="home-title">
             <h1>{site.name}</h1>
             <p>
@@ -253,7 +251,8 @@ function ClubHomeLive({ site, email }) {
   const tools = homeTools(site);
   const roles = clubRoles(site);
   const { clubWide, staff, family } = scheduleSources(site);
-  const today = todayIn(clubTimeZone(site.info?.timezone));
+  // The browser's day, as the schedule's times are (format.js localRow).
+  const today = todayIso();
   const pages = tools.find((t) => t.action === "pages");
   const fullSchedule = tools.find((t) => t.action === "schedule");
   const personal = !clubWide && (staff || family);
@@ -265,36 +264,30 @@ function ClubHomeLive({ site, email }) {
       <section className="home-band" style={bandColors(site.theme?.primary)}>
         <div className="home-inner">
           <div className="home-band-head">
-            {site.logo && <img className="home-logo" src={site.logo} alt="" />}
+            {site.logo ? <img className="home-logo" src={site.logo} alt="" /> : null}
             <div className="home-title">
               <h1>{heading}</h1>
-              {site.family_pending && <p>The club hasn't approved your family yet. You can register your children and pay until then.</p>}
+              {site.family_pending ? <p>The club hasn't approved your family yet. You can register your children and pay until then.</p> : null}
               {roles.some((r) => r !== "parent" && r !== "player" && r !== "coach") && <p><PublishStatus site={site} /></p>}
             </div>
             <div className="home-band-actions">
-              {live && <a className="home-band-button" href={publishedUrl(site)} target="_blank" rel="noreferrer">View website</a>}
+              {live ? <a className="home-band-button" href={publishedUrl(site)} target="_blank" rel="noreferrer">View website</a> : null}
               {pages && <a className="home-band-button solid" href={workspaceHref(site.site_id, pages.role, "pages")}>Open Web Builder</a>}
             </div>
           </div>
-          {(staff || family) && (
-            <div className="home-schedule">
-              {clubWide && (
-                <div className="home-schedule-head">
+          {staff || family ? <div className="home-schedule">
+              {clubWide ? <div className="home-schedule-head">
                   <h2>This week</h2>
                   <a href={workspaceHref(site.site_id, fullSchedule.role, "schedule")}>Full schedule</a>
-                </div>
-              )}
-              {error && <p role="alert">{error}</p>}
+                </div> : null}
+              {error ? <p role="alert">{error}</p> : null}
               {!schedule && !error && <p>Loading the schedule…</p>}
-              {schedule && clubWide && (
-                <>
+              {schedule && clubWide ? <>
                   <WeekStrip events={schedule.events} today={today} />
                   <EventCards className="phone-only" events={schedule.events} today={today} limit={4} />
-                </>
-              )}
+                </> : null}
               {schedule && !clubWide && <EventCards events={schedule.events} today={today} limit={6} />}
-            </div>
-          )}
+            </div> : null}
         </div>
       </section>
       <div className="home-inner home-body">

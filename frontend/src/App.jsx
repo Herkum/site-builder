@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { atAdminLogin, currentEmail, exchangeCodeForTokens, isLoggedIn, logout, onTokenChange, signInProviders, startLogin, tokenExpiresAt } from "./auth.js";
-import { api } from "./api.js";
-import { MY_CLUBS, clubPriceCents, managerRoute, priceLabel } from "./buying.js";
+import {
+  MY_CLUBS, WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
+  isLoggedIn, logout, managerRoute, onTokenChange, priceLabel, signInProviders, startLogin, tokenExpiresAt,
+  workspaceBySlug, workspaceHref,
+} from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
 import Editor from "./components/Editor.jsx";
@@ -13,7 +15,11 @@ import Platform from "./components/Platform.jsx";
 import Give from "./components/Give.jsx";
 import JoinClub from "./components/JoinClub.jsx";
 import Unsubscribe from "./components/Unsubscribe.jsx";
-import { WORKSPACES, clubRoles, workspaceBySlug, workspaceHref } from "./workspaces.js";
+
+const UNSUBSCRIBE_ROUTE_RE = /^#\/unsubscribe\/([\w-]+)/;
+const GIVE_ROUTE_RE = /^#\/club\/([\w-]+)\/(give|store|sponsor)(?:\/([\w-]+))?(?:\/([\w-]+))?/;
+const CLUB_ROUTE_RE = /^#\/club\/([\w-]+)(\/register)?/;
+const SITE_ROUTE_RE = /^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/;
 
 // #/ and #/members start member sign-in. #/register starts new-club
 // registration; with a price set (buying.js) it's #/manager/buy. #/manager
@@ -45,15 +51,15 @@ function useHashRoute() {
   if (hash === "#/register") return { name: "register" };
   // /admin/login (no #/...): the Platform Admin sign-in, same as #/platform.
   if (hash === "#/platform" || (!hash && atAdminLogin())) return { name: "platform" };
-  const unsubscribe = hash.match(/^#\/unsubscribe\/([\w-]+)/);
+  const unsubscribe = hash.match(UNSUBSCRIBE_ROUTE_RE);
   if (unsubscribe) return { name: "unsubscribe", token: unsubscribe[1] };
   // Giving and the store: #/club/<id>/give[/donation|support|pay/<id>|paid/<id>],
   // #/club/<id>/store[/<item_id>], #/club/<id>/sponsor[/<level_id>].
-  const give = hash.match(/^#\/club\/([\w-]+)\/(give|store|sponsor)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  const give = hash.match(GIVE_ROUTE_RE);
   if (give) return { name: "give", siteId: give[1], mode: give[2], arg: give[3] || "", paymentId: give[4] || "" };
-  const club = hash.match(/^#\/club\/([\w-]+)(\/register)?/);
+  const club = hash.match(CLUB_ROUTE_RE);
   if (club) return { name: "club", siteId: club[1], register: !!club[2] };
-  const match = hash.match(/^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/);
+  const match = hash.match(SITE_ROUTE_RE);
   return match
     ? { name: "editor", siteId: match[1], workspace: match[2] || "", action: match[3] || "" }
     : { name: "dashboard" };
@@ -68,10 +74,17 @@ function ClubLink({ siteId, email, register }) {
   const [error, setError] = useState("");
   useEffect(() => {
     api.listSites().then(
-      (clubs) => {
+      async (clubs) => {
         const club = clubs.find((c) => c.site_id === siteId);
         const roles = clubRoles(club);
-        if (!roles.length) return api.getJoinInfo(siteId).then(setMissing, () => setMissing({ open: false }));
+        if (!roles.length) {
+          try {
+            setMissing(await api.getJoinInfo(siteId));
+          } catch {
+            setMissing({ open: false });
+          }
+          return;
+        }
         const parent = register && roles.includes("parent");
         window.location.replace(parent ? workspaceHref(siteId, "parent", "registration") : workspaceHref(siteId, roles[0]));
       },
@@ -97,7 +110,7 @@ function ClubLink({ siteId, email, register }) {
         <a className="btn" href="#/">
           Your clubs
         </a>
-        <button className="btn btn-ghost" onClick={logout}>
+        <button type="button" className="btn btn-ghost" onClick={logout}>
           Sign out
         </button>
       </div>
@@ -126,12 +139,12 @@ function SignIn({ registering, joining, giving, platform, manager, error }) {
                     ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.`
                     : "Use the email your club has on file for you as a player, parent, coach or staff member."}
         </p>
-        {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn btn-primary btn-lg" onClick={() => startLogin()}>
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => startLogin()}>
           {providers.length ? "Continue with email" : registering ? "Continue to registration" : platform || manager ? "Sign in" : "Sign in to your club"}
         </button>
         {providers.map(({ key, name }) => (
-          <button key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
+          <button type="button" key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
         ))}
         <p className="small">First time here{providers.length > 0 && " with your email"}? Choose Sign up on the next screen and verify your email.</p>
         <div className="sign-in-switch">
@@ -235,7 +248,7 @@ export default function App() {
   }
   return (
     <>
-      {import.meta.env.DEV && <ImpersonationBanner />}
+      {import.meta.env.DEV ? <ImpersonationBanner /> : null}
       {screen}
     </>
   );

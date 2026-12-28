@@ -1096,7 +1096,7 @@ class TeamParentWorkflow(WorkflowTest):
         self.assertEqual(call(self.teams, "PUT", user=ERIN, site_id=self.sid, team_id=self.other["team_id"], body={"photo": photo})[0], 404)
         self.assertEqual(call(self.teams, "PUT", user=DAN, site_id=self.sid, team_id=self.tid, body={"photo": photo})[0], 404)
         # The Admin's task; approving makes it the team photo.
-        e = event("GET", site_id=self.sid)
+        e = event("GET", site_id=self.sid) | {"routeKey": "GET /sites/{site_id}/tasks"}
         tasks = json.loads(th.load_handler("tasks").handler(e, None)["body"])["tasks"]
         self.assertIn(("team_photo", self.tid), [(t["kind"], t["id"]) for t in tasks])
         self.assertEqual(call(self.teams, "PUT", user=BOB, site_id=self.sid, team_id=self.tid, body={"photo_review": "approve"})[0], 403)
@@ -1415,7 +1415,7 @@ class SponsorWorkflow(WorkflowTest):
         self.assertEqual(self.mine("PUT", sponsor_id=mine["sponsor_id"], body={"message": "Swapped"})[0], 409)
         self.review(mine["sponsor_id"], "message", "reject")
         self.assertEqual(self.mine("PUT", sponsor_id=mine["sponsor_id"], body={"message": "Again"})[0], 200)  # a new post
-        self.assertEqual(self.mine("DELETE", sponsor_id=mine["sponsor_id"])[0], 405)
+        self.assertEqual(self.mine("DELETE", sponsor_id=mine["sponsor_id"])[0], 400)  # no such route
 
     def test_09_approved_posts_show(self):
         def on_site():

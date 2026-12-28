@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { byPosition, lastFirst } from "../mail.js";
+import { byPosition, lastFirst } from "../common.js";
 
 // New message's recipients: everyone (`value` null), or the ids picked, by
 // position, last name, first name. `max`: how many can be picked (an older
@@ -9,7 +9,7 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
   const [find, setFind] = useState("");
   const ref = useRef(null);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) return ;
     const outside = (e) => !ref.current?.contains(e.target) && setOpen(false);
     document.addEventListener("mousedown", outside);
     return () => document.removeEventListener("mousedown", outside);
@@ -25,11 +25,15 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
   function tick(list, on) {
     if (max === 1) return onChange(on ? [list[0].id] : []);
     const next = new Set(picked);
-    list.forEach((p) => (on ? next.add(p.id) : next.delete(p.id)));
+    for (const p of list) {
+      if (on) next.add(p.id);
+      else next.delete(p.id);
+    }
     onChange([...next]);
   }
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing)
     <div className="recipients" ref={ref}
       onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
       onKeyDown={(e) => {
@@ -42,9 +46,11 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
       <button type="button" className="recipients-button" aria-label={`Recipients: ${label}`} aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         {label}
       </button>
-      {open && (
+      {open ? 
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
         <div className="recipients-list" role="group" aria-label="Recipients">
           {people.length > 10 && (
+            // biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it
             <input type="search" aria-label="Find a person" placeholder="Find" value={find} autoFocus onChange={(e) => setFind(e.target.value)} />
           )}
           <label className="checkbox">
@@ -67,8 +73,7 @@ export default function RecipientPicker({ people, value, onChange, everyone, max
             </div>
           ))}
           {max === 1 && <p className="muted small">One person at a time until the latest backend is deployed.</p>}
-        </div>
-      )}
+        </div> : null}
     </div>
   );
 }

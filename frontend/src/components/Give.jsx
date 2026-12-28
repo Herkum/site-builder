@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { toCents } from "../registration.js";
+import { api, dollars, toCents } from "../common.js";
 import StoreOrder, { cameFromClub, storeHash } from "./StoreOrder.jsx";
-import { MockCheckout, OrderLines, dollars } from "./Billing.jsx";
+import { MockCheckout, OrderLines } from "./Billing.jsx";
 
 // Giving and the store, from a published site's Payments block ("Give
 // online") or Store block ("Buy"): #/club/<site_id>/give[/donation|support]
@@ -66,6 +65,7 @@ function Gift({ siteId, info, purpose }) {
       <TestBanner info={info} />
       <h1>Give to {info.club}</h1>
       {info.gifts.length > 1 && (
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
         <div className="segmented" role="group" aria-label="Kind of gift">
           {info.gifts.map((g) => (
             <button type="button" key={g} className={gift === g ? "active" : ""} aria-pressed={gift === g} onClick={() => setGift(g)}>
@@ -94,8 +94,8 @@ function Gift({ siteId, info, purpose }) {
         <span>Your name <span className="muted small">(for the club's thank-you)</span></span>
         <input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
       </label>
-      {error && <p className="error-text">{error}</p>}
-      <button className="btn btn-primary btn-lg" disabled={busy}>{busy ? "Starting…" : "Continue to payment"}</button>
+      {error ? <p className="error-text">{error}</p> : null}
+      <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>{busy ? "Starting…" : "Continue to payment"}</button>
     </form>
   );
 }
@@ -131,8 +131,8 @@ function Sponsor({ siteId, info, levelId }) {
           <label key={l.level_id} className={`give-level${pick === l.level_id ? " active" : ""}`}>
             <input type="radio" name="level" checked={pick === l.level_id} onChange={() => setPick(l.level_id)} />
             <strong>{l.name}</strong> {dollars(l.price_cents)}
-            {(l.period || l.start_date) && <span className="muted small"> · {l.period || [l.start_date, l.end_date].filter(Boolean).join(" to ")}</span>}
-            {l.description && <span className="muted small"> · {l.description}</span>}
+            {l.period || l.start_date ? <span className="muted small"> · {l.period || [l.start_date, l.end_date].filter(Boolean).join(" to ")}</span> : null}
+            {l.description ? <span className="muted small"> · {l.description}</span> : null}
           </label>
         ))}
       </div>
@@ -141,8 +141,8 @@ function Sponsor({ siteId, info, levelId }) {
         <input value={business} maxLength={100} required onChange={(e) => setBusiness(e.target.value)} />
       </label>
       <p className="muted small">After paying, add your logo, link and message. They show on the website once the club approves them.</p>
-      {error && <p className="error-text">{error}</p>}
-      <button className="btn btn-primary btn-lg" disabled={busy || !business.trim()}>{busy ? "Starting…" : "Continue to payment"}</button>
+      {error ? <p className="error-text">{error}</p> : null}
+      <button type="submit" className="btn btn-primary btn-lg" disabled={busy || !business.trim()}>{busy ? "Starting…" : "Continue to payment"}</button>
     </form>
   );
 }

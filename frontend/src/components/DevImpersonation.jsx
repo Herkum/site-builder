@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { currentEmail, impersonatorToken, isImpersonating, startImpersonating, stopImpersonating } from "../auth.js";
-import { WORKSPACES } from "../workspaces.js";
+import { WORKSPACES, currentEmail, impersonatorToken, isImpersonating, startImpersonating, stopImpersonating } from "../common.js";
+
+const EXAMPLE_EMAIL_RE = /^[^@\s]+@example\.com$/;
 
 // Local-dev impersonation (dev/impersonation.js): only under npm run dev, and
 // the server answers only DEV_IMPERSONATORS.
@@ -46,7 +47,7 @@ export function ImpersonationPanel() {
   const me = currentEmail()?.toLowerCase();
   const others = accounts.filter((a) => a.email !== me);
   const email = picked === NEW_TEST ? testEmail.trim().toLowerCase() : picked;
-  const valid = picked === NEW_TEST ? /^[^@\s]+@example\.com$/.test(email) : !!email;
+  const valid = picked === NEW_TEST ? EXAMPLE_EMAIL_RE.test(email) : !!email;
 
   async function switchTo() {
     setBusy(true);
@@ -85,11 +86,11 @@ export function ImpersonationPanel() {
         {picked === NEW_TEST && (
           <input value={testEmail} placeholder="parent@example.com" aria-label="Test account email" onChange={(e) => setTestEmail(e.target.value)} />
         )}
-        <button className="btn btn-primary" disabled={busy || !valid}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !valid}>
           {busy ? "Switching…" : picked === NEW_TEST ? "Create and switch" : "Switch"}
         </button>
       </form>
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
     </section>
   );
 }
@@ -100,7 +101,7 @@ export function ImpersonationBanner() {
   return (
     <div className="dev-impersonation-banner" role="status">
       Viewing as <strong>{currentEmail()}</strong> (local dev impersonation)
-      <button
+      <button type="button"
         className="btn btn-sm"
         onClick={() => {
           stopImpersonating();

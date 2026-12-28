@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ROLE_ORDER } from "../src/constants.js";
 import { bandColors, contrastRatio, eventDetail, eventTitle, forSale, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
-import { ROLE_ORDER, WORKSPACES } from "../src/workspaces.js";
+import { WORKSPACES } from "../src/workspaces.js";
 
 // node --test scripts/home.test.js
 

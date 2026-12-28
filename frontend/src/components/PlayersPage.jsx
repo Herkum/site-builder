@@ -1,18 +1,12 @@
 import { useState } from "react";
-import { api, familyFiles, playerFiles } from "../api.js";
-import { currentEmail } from "../auth.js";
-import { workspaceHref } from "../workspaces.js";
-import { lastFirst } from "../mail.js";
-import { guardianExtraFields, prefersLabel, teamLabel } from "../teams.js";
-import { familyGuardians, familyPlayers, formatDate, replaceIn } from "./ClubSections.jsx";
-import { FieldList, ImageField } from "./Fields.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { some } from "./HomeLook.jsx";
-import { TipLabel } from "./InfoTip.jsx";
-import RecordSection from "./RecordSection.jsx";
+import {
+  api, currentEmail, familyFiles, familyGuardians, familyPlayers, formatDate, guardianExtraFields, lastFirst,
+  playerFiles, prefersLabel, relationshipField, replaceIn, seesFiles, teamLabel, workspaceHref,
+} from "../common.js";
+import { ConfirmModal, FieldList, Icon, IconButton, IconLabel, ImageField, Modal, RecordSection, TipLabel, WithTooltip, some } from "./ui.js";
 import { FilesModal } from "./PlayerFiles.jsx";
-import { relationshipField, seesFiles } from "../familyAccess.js";
-import { Icon, IconButton, IconLabel, WithTooltip } from "./Icons.jsx";
+
+const DIGITS_RE = /^\d+$/;
 
 const nameOf = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
 export const roster = [
@@ -32,11 +26,9 @@ export function Contact({ person, title }) {
   return (
     <div className="player-contact">
       <strong>{title || person.name || "Contact"}</strong>
-      {(person.relationship || person.emergency) && (
-        <span className="small muted">{[person.relationship, person.emergency && "Emergency contact"].filter(Boolean).join(" · ")}</span>
-      )}
+      {person.relationship || person.emergency ? <span className="small muted">{[person.relationship, person.emergency && "Emergency contact"].filter(Boolean).join(" · ")}</span> : null}
       {email && <a href={`mailto:${email}`}>{email}</a>}
-      {person.phone && <a href={`tel:${person.phone}`}>{person.phone}</a>}
+      {person.phone ? <a href={`tel:${person.phone}`}>{person.phone}</a> : null}
       {!email && !person.phone && <span className="muted">No contact details</span>}
       {prefersLabel(person.prefers) && <span className="small muted">Prefers {prefersLabel(person.prefers).toLowerCase()}</span>}
     </div>
@@ -60,12 +52,12 @@ export function EditDetails({ title, onClose, onSave, children, uploading = fals
   return (
     <Modal title={title} wide onClose={() => !busy && onClose()} footer={
       <>
-        <button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" disabled={busy || uploading} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
+        <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-primary" disabled={busy || uploading} onClick={save}>{busy ? "Saving…" : "Save changes"}</button>
       </>
     }>
       {children}
-      {error && <p role="alert" className="error-text">{error}</p>}
+      {error ? <p role="alert" className="error-text">{error}</p> : null}
     </Modal>
   );
 }
@@ -121,8 +113,10 @@ function ContactsEditor({ family, admin, onSave, onClose }) {
     <EditDetails title="Family contacts" onSave={save} onClose={onClose}>
       <p className="muted small">These details apply to all children in this family. Leave contact email blank to use the email on file. Changing contact email keeps sign-in access unchanged.</p>
       {values.map((person, i) => (
-        <div key={i}>
-          <h3 className="modal-subheading">{i ? "Contact " + i : "Parent"}</h3>
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+          key={i}>
+          <h3 className="modal-subheading">{i ? `Contact ${i}` : "Parent"}</h3>
           <FieldList
             fields={fields.map((f) => f.name === "contact_email" ? { ...f, placeholder: person.email || "Email" }
               : f.name === "relationship" ? relationshipField([family.parent, ...family.contacts][i]?.relationship) : f)}
@@ -131,7 +125,7 @@ function ContactsEditor({ family, admin, onSave, onClose }) {
           />
         </div>
       ))}
-      {admin && <p className="muted small">Manage sign-in, family membership and additional contacts in Parents.</p>}
+      {admin ? <p className="muted small">Manage sign-in, family membership and additional contacts in Parents.</p> : null}
     </EditDetails>
   );
 }
@@ -142,7 +136,7 @@ function Guardian({ person }) {
   return <WithTooltip className="clip" label={details.filter(Boolean).join(" · ") || "No contact details"}>{person.name || personEmail(person) || "Contact"}</WithTooltip>;
 }
 
-const numeric = (value) => (/^\d+$/.test(value || "") ? Number(value) : Infinity);
+const numeric = (value) => (DIGITS_RE.test(value || "") ? Number(value) : Number.POSITIVE_INFINITY);
 const SORTS = {
   number: (a, b) => numeric(a.number) - numeric(b.number),
   name: () => 0,
@@ -182,7 +176,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
   const children = new Set((club.children || []).map((p) => p.player_id));
   const players = parent ? [...club.children, ...(club.teammates || [])] : club.players.filter((p) => admin || teamNames.has(p.team_id));
   // Rows go under their team; a parent's own children come first, together.
-  const place = (p) => (children.has(p.player_id) ? -1 : teamOrder.get(p.team_id) ?? Infinity);
+  const place = (p) => (children.has(p.player_id) ? -1 : teamOrder.get(p.team_id) ?? Number.POSITIVE_INFINITY);
   const flip = sort.dir === "asc" ? 1 : -1;
   const list = players
     .filter((p) => (!team || team === p.team_id || (team === "none" && !p.team_id)) &&
@@ -280,7 +274,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
     const linked = linksOf(p);
     return linked.length ? linked.flatMap((f) => [f.parent, ...(f.contacts || [])]) : p.guardians || [];
   };
-  const text = (value) => <span className="clip">{value || "—"}</span>;
+  const clipped = (value) => <span className="clip">{value || "—"}</span>;
   const onTeams = players.filter((p) => p.team_id).length;
 
   return (
@@ -296,7 +290,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
           note: parent ? `${some(children.size, "child", "children")}, ${some(players.length - children.size, "teammate")}.`
             : `${some(onTeams, "player")} on ${some(teams.length, "team")}${players.length > onTeams ? `, ${players.length - onTeams} on no team` : ""}.`,
           actions: manager && toPlace.length > 0 && (
-            <button className="btn btn-primary" onClick={() => { setPlaceError(""); setPlacing(true); }}>Children to place ({toPlace.length})</button>
+            <button type="button" className="btn btn-primary" onClick={() => { setPlaceError(""); setPlacing(true); }}>Children to place ({toPlace.length})</button>
           ),
         }}
         listTitle="Roster"
@@ -323,7 +317,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
         sort={sort}
         onSort={(key) => setSort((s) => ({ key, dir: s.key === key && s.dir === "asc" ? "desc" : "asc" }))}
         columns={[
-          { label: "#", sortKey: "number", render: (p) => text(p.number) },
+          { label: "#", sortKey: "number", render: (p) => clipped(p.number) },
           {
             label: "Player",
             sortKey: "name",
@@ -332,25 +326,27 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               <span className="game-name">
                 {p.photo ? <img className="player-face" src={p.photo_preview || p.photo} alt="" /> : <span className="player-face" aria-hidden="true"><Icon name="shirt" /></span>}
                 <button type="button" className="link-button player-name" onClick={() => show(p)}>{lastFirst({ name: nameOf(p) })}</button>
-                {p.bio && <IconLabel className="grid-icon" icon="note" label={p.bio} />}
+                {p.bio ? <IconLabel className="grid-icon" icon="note" label={p.bio} /> : null}
               </span>
             ),
           },
-          ...(parent ? [{ label: "Team", render: (p) => text(teamNames.get(p.team_id) || "No team") }] : []),
-          { label: "Position", sortKey: "position", render: (p) => text(p.position) },
-          { label: "Grade", sortKey: "grade", render: (p) => text(p.grade) },
-          { label: "Height", render: (p) => text(p.height) },
-          { label: "Weight", hint: "In pounds.", render: (p) => text(p.weight) },
+          ...(parent ? [{ label: "Team", render: (p) => clipped(teamNames.get(p.team_id) || "No team") }] : []),
+          { label: "Position", sortKey: "position", render: (p) => clipped(p.position) },
+          { label: "Grade", sortKey: "grade", render: (p) => clipped(p.grade) },
+          { label: "Height", render: (p) => clipped(p.height) },
+          { label: "Weight", hint: "In pounds.", render: (p) => clipped(p.weight) },
           ...(parent ? [] : [{
             label: "Birth date",
-            render: (p) => (!p.birth_date ? "—" : p.birth_date_public === true ? text(formatDate(p.birth_date)) :
+            render: (p) => (!p.birth_date ? "—" : p.birth_date_public === true ? clipped(formatDate(p.birth_date)) :
               <IconLabel className="grid-icon" icon="lock" label={`${formatDate(p.birth_date)}, hidden on the website`} />),
           }]),
           {
             label: "Family contacts",
             render: (p) => {
               const people = contactsOf(p);
-              return people.length ? <span className="contact-names">{people.map((person, i) => <Guardian key={i} person={person} />)}</span> : "—";
+              return people.length ? <span className="contact-names">{people.map((person, i) => <Guardian
+                // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                key={i} person={person} />)}</span> : "—";
             },
           },
         ]}
@@ -365,16 +361,16 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
       {player && (
         <Modal title={nameOf(player)} wide onClose={() => setOpen("")} footer={
           <>
-            {placeError && <span role="alert" className="error-text">{placeError}</span>}
+            {placeError ? <span role="alert" className="error-text">{placeError}</span> : null}
             {manager && teams.length > 1 && teamNames.has(player.team_id) && teamPicker(player, "Move to")}
             {mayFiles(player) && <IconButton icon="file" label={admin ? "Player files and activity" : "Player files"} className="outline" onClick={() => showFiles(player)} />}
             {mayEdit(player) && <IconButton icon="edit" label="Edit player" className="outline" onClick={() => setEditing({ player })} />}
-            <button className="btn btn-primary" onClick={() => setOpen("")}>Close</button>
+            <button type="button" className="btn btn-primary" onClick={() => setOpen("")}>Close</button>
           </>
         }>
           <div className="player-card">
             <div className="player-card-head">
-              {player.photo && <img src={player.photo} alt="" />}
+              {player.photo ? <img src={player.photo} alt="" /> : null}
               <div>
                 <span>{teamNames.get(player.team_id) || "No team"}</span>
                 {otherRows.length > 0 && (
@@ -383,7 +379,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                     {otherRows.map((r, i) => (
                       <span key={r.player_id}>
                         {i > 0 && ", "}
-                        <button className="link-button" onClick={() => show(r)}>{teamNames.get(r.team_id) || "No team"}</button>
+                        <button type="button" className="link-button" onClick={() => show(r)}>{teamNames.get(r.team_id) || "No team"}</button>
                       </span>
                     ))}
                   </div>
@@ -394,7 +390,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
             <dl className="player-stats">
               {roster.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{player[key] || "—"}</dd></div>)}
             </dl>
-            {player.bio && <p>{player.bio}</p>}
+            {player.bio ? <p>{player.bio}</p> : null}
             {admin && (
               <label className="field">
                 <TipLabel hint="Same person, profile and files; their own number and position on each team.">Add to another team</TipLabel>
@@ -404,7 +400,7 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                     <option key={t.team_id} value={t.team_id}>{teamLabel(t)}</option>
                   ))}
                 </select>
-                {addError && <span className="error-text">{addError}</span>}
+                {addError ? <span className="error-text">{addError}</span> : null}
               </label>
             )}
             {mayRead(player) && (
@@ -437,7 +433,9 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
                   </div>
                 </div>
                 <div className="player-contacts">
-                  {[family.parent, ...(family.contacts || [])].map((person, i) => <Contact key={i} person={person} />)}
+                  {[family.parent, ...(family.contacts || [])].map((person, i) => <Contact
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                    key={i} person={person} />)}
                 </div>
               </section>
             ))}
@@ -445,7 +443,9 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               <section>
                 <h3>Family contacts</h3>
                 <div className="player-contacts">
-                  {(player.guardians || []).map((person, i) => <Contact key={i} person={person} />)}
+                  {(player.guardians || []).map((person, i) => <Contact
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                    key={i} person={person} />)}
                   {!player.guardians?.length && <span className="muted">{admin ? "No family linked yet. Link one in Parents." : "No contacts shared."}</span>}
                 </div>
               </section>
@@ -453,14 +453,13 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
           </div>
         </Modal>
       )}
-      {editing && (editing.family
+      {editing ? editing.family
         ? <ContactsEditor family={editing.family} admin={admin} onSave={saveFamily} onClose={() => setEditing(null)} />
-        : <PlayerEditor player={editing.player} teams={teams} admin={admin} onSave={savePlayer} onClose={() => setEditing(null)} />)}
-      {files && <FilesModal siteId={site.site_id} owner={files.owner} title={files.title} who={files.who} isAdmin={admin} canAdd={files.player ? own(files.player) : parent} emptyText="No files yet." onClose={() => setFiles(null)} />}
-      {placing && (
-        <Modal title="Children to place" onClose={() => setPlacing(false)} footer={<button className="btn btn-primary" onClick={() => setPlacing(false)}>Done</button>}>
+        : <PlayerEditor player={editing.player} teams={teams} admin={admin} onSave={savePlayer} onClose={() => setEditing(null)} /> : null}
+      {files ? <FilesModal siteId={site.site_id} owner={files.owner} title={files.title} who={files.who} isAdmin={admin} canAdd={files.player ? own(files.player) : parent} emptyText="No files yet." onClose={() => setFiles(null)} /> : null}
+      {placing ? <Modal title="Children to place" onClose={() => setPlacing(false)} footer={<button type="button" className="btn btn-primary" onClick={() => setPlacing(false)}>Done</button>}>
           <p className="muted small">Their registration was accepted with no team picked. Put each one on one of your teams.</p>
-          {placeError && <p role="alert" className="error-text">{placeError}</p>}
+          {placeError ? <p role="alert" className="error-text">{placeError}</p> : null}
           {toPlace.length ? (
             <table className="home-table home-table-compact">
               <tbody>
@@ -474,11 +473,8 @@ export default function PlayersPage({ club, setClub, role, myEmail }) {
               </tbody>
             </table>
           ) : <p>Everyone is placed.</p>}
-        </Modal>
-      )}
-      {deleting && (
-        <ConfirmModal title="Remove from the roster?" message={`${nameOf(deleting)} and their contact details will be deleted.`} error={deleteError} onConfirm={remove} onClose={() => setDeleting(null)} />
-      )}
+        </Modal> : null}
+      {deleting ? <ConfirmModal title="Remove from the roster?" message={`${nameOf(deleting)} and their contact details will be deleted.`} error={deleteError} onConfirm={remove} onClose={() => setDeleting(null)} /> : null}
     </>
   );
 }

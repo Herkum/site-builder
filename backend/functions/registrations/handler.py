@@ -10,6 +10,7 @@ from botocore.exceptions import ClientError
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # Programs and registrations (docs/architecture.md). A program may have
 # waivers to sign and questions to answer (copied onto each registration
@@ -385,60 +386,6 @@ FEES_ONLY_ERROR = ("Accounting accepts, waitlists and declines registrations and
 ACCOUNTING_FIELDS = {"status", "team_id", "admin_note", "revision"}
 
 
-def _programs(site_id, body, email, program_id, method, may_set_fees=True, fees_only=False):
-    """`fees_only` (Accounting, the name kept from when it set fees): reads
-    programs, changes none."""
-    registrations = common.query_all(db.registrations, site_id)
-    if fees_only:
-        return common.json_response(403, {"error": FEES_ONLY_ERROR})
-    if method == "POST" and not program_id:
-        program = {"site_id": site_id, "program_id": str(uuid.uuid4()), "name": "", "season_id": "", "location": "",
-                   "fee_cents": 0, "monthly_cents": 0, "months": 0,
-                   "summary": "", "status": "draft", "registration_opens": "", "registration_closes": "",
-                   "divisions": [], "created_at": common.now_ms(), "created_by": email}
-        before = _money(program)
-        error = _apply_program(program, body, site_id, registrations)
-        if error:
-            return common.json_response(400, {"error": error})
-        if not may_set_fees and _fees_changed(before, _money(program)):
-            return common.json_response(403, {"error": FEES_ERROR})
-        program.update(updated_at=program["created_at"], updated_by=email)
-        db.programs.put_item(Item=program)
-        _invite_emails(site_id, program, None)
-        return common.json_response(201, program)
-
-    program = db.programs.get_item(Key={"site_id": site_id, "program_id": program_id}).get("Item") if program_id else None
-    if program is None:
-        return common.json_response(404, {"error": "not found"})
-    if method == "PUT":
-        before = _money(program)
-        previous = dict(program)
-        error = _apply_program(program, body, site_id, registrations)
-        if error:
-            return common.json_response(400, {"error": error})
-        if not may_set_fees and _fees_changed(before, _money(program)):
-            return common.json_response(403, {"error": FEES_ERROR})
-        program.update(updated_at=common.now_ms(), updated_by=email)
-        # Don't put back an `accept_rev` an accept changed meanwhile.
-        check = ({"ConditionExpression": "accept_rev = :old", "ExpressionAttributeValues": {":old": program["accept_rev"]}}
-                 if program.get("accept_rev") else {"ConditionExpression": "attribute_not_exists(accept_rev)"})
-        try:
-            db.programs.put_item(Item=program, **check)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return common.json_response(409, {"error": "A registration was just accepted. Reload and save again."})
-            raise
-        _invite_emails(site_id, program, previous)
-        return common.json_response(200, program)
-    if method == "DELETE":
-        count = sum(1 for r in registrations if r["program_id"] == program_id)
-        if count:
-            return common.json_response(400, {"error": f"This program has {count} registration(s). Close it instead."})
-        db.programs.delete_item(Key={"site_id": site_id, "program_id": program_id})
-        return common.json_response(204, {})
-    return common.json_response(400, {"error": "unsupported request"})
-
-
 # --- discount codes ----------------------------------------------------------
 #
 # A code (Discounts: site_id + code) takes a percent or an amount off a
@@ -450,48 +397,6 @@ def _programs(site_id, body, email, program_id, method, may_set_fees=True, fees_
 
 def _clean_code(value):
     return str(value or "").strip().upper()
-
-
-def _discounts(site_id, body, email, code, method):
-    """Admins and Accounting (money)."""
-    if method == "POST" and not code:
-        code = _clean_code(body.get("code"))
-        if not CODE_RE.match(code):
-            return common.json_response(400, {"error": "Codes are 3-20 letters, digits or dashes."})
-        discount = {"site_id": site_id, "code": code, "uses": 0}
-        error = _apply_discount(discount, body, site_id)
-        discount.update(created_at=common.now_ms(), created_by=email)
-        if error:
-            return common.json_response(400, {"error": error})
-        try:
-            db.discounts.put_item(Item=discount, ConditionExpression="attribute_not_exists(code)")
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return common.json_response(400, {"error": f"{code} already exists."})
-            raise
-        return common.json_response(201, discount)
-    discount = db.discounts.get_item(Key={"site_id": site_id, "code": _clean_code(code)}).get("Item") if code else None
-    if discount is None:
-        return common.json_response(404, {"error": "not found"})
-    if method == "PUT":
-        uses = discount.get("uses", 0)
-        error = _apply_discount(discount, body, site_id)
-        if error:
-            return common.json_response(400, {"error": error})
-        discount.update(updated_at=common.now_ms(), updated_by=email)
-        try:  # don't put back a use count a registration changed meanwhile
-            db.discounts.put_item(Item=discount, ConditionExpression="uses = :uses", ExpressionAttributeValues={":uses": uses})
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return common.json_response(409, {"error": "Someone just used this code. Reload and save again."})
-            raise
-        return common.json_response(200, discount)
-    if method == "DELETE":
-        if discount.get("uses"):
-            return common.json_response(400, {"error": "This code has been used. Turn it off instead."})
-        db.discounts.delete_item(Key={"site_id": site_id, "code": discount["code"]})
-        return common.json_response(204, {})
-    return common.json_response(400, {"error": "unsupported request"})
 
 
 def _apply_discount(discount, body, site_id):
@@ -775,119 +680,6 @@ def _place(site_id, registration, division, family, team_id):
     return None, player["player_id"], [(player, {}, common.player_links(player), {})]
 
 
-def _admin_registration(site_id, body, email, registration_id, method, may_set_fees=True, fees_only=False):
-    """Admins do everything; Club Managers everything but fees
-    (`may_set_fees`); Accounting (`fees_only`) accepts, waitlists, declines
-    and keeps notes: no adding, deleting, moving or fees."""
-    if fees_only and method != "PUT":
-        return common.json_response(403, {"error": FEES_ONLY_ERROR})
-    if method == "POST" and not registration_id:
-        family = db.families.get_item(Key={"site_id": site_id, "family_id": str(body.get("family_id") or "")}).get("Item")
-        if not family:
-            return common.json_response(400, {"error": "Pick a family."})
-        return _submit(site_id, family, body, email, admin=True)
-
-    registration = (db.registrations.get_item(Key={"site_id": site_id, "registration_id": registration_id}).get("Item")
-                    if registration_id else None)
-    if registration is None:
-        return common.json_response(404, {"error": "not found"})
-    if method == "DELETE":
-        db.registrations.delete_item(Key={"site_id": site_id, "registration_id": registration_id})
-        return common.json_response(204, {})
-    if method != "PUT":
-        return common.json_response(400, {"error": "unsupported request"})
-    if body.get("revision", registration.get("revision")) != registration.get("revision"):
-        return common.json_response(409, {"error": "This registration changed. Reload and try again."})
-    if fees_only:
-        for key, value in body.items():
-            if key in ACCOUNTING_FIELDS:
-                continue
-            if key in FEES:
-                value = _whole(value or 0, MAX_FEE_CENTS)
-                if value != int(registration.get(key) or 0):
-                    return common.json_response(403, {"error": FEES_ERROR})
-            elif value != registration.get(key):
-                return common.json_response(403, {"error": FEES_ONLY_ERROR})
-
-    program = db.programs.get_item(Key={"site_id": site_id, "program_id": registration["program_id"]}).get("Item")
-    if program is None:
-        return common.json_response(400, {"error": "This registration's program was deleted."})
-    moved = "division_id" in body and body["division_id"] != registration["division_id"]
-    if moved:
-        division = _division(program, str(body["division_id"] or ""))
-        if division is None:
-            return common.json_response(400, {"error": "Pick one of the program's divisions."})
-        owner = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item") or {
-            "family_id": registration["family_id"]}
-        if _duplicate(common.query_all(db.registrations, site_id), division["division_id"], owner, registration,
-                      skip=registration["registration_id"]):
-            return common.json_response(400, {"error": f"{common.full_name(registration)} is already registered for {division['name']}."})
-        registration.update(division_id=division["division_id"], **_fees(program, division))
-        _reapply_code(registration)
-    division = _division(program, registration["division_id"])
-    if division is None:
-        return common.json_response(400, {"error": "This registration's division was removed. Pick another."})
-    if "admin_note" in body:
-        registration["admin_note"] = str(body.get("admin_note") or "").strip()[:NOTE_LIMIT]
-    for field in FEES:
-        if field in body:
-            fee = _whole(body.get(field) or 0, MAX_FEE_CENTS)
-            if fee is None:
-                return common.json_response(400, {"error": "Fees are dollar amounts up to $100,000."})
-            if not may_set_fees and fee != int(registration.get(field) or 0) and not moved:
-                return common.json_response(403, {"error": FEES_ERROR})
-            if (field == "fee_cents" and not moved and fee != int(registration.get("fee_cents") or 0)
-                    and _fee_charge(site_id, registration_id)):
-                return common.json_response(400, {"error": "This fee is in Billing now. To change it, void the charge there and bill the new amount."})
-            registration[field] = fee
-    if "paid" in body:
-        paid = body.get("paid") is True
-        if paid != registration.get("paid"):
-            registration.update(paid=paid, paid_at=common.now_ms() if paid else 0, paid_by=email if paid else "")
-
-    family, original, writes, lock = None, None, [], []
-    status = body.get("status", registration["status"])
-    if status not in STATUSES:
-        return common.json_response(400, {"error": "Unknown status."})
-    accepting = status == "accepted" and (registration["status"] != "accepted" or moved)
-    if accepting and registration["status"] != "accepted":
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
-        registration["accepted_at"] = common.club_today(site) if site else time.strftime("%Y-%m-%d")  # monthly fees start this month
-    if accepting:
-        lock = [_accept_lock(program)]  # `program` was read before the count below
-        registrations = common.query_all(db.registrations, site_id)
-        full = _full(program, division, registrations, skip=registration["registration_id"])
-        if full:
-            return common.json_response(400, {"error": f"{full[0]} is full ({full[1]} of {full[2]}). "
-                                                "Raise its capacity first, or waitlist this registration."})
-        family = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item")
-        if family is None:
-            return common.json_response(400, {"error": "This registration's family was deleted."})
-        original = dict(family)
-        error, team_id = _team_for(site_id, division, str(body["team_id"] or "") if "team_id" in body else None)
-        if error:
-            return common.json_response(400, {"error": error})
-        error, roster_id, writes = _place(site_id, registration, division, family, team_id)
-        if error:
-            return common.json_response(400, {"error": error})
-        registration["roster_player_id"] = roster_id
-        lock += _fee_actions(registration, program, division, email, moved)
-        if not writes:
-            family = None
-        else:
-            family.update(updated_at=common.now_ms(), updated_by=email)
-    previous = registration["status"]
-    registration.update(status=status, updated_at=common.now_ms(), updated_by=email)
-    saved, error = _put(registration, family, writes, email, original, lock)
-    if error:
-        return error
-    if writes:
-        common.refresh_site(site_id)  # a roster changed
-    if status != previous:
-        _email_family(site_id, saved, family)
-    return common.json_response(200, {**saved, "players": [w[0] for w in writes], **({"family": family} if family else {})})
-
-
 def _submit(site_id, family, body, email, *, admin=False):
     """A new registration for one child of `family`: an existing child
     (player_id), or, from parents, a new one ({first_name, last_name,
@@ -1098,37 +890,6 @@ def _check_code(site, family, body):
     return common.json_response(200, {"code": discount["code"], "list_fee_cents": fee, "discount_cents": off, "fee_cents": fee - off})
 
 
-def _parent(site, email, method, body, registration_id, check_code=False):
-    # Families waiting for approval register too (the one thing they can do).
-    families = common.caller_families(site, email, pending=True)
-    if not families:
-        return common.json_response(404, {"error": "not found"})
-    site_id = site["site_id"]
-    if method == "GET" and not registration_id:
-        return _parent_view(site, families)
-    if method == "POST" and not registration_id:
-        family = next((f for f in families if f["family_id"] == body.get("family_id")), None) if len(families) > 1 else families[0]
-        if family is None:
-            return common.json_response(400, {"error": "Pick a family."})
-        if check_code:
-            return _check_code(site, family, body)
-        return _submit(site_id, family, body, email)
-    if method == "PUT" and registration_id:
-        registration = db.registrations.get_item(Key={"site_id": site_id, "registration_id": registration_id}).get("Item")
-        if not registration or registration["family_id"] not in {f["family_id"] for f in families}:
-            return common.json_response(404, {"error": "not found"})
-        if body.get("status") != "withdrawn":
-            return common.json_response(400, {"error": "You can only withdraw a registration."})
-        if registration["status"] not in ("pending", "waitlisted"):
-            return common.json_response(400, {"error": "Ask the club to withdraw an accepted registration."})
-        registration.update(status="withdrawn", updated_at=common.now_ms(), updated_by=email)
-        saved, error = _put(registration)
-        if error:
-            return error
-        return common.json_response(200, {k: v for k, v in saved.items() if k not in ("admin_note", "paid_by", "site_id")})
-    return common.json_response(400, {"error": "unsupported request"})
-
-
 # Monthly fees (a division's monthly_cents for `months`, 0 = until withdrawn
 # or the season ends) post to Billing on the club's due day (payment_terms, the 1st unless
 # changed) in its time zone: one charge per accepted registration per month, from the month
@@ -1159,7 +920,8 @@ def _months_due(registration, season, this_month):
     return out
 
 
-def _bill_monthly():
+@api.job("monthly_fees")
+def monthly_fees(event):
     billed = 0
     kwargs = {}
     while True:
@@ -1211,39 +973,305 @@ def _bill_monthly():
     return {"billed": billed}
 
 
-@common.audited
-def handler(event, context):
-    if event.get("monthly_fees") is True and "requestContext" not in event:
-        return _bill_monthly()
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
+# --- the club's side. Only Admins set fees (decided 2026-12-26). Accounting
+# accepts, waitlists and declines (and reads programs).
 
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id = params.get("site_id")
-    body = common.json_body(event) if method in ("POST", "PUT") else {}
+MANAGERS = common.staff("accounting", error="Only Club Managers and Accounting can manage registration.")
 
-    if "/family/" in (event.get("routeKey") or ""):
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-        if not site:
-            return common.json_response(404, {"error": "not found"})
-        return _parent(site, email, method, body, params.get("registration_id"), (event.get("routeKey") or "").endswith("/code"))
 
-    member = common.staff_member(site_id, email)
-    if member is None or not db.sites.get_item(Key={"site_id": site_id}).get("Item"):
-        return common.json_response(404, {"error": "not found"})
-    roles = common.staff_roles(member)
-    if not roles & {"admin", "accounting"}:
-        return common.json_response(403, {"error": "Only Club Managers and Accounting can manage registration."})
-    # Only Admins set fees (decided 2026-12-26). Club Managers run the rest;
-    # Accounting accepts, waitlists and declines (and reads programs).
-    may_set_fees = "admin" in roles
-    fees_only = not roles & common.RUNS_CLUB
-    if "/discounts" in (event.get("routeKey") or ""):
-        if not roles & {"admin", "accounting"}:
-            return common.json_response(403, {"error": "Only Admins and Accounting manage discount codes."})
-        return _discounts(site_id, body, email, params.get("code"), method)
-    if "/programs" in (event.get("routeKey") or ""):
-        return _programs(site_id, body, email, params.get("program_id"), method, may_set_fees, fees_only)
-    return _admin_registration(site_id, body, email, params.get("registration_id"), method, may_set_fees, fees_only)
+def _may_set_fees(req):
+    return "admin" in req.roles
+
+
+def _fees_only(req):
+    """Accounting (the name kept from when it set fees): accepts, waitlists,
+    declines and keeps notes; no adding, deleting, moving or fees."""
+    return not req.roles & common.RUNS_CLUB
+
+
+def _runs_registration(req):
+    """`who`: MANAGERS but Accounting alone."""
+    site = MANAGERS(req)
+    if _fees_only(req):
+        raise common.Forbidden(FEES_ONLY_ERROR)
+    return site
+
+
+@api.route("POST /sites/{site_id}/programs", who=_runs_registration)
+def create_program(req):
+    site_id, body, email = req.site_id, req.body, req.email
+    registrations = common.query_all(db.registrations, site_id)
+    program = {"site_id": site_id, "program_id": str(uuid.uuid4()), "name": "", "season_id": "", "location": "",
+               "fee_cents": 0, "monthly_cents": 0, "months": 0,
+               "summary": "", "status": "draft", "registration_opens": "", "registration_closes": "",
+               "divisions": [], "created_at": common.now_ms(), "created_by": email}
+    before = _money(program)
+    error = _apply_program(program, body, site_id, registrations)
+    if error:
+        raise common.Bad(error)
+    if not _may_set_fees(req) and _fees_changed(before, _money(program)):
+        raise common.Forbidden(FEES_ERROR)
+    program.update(updated_at=program["created_at"], updated_by=email)
+    db.programs.put_item(Item=program)
+    _invite_emails(site_id, program, None)
+    return 201, program
+
+
+@api.route("PUT /sites/{site_id}/programs/{program_id}", who=_runs_registration)
+def update_program(req):
+    site_id, body, email = req.site_id, req.body, req.email
+    program = req.get_or_404(db.programs, program_id=req.params.get("program_id"))
+    registrations = common.query_all(db.registrations, site_id)
+    before = _money(program)
+    previous = dict(program)
+    error = _apply_program(program, body, site_id, registrations)
+    if error:
+        raise common.Bad(error)
+    if not _may_set_fees(req) and _fees_changed(before, _money(program)):
+        raise common.Forbidden(FEES_ERROR)
+    program.update(updated_at=common.now_ms(), updated_by=email)
+    # Don't put back an `accept_rev` an accept changed meanwhile.
+    check = ({"ConditionExpression": "accept_rev = :old", "ExpressionAttributeValues": {":old": program["accept_rev"]}}
+             if program.get("accept_rev") else {"ConditionExpression": "attribute_not_exists(accept_rev)"})
+    try:
+        db.programs.put_item(Item=program, **check)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise common.Conflict("A registration was just accepted. Reload and save again.") from None
+        raise
+    _invite_emails(site_id, program, previous)
+    return 200, program
+
+
+@api.route("DELETE /sites/{site_id}/programs/{program_id}", who=_runs_registration)
+def delete_program(req):
+    site_id, program_id = req.site_id, req.params.get("program_id")
+    req.get_or_404(db.programs, program_id=program_id)
+    registrations = common.query_all(db.registrations, site_id)
+    count = sum(1 for r in registrations if r["program_id"] == program_id)
+    if count:
+        raise common.Bad(f"This program has {count} registration(s). Close it instead.")
+    db.programs.delete_item(Key={"site_id": site_id, "program_id": program_id})
+    return 204, {}
+
+
+def _discount(req):
+    return req.get_or_404(db.discounts, code=_clean_code(req.params.get("code")))
+
+
+@api.route("POST /sites/{site_id}/discounts", who=MANAGERS)
+def create_discount(req):
+    site_id, body, email = req.site_id, req.body, req.email
+    code = _clean_code(body.get("code"))
+    if not CODE_RE.match(code):
+        raise common.Bad("Codes are 3-20 letters, digits or dashes.")
+    discount = {"site_id": site_id, "code": code, "uses": 0}
+    error = _apply_discount(discount, body, site_id)
+    discount.update(created_at=common.now_ms(), created_by=email)
+    if error:
+        raise common.Bad(error)
+    try:
+        db.discounts.put_item(Item=discount, ConditionExpression="attribute_not_exists(code)")
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise common.Bad(f"{code} already exists.") from None
+        raise
+    return 201, discount
+
+
+@api.route("PUT /sites/{site_id}/discounts/{code}", who=MANAGERS)
+def update_discount(req):
+    site_id, body, email, discount = req.site_id, req.body, req.email, _discount(req)
+    uses = discount.get("uses", 0)
+    error = _apply_discount(discount, body, site_id)
+    if error:
+        raise common.Bad(error)
+    discount.update(updated_at=common.now_ms(), updated_by=email)
+    try:  # don't put back a use count a registration changed meanwhile
+        db.discounts.put_item(Item=discount, ConditionExpression="uses = :uses", ExpressionAttributeValues={":uses": uses})
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise common.Conflict("Someone just used this code. Reload and save again.") from None
+        raise
+    return 200, discount
+
+
+@api.route("DELETE /sites/{site_id}/discounts/{code}", who=MANAGERS)
+def delete_discount(req):
+    site_id, discount = req.site_id, _discount(req)
+    if discount.get("uses"):
+        raise common.Bad("This code has been used. Turn it off instead.")
+    db.discounts.delete_item(Key={"site_id": site_id, "code": discount["code"]})
+    return 204, {}
+
+
+def _registration(req):
+    return req.get_or_404(db.registrations, registration_id=req.params.get("registration_id"))
+
+
+@api.route("POST /sites/{site_id}/registrations", who=_runs_registration)
+def add_registration(req):
+    family = db.families.get_item(Key={"site_id": req.site_id, "family_id": str(req.body.get("family_id") or "")}).get("Item")
+    if not family:
+        raise common.Bad("Pick a family.")
+    return _submit(req.site_id, family, req.body, req.email, admin=True)
+
+
+@api.route("DELETE /sites/{site_id}/registrations/{registration_id}", who=_runs_registration)
+def delete_registration(req):
+    registration = _registration(req)
+    db.registrations.delete_item(Key={"site_id": req.site_id, "registration_id": registration["registration_id"]})
+    return 204, {}
+
+
+@api.route("PUT /sites/{site_id}/registrations/{registration_id}", who=MANAGERS)
+def update_registration(req):
+    registration = _registration(req)
+    site_id, body, email, registration_id = req.site_id, req.body, req.email, registration["registration_id"]
+    if body.get("revision", registration.get("revision")) != registration.get("revision"):
+        raise common.Conflict("This registration changed. Reload and try again.")
+    if _fees_only(req):
+        for key, value in body.items():
+            if key in ACCOUNTING_FIELDS:
+                continue
+            if key in FEES:
+                value = _whole(value or 0, MAX_FEE_CENTS)
+                if value != int(registration.get(key) or 0):
+                    raise common.Forbidden(FEES_ERROR)
+            elif value != registration.get(key):
+                raise common.Forbidden(FEES_ONLY_ERROR)
+
+    program = db.programs.get_item(Key={"site_id": site_id, "program_id": registration["program_id"]}).get("Item")
+    if program is None:
+        raise common.Bad("This registration's program was deleted.")
+    moved = "division_id" in body and body["division_id"] != registration["division_id"]
+    if moved:
+        division = _division(program, str(body["division_id"] or ""))
+        if division is None:
+            raise common.Bad("Pick one of the program's divisions.")
+        owner = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item") or {
+            "family_id": registration["family_id"]}
+        if _duplicate(common.query_all(db.registrations, site_id), division["division_id"], owner, registration,
+                      skip=registration["registration_id"]):
+            raise common.Bad(f"{common.full_name(registration)} is already registered for {division['name']}.")
+        registration.update(division_id=division["division_id"], **_fees(program, division))
+        _reapply_code(registration)
+    division = _division(program, registration["division_id"])
+    if division is None:
+        raise common.Bad("This registration's division was removed. Pick another.")
+    if "admin_note" in body:
+        registration["admin_note"] = str(body.get("admin_note") or "").strip()[:NOTE_LIMIT]
+    for field in FEES:
+        if field in body:
+            fee = _whole(body.get(field) or 0, MAX_FEE_CENTS)
+            if fee is None:
+                raise common.Bad("Fees are dollar amounts up to $100,000.")
+            if not _may_set_fees(req) and fee != int(registration.get(field) or 0) and not moved:
+                raise common.Forbidden(FEES_ERROR)
+            if (field == "fee_cents" and not moved and fee != int(registration.get("fee_cents") or 0)
+                    and _fee_charge(site_id, registration_id)):
+                raise common.Bad("This fee is in Billing now. To change it, void the charge there and bill the new amount.")
+            registration[field] = fee
+    if "paid" in body:
+        paid = body.get("paid") is True
+        if paid != registration.get("paid"):
+            registration.update(paid=paid, paid_at=common.now_ms() if paid else 0, paid_by=email if paid else "")
+
+    family, original, writes, lock = None, None, [], []
+    status = body.get("status", registration["status"])
+    if status not in STATUSES:
+        raise common.Bad("Unknown status.")
+    accepting = status == "accepted" and (registration["status"] != "accepted" or moved)
+    if accepting and registration["status"] != "accepted":
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {}
+        registration["accepted_at"] = common.club_today(site) if site else time.strftime("%Y-%m-%d")  # monthly fees start this month
+    if accepting:
+        lock = [_accept_lock(program)]  # `program` was read before the count below
+        registrations = common.query_all(db.registrations, site_id)
+        full = _full(program, division, registrations, skip=registration["registration_id"])
+        if full:
+            return common.json_response(400, {"error": f"{full[0]} is full ({full[1]} of {full[2]}). "
+                                                "Raise its capacity first, or waitlist this registration."})
+        family = db.families.get_item(Key={"site_id": site_id, "family_id": registration["family_id"]}).get("Item")
+        if family is None:
+            raise common.Bad("This registration's family was deleted.")
+        original = dict(family)
+        error, team_id = _team_for(site_id, division, str(body["team_id"] or "") if "team_id" in body else None)
+        if error:
+            raise common.Bad(error)
+        error, roster_id, writes = _place(site_id, registration, division, family, team_id)
+        if error:
+            raise common.Bad(error)
+        registration["roster_player_id"] = roster_id
+        lock += _fee_actions(registration, program, division, email, moved)
+        if not writes:
+            family = None
+        else:
+            family.update(updated_at=common.now_ms(), updated_by=email)
+    previous = registration["status"]
+    registration.update(status=status, updated_at=common.now_ms(), updated_by=email)
+    saved, error = _put(registration, family, writes, email, original, lock)
+    if error:
+        return error
+    if writes:
+        common.refresh_site(site_id)  # a roster changed
+    if status != previous:
+        _email_family(site_id, saved, family)
+    return 200, {**saved, "players": [w[0] for w in writes], **({"family": family} if family else {})}
+
+
+# --- a family's side ---
+
+
+def _parent(req):
+    """`who`: a parent (`req.families`). Families waiting for approval
+    register too (the one thing they can do)."""
+    site = common.club_exists(req)
+    req.families = common.caller_families(site, req.email, pending=True)
+    if not req.families:
+        raise common.NotFound()
+    return site
+
+
+def _chosen_family(req):
+    if len(req.families) == 1:
+        return req.families[0]
+    family = next((f for f in req.families if f["family_id"] == req.body.get("family_id")), None)
+    if family is None:
+        raise common.Bad("Pick a family.")
+    return family
+
+
+@api.route("GET /sites/{site_id}/family/registrations", who=_parent)
+def my_registrations(req):
+    return _parent_view(req.site, req.families)
+
+
+@api.route("POST /sites/{site_id}/family/registrations", who=_parent)
+def register(req):
+    return _submit(req.site_id, _chosen_family(req), req.body, req.email)
+
+
+@api.route("POST /sites/{site_id}/family/registrations/code", who=_parent)
+def check_code(req):
+    return _check_code(req.site, _chosen_family(req), req.body)
+
+
+@api.route("PUT /sites/{site_id}/family/registrations/{registration_id}", who=_parent)
+def withdraw(req):
+    body = req.body
+    registration = _registration(req)
+    if registration["family_id"] not in {f["family_id"] for f in req.families}:
+        raise common.NotFound()
+    if body.get("status") != "withdrawn":
+        raise common.Bad("You can only withdraw a registration.")
+    if registration["status"] not in ("pending", "waitlisted"):
+        raise common.Bad("Ask the club to withdraw an accepted registration.")
+    registration.update(status="withdrawn", updated_at=common.now_ms(), updated_by=req.email)
+    saved, error = _put(registration)
+    if error:
+        return error
+    return 200, {k: v for k, v in saved.items() if k not in ("admin_note", "paid_by", "site_id")}
+
+
+handler = api

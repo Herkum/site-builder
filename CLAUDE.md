@@ -31,6 +31,7 @@ python3 -m unittest discover backend/tests   # backend + renderer parity
 .venv/bin/ruff check backend                 # Python lint
 cd frontend && npm install && npm run dev    # editor at http://127.0.0.1:5173
 cd frontend && npm run lint                  # editor lint
+cd frontend && npm run lint:biome            # editor lint, Biome
 cd frontend && npm run lint:css              # CSS lint
 ```
 

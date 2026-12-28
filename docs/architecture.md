@@ -239,7 +239,7 @@ workspace; the coach workspace stays read-only.
 **Club Info** (admins): `name`, `description`, `logo` (header, favicon),
 `info`: `email`, `phone`, `street_address`, `mailing_address`, `website`,
 `timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), `sport`
-(`CLUB_SPORTS` in common.py = `clubSports.js`: high-school sports, `multi`,
+(`CLUB_SPORTS` in common.py = the one in `frontend/src/constants.js`: high-school sports, `multi`,
 `other`; "" = not set; stored only for now), social
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
 checked against its domain), `terms` (Markdown, 30,000 chars; published
@@ -701,7 +701,7 @@ the **contacts** Lambda; legal follow-ups in docs/legal.md):
 ### Audit log
 
 Every successful change through the API (POST/PUT/DELETE with a club in
-the path) is logged by the `common.audited` decorator on each handler:
+the path) is logged by `common.Api`, which every API handler is:
 **AuditLog** row with who, when, the Lambda and route, the ids in the
 path, and the **names** of the fields sent (never values). Best effort
 after the change. A payment that didn't happen is logged too (billing's

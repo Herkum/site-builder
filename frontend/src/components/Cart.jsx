@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { MAX_QUANTITY, addRegistration, cartCount, changeCart, refreshCart, sameLine, useCart } from "../cart.js";
-import { pullCart } from "../cartSync.js";
-import { money, personName, toCents } from "../registration.js";
-import { workspaceHref } from "../workspaces.js";
-import { dollars } from "./Billing.jsx";
-import { SectionBand, some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
+import {
+  QUANTITIES, addRegistration, api, cartCount, changeCart, dollars, money, personName, pullCart,
+  refreshCart, sameLine, toCents, useCart, workspaceHref,
+} from "../common.js";
+import { IconButton, SectionBand, some } from "./ui.js";
 
 // A parent's cart: registrations to pay for and store items, in one
 // payment. On its own screen (CartSection) and beside the store.
@@ -35,7 +32,7 @@ export function DonationPick({ donation, onChange }) {
   return (
     <fieldset className="reg-donation">
       <legend>Add a donation?</legend>
-      {donation.message && <p>{donation.message}</p>}
+      {donation.message ? <p>{donation.message}</p> : null}
       <div className="chips">
         {[["", "No donation"], ...donation.amounts.map((a) => [String(a), money(a)]), ["other", "Other amount"]].map(([v, l]) => (
           <button key={v} type="button" className={pick === v ? "chip on" : "chip"} aria-pressed={pick === v} onClick={() => set(v, other)}>
@@ -49,7 +46,7 @@ export function DonationPick({ donation, onChange }) {
           <input inputMode="decimal" value={other} onChange={(e) => set("other", e.target.value)} />
         </label>
       )}
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
       <p className="muted small">The club is a non-profit. A donation is optional and doesn&apos;t affect the registration.</p>
     </fieldset>
   );
@@ -138,7 +135,7 @@ export function CartBox({ siteId, data, gone, title = "Your cart", brief = false
           <span>{lineName(line)}</span>
           <select aria-label={`How many: ${lineName(line)}`} value={line.quantity}
             onChange={(e) => update((c) => ({ ...c, items: c.items.map((x) => (sameLine(x, line) ? { ...x, quantity: Number(e.target.value) } : x)) }))}>
-            {Array.from({ length: MAX_QUANTITY }, (_, n) => <option key={n + 1}>{n + 1}</option>)}
+            {QUANTITIES.map((q) => <option key={q}>{q}</option>)}
           </select>
           <strong>{dollars(line.price_cents * line.quantity)}</strong>
           <IconButton icon="trash" label="Take out" className="danger" onClick={() => update((c) => ({ ...c, items: c.items.filter((x) => !sameLine(x, line)) }))} />
@@ -151,9 +148,9 @@ export function CartBox({ siteId, data, gone, title = "Your cart", brief = false
           <input value={note} maxLength={300} placeholder="e.g. a player's name and number" onChange={(e) => setNote(e.target.value)} />
         </label>
       )}
-      {error && <p className="error-text" role="alert">{error}</p>}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {brief && total > 0 && <a className="btn btn-primary" href={cartHref(siteId)}>Go to cart · {dollars(total)}</a>}
-      {!brief && <button className="btn btn-primary" disabled={busy || donation === null || total < 100}>{busy ? "Starting…" : total ? `Pay ${dollars(total)}` : "Pay"}</button>}
+      {!brief && <button type="submit" className="btn btn-primary" disabled={busy || donation === null || total < 100}>{busy ? "Starting…" : total ? `Pay ${dollars(total)}` : "Pay"}</button>}
       {notYet.length > 0 && !brief && (
         <section className="cart-later">
           <h3>Registrations not in your cart</h3>
@@ -173,10 +170,10 @@ export function CartSection({ site }) {
     <div className="home-look">
       <SectionBand site={site} title="Cart" note={count ? `${some(count, "thing")} to pay for.` : "Your cart is empty."}
         tip="Pay for registrations and store items together. A registration you take out isn't withdrawn: pay it later, or the club bills it when it accepts. The club can see what's in your cart." />
-      {data?.info.online?.test_mode && <p className="billing-test-banner"><strong>Test mode.</strong> Practice payments only: no money moves.</p>}
-      {error && <p className="error-text" role="alert">{error}</p>}
+      {data?.info.online?.test_mode ? <p className="billing-test-banner"><strong>Test mode.</strong> Practice payments only: no money moves.</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {!data && !error && <p className="muted">Loading…</p>}
-      {data && <div className="cart-page"><CartBox siteId={siteId} data={data} gone={gone} title="To pay" /></div>}
+      {data ? <div className="cart-page"><CartBox siteId={siteId} data={data} gone={gone} title="To pay" /></div> : null}
     </div>
   );
 }

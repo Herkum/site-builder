@@ -21,6 +21,12 @@ import { createPublicKey, verify } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 
+const CLIENT_ID_RE = /clientId:\s*"([^"]+)"/;
+const COGNITO_REGION_RE = /cognito-idp\.([a-z0-9-]+)\.|auth\.([a-z0-9-]+)\.amazoncognito/;
+const DEV_PREFIX_RE = /^\/__dev/;
+const BEARER_RE = /^Bearer /;
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
 const run = promisify(execFile);
 const DEV_HOSTS = new Set(["127.0.0.1:5173", "localhost:5173"]);
 const DEV_ORIGINS = new Set(["http://127.0.0.1:5173", "http://localhost:5173"]);
@@ -65,8 +71,8 @@ export default function impersonation(env) {
   async function config() {
     if (settings) return settings;
     const app = readFileSync(new URL("../public/config.js", import.meta.url), "utf8");
-    const clientId = /clientId:\s*"([^"]+)"/.exec(app)?.[1];
-    const region = /cognito-idp\.([a-z0-9-]+)\.|auth\.([a-z0-9-]+)\.amazoncognito/.exec(app)?.slice(1).find(Boolean);
+    const clientId = CLIENT_ID_RE.exec(app)?.[1];
+    const region = COGNITO_REGION_RE.exec(app)?.slice(1).find(Boolean);
     const pools = await aws("cognito-idp", "list-user-pools", "--max-results", "60", "--region", region);
     const pool = pools.UserPools.find((p) => p.Name === "site-builder-users");
     const secret = await aws("ssm", "get-parameter", "--region", region, "--name", "/site-builder/impersonation-secret", "--with-decryption");
@@ -93,11 +99,10 @@ export default function impersonation(env) {
 
   // DynamoDB items as plain values (strings, lists of strings, maps).
   function plain(attr) {
-    if (!attr) return undefined;
+    if (!attr) return ;
     if ("S" in attr) return attr.S;
     if ("L" in attr) return attr.L.map(plain);
     if ("M" in attr) return Object.fromEntries(Object.entries(attr.M).map(([k, v]) => [k, plain(v)]));
-    return undefined;
   }
 
   async function scan(region, table) {
@@ -113,8 +118,10 @@ export default function impersonation(env) {
     const clubName = Object.fromEntries(sites.map((s) => [s.site_id, s.name || s.slug]));
     const found = {};
     const add = (email, siteId, role) => {
-      const clubs = (found[String(email).toLowerCase()] ||= {});
-      (clubs[siteId] ||= new Set()).add(role);
+      const key = String(email).toLowerCase();
+      found[key] ||= {};
+      found[key][siteId] ||= new Set();
+      found[key][siteId].add(role);
     };
     for (const m of staff) for (const role of Array.isArray(m.roles) ? m.roles : [m.role]) if (role) add(m.email, m.site_id, role);
     // The team flag never creates an account role.
@@ -194,19 +201,19 @@ export default function impersonation(env) {
           }
           if (!impersonators.length) return send(res, 404, { error: "Impersonation is off (DEV_IMPERSONATORS in frontend/.env.local)." });
           // The path under /__dev (Vite 8 hands middleware the whole URL).
-          const route = new URL(req.originalUrl || req.url, "http://127.0.0.1:5173").pathname.replace(/^\/__dev/, "");
+          const route = new URL(req.originalUrl || req.url, "http://127.0.0.1:5173").pathname.replace(DEV_PREFIX_RE, "");
           if (req.method === "GET" && route === "/e2e-auth") {
             res.statusCode = 200;
             res.setHeader("Content-Type", "text/html; charset=utf-8");
             res.setHeader("Cache-Control", "no-store");
             return res.end(E2E_PAGE);
           }
-          const me = await verifiedEmail((req.headers.authorization || "").replace(/^Bearer /, ""));
+          const me = await verifiedEmail((req.headers.authorization || "").replace(BEARER_RE, ""));
           if (!me || !impersonators.includes(me)) return send(res, 403, { error: "Only impersonators can switch accounts." });
 
           if (req.method === "GET" && route === "/accounts") return send(res, 200, await accounts({ withRoles: true }));
           if (req.method === "POST" && route === "/e2e-auth") {
-            const token = (req.headers.authorization || "").replace(/^Bearer /, "");
+            const token = (req.headers.authorization || "").replace(BEARER_RE, "");
             const expires = Math.min(Number((await readJson(req)).expires_at) || 0, Date.now() + 3600 * 1000);
             mkdirSync(new URL("./", E2E_AUTH), { recursive: true });
             writeFileSync(E2E_AUTH, JSON.stringify({ cookies: [], origins: [{ origin: "http://127.0.0.1:5173", localStorage: [
@@ -217,7 +224,7 @@ export default function impersonation(env) {
           if (req.method === "POST" && route === "/impersonate") {
             if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "JSON only" });
             const email = String((await readJson(req)).email || "").trim().toLowerCase();
-            if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return send(res, 400, { error: "Choose an account." });
+            if (!EMAIL_RE.test(email)) return send(res, 400, { error: "Choose an account." });
             const known = (await accounts()).some((a) => a.email === email);
             if (!known && !email.endsWith(TEST_DOMAIN)) {
               return send(res, 404, { error: `No account for ${email}. Only ${TEST_DOMAIN} test accounts are created here.` });

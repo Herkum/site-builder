@@ -1,16 +1,6 @@
-import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { logout } from "../auth.js";
-import { lastFirst } from "../mail.js";
-import { NoteIcon } from "./ClubSections.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
-import { ScreenBar } from "./TopBar.jsx";
-import { ACTIONS, WORKSPACES } from "../workspaces.js";
-import { STATUS } from "../buying.js";
+import { useEffect, useId, useState } from "react";
+import { ACTIONS, CLUB_STATUS, WORKSPACES, api, lastFirst, logout } from "../common.js";
+import { BandTabs, ConfirmModal, IconButton, Modal, NoteIcon, RecordSection, ScreenBar, some, usePages } from "./ui.js";
 
 const day = (ms) => (ms ? new Date(Number(ms)).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—");
 
@@ -30,14 +20,15 @@ function ReasonModal({ title, text, label, confirm, danger, busy, error, onSave,
     <Modal title={title} onClose={onClose} busy={busy}
       footer={
         <>
-          {error && <span className="modal-footer-error" role="alert">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className={danger ? "btn btn-danger" : "btn btn-primary"} disabled={busy || !reason.trim()} onClick={() => onSave(reason)}>{confirm}</button>
+          {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className={danger ? "btn btn-danger" : "btn btn-primary"} disabled={busy || !reason.trim()} onClick={() => onSave(reason)}>{confirm}</button>
         </>
       }>
       <p>{text}</p>
       <label className="field">
         <span>{label}</span>
+        {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
         <textarea rows={3} value={reason} maxLength={500} autoFocus onChange={(e) => setReason(e.target.value)} />
       </label>
     </Modal>
@@ -77,7 +68,7 @@ function Purchases({ shared, band, words, setError, error }) {
   }
   const total = rows.filter((p) => p.status === "paid" && !p.refund).reduce((t, p) => t + Number(p.amount_cents || 0), 0);
   const free = (
-    <button className="home-band-button solid" onClick={() => { setError(""); setGranting(true); }}>+ Free set-up</button>
+    <button type="button" className="home-band-button solid" onClick={() => { setError(""); setGranting(true); }}>+ Free set-up</button>
   );
   return (
     <>
@@ -127,17 +118,14 @@ function Purchases({ shared, band, words, setError, error }) {
           ]}
         />
       )}
-      {refunding && (
-        <ReasonModal title={`Refund ${dollars(refunding.amount_cents)}?`} label="Reason (emailed to the buyer)" confirm="Refund" danger busy={busy} error={error}
+      {refunding ? <ReasonModal title={`Refund ${dollars(refunding.amount_cents)}?`} label="Reason (emailed to the buyer)" confirm="Refund" danger busy={busy} error={error}
           text={`${refunding.club}'s ${refunding.kind === "renew" ? "renewal" : "purchase"} by ${refunding.email}. The year it paid for is taken back if it's the club's latest.`}
           onClose={() => setRefunding(null)}
           onSave={(reason) => run(async () => {
             const saved = await api.refundPurchase(refunding, reason);
             setData((d) => ({ ...d, purchases: d.purchases.map((p) => (p.purchase_id === saved.purchase_id && p.email === saved.email ? saved : p)) }));
-          })} />
-      )}
-      {granting && (
-        <Modal title="Let someone set up a club free" onClose={() => setGranting(false)} busy={busy}>
+          })} /> : null}
+      {granting ? <Modal title="Let someone set up a club free" onClose={() => setGranting(false)} busy={busy}>
           <form className="stack" onSubmit={(e) => {
             e.preventDefault();
             run(async () => {
@@ -147,17 +135,17 @@ function Purchases({ shared, band, words, setError, error }) {
           }}>
             <label className="field">
               <span>Email they sign in with</span>
+              {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
               <input type="email" autoFocus value={grantEmail} maxLength={254} onChange={(e) => setGrantEmail(e.target.value)} />
             </label>
             <p className="muted small">They can set up one club without paying, and become its Club Manager. They're emailed how.</p>
             <div className="modal-footer flush">
-              {error && <span className="modal-footer-error" role="alert">{error}</span>}
+              {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
               <button type="button" className="btn" onClick={() => setGranting(false)} disabled={busy}>Cancel</button>
-              <button className="btn btn-primary" disabled={busy || !grantEmail.trim()}>{busy ? "Saving…" : "Let them"}</button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !grantEmail.trim()}>{busy ? "Saving…" : "Let them"}</button>
             </div>
           </form>
-        </Modal>
-      )}
+        </Modal> : null}
     </>
   );
 }
@@ -165,6 +153,7 @@ const nameOf = (m) => (m.name ? lastFirst(m) : "—");
 
 // Makes someone Club Manager of a club (`clubId`: the one it was opened from).
 function AddClubManager({ clubs, clubId, busy, error, onSave, onClose }) {
+  const suggestions = useId();
   const [values, setValues] = useState({ site_id: clubId, email: "", name: "" });
   const set = (field) => (e) => setValues((v) => ({ ...v, [field]: e.target.value }));
   const known = [...new Map(clubs.flatMap((c) => c.managers.map((m) => [m.email, m]))).values()];
@@ -182,8 +171,9 @@ function AddClubManager({ clubs, clubId, busy, error, onSave, onClose }) {
         </label>
         <label className="field">
           <span>Email they sign in with</span>
-          <input type="email" autoFocus list="club-manager-emails" value={values.email} maxLength={254} onChange={set("email")} />
-          <datalist id="club-manager-emails">{known.map((m) => <option key={m.email} value={m.email}>{m.name}</option>)}</datalist>
+          {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
+          <input type="email" autoFocus list={suggestions} value={values.email} maxLength={254} onChange={set("email")} />
+          <datalist id={suggestions}>{known.map((m) => <option key={m.email} value={m.email}>{m.name}</option>)}</datalist>
         </label>
         <label className="field">
           <span>Name (optional)</span>
@@ -191,9 +181,9 @@ function AddClubManager({ clubs, clubId, busy, error, onSave, onClose }) {
         </label>
         <p className="muted small">They become the club's Admin too, and are emailed. So are the club's other Admins.</p>
         <div className="modal-footer flush">
-          {error && <span className="modal-footer-error" role="alert">{error}</span>}
+          {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy || !values.site_id || !values.email.trim()}>{busy ? "Adding…" : "Add"}</button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !values.site_id || !values.email.trim()}>{busy ? "Adding…" : "Add"}</button>
         </div>
       </form>
     </Modal>
@@ -261,7 +251,7 @@ export default function Platform({ email }) {
           <h1>Not a Platform Admin</h1>
           <p>You're signed in as <strong>{email}</strong>, which isn't a Platform Admin's email. Sign out to use another one.</p>
           <a className="btn" href="#/">Your clubs</a>
-          <button className="btn btn-ghost" onClick={logout}>Sign out</button>
+          <button type="button" className="btn btn-ghost" onClick={logout}>Sign out</button>
         </div>
       </div>
     );
@@ -287,7 +277,7 @@ export default function Platform({ email }) {
   const band = (note) => ({
     site: {},
     note,
-    actions: hasManagers && tab !== "purchases" && <button className="home-band-button solid" onClick={() => { setError(""); setAdding(""); }}>+ Club Manager</button>,
+    actions: hasManagers && tab !== "purchases" && <button type="button" className="home-band-button solid" onClick={() => { setError(""); setAdding(""); }}>+ Club Manager</button>,
     below: hasManagers && (
       <BandTabs label="Platform" value={tab} onChange={(t) => { setTab(t); setFilter(""); }}
         tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, TABS[a],
@@ -327,12 +317,12 @@ export default function Platform({ email }) {
                 hint: "A year not renewed works 30 more days, then stops (offline, nobody in); a year after, the club is deleted.",
                 render: (c) => {
                   if (!c.subscription || c.subscription === "unpaid") return "—";
-                  const [label, cls] = STATUS[c.subscription] || ["", "pill"];
+                  const [label, cls] = CLUB_STATUS[c.subscription] || ["", "pill"];
                   return (
                     <span className="game-name">
                       <span className="one-line">{c.paid_through}</span>
                       {c.subscription !== "paid" && <span className={`one-line ${cls}`} title={label}>{label.split(":")[0]}</span>}
-                      {c.subscription_canceled && <><span className="pill">Canceled</span><NoteIcon text={c.subscription_canceled.reason} /></>}
+                      {c.subscription_canceled ? <><span className="pill">Canceled</span><NoteIcon text={c.subscription_canceled.reason} /></> : null}
                     </span>
                   );
                 },
@@ -341,21 +331,21 @@ export default function Platform({ email }) {
                 label: "Status",
                 render: (c) => {
                   const [label, cls] = state(c);
-                  return <span className="game-name"><span className={`one-line ${cls}`}>{label}</span>{c.takedown && <NoteIcon text={c.takedown.reason} />}</span>;
+                  return <span className="game-name"><span className={`one-line ${cls}`}>{label}</span>{c.takedown ? <NoteIcon text={c.takedown.reason} /> : null}</span>;
                 },
               },
             ]}
             rowActions={(c) => (
               <>
                 {c.approval === "pending" && (
-                  <button className="btn btn-sm btn-primary" aria-label={`Approve ${c.name}`} disabled={busy === c.site_id} onClick={() => act(c, { action: "approve" })}>Approve</button>
+                  <button type="button" className="btn btn-sm btn-primary" aria-label={`Approve ${c.name}`} disabled={busy === c.site_id} onClick={() => act(c, { action: "approve" })}>Approve</button>
                 )}
-                {hasManagers && <IconButton icon="users" label="Add a Club Manager" onClick={() => { setError(""); setAdding(c.site_id); }} />}
-                {c.paid_through && (c.subscription_canceled ? (
+                {hasManagers ? <IconButton icon="users" label="Add a Club Manager" onClick={() => { setError(""); setAdding(c.site_id); }} /> : null}
+                {c.paid_through ? c.subscription_canceled ? (
                   <IconButton icon="refresh" label="Allow renewing again" disabled={busy === c.site_id} onClick={() => act(c, { action: "resume_subscription" })} />
                 ) : (
                   <IconButton icon="x" label="Cancel the subscription" className="danger" disabled={busy === c.site_id} onClick={() => { setError(""); setCanceling(c); }} />
-                ))}
+                ) : null}
                 {c.takedown ? (
                   <IconButton icon="undo" label="Restore" disabled={busy === c.site_id} onClick={() => act(c, { action: "restore" })} />
                 ) : (
@@ -392,30 +382,25 @@ export default function Platform({ email }) {
         )}
         {clubs && tab === "purchases" && <Purchases shared={shared} band={band} words={words} setError={setError} error={error} />}
       </main>
-      {canceling && (
-        <ReasonModal title={`Cancel ${canceling.name}'s subscription?`} label="Reason (emailed to its Club Managers)" confirm="Cancel subscription" danger
+      {canceling ? <ReasonModal title={`Cancel ${canceling.name}'s subscription?`} label="Reason (emailed to its Club Managers)" confirm="Cancel subscription" danger
           busy={!!busy} error={error} onClose={() => setCanceling(null)}
           text={`It can't be renewed. It keeps working until ${canceling.paid_through}, then 30 more days, then stops; a year later it's deleted. You can allow renewing again.`}
-          onSave={(reason) => act(canceling, { action: "cancel_subscription", reason })} />
-      )}
+          onSave={(why) => act(canceling, { action: "cancel_subscription", reason: why })} /> : null}
       {adding !== null && (
         <AddClubManager clubs={clubs} clubId={adding} busy={!!busy} error={error} onClose={() => setAdding(null)}
           onSave={({ site_id, ...values }) => act({ site_id }, { action: "club_manager", ...values })} />
       )}
-      {removing && (
-        <ConfirmModal title="Remove this Club Manager?" confirmLabel="Remove" busy={!!busy} error={error}
+      {removing ? <ConfirmModal title="Remove this Club Manager?" confirmLabel="Remove" busy={!!busy} error={error}
           message={`${removing.name || removing.email} will no longer be ${removing.club.name}'s Club Manager. ${removing.admin
             ? "They stay its Admin: another of the club's Admins can change that in Edit Access."
             : removing.only ? "It's their only role there, so they lose access to the club." : "Their other roles there stay."}`}
-          onConfirm={() => act(removing.club, { action: "remove_club_manager", email: removing.email })} onClose={() => setRemoving(null)} />
-      )}
-      {takingDown && (
-        <Modal title={`Take down ${takingDown.name}?`} onClose={() => setTakingDown(null)}
+          onConfirm={() => act(removing.club, { action: "remove_club_manager", email: removing.email })} onClose={() => setRemoving(null)} /> : null}
+      {takingDown ? <Modal title={`Take down ${takingDown.name}?`} onClose={() => setTakingDown(null)}
           footer={
             <>
-              {error && <span className="modal-footer-error">{error}</span>}
-              <button className="btn" onClick={() => setTakingDown(null)}>Cancel</button>
-              <button className="btn btn-danger" disabled={!reason.trim() || busy === takingDown.site_id} onClick={() => act(takingDown, { action: "takedown", reason })}>
+              {error ? <span className="modal-footer-error">{error}</span> : null}
+              <button type="button" className="btn" onClick={() => setTakingDown(null)}>Cancel</button>
+              <button type="button" className="btn btn-danger" disabled={!reason.trim() || busy === takingDown.site_id} onClick={() => act(takingDown, { action: "takedown", reason })}>
                 Take down
               </button>
             </>
@@ -425,8 +410,7 @@ export default function Platform({ email }) {
             <span>Reason (emailed to the club's admins)</span>
             <textarea rows={3} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           </label>
-        </Modal>
-      )}
+        </Modal> : null}
     </div>
   );
 }

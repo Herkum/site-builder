@@ -1,12 +1,10 @@
 // Announcements (messages Lambda, outbox.py): the sender picks who and when,
 // each person picks how. Tests: scripts/announce.test.js.
+import { MAX_TEXT } from "./constants.js";
 
-export const MAX_TEXT = 480;
-export const TEAM_GROUPS = ["parents", "coaches", "players"]; // everyone on a team
+const SPACES_RE = /\s+/;
 
-export const EMAIL_ONLY_NOTE = "Until the latest backend is deployed, scheduled ones go by email only.";
-
-const flat = (text) => String(text || "").split(/\s+/).join(" ").trim();
+const flat = (text) => String(text || "").split(SPACES_RE).join(" ").trim();
 
 // A message as a text: whole if it fits, else its start (outbox.short_text).
 export function shortText(body, max = MAX_TEXT) {
@@ -52,9 +50,6 @@ export function choiceChange(person, key, on) {
 
 // Reminders: when, for each kind, and how. The ways someone can get them:
 // a text needs their phone, and that they agreed to texts or can now.
-export const REMIND_KINDS = [["remind_game", "Games"], ["remind_practice", "Practices"], ["remind_event", "Events"]];
-export const REMIND_WHEN = [["", "Off"], ["day", "Day before"], ["hours", "2 hours before"], ["both", "Both times"]];
-
 export function remindWays(person) {
   const text = ["sms", "both"].includes(person.remind_by) // theirs already, even if the phone replied STOP since
     || (!!person.phone && !person.sms_stopped && (person.sms_opt_in || person.may_agree));

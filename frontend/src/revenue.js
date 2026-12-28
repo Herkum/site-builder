@@ -1,6 +1,8 @@
 // Billing's figures worked out from the ledger (billing Lambda's entries):
 // what needs attention, and what each program brought in.
 
+const TRAILING_PARENS_RE = / \([^()]*\)$/;
+
 const DAY = 86400000;
 const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 const owed = (e) => e.amount_cents - (e.paid_cents || 0);
@@ -66,7 +68,7 @@ function chargeSource(e, { programs, registrations, schedules }) {
     return program ? { key: `program:${program.program_id}`, name: program.name, type: "Program" } : { key: `gone:${written}`, name: written || "Deleted program", type: "Program" };
   }
   if (e.schedule_id) {
-    const name = schedules.find((s) => s.schedule_id === e.schedule_id)?.description || (e.description || "").replace(/ \([^()]*\)$/, "");
+    const name = schedules.find((s) => s.schedule_id === e.schedule_id)?.description || (e.description || "").replace(TRAILING_PARENS_RE, "");
     return { key: `schedule:${e.schedule_id}`, name, type: "Recurring bill" };
   }
   return { key: "other", name: "Other bills", type: "Bills" };
@@ -108,7 +110,7 @@ export function revenue(entries, club, [from, to]) {
       if (e.kind === "refund") {
         // Money back: what was paid ahead first, then the last covered.
         while (left > 0 && used.length) {
-          const last = used[used.length - 1];
+          const last = used.at(-1);
           const cents = Math.min(left, last.cents);
           if (last.charge) last.charge.left += cents;
           count(last.charge?.source || row(AHEAD), "payment", -cents, e.date);

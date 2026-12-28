@@ -736,12 +736,10 @@ class RendererParityTest(unittest.TestCase):
             {"page_id": "e1", "title": "Tryouts", "path": "tryouts", "order": 13, "child": True, "blocks": []},
             {"page_id": "e2", "title": "Camps", "path": "camps", "order": 14, "child": True, "link": "https://camps.example", "blocks": []},
         ]
-        for nav in ("top", "side", "split"):
-            for current in (pages[0], pages[3], pages[10]):
-                ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
-                site = dict(SITE, theme={"nav": nav})
-                js, py = _render_js(site, pages, ctx), _render_py(site, pages, ctx)
-                self.assertEqual(js, py)
+        for nav in ("top", "side", "split"):  # each page is rendered as the current one
+            ctx = {"basePath": "/s/", "cssHref": "/c.css", "preview": False, "year": 2026}
+            site = dict(SITE, theme={"nav": nav})
+            self.assertEqual(_render_js(site, pages, ctx), _render_py(site, pages, ctx))
         html = renderer.render_page({"name": "S"}, pages, pages[3], {"base_path": "/s/", "css_href": "/c.css", "year": 2026})
         self.assertIn('<div class="sb-nav-group sb-has-active"><a href="/s/about/"', html)
         self.assertIn('<span class="sb-nav-divider" role="separator"></span>', html)

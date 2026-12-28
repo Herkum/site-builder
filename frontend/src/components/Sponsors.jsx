@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { api } from "../api.js";
-import { money, toCents, toDollars } from "../registration.js";
+import {
+  MAX_BENEFITS, MAX_LEVELS, MAX_SPONSOR_MESSAGE, api, clubLevels, dateRange, eventUsage, formatDate,
+  levelLabel, levelOf, levelStatus, money, replaceIn, toCents, toDollars, todayIso, withLevelDates,
+} from "../common.js";
+import { BandTabs, IconButton, IconTile, RecordSection, some } from "./ui.js";
 import { sponsorActive } from "../render/render.js";
-import { MAX_BENEFITS, MAX_LEVELS, MESSAGE_MAX, clubLevels, eventUsage, levelLabel, levelOf, levelStatus, withLevelDates } from "../sponsors.js";
-import { dateRange, formatDate, replaceIn, todayIso } from "./ClubSections.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { IconButton, IconTile } from "./Icons.jsx";
-import RecordSection from "./RecordSection.jsx";
+
+const DIGITS_RE = /^\d+$/;
+const HTTP_PREFIX_RE = /^https?:\/\//;
 
 // The Sponsors action, two tabs: the sponsors by level, and the levels (what
 // each offers, at what price, and the limits the site enforces).
@@ -53,11 +54,11 @@ function fromDraft(draft) {
   if (benefits.length) level.benefits = benefits;
   for (const [field, label, top] of [
     ["event_limit", "sponsor events", 100],
-    ["message_limit", "message length", MESSAGE_MAX],
+    ["message_limit", "message length", MAX_SPONSOR_MESSAGE],
   ]) {
     const text = draft[field].trim();
     if (!text) continue;
-    if (!/^\d+$/.test(text) || Number(text) > top) throw new Error(`${name || "A level"}: ${label} must be a whole number from 0 to ${top}, or empty for no limit.`);
+    if (!DIGITS_RE.test(text) || Number(text) > top) throw new Error(`${name || "A level"}: ${label} must be a whole number from 0 to ${top}, or empty for no limit.`);
     level[field] = Number(text);
   }
   if (draft.start_date && draft.end_date && draft.end_date < draft.start_date) throw new Error(`${name || "A level"}: the end date can't be before the start date.`);
@@ -131,12 +132,14 @@ function LevelsList({ club, setClub, tabs }) {
           render: (d) => (
             <>
               <strong>{d.name}</strong>
-              {d.period && <span className="level-period">{d.period}</span>}
-              {d.description && <span className="game-notes level-description">{d.description}</span>}
+              {d.period ? <span className="level-period">{d.period}</span> : null}
+              {d.description ? <span className="game-notes level-description">{d.description}</span> : null}
               {tableBenefits(d.level).length > 0 && (
                 <ul className="game-notes level-benefits">
                   {tableBenefits(d.level).map((b, i) => (
-                    <li key={i}>{b}</li>
+                    <li
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a list drawn from data, never edited or reordered in place
+                      key={i}>{b}</li>
                   ))}
                 </ul>
               )}
@@ -290,7 +293,7 @@ function SponsorsList({ club, setClub, tabs }) {
   // The message box's limit and hint follow the level picked in the form.
   const messageLimit = (id) => {
     const limit = byId(id)?.message_limit;
-    return Number.isInteger(limit) ? limit : MESSAGE_MAX;
+    return Number.isInteger(limit) ? limit : MAX_SPONSOR_MESSAGE;
   };
 
   return (
@@ -325,15 +328,15 @@ function SponsorsList({ club, setClub, tabs }) {
                 {s.logo ? <img className="home-list-media home-list-logo" src={s.logo} alt="" /> : <IconTile icon="star" />}
                 <span>
                   <strong>{s.name}</strong>
-                  {s.owner_email && <span className={`pill${s.approval === "pending" ? " pill-warn" : ""}`}>{s.approval === "pending" ? "Bought online: waiting for approval (Tasks)" : "Bought online"}</span>}
-                  {s.message && <span className="home-list-clip">{s.message}</span>}
+                  {s.owner_email ? <span className={`pill${s.approval === "pending" ? " pill-warn" : ""}`}>{s.approval === "pending" ? "Bought online: waiting for approval (Tasks)" : "Bought online"}</span> : null}
+                  {s.message ? <span className="home-list-clip">{s.message}</span> : null}
                 </span>
               </span>
             ),
           },
           ...DATE_COLUMNS("Not started", todayIso()),
           { label: "Events", named: true, render: (s) => eventUsage(club, s) || "—" },
-          { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(/^https?:\/\//, "")}</a> : "—") },
+          { label: "Website", render: (s) => (s.website ? <a href={s.website} target="_blank" rel="noreferrer">{s.website.replace(HTTP_PREFIX_RE, "")}</a> : "—") },
         ]}
         fields={(sponsor, values) => {
           const limit = messageLimit(values?.level);

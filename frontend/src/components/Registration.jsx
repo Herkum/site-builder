@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { money, personName, priceText, statusClass, statusLabel, termLines } from "../registration.js";
-import { lastFirst } from "../mail.js";
-import { NoteIcon, dateRange, formatDate } from "./ClubSections.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
+import {
+  ACTIVE_REGISTRATIONS, addRegistration, api, changeCart, dateRange, formatDate, lastFirst, money, personName,
+  priceText, statusClass, statusLabel, termLines, useCart,
+} from "../common.js";
+import { BandTabs, ConfirmModal, IconButton, Modal, NoteIcon, RecordSection, some, usePages } from "./ui.js";
 import { DonationPick, cartHref } from "./Cart.jsx";
-import { addRegistration, changeCart, useCart } from "../cart.js";
 
 // Parents' Registration (registrations Lambda). A program may have waivers
 // to sign, questions to answer and a discount code; once submitted, the fee
@@ -29,10 +24,7 @@ function uniqueChildren(children) {
   return [...seen.values()];
 }
 
-// Pending, waitlisted and accepted registrations count; withdrawn and
-// declined ones free the division up again.
-const ACTIVE = ["pending", "waitlisted", "accepted"];
-const isActive = (r) => ACTIVE.includes(r.status);
+const isActive = (r) => ACTIVE_REGISTRATIONS.includes(r.status);
 const isChild = (r, c) => r.family_id === c.family_id && (r.player_id === c.player_id || personName(r).toLowerCase() === personName(c).toLowerCase());
 const taken = (registrations, divisionId, c) => registrations.some((r) => isActive(r) && r.division_id === divisionId && isChild(r, c));
 
@@ -91,11 +83,11 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
       onClose={onClose}
       footer={
         <>
-          {error && <span className="modal-footer-error">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>
+          {error ? <span className="modal-footer-error">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={submit} disabled={busy}>
+          <button type="button" className="btn btn-primary" onClick={submit} disabled={busy}>
             {busy ? "Submitting…" : division.full ? "Join the waitlist" : "Submit registration"}
           </button>
         </>
@@ -105,9 +97,9 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
         <strong>
           {program.name} · {division.name}
         </strong>
-        {(division.schedule || program.schedule) && <span>{division.schedule || program.schedule}</span>}
-        {program.location && <span>{program.location}</span>}
-        {program.summary && <span>{program.summary}</span>}
+        {division.schedule || program.schedule ? <span>{division.schedule || program.schedule}</span> : null}
+        {program.location ? <span>{program.location}</span> : null}
+        {program.summary ? <span>{program.summary}</span> : null}
       </div>
       <div className="stack">
         {data.families.length > 1 && (
@@ -169,6 +161,7 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
           </label>
         )}
         {(program.questions || []).map((q) => (
+          // biome-ignore lint/a11y/noLabelWithoutControl: the label holds an input or a select, picked by the question's kind
           <label className="field" key={q.question_id}>
             {q.label}
             {q.required ? " *" : " (optional)"}
@@ -194,6 +187,7 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
           return (
             <fieldset className="reg-waiver" key={w.waiver_id}>
               <legend>{w.title}</legend>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip */}
               <div className="reg-waiver-text" tabIndex={0}>{w.text}</div>
               <label className="check-row">
                 <input type="checkbox" checked={!!s.agreed} onChange={(e) => set({ agreed: e.target.checked })} />
@@ -221,12 +215,10 @@ function RegisterModal({ siteId, data, program, onClose, onDone }) {
           <span>Registration fee</span>
           <strong>{discount ? <><s className="muted">{money(discount.list_fee_cents)}</s> {money(discount.fee_cents)}</> : money(division.fee_cents)}</strong>
         </div>
-        {discount && (
-          <div className="reg-line">
+        {discount ? <div className="reg-line">
             <span>Code {discount.code}</span>
             <strong>−{money(discount.discount_cents)}</strong>
-          </div>
-        )}
+          </div> : null}
         {division.monthly_cents > 0 && (
           <div className="reg-line">
             <span>Monthly fee</span>
@@ -313,9 +305,9 @@ function PayModal({ siteId, registration, program, onClose }) {
       onClose={onClose}
       footer={
         <>
-          {error && <span className="modal-footer-error">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>{fee ? "Pay later" : "No thanks"}</button>
-          <button className="btn btn-primary" onClick={pay} disabled={busy || gift === null || total < 100}>
+          {error ? <span className="modal-footer-error">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>{fee ? "Pay later" : "No thanks"}</button>
+          <button type="button" className="btn btn-primary" onClick={pay} disabled={busy || gift === null || total < 100}>
             {busy ? "Opening checkout…" : `Pay ${money(total)}`}
           </button>
         </>
@@ -335,7 +327,7 @@ function PayModal({ siteId, registration, program, onClose }) {
           </div>
         )}
       </div>
-      {donation && <DonationPick donation={donation} onChange={setGift} />}
+      {donation ? <DonationPick donation={donation} onChange={setGift} /> : null}
       <p className="muted small">If the club declines the registration, the fee stays as credit on your family's account until the club refunds it.</p>
     </Modal>
   );
@@ -477,7 +469,7 @@ export default function Registration({ site, onFamilyChanged }) {
           columns={[
             {
               label: "Program", lead: true,
-              render: (p) => <span className="game-name"><strong>{p.name}</strong>{(p.summary || p.season) && <NoteIcon text={[p.season, p.summary].filter(Boolean).join("\n")} />}</span>,
+              render: (p) => <span className="game-name"><strong>{p.name}</strong>{p.summary || p.season ? <NoteIcon text={[p.season, p.summary].filter(Boolean).join("\n")} /> : null}</span>,
             },
             { label: "Dates", render: (p) => <span className="one-line">{dateRange(p.start_date, p.end_date)}</span> },
             { label: "Divisions", render: (p) => <span className="clip">{uniqueText(p.divisions.map((d) => (d.full ? `${d.name} (full)` : d.name))) || "—"}</span> },
@@ -491,7 +483,7 @@ export default function Registration({ site, onFamilyChanged }) {
             },
           ]}
           rowActions={(p) => p.state === "open" && p.divisions.length > 0 && (
-            <button className="btn btn-sm btn-primary" aria-label={`${p.divisions.every((d) => d.full) ? "Join the waitlist" : "Register"} for ${p.name}`} onClick={() => setRegistering(p)}>{p.divisions.every((d) => d.full) ? "Waitlist" : "Register"}</button>
+            <button type="button" className="btn btn-sm btn-primary" aria-label={`${p.divisions.every((d) => d.full) ? "Join the waitlist" : "Register"} for ${p.name}`} onClick={() => setRegistering(p)}>{p.divisions.every((d) => d.full) ? "Waitlist" : "Register"}</button>
           )}
         />
       ) : (
@@ -516,10 +508,10 @@ export default function Registration({ site, onFamilyChanged }) {
             <>
               {isActive(r) && r.pay_now && (r.fee_cents > 0 && data.cart ? (
                 !cart.registrations.includes(r.registration_id) && (
-                  <button className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => changeCart(siteId, (c) => addRegistration(c, r.registration_id))}>Add to cart</button>
                 )
               ) : (
-                <button className="btn btn-sm btn-primary" onClick={() => setPaying({ registration: r, program: programOf(r) })}>{r.fee_cents ? "Pay now" : "Donate"}</button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setPaying({ registration: r, program: programOf(r) })}>{r.fee_cents ? "Pay now" : "Donate"}</button>
               ))}
               {["pending", "waitlisted"].includes(r.status) && (
                 <IconButton icon="trash" label="Withdraw" className="danger" onClick={() => { setWithdrawError(""); setWithdrawing(r); }} />
@@ -528,13 +520,11 @@ export default function Registration({ site, onFamilyChanged }) {
           )}
         />
       )}
-      {registering && <RegisterModal siteId={siteId} data={data} program={registering} onClose={() => setRegistering(null)} onDone={done} />}
-      {paying && <PayModal siteId={siteId} {...paying} onClose={() => setPaying(null)} />}
-      {withdrawing && (
-        <ConfirmModal title="Withdraw registration?" confirmLabel="Withdraw" busy={busy} error={withdrawError}
+      {registering ? <RegisterModal siteId={siteId} data={data} program={registering} onClose={() => setRegistering(null)} onDone={done} /> : null}
+      {paying ? <PayModal siteId={siteId} {...paying} onClose={() => setPaying(null)} /> : null}
+      {withdrawing ? <ConfirmModal title="Withdraw registration?" confirmLabel="Withdraw" busy={busy} error={withdrawError}
           message={`${personName(withdrawing)} will be taken off ${[programOf(withdrawing)?.name, divisionOf(withdrawing)?.name].filter(Boolean).join(", ") || "the program"}. You can register again while it's open.`}
-          onConfirm={withdraw} onClose={() => setWithdrawing(null)} />
-      )}
+          onConfirm={withdraw} onClose={() => setWithdrawing(null)} /> : null}
     </>
   );
 }

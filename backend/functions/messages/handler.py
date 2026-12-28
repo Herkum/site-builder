@@ -13,6 +13,8 @@ import team_albums
 import common
 from common import db
 
+api = common.Api(__name__)
+
 # Presigned URLs need SigV4 and the bucket's region (backend/CLAUDE.md).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
 
@@ -737,28 +739,8 @@ def _download(club, email, team_id, channel, message_id, attachment_id):
     return common.json_response(200, {"url": url, "filename": name})
 
 
-def _outbox(club, email, method, outbox_id, event):
-    """Announcements: admins and Club Managers to anyone; a team's
-    coaches and Team Parent to that team (outbox.py)."""
-    if email not in club["admins"] and not outbox.sendable_teams(club, email):
-        return common.json_response(404, {"error": "not found"})
-    if str(event.get("routeKey", "")).endswith("/outbox-lists") and method == "PUT":
-        status, body = outbox.save_lists(db.sites, club, email, common.json_body(event))
-        return common.json_response(status, body)
-    if method == "GET" and not outbox_id:
-        return common.json_response(200, outbox.list_rows(db.outbox, club, email, common.query_all))
-    if method == "POST" and not outbox_id:
-        member = club["staff"].get(email) or next((m for t in club["members"].values() for e, m in t.items() if e == email), {})
-        status, body = outbox.create(db.outbox, club, email, member.get("name") or "", common.json_body(event))
-        return common.json_response(status, body)
-    if method in ("PUT", "DELETE") and outbox_id:
-        status, body = outbox.update(db.outbox, club, email, outbox_id, common.json_body(event) if method == "PUT" else {},
-                                     cancel=method == "DELETE")
-        return common.json_response(status, body)
-    return common.json_response(405, {"error": "method not allowed"})
-
-
-def _cleanup():
+@api.job("cleanup")
+def cleanup(event):
     """Daily: delete messages, conversations, read markers and team albums
     (team_albums.py) of teams whose season ended more than RETENTION_DAYS
     ago, or that no longer exist; and uploads never attached."""
@@ -797,56 +779,176 @@ def _cleanup():
     return {"deleted": deleted}
 
 
-@common.audited
-def handler(event, context):
-    if event.get("cleanup") is True and "requestContext" not in event:
-        return _cleanup()
-    if event.get("send_due") is True and "requestContext" not in event:
-        return outbox.send_due(db.outbox, _club, Key)
-    if event.get("event_reminders") is True and "requestContext" not in event:
-        return reminders.run(db.sites, db.schedule, db.locations, db.messages, _club)
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-    method = event.get("requestContext", {}).get("http", {}).get("method")
-    path = event.get("pathParameters") or {}
-    query = event.get("queryStringParameters") or {}
-    club = _club(path.get("site_id"))
-    if not club:
-        return common.json_response(404, {"error": "not found"})
-    team_id, channel = path.get("team_id"), path.get("channel")
-    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/sites/{site_id}/outbox"):
-        return _outbox(club, email, method, path.get("outbox_id"), event)
-    if str(event.get("routeKey", "")).split(" ")[-1].startswith("/sites/{site_id}/team-albums"):
-        ctx = {"table": db.messages, "Key": Key, "s3": s3, "bucket": common.FILES_BUCKET, "delete_versions": _delete_versions,
-               "route": str(event.get("routeKey", ""))}
-        return team_albums.route(ctx, club, email, method, path, common.json_body(event) if method in ("POST", "PUT") else {})
-    if method == "GET" and not team_id:
-        # Someone who isn't staff or in a family isn't in the club's messaging.
-        if not _in_club(club, email):
-            return common.json_response(404, {"error": "not found"})
-        return _overview(club, email, summary=query.get("summary") == "1")
-    if team_id == CLUB:  # their own Club messages: read only
-        if method != "GET" or channel != INBOX or not _in_club(club, email):
-            return common.json_response(404, {"error": "not found"})
-        channel = _inbox(club["site"]["site_id"], email)
-        if query.get("thread"):
-            return _open_mail(club, email, CLUB, channel, query["thread"])
-        return _list(club, email, CLUB, channel, query.get("before") or "")
-    if method == "POST" and team_id and channel and path.get("attachment_id"):
-        if not _access(club, email, team_id, channel)[0]:
-            return common.json_response(404, {"error": "not found"})
-        return _download(club, email, team_id, channel, path.get("message_id"), path["attachment_id"])
-    if method == "POST" and team_id and channel and str(event.get("routeKey", "")).endswith("/attachments"):
-        return _start_upload(club, email, team_id, channel, common.json_body(event))
-    if method == "POST" and team_id and channel:
-        return _post(club, email, team_id, channel, common.json_body(event))
-    if not team_id or not channel or not _access(club, email, team_id, channel)[0]:
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET" and query.get("thread"):
-        return _open_mail(club, email, team_id, channel, query["thread"])
-    if method == "GET":
-        return _list(club, email, team_id, channel, query.get("before") or "")
-    if method == "DELETE" and path.get("message_id"):
-        return _remove(club, email, team_id, channel, path["message_id"])
-    return common.json_response(405, {"error": "method not allowed"})
+@api.job("send_due")
+def send_due(event):
+    return outbox.send_due(db.outbox, _club, Key)
+
+
+@api.job("event_reminders")
+def event_reminders(event):
+    return reminders.run(db.sites, db.schedule, db.locations, db.messages, _club)
+
+
+# --- who may call: each sets `req.club` (_club) ---
+
+
+def _any(req):
+    """`who`: anyone signed in; the route checks the team and channel."""
+    req.club = _club(req.site_id)
+    if not req.club:
+        raise common.NotFound()
+    return req.club["site"]
+
+
+def _team_channel(req):
+    """`who`: as _any, for a team's channel. A person's own Club messages
+    (team CLUB) are read only, so they have no other routes."""
+    site = _any(req)
+    if req.params.get("team_id") == CLUB:
+        raise common.NotFound()
+    return site
+
+
+def _reader(req):
+    """`who`: someone who reads this team's channel."""
+    site = _team_channel(req)
+    if not _access(req.club, req.email, req.params["team_id"], req.params["channel"])[0]:
+        raise common.NotFound()
+    return site
+
+
+def _sender(req):
+    """`who`, for announcements: admins and Club Managers to anyone; a team's
+    coaches and Team Parent to that team (outbox.py)."""
+    site = _any(req)
+    if req.email not in req.club["admins"] and not outbox.sendable_teams(req.club, req.email):
+        raise common.NotFound()
+    return site
+
+
+def _album_team(req):
+    """`who`, for team albums: the team's people and the club's admins."""
+    site = _any(req)
+    if not team_albums.may_see(req.club, req.email, req.params.get("team_id")):
+        raise common.NotFound()
+    return site
+
+
+# --- messages ---
+
+
+@api.route("GET /sites/{site_id}/messages", who=_any)
+def overview(req):
+    # Someone who isn't staff or in a family isn't in the club's messaging.
+    if not _in_club(req.club, req.email):
+        raise common.NotFound()
+    return _overview(req.club, req.email, summary=req.query.get("summary") == "1")
+
+
+@api.route("GET /sites/{site_id}/messages/{team_id}/{channel}", who=_any)
+def read(req):
+    club, team_id, channel = req.club, req.params["team_id"], req.params["channel"]
+    if team_id == CLUB:  # their own Club messages
+        if channel != INBOX or not _in_club(club, req.email):
+            raise common.NotFound()
+        channel = _inbox(req.site_id, req.email)
+    elif not _access(club, req.email, team_id, channel)[0]:
+        raise common.NotFound()
+    if req.query.get("thread"):
+        return _open_mail(club, req.email, team_id, channel, req.query["thread"])
+    return _list(club, req.email, team_id, channel, req.query.get("before") or "")
+
+
+@api.route("POST /sites/{site_id}/messages/{team_id}/{channel}", who=_team_channel)
+def post(req):
+    return _post(req.club, req.email, req.params["team_id"], req.params["channel"], req.body)
+
+
+@api.route("DELETE /sites/{site_id}/messages/{team_id}/{channel}/{message_id}", who=_reader)
+def remove(req):
+    return _remove(req.club, req.email, req.params["team_id"], req.params["channel"], req.params["message_id"])
+
+
+@api.route("POST /sites/{site_id}/messages/{team_id}/{channel}/attachments", who=_team_channel)
+def start_upload(req):
+    return _start_upload(req.club, req.email, req.params["team_id"], req.params["channel"], req.body)
+
+
+@api.route("POST /sites/{site_id}/messages/{team_id}/{channel}/{message_id}/attachments/{attachment_id}", who=_reader)
+def download(req):
+    p = req.params
+    return _download(req.club, req.email, p["team_id"], p["channel"], p["message_id"], p["attachment_id"])
+
+
+# --- announcements (outbox.py) ---
+
+
+@api.route("GET /sites/{site_id}/outbox", who=_sender)
+def announcements(req):
+    return 200, outbox.list_rows(db.outbox, req.club, req.email, common.query_all)
+
+
+@api.route("POST /sites/{site_id}/outbox", who=_sender)
+def announce(req):
+    club, email = req.club, req.email
+    member = club["staff"].get(email) or next((m for t in club["members"].values() for e, m in t.items() if e == email), {})
+    return outbox.create(db.outbox, club, email, member.get("name") or "", req.body)
+
+
+@api.route("PUT /sites/{site_id}/outbox-lists", who=_sender)
+def save_lists(req):
+    return outbox.save_lists(db.sites, req.club, req.email, req.body)
+
+
+@api.route("PUT /sites/{site_id}/outbox/{outbox_id}", who=_sender)
+def edit_announcement(req):
+    return outbox.update(db.outbox, req.club, req.email, req.params["outbox_id"], req.body, cancel=False)
+
+
+@api.route("DELETE /sites/{site_id}/outbox/{outbox_id}", who=_sender)
+def cancel_announcement(req):
+    return outbox.update(db.outbox, req.club, req.email, req.params["outbox_id"], {}, cancel=True)
+
+
+# --- team albums (team_albums.py) ---
+
+
+ALBUM_CTX = {"table": db.messages, "Key": Key, "s3": s3, "bucket": common.FILES_BUCKET, "delete_versions": _delete_versions}
+
+
+def _album(req):
+    return team_albums.managed_album(ALBUM_CTX, req.club, req.email, req.params["team_id"], req.params["album_id"])
+
+
+@api.route("GET /sites/{site_id}/team-albums/{team_id}", who=_album_team)
+def albums(req):
+    return team_albums.list_albums(ALBUM_CTX, req.club, req.email, req.params["team_id"])
+
+
+@api.route("POST /sites/{site_id}/team-albums/{team_id}", who=_album_team)
+def create_album(req):
+    return team_albums.create(ALBUM_CTX, req.club, req.email, req.params["team_id"], req.body)
+
+
+@api.route("PUT /sites/{site_id}/team-albums/{team_id}/{album_id}", who=_album_team)
+def update_album(req):
+    return team_albums.update(ALBUM_CTX, req.club, req.email, _album(req), req.body)
+
+
+@api.route("DELETE /sites/{site_id}/team-albums/{team_id}/{album_id}", who=_album_team)
+def delete_album(req):
+    _album(req)
+    return team_albums.delete(ALBUM_CTX, req.club, req.params["team_id"], req.params["album_id"])
+
+
+@api.route("POST /sites/{site_id}/team-albums/{team_id}/{album_id}/uploads", who=_album_team)
+def upload_to_album(req):
+    return team_albums.start_upload(ALBUM_CTX, req.club, req.email, _album(req), req.body)
+
+
+@api.route("POST /sites/{site_id}/team-albums/{team_id}/{album_id}/items/{item_id}", who=_album_team)
+def confirm_album_item(req):
+    return team_albums.confirm(ALBUM_CTX, req.club, req.email, _album(req), req.params["item_id"], req.body)
+
+
+handler = api

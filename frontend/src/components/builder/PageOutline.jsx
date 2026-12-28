@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "../ui.js";
 import { blockSummary } from "../../blockTypes.js";
 import { sortPages } from "../../render/render.js";
-import { Icon } from "../Icons.jsx";
 import RowMenu from "../RowMenu.jsx";
 import { blockKind } from "./blockKinds.js";
+
+const SCROLLS_RE = /auto|scroll/;
 
 const pageName = (p) => p?.title || "Untitled";
 
@@ -50,12 +52,12 @@ const Handle = () => (
 // Every page and divider in menu order: choose one to edit, drag to reorder,
 // and the rest in each row's ⋯. While a block is dragged, dropping it on a
 // page moves it there.
-function PageList({ pages, pageId, onSelectPage, onPageSettings, onDeletePage, onMovePage, onMovePageTo, onAddPage, onAddDivider, onRenameDivider, onToggleChild, blockDragged = false, onDropBlock }) {
+function PageList({ listId, pages, pageId, onSelectPage, onPageSettings, onDeletePage, onMovePage, onMovePageTo, onAddPage, onAddDivider, onRenameDivider, onToggleChild, blockDragged = false, onDropBlock }) {
   const [overId, setOverId] = useState(null); // the page a dragged block is over
   const [drag, setDrag] = useState(null); // { from, to }
   const all = sortPages(pages);
   return (
-    <div className="page-list" id="page-list">
+    <div className="page-list" id={listId}>
       <ul className="item-list">
         {all.map((p, i) => {
           const divider = p.divider === true;
@@ -166,6 +168,7 @@ export default function PageOutline({
   onAddBlock,
   ...pageActions
 }) {
+  const listId = useId();
   const [listOpen, setListOpen] = useState(false);
   const [drag, setDrag] = useState(null); // { from, to }: the block dragged and where it would land
   const page = pages.find((p) => p.page_id === pageId);
@@ -176,27 +179,31 @@ export default function PageOutline({
   // the row moved. { id, top } of the row just clicked.
   const pinRef = useRef(null);
   const listRef = useRef(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keeps the picked row in place when the selection changes
   useLayoutEffect(() => {
     const pin = pinRef.current;
     pinRef.current = null;
     const row = pin && listRef.current?.querySelector(`[data-block-row="${CSS.escape(pin.id)}"]`);
     if (!row) return;
     let panel = row.parentElement;
-    while (panel && !(panel.scrollHeight > panel.clientHeight && /auto|scroll/.test(getComputedStyle(panel).overflowY))) panel = panel.parentElement;
+    while (panel && !(panel.scrollHeight > panel.clientHeight && SCROLLS_RE.test(getComputedStyle(panel).overflowY))) panel = panel.parentElement;
     if (panel) panel.scrollTop += row.getBoundingClientRect().top - pin.top;
   }, [selectedBlockId]);
   // Bring what just opened into view (e.g. a block clicked in the preview).
   const openRef = useRef(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls what just opened into view
   useEffect(() => {
     openRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [selectedBlockId, pageSettingsOpen, pageId]);
   // Another page or a block was picked (the preview does it too).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closes the list when another page or block is picked
   useEffect(() => setListOpen(false), [pageId, selectedBlockId]);
 
   return (
     <section ref={listRef}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing) */}
       <div className="page-switch" ref={pageSettingsOpen ? openRef : null} onDragEnter={() => drag && setListOpen(true)}>
-        <button type="button" className="page-switch-name" aria-expanded={listOpen} aria-controls="page-list" onClick={() => setListOpen(!listOpen)}>
+        <button type="button" className="page-switch-name" aria-expanded={listOpen} aria-controls={listId} onClick={() => setListOpen(!listOpen)}>
           <span>
             <small>Page</small>
             {page ? pageName(page) : "Choose a page"}
@@ -219,8 +226,8 @@ export default function PageOutline({
           </button>
         )}
       </div>
-      {listOpen && (
-        <PageList
+      {listOpen ? <PageList
+          listId={listId}
           pages={pages}
           pageId={pageId}
           blockDragged={!!drag}
@@ -238,9 +245,9 @@ export default function PageOutline({
             onPageSettings(id, true);
           }}
           {...pageActions}
-        />
-      )}
+        /> : null}
       {!listOpen && pageSettingsOpen && pageSettings && (
+        // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
         <div className="page-settings-card" role="group" aria-label={`Settings for ${pageName(page)}`}>
           {pageSettings}
         </div>
@@ -274,7 +281,8 @@ export default function PageOutline({
                         aria-expanded={open}
                         onClick={(e) => {
                           pinRef.current = { id: b.id, top: e.currentTarget.closest("li").getBoundingClientRect().top };
-                          open ? onCloseBlock() : onSelectBlock(b.id);
+                          if (open) onCloseBlock();
+                    else onSelectBlock(b.id);
                         }}
                       >
                         <span>{name}</span>
@@ -294,11 +302,9 @@ export default function PageOutline({
                         ]}
                       />
                     </li>
-                    {open && blockSettings && (
-                      <li className="block-settings" aria-label={`Settings for “${name}”`}>
+                    {open && blockSettings ? <li className="block-settings" aria-label={`Settings for “${name}”`}>
                         {blockSettings}
-                      </li>
-                    )}
+                      </li> : null}
                   </Fragment>
                 );
               })}

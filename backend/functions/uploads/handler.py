@@ -1,4 +1,3 @@
-import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -9,6 +8,8 @@ from botocore.client import Config
 
 import common
 from common import db
+
+api = common.Api(__name__)
 
 # Explicit region and SigV4: otherwise boto3 signs for S3's global endpoint,
 # whose redirect to the regional one a browser can't follow on a signed
@@ -72,17 +73,12 @@ def _may_upload(site_id, email):
     return False
 
 
-@common.audited
-def handler(event, context):
-    claims = common.caller_claims(event)
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-
-    body = json.loads(event.get("body") or "{}")
+@api.route("POST /uploads", who=common.SIGNED_IN)
+def upload(req):
+    email, body = req.email, req.body
     site_id = str(body.get("site_id") or "")
     if not _may_upload(site_id, email):
-        return common.json_response(403, {"error": "Uploads are for the club's staff, families and sponsors."})
+        raise common.Forbidden("Uploads are for the club's staff, families and sponsors.")
     if "preview_for" in body:
         return _preview_for(site_id, email, str(body.get("preview_for") or ""))
     content_type = body.get("content_type")
@@ -92,7 +88,7 @@ def handler(event, context):
         extension, max_bytes = VIDEO_TYPES[content_type], MAX_VIDEO_BYTES
     else:
         allowed = "a JPEG, PNG, WebP, or GIF image, or an MP4, MOV, or WebM video" if body.get("video") is True else "a JPEG, PNG, WebP, or GIF image"
-        return common.json_response(400, {"error": f"Upload {allowed}."})
+        raise common.Bad(f"Upload {allowed}.")
 
     # Every key is a fresh uuid, so the object never changes and can be
     # cached forever.
@@ -100,7 +96,7 @@ def handler(event, context):
     name = f"uploads/{site_id}/{category}/{uuid.uuid4()}"
     key = f"{name}.{extension}"
     now = common.now_ms()
-    row = {"site_id": site_id, "upload_key": key, "uploader": email, "uploader_sub": claims.get("sub", ""),
+    row = {"site_id": site_id, "upload_key": key, "uploader": email, "uploader_sub": common.caller_claims(req.event).get("sub", ""),
            "content_type": content_type, "category": category, "screen": str(body.get("screen") or "")[:30],
            "created_at": now}
     result = {"upload": _presign(key, content_type, max_bytes), "url": f"{common.SITES_ORIGIN}/{key}"}
@@ -110,7 +106,7 @@ def handler(event, context):
         result["preview_url"] = f"{common.SITES_ORIGIN}/{preview_key}"
         row["preview_key"] = preview_key
     db.uploads.put_item(Item=row)
-    return common.json_response(200, result)
+    return 200, result
 
 
 def _preview_for(site_id, email, url):
@@ -118,19 +114,19 @@ def _preview_for(site_id, email, url):
     staff only, for this club's uploads; stored beside it as
     <name>.preview.jpg."""
     if not common.staff_member(site_id, email):
-        return common.json_response(403, {"error": "Only the club's staff make previews."})
+        raise common.Forbidden("Only the club's staff make previews.")
     prefix = f"{common.SITES_ORIGIN}/uploads/{site_id}/"
     key = url[len(common.SITES_ORIGIN) + 1:] if url.startswith(prefix) else ""
     name, dot, extension = key.rpartition(".")
     if not dot or extension.lower() not in {"jpg", "jpeg", "png", "webp", "gif"} or ".preview" in name or "/../" in key:
-        return common.json_response(400, {"error": "That isn't one of this club's photos."})
+        raise common.Bad("That isn't one of this club's photos.")
     preview_key = f"{name}.preview.jpg"
     row = db.uploads.get_item(Key={"site_id": site_id, "upload_key": key}).get("Item")
     if row:
         row["preview_key"] = preview_key
         db.uploads.put_item(Item=row)
-    return common.json_response(200, {"preview_upload": _presign(preview_key, "image/jpeg", MAX_PREVIEW_BYTES),
-                               "preview_url": f"{common.SITES_ORIGIN}/{preview_key}"})
+    return 200, {"preview_upload": _presign(preview_key, "image/jpeg", MAX_PREVIEW_BYTES),
+                 "preview_url": f"{common.SITES_ORIGIN}/{preview_key}"}
 
 
 def _presign(key, content_type, max_bytes):
@@ -146,3 +142,6 @@ def _presign(key, content_type, max_bytes):
         ],
         ExpiresIn=600,
     )
+
+
+handler = api

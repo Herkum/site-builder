@@ -1,9 +1,10 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
+import { FAMILY_ROLES, RELATIONSHIPS, ROLE_ORDER } from "../src/constants.js";
 import { byUrgency, clubPriceCents, managerRoute, priceLabel } from "../src/buying.js";
 import { homeTools, mySchedule, scheduleSources, toolGroups } from "../src/home.js";
-import { RELATIONSHIPS, relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
-import { ACTIONS, FAMILY_ROLES, ROLE_ORDER, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
+import { relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
+import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
 
 // node --test scripts/workflows.test.js
 //
@@ -46,7 +47,8 @@ describe("Club Manager (club-manager.md)", () => {
     globalThis.window = { APP_CONFIG: {} }; // free: registering a club stays
     assert.equal(managerRoute("#/register"), null);
     assert.equal(managerRoute("#/manager/pay/p-1").purchaseId, "p-1");
-    delete globalThis.window;
+    // biome-ignore lint/performance/noDelete: `window` must be gone, not undefined, for the code under test
+delete globalThis.window;
   });
 
   test("04 what needs paying comes first", () => {

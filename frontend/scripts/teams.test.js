@@ -6,8 +6,8 @@ import { divisionOptions, playersGroupAllowed, teamsFor } from "../src/teams.js"
 
 test("Players + Coaches is for 14U and older, and divisions without an age", () => {
   const allowed = (division) => playersGroupAllowed({ division });
-  assert.deepEqual(["14U", "U14", "Under 14", "Girls 16U", "Varsity", ""].map(allowed), Array(6).fill(true));
-  assert.deepEqual(["13U", "U13", "Under 13", "12 & Under", "U-10"].map(allowed), Array(5).fill(false));
+  assert.deepEqual(["14U", "U14", "Under 14", "Girls 16U", "Varsity", ""].map(allowed), new Array(6).fill(true));
+  assert.deepEqual(["13U", "U13", "Under 13", "12 & Under", "U-10"].map(allowed), new Array(5).fill(false));
 });
 
 test("divisions are 7U to 17U, plus one saved before", () => {
@@ -20,7 +20,7 @@ test("teams an accepted child may join", () => {
   const teams = [
     { team_id: "a", division: "14U", season_id: "s1" }, { team_id: "b", division: "14u", season_id: "s1" },
     { team_id: "c", division: "14U", season_id: "old" }, { team_id: "d", division: "12U" }];
-  const ids = (program, division) => teamsFor(program, division, teams).map((l) => l.map((t) => t.team_id));
+  const ids = (prog, division) => teamsFor(prog, division, teams).map((l) => l.map((t) => t.team_id));
   const program = { season_id: "s1" };
   assert.deepEqual(ids(program, { name: "14U" }), [["a", "b"], []]);
   assert.deepEqual(ids(program, { name: "12U Boys" }), [[], ["d"]]);

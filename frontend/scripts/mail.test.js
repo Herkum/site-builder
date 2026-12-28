@@ -36,7 +36,7 @@ test("subjects, replying, and finding", () => {
 
 test("the people offered are the group's", () => {
   const people = [{ id: 1, role: "Coach" }, { id: 2, role: "Team Parent" }, { id: 3, role: "Parent" }];
-  const ids = (group) => peopleIn(group, people).map((p) => p.id);
+  const ids = (name) => peopleIn(name, people).map((p) => p.id);
   assert.deepEqual([ids("team"), ids("parents"), ids("coaches"), ids("players")], [[1, 2, 3], [2, 3], [1, 2], [1]]);
 });
 

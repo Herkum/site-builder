@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { REMIND_KINDS, REMIND_WHEN, choiceChange, choices, remindWays } from "../announce.js";
-import { InfoTip, TipLabel } from "./InfoTip.jsx";
-import { Modal } from "./Modal.jsx";
+import { REMIND_KINDS, REMIND_WHEN, api, choiceChange, choices, remindWays } from "../common.js";
+import { InfoTip, Modal, TipLabel } from "./ui.js";
 
 // How each person hears about things (contacts Lambda, ContactPrefs): two
 // kinds of message, each by email and/or text, on top of Messages, where
@@ -31,11 +29,11 @@ export default function ContactPreferences({ siteId, missing = "" }) {
     load();
   }, [load]);
 
-  async function save(person, change) {
-    setBusy(person.key);
+  async function save(who, change) {
+    setBusy(who.key);
     setError("");
     try {
-      const saved = await api.updateMyPreferences(siteId, { key: person.key, ...change });
+      const saved = await api.updateMyPreferences(siteId, { key: who.key, ...change });
       setData((d) => ({ ...d, people: d.people.map((p) => (p.key === saved.key ? saved : p)) }));
       setAgreeing(null);
       // The same address can be on another row (a contact in two families).
@@ -51,10 +49,10 @@ export default function ContactPreferences({ siteId, missing = "" }) {
   // An older backend has only the first kind, and no reminders.
   const kinds = KINDS.filter(([kind]) => kind === "updates" || data.people.some((p) => `email_${kind}` in p));
   const reminders = data.people.some((p) => "remind_game" in p);
-  const ask = (person, change) => {
+  const ask = (who, change) => {
     setAgreed(false);
     setError("");
-    setAgreeing({ person, change });
+    setAgreeing({ person: who, change });
   };
 
   function box(p, way, kind) {
@@ -87,7 +85,7 @@ export default function ContactPreferences({ siteId, missing = "" }) {
     <td className="home-table-lead">
       <span className="label-with-tip">
         <strong>{p.name}</strong>
-        {(p.me || p.child) && <span className="muted">{p.me ? "(you)" : "(your child)"}</span>}
+        {p.me || p.child ? <span className="muted">{p.me ? "(you)" : "(your child)"}</span> : null}
         {why(p) && <InfoTip>{why(p)}</InfoTip>}
       </span>
       <div className="muted small">{[p.email, p.phone].filter(Boolean).join(" · ") || "No email or phone"}</div>
@@ -107,7 +105,7 @@ export default function ContactPreferences({ siteId, missing = "" }) {
           if (e.target.value && by !== "email" && !p.sms_opt_in) return ask(p, { ...change, remind_by: by });
           save(p, change);
         }}>
-        {off && <option value="">—</option>}
+        {off ? <option value="">—</option> : null}
         {options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select>
     );
@@ -173,13 +171,12 @@ export default function ContactPreferences({ siteId, missing = "" }) {
           </table>
         </section>
       )}
-      {agreeing && (
-        <Modal title="Get texts" onClose={() => setAgreeing(null)}
+      {agreeing ? <Modal title="Get texts" onClose={() => setAgreeing(null)}
           footer={
             <>
-              {error && <span className="error-text">{error}</span>}
-              <button className="btn" onClick={() => setAgreeing(null)}>Cancel</button>
-              <button className="btn btn-primary" disabled={!agreed || !!busy}
+              {error ? <span className="error-text">{error}</span> : null}
+              <button type="button" className="btn" onClick={() => setAgreeing(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary" disabled={!agreed || !!busy}
                 onClick={() => save(agreeing.person, {
                   sms_opt_in: true, agree: true, sms_updates: false, ...agreeing.change,
                 })}>
@@ -192,8 +189,7 @@ export default function ContactPreferences({ siteId, missing = "" }) {
             <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
             I agree to texts at {agreeing.person.phone}
           </label>
-        </Modal>
-      )}
+        </Modal> : null}
     </>
   );
 }

@@ -1,6 +1,7 @@
 // What a family's people may see (common.py: RELATIONSHIPS, sees_statement,
 // sees_files; the Lambdas decide, this only hides what they'd refuse).
-export const RELATIONSHIPS = ["Spouse", "Mother", "Father", "Grandparent", "Guardian", "Other"];
+import { RELATIONSHIPS } from "./constants.js";
+
 const STATEMENT = new Set(["Spouse", "Mother", "Father"]);
 const lower = (v) => String(v || "").trim().toLowerCase();
 
@@ -26,4 +27,24 @@ export function relationshipField(current = "", { disabled = false, half = true 
     hint: disabled ? "Set by the family's main parent." : undefined,
     options: [["", "Choose…"], ...(value && !known ? [[value, value]] : []), ...RELATIONSHIPS.map((r) => [r, r])],
   };
+}
+
+// A family's children, as player ids. Families saved before children were
+// player links have `children` [{player_ids}] (common.family_players); the
+// next save converts them.
+export const familyPlayers = (f) => f.player_ids ?? (f.children || []).flatMap((c) => c.player_ids || []);
+
+// A player's `guardians`, as the club GET makes them: keeps them in step after
+// a family is saved here.
+export function familyGuardians(families, playerId) {
+  const out = [];
+  for (const f of families) {
+    if (!familyPlayers(f).includes(playerId)) continue;
+    for (const person of [f.parent || {}, ...(f.contacts || [])]) {
+      const entry = Object.fromEntries(["name", "relationship", "phone", "email"].map((k) => [k, person[k] || ""]));
+      entry.email = person.contact_email || entry.email;
+      if (Object.values(entry).some(Boolean)) out.push(entry);
+    }
+  }
+  return out;
 }

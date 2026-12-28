@@ -6,6 +6,7 @@ from boto3.dynamodb.conditions import Key
 import common
 from common import db
 
+api = common.Api(__name__)
 
 # The family portal: access from verified email on club data, not Staff
 # (docs/architecture.md, Family roles):
@@ -25,6 +26,12 @@ from common import db
 # families.
 SIGN_IN_AGE = 13
 SITE_FIELDS = ("site_id", "name", "slug", "logo", "theme", "published_at")
+
+
+def _portal_site(site):
+    """What the portal shows of its club, with the time zone its times are
+    in (the app shows them in the browser's: format.js localRow)."""
+    return {**{f: site.get(f) for f in SITE_FIELDS}, "timezone": (site.get("info") or {}).get("timezone", "")}
 TEAM_FIELDS = ("team_id", "name", "division", "season_id", "photo", "description")
 # The player's own view of their record: no guardians.
 OWN_FIELDS = ("player_id", "team_id", "first_name", "last_name", "number", "position", "grade", "height", "weight",
@@ -80,9 +87,8 @@ def _access(site, email):
         player = db.players.get_item(Key={"site_id": site_id, "player_id": ref_id}).get("Item")
         if not player:
             continue
-        if _own_email(player) == email:
-            if not _needs_approval(player, today) or player.get("sign_in_allowed") is True:
-                access["player"].append(player)
+        if _own_email(player) == email and (not _needs_approval(player, today) or player.get("sign_in_allowed") is True):
+            access["player"].append(player)
     return access
 
 
@@ -136,7 +142,7 @@ def _get(site, access, email):
                 row["guardians"] = [] if p.get("hide_contact") else common.family_guardians(families, p["player_id"], notify_only=True, visible_only=True)
                 rosters.setdefault(p["team_id"], []).append(row)
     return common.json_response(200, {
-        "site": {f: site.get(f) for f in SITE_FIELDS},
+        "site": _portal_site(site),
         # A family with no children in the club still signs in (its files).
         "roles": [r for r in ("parent", "player") if access["families" if r == "parent" else r]],
         "families": [_family_view(fam) for fam in access["families"]],
@@ -413,57 +419,64 @@ def _join(site, email, body):
     return common.json_response(201, {"family_id": family["family_id"], "children": [_child_view(c, _today()) for c in children]})
 
 
-@common.audited
-def handler(event, context):
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
+def _member(req):
+    """`who`: someone with family access to the club, kept as `req.access`
+    (_access). None looks the same as no such club."""
+    site = common.club_exists(req)
+    req.access = _access(site, req.email)
+    if not any(req.access.values()):
+        raise common.NotFound()
+    return site
 
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, player_id = params.get("site_id"), params.get("player_id")
 
-    family_id = params.get("family_id")
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-    access = _access(site, email) if site else None
-    if site and (event.get("routeKey") or "").endswith("/family/join"):
-        if method == "GET":
-            return _join_info(site, email, access)
-        if access and any(access.values()):
-            return common.json_response(409, {"error": "You're already part of this club."})
-        return _join(site, email, common.json_body(event))
+@api.route("GET /sites/{site_id}/family", who=common.club_exists)
+def portal(req):
+    access = _access(req.site, req.email)
+    if any(access.values()):
+        return _get(req.site, access, req.email)
     # A family waiting for approval gets only what the portal needs to offer
     # Registration (and Billing for paying it).
-    if site and (not access or not any(access.values())) and method == "GET" and not player_id and not family_id:
-        waiting = common.caller_families(site, email, pending=True)
-        if waiting:
-            return common.json_response(200, {"site": {f: site.get(f) for f in SITE_FIELDS}, "roles": ["parent"], "pending": True,
-                                       "families": [], "children": [], "me": [], "teams": [], "schedule": []})
-    # No family access looks the same as no such club.
-    if not access or not any(access.values()):
-        return common.json_response(404, {"error": "not found"})
+    if not common.caller_families(req.site, req.email, pending=True):
+        raise common.NotFound()
+    return 200, {"site": _portal_site(req.site), "roles": ["parent"], "pending": True,
+                 "families": [], "children": [], "me": [], "teams": [], "schedule": []}
 
-    if method == "GET" and not player_id and not family_id:
-        return _get(site, access, email)
 
-    if method == "PUT" and family_id:
-        family = next((f for f in access["families"] if f["family_id"] == family_id), None)
-        if family is None:
-            return common.json_response(404, {"error": "not found"})
-        kids = [p for p in access["parent"] if p["player_id"] in common.family_players(family)]
-        return _update_family(site_id, family, kids, common.json_body(event), email)
+@api.route("GET /sites/{site_id}/family/join", who=common.club_exists)
+def join_info(req):
+    return _join_info(req.site, req.email, _access(req.site, req.email))
 
-    if method == "PUT" and player_id:
-        player = next((p for p in access["parent"] if p["player_id"] == player_id), None)
-        parent = player is not None
-        # Only the family's original parent manages the children.
-        if parent and not any(is_head(f, email) and player_id in common.family_players(f) for f in access["families"]):
-            return common.json_response(403, {"error": "Only the family's main parent changes the children's details."})
-        if not parent:
-            player = next((p for p in access["player"] if p["player_id"] == player_id), None)
-        if player is None:
-            return common.json_response(404, {"error": "not found"})
-        sub = common.caller_claims(event).get("sub")
-        return _update_child(site_id, player, common.json_body(event), email, sub, parent=parent)
 
-    return common.json_response(400, {"error": "unsupported request"})
+@api.route("POST /sites/{site_id}/family/join", who=common.club_exists)
+def join(req):
+    if any(_access(req.site, req.email).values()):
+        raise common.Conflict("You're already part of this club.")
+    return _join(req.site, req.email, req.body)
+
+
+@api.route("PUT /sites/{site_id}/family/families/{family_id}", who=_member)
+def update_family(req):
+    family = next((f for f in req.access["families"] if f["family_id"] == req.params.get("family_id")), None)
+    if family is None:
+        raise common.NotFound()
+    kids = [p for p in req.access["parent"] if p["player_id"] in common.family_players(family)]
+    return _update_family(req.site_id, family, kids, req.body, req.email)
+
+
+@api.route("PUT /sites/{site_id}/family/players/{player_id}", who=_member)
+def update_player(req):
+    player_id = req.params.get("player_id")
+    player = next((p for p in req.access["parent"] if p["player_id"] == player_id), None)
+    parent = player is not None
+    # Only the family's original parent manages the children.
+    if parent and not any(is_head(f, req.email) and player_id in common.family_players(f) for f in req.access["families"]):
+        raise common.Forbidden("Only the family's main parent changes the children's details.")
+    if not parent:
+        player = next((p for p in req.access["player"] if p["player_id"] == player_id), None)
+    if player is None:
+        raise common.NotFound()
+    sub = common.caller_claims(req.event).get("sub")
+    return _update_child(req.site_id, player, req.body, req.email, sub, parent=parent)
+
+
+handler = api

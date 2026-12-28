@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
-import { InfoTip } from "../InfoTip.jsx";
+import { useEffect, useId, useState } from "react";
+import { InfoTip } from "../ui.js";
 import { PATH_RE, linksTo } from "./pageLinks.js";
+
+const HTTPS_LINK_RE = /^https:\/\/[^ \t\n\r\f"'<>]+$/;
 
 // A page's address: changed with a button, not per key. Refused while blocks
 // link to it (as the pages Lambda refuses).
 function AddressField({ page, pages, slug, onChange }) {
+  const id = useId();
   const [draft, setDraft] = useState(page.path);
   const [problem, setProblem] = useState(null); // { message, links }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resets the draft when another page opens
   useEffect(() => {
     setDraft(page.path);
     setProblem(null);
@@ -43,12 +47,12 @@ function AddressField({ page, pages, slug, onChange }) {
   const changed = draft.trim().toLowerCase() !== page.path;
   return (
     <div className="field">
-      <label htmlFor="page-address">Address</label>
+      <label htmlFor={`${id}-address`}>Address</label>
       <div className="address-row">
         <div className="input-prefix">
           <span>/</span>
           <input
-            id="page-address"
+            id={`${id}-address`}
             value={draft}
             maxLength={60}
             onChange={(e) => {
@@ -56,7 +60,7 @@ function AddressField({ page, pages, slug, onChange }) {
               setProblem(null);
             }}
             onKeyDown={(e) => e.key === "Enter" && apply(e)}
-            aria-describedby={problem ? "page-address-problem" : undefined}
+            aria-describedby={problem ? `${id}-problem` : undefined}
           />
         </div>
         {changed && (
@@ -65,18 +69,14 @@ function AddressField({ page, pages, slug, onChange }) {
           </button>
         )}
       </div>
-      {problem && (
-        <div className="address-problem" id="page-address-problem" role="alert">
+      {problem ? <div className="address-problem" id={`${id}-problem`} role="alert">
           <p>{problem.message}</p>
-          {problem.links && (
-            <ul>
+          {problem.links ? <ul>
               {problem.links.map((link) => (
                 <li key={link}>{link}</li>
               ))}
-            </ul>
-          )}
-        </div>
-      )}
+            </ul> : null}
+        </div> : null}
     </div>
   );
 }
@@ -84,21 +84,22 @@ function AddressField({ page, pages, slug, onChange }) {
 // The page's meta description (the search-result summary); empty, the club
 // description stands in.
 function SearchSummary({ page, site, onChange }) {
+  const id = useId();
   return (
     <div className="field">
       <span className="label-with-tip">
-        <label htmlFor="page-description">Search result summary</label>
+        <label htmlFor={id}>Search result summary</label>
         <InfoTip>
           What Google and other search engines show under this page's title when it comes up in their results. A sentence or
           two about what's on the page works best (about 150 characters). Visitors don't see it on the page itself.
         </InfoTip>
       </span>
       <textarea
-        id="page-description"
+        id={id}
         rows={3}
         maxLength={300}
         value={page.description || ""}
-        placeholder={site.description ? `Empty: uses the club description` : "A sentence or two about this page"}
+        placeholder={site.description ? "Empty: uses the club description" : "A sentence or two about this page"}
         onChange={(e) => onChange(e.target.value)}
       />
     </div>
@@ -109,20 +110,21 @@ function SearchSummary({ page, site, onChange }) {
 // address go there. It can't have blocks (the Lambda refuses both), so the
 // field is locked until they're removed.
 function ExternalLinkField({ page, onChange }) {
+  const id = useId();
   const link = page.link || "";
-  const bad = link && !/^https:\/\/[^ \t\n\r\f"'<>]+$/.test(link.trim());
+  const bad = link && !HTTPS_LINK_RE.test(link.trim());
   const blockCount = (page.blocks || []).length;
   return (
     <div className="field">
       <span className="label-with-tip">
-        <label htmlFor="page-link">Link to another website</label>
+        <label htmlFor={id}>Link to another website</label>
         <InfoTip>
           For something that lives on another site, like a store on Shopify: the menu item opens that website in a new tab,
           and this page's own address forwards there. Leave empty for a normal page.
         </InfoTip>
       </span>
       <input
-        id="page-link"
+        id={id}
         type="url"
         value={link}
         maxLength={500}
@@ -135,7 +137,7 @@ function ExternalLinkField({ page, onChange }) {
           A page that links to another website has no blocks. Remove this page's {blockCount} block{blockCount === 1 ? "" : "s"} first.
         </p>
       )}
-      {bad && <p className="error-text small">Use a full web address starting with https://.</p>}
+      {bad ? <p className="error-text small">Use a full web address starting with https://.</p> : null}
     </div>
   );
 }

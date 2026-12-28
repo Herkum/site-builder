@@ -8,7 +8,10 @@ const club = {
   schedules: [{ schedule_id: "s1", description: "Dues" }],
 };
 let n = 0;
-const entry = (kind, cents, date, more = {}) => ({ entry_id: `e${(n += 1)}`, kind, amount_cents: cents, date, created_at: n, family_id: "f1", ...more });
+const entry = (kind, cents, date, more = {}) => {
+  n += 1;
+  return { entry_id: `e${n}`, kind, amount_cents: cents, date, created_at: n, family_id: "f1", ...more };
+};
 const received = (rows) => Object.fromEntries(rows.map((r) => [r.name, r.received_cents]));
 
 test("a payment counts for the program whose charge it covers, oldest first", () => {

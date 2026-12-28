@@ -1794,7 +1794,7 @@ def _calendar(rows, team_label, show_team, today, popup=None):
     render.js (parity)."""
     by_day = {}
     ordered = sorted(rows, key=_by_date_time)
-    for g, d in ordered:
+    for g, _d in ordered:
         by_day.setdefault(g["date"], []).append(g)
     if not ordered:
         return ""

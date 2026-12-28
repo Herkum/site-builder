@@ -1,18 +1,17 @@
 import { useRef, useState } from "react";
-import { CLUB_TIME_ZONES, clubTimeZone } from "../clubTimeZones.js";
-import { CLUB_SPORTS } from "../clubSports.js";
-import { api } from "../api.js";
+import {
+  CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
+  toCents, toDollars, todayIso,
+} from "../common.js";
+import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
-import { toCents, toDollars } from "../registration.js";
-import { STATES, joinAddress, splitAddress } from "../address.js";
-import { FieldList } from "./Fields.jsx";
-import { ConfirmModal } from "./Modal.jsx";
-import { IconLabel } from "./Icons.jsx";
-import { InfoTip, TipLabel } from "./InfoTip.jsx";
-import { BandTabs, SectionBand, some } from "./HomeLook.jsx";
-import { forSale } from "../home.js";
-import { NoteIcon, formatDate, todayIso } from "./ClubSections.jsx";
-import RecordSection from "./RecordSection.jsx";
+
+const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
+const SOCIAL_PREFIX_RE = /^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i;
+const HTTP_PREFIX_RE = /^https?:\/\//i;
+const BARE_DOMAIN_RE = /^(?:www\.)?[a-z0-9.-]+\.[a-z]+\//i;
+const AT_SIGNS_RE = /^@+/;
+const LIST_SEPARATOR_RE = /[,\n]/;
 
 // Club Info: identity (name, description, icon) and contacts, used on the
 // site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
@@ -49,27 +48,27 @@ export const INFO_FIELDS = [...CONTACT_FIELDS, ...WEBSITE_FIELDS, ...SOCIAL_FIEL
 // Keep full URLs in the draft for tags and publishing. Older links may
 // use a different supported domain or a channel path instead of a handle.
 function socialParts(field, value) {
-  const match = value.match(/^(https?:\/\/([^/]+)\/)(.*)$/i);
+  const match = value.match(URL_PARTS_RE);
   if (!match) return null;
   const host = match[2].toLowerCase();
-  if (![field.domain, field.alias].some((domain) => domain && (host === domain || host.endsWith("." + domain)))) return null;
+  if (![field.domain, field.alias].some((domain) => domain && (host === domain || host.endsWith(`.${domain}`)))) return null;
   const path = match[3];
-  const fixed = path.match(/^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i)?.[0] || "";
+  const fixed = path.match(SOCIAL_PREFIX_RE)?.[0] || "";
   return { prefix: match[1] + fixed, account: path.slice(fixed.length) };
 }
 
 function SocialAccount({ field, value, onChange }) {
   const [error, setError] = useState("");
   const { prefix, account } = socialParts(field, value) || {
-    prefix: "https://" + field.domain + (field.handle ? "/@" : "/"),
+    prefix: `https://${field.domain}${field.handle ? "/@" : "/"}`,
     account: "",
   };
 
   function change(text) {
     setError("");
     const input = text.trim();
-    if (/^https?:\/\//i.test(input) || /^(?:www\.)?[a-z0-9.-]+\.[a-z]+\//i.test(input)) {
-      const url = /^https?:\/\//i.test(input) ? input : "https://" + input;
+    if (HTTP_PREFIX_RE.test(input) || BARE_DOMAIN_RE.test(input)) {
+      const url = HTTP_PREFIX_RE.test(input) ? input : `https://${input}`;
       const parts = socialParts(field, url);
       if (!parts?.account) {
         setError(`Enter a ${field.label} account or paste its profile link.`);
@@ -78,7 +77,7 @@ function SocialAccount({ field, value, onChange }) {
       onChange(url);
       return;
     }
-    const name = input.replace(/^@+/, "");
+    const name = input.replace(AT_SIGNS_RE, "");
     onChange(name ? prefix + name : "");
   }
 
@@ -103,7 +102,7 @@ function SocialAccount({ field, value, onChange }) {
           }}
         />
       </div>
-      {error && <small role="alert" className="error-text">{error}</small>}
+      {error ? <small role="alert" className="error-text">{error}</small> : null}
     </label>
   );
 }
@@ -222,8 +221,8 @@ function PaymentMethods({ methods, mailingAddress, onSave, ...shared }) {
           render: (m) => (
             <span className="game-name">
               <strong>{methodName(m)}</strong>
-              {m.qr && <IconLabel className="grid-icon" icon="image" label="Shows a QR code" />}
-              {m.note && <NoteIcon text={m.note} />}
+              {m.qr ? <IconLabel className="grid-icon" icon="image" label="Shows a QR code" /> : null}
+              {m.note ? <NoteIcon text={m.note} /> : null}
             </span>
           ),
         },
@@ -249,7 +248,7 @@ function PaymentMethods({ methods, mailingAddress, onSave, ...shared }) {
 const MAX_STORE_ITEMS = 30;
 // Youth, then adult; anything else goes in "Other sizes".
 const SIZES = ["YXS", "YS", "YM", "YL", "YXL", "XS", "S", "M", "L", "XL", "2XL", "3XL"];
-const typedList = (text) => String(text || "").split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+const typedList = (text) => String(text || "").split(LIST_SEPARATOR_RE).map((x) => x.trim()).filter(Boolean);
 const choices = (item) => [item.sizes, item.colors, item.start_date, item.end_date].filter((v) => v?.length);
 const STORE_FIELDS = [
   { name: "name", label: "Item", type: "text", half: true, placeholder: "e.g. Team T-shirt" },
@@ -301,8 +300,8 @@ function StoreItems({ items: stored, onSave, ...shared }) {
           render: (item) => (
             <span className="game-name">
               <strong>{item.name}</strong>
-              {item.image && <IconLabel className="grid-icon" icon="image" label="Has a picture" />}
-              {item.description && <NoteIcon text={item.description} />}
+              {item.image ? <IconLabel className="grid-icon" icon="image" label="Has a picture" /> : null}
+              {item.description ? <NoteIcon text={item.description} /> : null}
             </span>
           ),
         },
@@ -396,8 +395,7 @@ function DeleteClub({ site }) {
         <h2>Delete this club <InfoTip>Removes its website, teams, families and records for everyone. It can&apos;t be undone.</InfoTip></h2>
         <button type="button" className="btn btn-danger-outline" onClick={() => setAsking(true)}>Delete club</button>
       </header>
-      {asking && (
-        <ConfirmModal
+      {asking ? <ConfirmModal
           title={`Delete “${site.name}”?`}
           message="This removes the club for everyone on its staff: its pages, teams, seasons, and published website. It can't be undone."
           confirmLabel="Delete club"
@@ -408,8 +406,7 @@ function DeleteClub({ site }) {
             setAsking(false);
             setError("");
           }}
-        />
-      )}
+        /> : null}
     </section>
   );
 }
@@ -488,7 +485,7 @@ function Box({ title, tip, className = "", children }) {
   return (
     <section className={`home-needs info-box ${className}`}>
       <header>
-        <h2>{title} {tip && <InfoTip>{tip}</InfoTip>}</h2>
+        <h2>{title} {tip ? <InfoTip>{tip}</InfoTip> : null}</h2>
       </header>
       <div>{children}</div>
     </section>
@@ -584,7 +581,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
       saved = await api.updateSite(site.site_id, { ...clubIdentity(site), info: { ...site.info, [key]: list }, base_info_updated_at: site.info_updated_at ?? null });
     } catch (e) {
       if (e.status === 409 && e.data?.conflict) {
-        throw new Error(`Club Info was changed ${e.data.updated_by ? `by ${e.data.updated_by}` : "in another window"} since you opened it. Reload the page, then try again.`);
+        throw new Error(`Club Info was changed ${e.data.updated_by ? `by ${e.data.updated_by}` : "in another window"} since you opened it. Reload the page, then try again.`, { cause: e });
       }
       throw e;
     }
@@ -632,7 +629,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
               <Box title="Club" className="info-club" tip="The club's details, for the website, emails and receipts. Saving updates the live website.">
                 <FieldList fields={[...PROFILE_FIELDS, ...ORGANIZATION_FIELDS]} values={clubValues} onChange={editClub} />
               </Box>
-              {canDelete && <DeleteClub site={site} />}
+              {canDelete ? <DeleteClub site={site} /> : null}
             </div>
             <Box title="Contact">
               <FieldList fields={CONTACT_FIELDS.slice(0, 2)} values={values} onChange={editInfo} />
@@ -673,8 +670,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
           </Box>
         </div>
       </div>
-      {(changed || error || message) && (
-        <div className="settings-save" role="region" aria-label="Unsaved changes">
+      {changed || error || message ? <section className="settings-save" aria-label="Unsaved changes">
           {message && !changed && !error ? (
             <span role="status">{message}</span>
           ) : conflictBy !== null ? (
@@ -682,17 +678,16 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
               <span role="alert">
                 Club Info was changed {conflictBy ? `by ${conflictBy}` : "in another window"} since you opened it, so your changes aren&apos;t saved.
               </span>
-              <button className="btn" disabled={busy} onClick={() => save(true)}>Save mine anyway</button>
-              <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload to see theirs</button>
+              <button type="button" className="btn" disabled={busy} onClick={() => save(true)}>Save mine anyway</button>
+              <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload to see theirs</button>
             </>
           ) : (
             <>
               {error ? <span className="error-text" role="alert">{error}</span> : <span>Unsaved changes</span>}
-              <button className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
+              <button type="button" className="btn btn-primary" disabled={busy || !changed} onClick={() => save()}>{busy ? "Saving…" : "Save changes"}</button>
             </>
           )}
-        </div>
-      )}
+        </section> : null}
     </div>
   );
 }

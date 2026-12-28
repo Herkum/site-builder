@@ -11,6 +11,8 @@ import common
 from common import db
 from payments import provider as payment_provider
 
+api = common.Api(__name__)
+
 
 # Billing (docs/architecture.md, Billing): a ledger per family. Staff
 # record what families paid the club; parents can also pay online through
@@ -172,11 +174,8 @@ def _schedule_view(s):
                                       "start_month", "end_month", "due_days", "active", "last_month")}
 
 
-def _schedule(site, email, schedule_id, body, method):
+def _save_schedule(site, email, schedule_id, body):
     site_id = site["site_id"]
-    if method == "DELETE":
-        db.bill_schedules.delete_item(Key={"site_id": site_id, "schedule_id": schedule_id})  # posted charges stay
-        return common.json_response(204, {})
     current = db.bill_schedules.get_item(Key={"site_id": site_id, "schedule_id": schedule_id}).get("Item") if schedule_id else None
     if schedule_id and not current:
         return common.json_response(404, {"error": "not found"})
@@ -283,7 +282,8 @@ def _remind_overdue(site, today):
     return sent
 
 
-def _billing_daily():
+@api.job("billing_daily")
+def billing_daily(event):
     posted = reminded = 0
     kwargs = {}
     while True:
@@ -988,26 +988,6 @@ def _give_checkout(site, email, body):
                                "checkout_url": prov.checkout_url(site["site_id"], payment["payment_id"], give=True)})
 
 
-def _give_route(event, site, email, method, params):
-    if common.access_blocked(site["site_id"], email):
-        return common.json_response(404, {"error": "not found"})
-    route = event.get("routeKey") or ""
-    if method == "GET" and "/checkout" not in route:
-        return _give_info(site)
-    if method == "POST" and not params.get("payment_id"):
-        return _give_checkout(site, email, common.json_body(event))
-    payment = db.payments.get_item(Key={"site_id": site["site_id"], "payment_id": params.get("payment_id") or ""}).get("Item")
-    if not payment or not payment.get("gift") or payment.get("donor_email") != email:
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET":
-        if payment["status"] == "open" and common.now_ms() > int(payment.get("expires_at") or 0):
-            _close(payment, "expired")
-        return common.json_response(200, _payment_view(site, payment, []))
-    if method == "POST" and route.endswith("/pay"):
-        return _mock_pay(site, email, [], payment, common.json_body(event))
-    return common.json_response(405, {"error": "method not allowed"})
-
-
 def _receipt(site, payment, fee, donation, reference):
     """Emails the family a receipt (common.send_email: test mode)."""
     family = db.families.get_item(Key={"site_id": site["site_id"], "family_id": payment["family_id"]}).get("Item") or {}
@@ -1106,73 +1086,162 @@ def _mock_pay(site, email, families, payment, body):
     return response if recorded is payment else _not_paid(response, payment, "stopped", ALREADY_PAID, last4)
 
 
-def _family_route(event, site, email, method, params):
-    # Families waiting for approval can pay for their registrations (and
-    # see what they owe), the only other thing they can do.
-    # Alternate contacts see the statement only as a Spouse, Mother or Father.
-    families = [f for f in common.caller_families(site, email, pending=True) if common.sees_statement(f, email)]
-    if not families:
-        return common.json_response(404, {"error": "not found"})
-    route = event.get("routeKey") or ""
-    if method == "POST" and route.endswith("/billing/code"):
-        return _bill_code(site, email, families, common.json_body(event))
-    if route.endswith("/billing/cart"):
-        if method == "PUT":
-            return _save_cart(site, email, common.json_body(event))
-        return common.json_response(200, {"cart": _cart_body(_read_cart(site["site_id"], email))})
-    if "/checkout" not in route:
-        return _parent_view(site, families) if method == "GET" else common.json_response(404, {"error": "not found"})
-    if method == "POST" and not params.get("payment_id"):
-        return _checkout(site, email, families, common.json_body(event))
-    payment = db.payments.get_item(Key={"site_id": site["site_id"], "payment_id": params.get("payment_id") or ""}).get("Item")
-    if not payment or payment["family_id"] not in {f["family_id"] for f in families}:
-        return common.json_response(404, {"error": "not found"})
-    if method == "GET":
-        if payment["status"] == "open" and common.now_ms() > int(payment.get("expires_at") or 0):
-            _close(payment, "expired")
-        return common.json_response(200, _payment_view(site, payment, families))
-    if method == "POST" and route.endswith("/pay"):
-        return _mock_pay(site, email, families, payment, common.json_body(event))
-    return common.json_response(405, {"error": "method not allowed"})
+# --- the club's side: Admins read Billing; changing it is Accounting's
+# (decided 2026-12-26). An Admin who handles the money gives themselves
+# Accounting too.
+
+READERS = common.staff(*MANAGERS, error="Only Admins and Accounting can manage billing.")
 
 
-@common.audited
-def handler(event, context):
-    if event.get("billing_daily") is True and "requestContext" not in event:
-        return _billing_daily()
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
-    method = event.get("requestContext", {}).get("http", {}).get("method")
-    params = event.get("pathParameters") or {}
-    site_id = params.get("site_id")
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-    if not site:
-        return common.json_response(404, {"error": "not found"})
+def _accounting(req):
+    site = READERS(req)
+    if "accounting" not in req.roles:
+        raise common.Forbidden("Billing changes are Accounting's. Add the Accounting role (Edit Access) to make them.")
+    return site
 
-    if "/family/" in (event.get("routeKey") or ""):
-        return _family_route(event, site, email, method, params)
-    if "/give" in (event.get("routeKey") or ""):
-        return _give_route(event, site, email, method, params)
 
-    member = common.staff_member(site_id, email)
-    if member is None:
-        return common.json_response(404, {"error": "not found"})
-    if not common.staff_roles(member) & MANAGERS:
-        return common.json_response(403, {"error": "Only Admins and Accounting can manage billing."})
-    # Admins read Billing; changing it is Accounting's (decided 2026-12-26).
-    # An Admin who handles the money gives themselves Accounting too.
-    if method != "GET" and "accounting" not in common.staff_roles(member):
-        return common.json_response(403, {"error": "Billing changes are Accounting's. Add the Accounting role (Edit Access) to make them."})
-    route = event.get("routeKey") or ""
-    if route.endswith("/billing/settings") and method == "PUT":
-        return _save_settings(site, email, common.json_body(event))
-    if "/billing/schedules" in route and method in ("POST", "PUT", "DELETE"):
-        return _schedule(site, email, params.get("schedule_id"), common.json_body(event) if method != "DELETE" else {}, method)
-    if method == "GET":
-        return _manager_view(site)
-    if method == "POST" and not params.get("entry_id"):
-        return _create(site, email, common.json_body(event))
-    if method == "PUT" and params.get("entry_id"):
-        return _update(site, email, params["entry_id"], common.json_body(event))
-    return common.json_response(405, {"error": "method not allowed"})
+@api.route("GET /sites/{site_id}/billing", who=READERS)
+def ledger(req):
+    return _manager_view(req.site)
+
+
+@api.route("POST /sites/{site_id}/billing", who=_accounting)
+def add_entry(req):
+    return _create(req.site, req.email, req.body)
+
+
+@api.route("PUT /sites/{site_id}/billing/{entry_id}", who=_accounting)
+def update_entry(req):
+    return _update(req.site, req.email, req.params["entry_id"], req.body)
+
+
+@api.route("PUT /sites/{site_id}/billing/settings", who=_accounting)
+def save_settings(req):
+    return _save_settings(req.site, req.email, req.body)
+
+
+@api.route("POST /sites/{site_id}/billing/schedules", who=_accounting)
+def add_schedule(req):
+    return _save_schedule(req.site, req.email, None, req.body)
+
+
+@api.route("PUT /sites/{site_id}/billing/schedules/{schedule_id}", who=_accounting)
+def update_schedule(req):
+    return _save_schedule(req.site, req.email, req.params["schedule_id"], req.body)
+
+
+@api.route("DELETE /sites/{site_id}/billing/schedules/{schedule_id}", who=_accounting)
+def delete_schedule(req):
+    db.bill_schedules.delete_item(Key={"site_id": req.site_id, "schedule_id": req.params["schedule_id"]})  # posted charges stay
+    return 204, {}
+
+
+# --- a family's side ---
+
+
+def _payer(req):
+    """`who`: a parent who sees their family's statement (`req.families`).
+    Families waiting for approval can pay for their registrations (and see
+    what they owe), the only other thing they can do. Alternate contacts see
+    the statement only as a Spouse, Mother or Father."""
+    site = common.club_exists(req)
+    req.families = [f for f in common.caller_families(site, req.email, pending=True) if common.sees_statement(f, req.email)]
+    if not req.families:
+        raise common.NotFound()
+    return site
+
+
+def _giver(req):
+    """`who`: anyone signed in whose access the club hasn't disabled."""
+    site = common.club_exists(req)
+    if common.access_blocked(req.site_id, req.email):
+        raise common.NotFound()
+    return site
+
+
+def _payment(req):
+    payment = db.payments.get_item(Key={"site_id": req.site_id, "payment_id": req.params.get("payment_id") or ""}).get("Item")
+    if not payment:
+        raise common.NotFound()
+    return payment
+
+
+def _family_payment(req):
+    payment = _payment(req)
+    if payment["family_id"] not in {f["family_id"] for f in req.families}:
+        raise common.NotFound()
+    return payment
+
+
+def _gift_payment(req):
+    payment = _payment(req)
+    if not payment.get("gift") or payment.get("donor_email") != req.email:
+        raise common.NotFound()
+    return payment
+
+
+def _show_payment(site, payment, families):
+    if payment["status"] == "open" and common.now_ms() > int(payment.get("expires_at") or 0):
+        _close(payment, "expired")
+    return 200, _payment_view(site, payment, families)
+
+
+@api.route("GET /sites/{site_id}/family/billing", who=_payer)
+def statement(req):
+    return _parent_view(req.site, req.families)
+
+
+@api.route("POST /sites/{site_id}/family/billing/code", who=_payer)
+def use_code(req):
+    return _bill_code(req.site, req.email, req.families, req.body)
+
+
+@api.route("GET /sites/{site_id}/family/billing/cart", who=_payer)
+def cart(req):
+    return 200, {"cart": _cart_body(_read_cart(req.site_id, req.email))}
+
+
+@api.route("PUT /sites/{site_id}/family/billing/cart", who=_payer)
+def save_cart(req):
+    return _save_cart(req.site, req.email, req.body)
+
+
+@api.route("POST /sites/{site_id}/family/billing/checkout", who=_payer)
+def checkout(req):
+    return _checkout(req.site, req.email, req.families, req.body)
+
+
+@api.route("GET /sites/{site_id}/family/billing/checkout/{payment_id}", who=_payer)
+def read_checkout(req):
+    return _show_payment(req.site, _family_payment(req), req.families)
+
+
+@api.route("POST /sites/{site_id}/family/billing/checkout/{payment_id}/pay", who=_payer)
+def pay_checkout(req):
+    return _mock_pay(req.site, req.email, req.families, _family_payment(req), req.body)
+
+
+# --- gifts ---
+
+
+@api.route("GET /sites/{site_id}/give", who=_giver)
+def give_info(req):
+    return _give_info(req.site)
+
+
+@api.route("POST /sites/{site_id}/give/checkout", who=_giver)
+def give_checkout(req):
+    return _give_checkout(req.site, req.email, req.body)
+
+
+@api.route("GET /sites/{site_id}/give/checkout/{payment_id}", who=_giver)
+def read_gift(req):
+    return _show_payment(req.site, _gift_payment(req), [])
+
+
+@api.route("POST /sites/{site_id}/give/checkout/{payment_id}/pay", who=_giver)
+def pay_gift(req):
+    return _mock_pay(req.site, req.email, [], _gift_payment(req), req.body)
+
+
+handler = api

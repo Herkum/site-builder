@@ -4,6 +4,24 @@ Loads under `frontend/`. React 19 + Vite, plain JS. `src/render/render.js`
 must match `renderer.py` byte for byte (docs/rendering.md). Lint:
 `npm run lint`, `npm run lint:css`.
 
+## Shared code and imports
+
+As `import common` does for the Lambdas:
+
+- **`src/common.js`**: one import for shared code (`api`, `formatDate`,
+  `teamLabel`, `workspaceHref`...) and every constant.
+- **`src/components/ui.js`**: one import for the pieces screens are built
+  from (`Icon`, `Modal`, `RecordSection`, `FieldList`, `SectionBand`...).
+- **`src/constants.js`**: fixed values more than one file uses, and limits
+  that mirror the Lambdas. Look there before adding one. A list only one
+  screen uses stays in the screen; the website's stay in `render.js`.
+- **`src/format.js`**: how dates, times, games and money read.
+
+Screens import from `common.js` and `ui.js`; the files those two list import
+each other directly, never `common.js` or `ui.js` (that would load in a
+circle, and the `scripts/` tests load them in Node). Names must be unique
+across each: `export *` silently drops one that's in two files.
+
 ## Routes and workspaces
 
 Hash routes (`App.jsx`): `#/` (Home),
@@ -151,7 +169,7 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Registration** (admins, `RegistrationAdmin`; tabs Programs,
   Registrations, Discount codes, Seasons): programs (form tabs Program,
   Waivers, Questions, and Donations when Non-profit is on in Club Info:
-  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in teams.js, the
+  `programTabs`; divisions are buttons, 7U-17U (`DIVISIONS` in constants.js, the
   Teams form's list too); fees, capacity and schedule are the program's; Accept
   asks which team when the club has any of the division, `teamsFor`); registrations filtered by program and
   status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Admins edit all (`canManage`) and only they set fees (`canSetFees`), Accounting accepts, waitlists, declines and keeps notes (`canDecide`; discount codes `canCodes`); each sees the rest read-only. Fees are cents in the
@@ -250,7 +268,7 @@ token. Actions are recorded as that person. Restart after editing
 - **`config.js` isn't bundled** (a plain `<script>` Terraform fills);
   Vite's warning is expected.
 - **No `alert()`/`confirm()`/`prompt()`**: use `Modal`/`ConfirmModal`.
-- **Limits match the Lambdas**: `UPLOAD_LIMITS` (api.js) = uploads Lambda;
+- **Limits match the Lambdas**: `UPLOAD_LIMITS` (constants.js) = uploads Lambda;
   `FILE_TYPES` = files Lambda's `TYPES`.
 - **Use styles.css `:root` tokens**: colors (`--danger-soft`, `--ok-text`,
   ...), `--fs-*`, `--radius-*`; `npm run lint:css` rejects literal sizes

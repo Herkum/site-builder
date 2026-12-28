@@ -1,4 +1,4 @@
-import { bandColors } from "../home.js";
+import { bandColors } from "../common.js";
 import { Icon } from "./Icons.jsx";
 import { InfoTip } from "./InfoTip.jsx";
 
@@ -11,17 +11,15 @@ export function SectionBand({ site, title, note, tip, actions, children }) {
   return (
     <section className="home-band" style={bandColors(site.theme?.primary)}>
       <div className="home-inner">
-        {title && <div className="home-band-head">
+        {title ? <div className="home-band-head">
           <div className="home-title">
             <h1>{title}</h1>
-            {(note || tip) && (
-              <div className="band-note">
-                {note} {tip && <InfoTip>{tip}</InfoTip>}
-              </div>
-            )}
+            {note || tip ? <div className="band-note">
+                {note} {tip ? <InfoTip>{tip}</InfoTip> : null}
+              </div> : null}
           </div>
-          {actions && <div className="home-band-actions">{actions}</div>}
-        </div>}
+          {actions ? <div className="home-band-actions">{actions}</div> : null}
+        </div> : null}
         {children}
       </div>
     </section>
@@ -42,7 +40,7 @@ export function BandTabs({ label, tabs, value, onChange }) {
         <button key={key} type="button" role="tab" aria-selected={value === key} onClick={() => pick(key)}>
           <Icon name={icon} size={20} />
           <strong>{name}</strong>
-          {count != null && <span className="band-tab-count">{count}</span>}
+          {count !== null && count !== undefined && <span className="band-tab-count">{count}</span>}
         </button>
       ))}
     </div>

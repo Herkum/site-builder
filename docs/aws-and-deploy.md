@@ -97,8 +97,16 @@ deploy, but `shared/site.css` changes reach every live site on apply.
 python3 -m unittest discover backend/tests
 .venv/bin/ruff check backend          # ruff.toml; pip install ruff
 cd frontend && npm run lint           # eslint.config.js
+cd frontend && npm run lint:biome     # biome.json (lint only; warnings are the existing backlog)
 cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
 ```
+
+Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);
+no rule that needs Python 3.10+ (`UP017`, `B905`), since the tests also run
+on the local 3.9. Biome turns on every rule in complexity, correctness,
+performance, security, suspicious and style as warnings, minus (in
+`overrides`) pure preferences and rules for other frameworks (Solid, Qwik,
+React Native, Next.js).
 
 Handler tests use in-memory fakes (no boto3 or AWS); the parity test needs
 `node`. To test a deployed function: `aws lambda invoke --profile

@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { MY_CLUBS, STATUS, byUrgency, priceLabel } from "../buying.js";
-import { ReceiptModal, TestCardForm, dollars } from "./Billing.jsx";
-import { DateCell, formatDate } from "./ClubSections.jsx";
+import { CLUB_STATUS, MY_CLUBS, api, byUrgency, dollars, formatDate, priceLabel } from "../common.js";
+import { BandTabs, DateCell, IconButton, RecordSection, ScreenBar, rememberClub, some, usePages } from "./ui.js";
+import { ReceiptModal, TestCardForm } from "./Billing.jsx";
 import { ClubForm } from "./Dashboard.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
-import { ScreenBar, rememberClub } from "./TopBar.jsx";
 
 const localDay = (ms) => new Date(Number(ms)).toLocaleDateString("en-CA");
 const boughtText = (p) => (p.kind === "club" ? "New club, first year" : "Another year");
@@ -29,9 +23,7 @@ function Checkout({ purchaseId }) {
   if (!purchase || paid) return <p className="muted">Loading…</p>;
   return (
     <div className="record-section billing-checkout">
-      {purchase.online?.test_mode && (
-        <p className="billing-test-banner"><strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.</p>
-      )}
+      {purchase.online?.test_mode ? <p className="billing-test-banner"><strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.</p> : null}
       <h1>Pay Site Builder</h1>
       <p className="muted">{purchase.club} (/{purchase.slug}/) · {boughtText(purchase)}</p>
       <p className="billing-checkout-amount">{dollars(purchase.amount_cents)}</p>
@@ -115,8 +107,8 @@ export default function MyClubs({ step, purchaseId, email }) {
       ),
       notice: (
         <>
-          {justPaid && <PaidBanner purchase={justPaid} onOpen={() => open(justPaid.site_id)} />}
-          {error && <p className="error-text" role="alert">{error}</p>}
+          {justPaid ? <PaidBanner purchase={justPaid} onOpen={() => open(justPaid.site_id)} /> : null}
+          {error ? <p className="error-text" role="alert">{error}</p> : null}
         </>
       ),
     },
@@ -141,13 +133,11 @@ export default function MyClubs({ step, purchaseId, email }) {
               { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
               { label: "Address", render: (c) => <span className="clip">/{c.slug}/</span> },
               { label: "Paid through", render: (c) => <span className="one-line">{c.paid_through ? formatDate(c.paid_through) : "—"}</span> },
-              { label: "Status", render: (c) => <span className={`one-line ${STATUS[c.status][1]}`}>{STATUS[c.status][0]}</span> },
+              { label: "Status", render: (c) => <span className={`one-line ${CLUB_STATUS[c.status][1]}`}>{CLUB_STATUS[c.status][0]}</span> },
             ]}
             rowActions={(c) => (
               <>
-                {selling && c.payable && (
-                  <button className="btn btn-sm btn-primary" aria-label={`Pay for ${c.name}`} disabled={!!busy} onClick={() => renew(c)}>Pay {price}</button>
-                )}
+                {selling && c.payable ? <button type="button" className="btn btn-sm btn-primary" aria-label={`Pay for ${c.name}`} disabled={!!busy} onClick={() => renew(c)}>Pay {price}</button> : null}
                 <IconButton icon="open" label="Open the club" onClick={() => open(c.site_id)} />
               </>
             )}
@@ -178,10 +168,8 @@ export default function MyClubs({ step, purchaseId, email }) {
           note={`${price} for a year. You'll be its Club Manager and Admin.`}
           onSubmit={start} onClose={() => go(MY_CLUBS)} />
       )}
-      {receipt && (
-        <ReceiptModal club="Site Builder" who={email} onClose={() => setReceipt(null)}
-          entry={{ entry_id: receipt.purchase_id, kind: "payment", date: localDay(receipt.paid_at), description: `${receipt.club}: ${boughtText(receipt).toLowerCase()}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`, method: "card", reference: `ends ${receipt.last4}`, amount_cents: receipt.amount_cents }} />
-      )}
+      {receipt ? <ReceiptModal club="Site Builder" who={email} onClose={() => setReceipt(null)}
+          entry={{ entry_id: receipt.purchase_id, kind: "payment", date: localDay(receipt.paid_at), description: `${receipt.club}: ${boughtText(receipt).toLowerCase()}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`, method: "card", reference: `ends ${receipt.last4}`, amount_cents: receipt.amount_cents }} /> : null}
     </div>
   );
 }

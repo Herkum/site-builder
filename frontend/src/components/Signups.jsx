@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { teamLabel } from "../teams.js";
-import { DateCell, NoteIcon, clockLabel, formatDate, todayIso } from "./ClubSections.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { Icon, IconButton, WithTooltip } from "./Icons.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
+import { MAX_NEEDED, MAX_SLOTS, api, clubRow, formatDate, localDate, localRow, teamLabel, timeRange, todayIso } from "../common.js";
+import { BandTabs, ConfirmModal, DateCell, Icon, IconButton, Modal, NoteIcon, RecordSection, WithTooltip, some, usePages } from "./ui.js";
+
+const TIME_RE = /^[0-2][0-9]:[0-5][0-9]$/;
+const FORMULA_START_RE = /^[=+\-@\t\r]/;
 
 // Volunteer sign-ups (the signups Lambda decides who may do what). A sheet
 // may be club-wide (team_id "": admins post, any parent volunteers) and may
@@ -17,14 +14,14 @@ import RecordSection from "./RecordSection.jsx";
 // or give it up; its coaches see them. Shared by Editor (admins) and FamilyPortal (parents), so
 // it does its own GET.
 
-const MAX_SLOTS = 20;
-const MAX_NEEDED = 50;
-
-function timeRange(sheet) {
-  const start = clockLabel(sheet.start_time);
-  const end = clockLabel(sheet.end_time);
-  return start && end ? `${start} – ${end}` : start || (end ? `Until ${end}` : "");
+// In the browser's zone (format.js), like every time in the app.
+const START = "start_time";
+const END = "end_time";
+function sheetTime(sheet) {
+  if (sheet.start_time) return timeRange(sheet, START, END);
+  return sheet.end_time ? `Until ${timeRange({ date: sheet.date, start_time: sheet.end_time }, START)}` : "";
 }
+const sheetDate = (sheet) => localDate(sheet, START);
 
 function place(sheet, locations) {
   const saved = locations.find((l) => l.location_id === sheet.location_id);
@@ -33,7 +30,8 @@ function place(sheet, locations) {
 
 function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
   const managed = data.teams.filter((t) => t.can_manage);
-  const [values, setValues] = useState(() =>
+  // Times in the browser's zone while editing; saved in the club's (clubRow).
+  const [values, setValues] = useState(() => localRow(
     sheet
       ? { ...sheet, slots: sheet.slots.map((s) => ({ slot_id: s.slot_id, task: s.task, needed: s.needed, filled: s.filled })) }
       : {
@@ -47,8 +45,10 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
           notes: "",
           game_id: "",
           slots: [{ task: "", needed: 1, filled: 0 }],
-        }
-  );
+        },
+    START,
+    END
+  ));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (patch) => setValues((v) => ({ ...v, ...patch }));
@@ -59,7 +59,8 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
   function pickGame(gameId) {
     const game = games.find((g) => g.game_id === gameId);
     if (!game) return set({ game_id: "" });
-    set({ game_id: gameId, date: game.date, ...(/^[0-2][0-9]:[0-5][0-9]$/.test(game.time || "") ? { start_time: game.time } : {}),
+    const when = localRow(game); // saved in the club's zone, like the sheet
+    set({ game_id: gameId, date: when.date, ...(TIME_RE.test(when.time || "") ? { start_time: when.time } : {}),
       title: values.title || game.label });
   }
 
@@ -67,12 +68,13 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
     setBusy(true);
     setError("");
     try {
+      const when = clubRow({ date: values.date, start_time: values.start_time, end_time: values.end_time, zoned: values.zoned }, START, END);
       const body = {
         team_id: values.team_id,
         title: values.title,
-        date: values.date,
-        start_time: values.start_time,
-        end_time: values.end_time,
+        date: when.date,
+        start_time: when.start_time,
+        end_time: when.end_time,
         location_id: values.location_id,
         location: values.location_id ? "" : values.location,
         game_id: values.game_id || "",
@@ -102,9 +104,9 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
       wide
       footer={
         <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className="btn btn-primary" onClick={save} disabled={busy}>
+          {error ? <span className="error-text">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
             {busy ? "Saving…" : "Save"}
           </button>
         </>
@@ -135,7 +137,7 @@ function SheetEditor({ siteId, data, sheet, onSaved, onClose, onConflict }) {
           <select value={values.game_id || ""} onChange={(e) => pickGame(e.target.value)}>
             <option value="">Not tied to one</option>
             {games.map((g) => (
-              <option key={g.game_id} value={g.game_id}>{[formatDate(g.date), clockLabel(g.time), g.label].filter(Boolean).join(" · ")}</option>
+              <option key={g.game_id} value={g.game_id}>{[formatDate(localDate(g)), g.time ? timeRange(g) : "", g.label].filter(Boolean).join(" · ")}</option>
             ))}
             {values.game_id && !games.some((g) => g.game_id === values.game_id) && <option value={values.game_id}>{sheet?.game?.label || "Linked game"}</option>}
           </select>
@@ -225,12 +227,12 @@ function csvHref(sheet) {
   // spreadsheet; family names are typed by parents, so prefix those with '.
   const cell = (v) => {
     const text = String(v ?? "");
-    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
+    return `"${(FORMULA_START_RE.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
   };
   const rows = [["Sign-up", "Date", "Time", "Task", "Volunteer"]];
   for (const slot of sheet.slots) {
     const names = slot.volunteers.length ? slot.volunteers.map((v) => v.name) : ["(open)"];
-    for (const name of names) rows.push([sheet.title, sheet.date, timeRange(sheet), slot.task, name]);
+    for (const name of names) rows.push([sheet.title, sheetDate(sheet), sheetTime(sheet), slot.task, name]);
   }
   return `data:text/csv;charset=utf-8,${encodeURIComponent(rows.map((r) => r.map(cell).join(",")).join("\n"))}`;
 }
@@ -257,9 +259,9 @@ function MessageVolunteers({ siteId, sheet, onClose }) {
     <Modal title="Message volunteers" onClose={onClose}
       footer={
         <>
-          {error && <span className="error-text">{error}</span>}
-          <button className="btn" onClick={onClose}>{done ? "Close" : "Cancel"}</button>
-          {!done && <button className="btn btn-primary" disabled={busy || !body.trim()} onClick={send}>{busy ? "Sending…" : "Send email"}</button>}
+          {error ? <span className="error-text">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose}>{done ? "Close" : "Cancel"}</button>
+          {!done && <button type="button" className="btn btn-primary" disabled={busy || !body.trim()} onClick={send}>{busy ? "Sending…" : "Send email"}</button>}
         </>
       }>
       {done ? <p>{done}</p> : (
@@ -309,15 +311,15 @@ function SheetModal({ siteId, sheet, team, locations, onChange, onClose }) {
     <Modal title={sheet.title} onClose={onClose}
       footer={
         <>
-          {error && <span className="modal-footer-error">{error}</span>}
-          <button className="btn" onClick={onClose}>Close</button>
+          {error ? <span className="modal-footer-error">{error}</span> : null}
+          <button type="button" className="btn" onClick={onClose}>Close</button>
         </>
       }>
       <p className="muted">
-        {[team ? teamLabel(team) : "", sheet.game?.label && `For: ${sheet.game.label}`, formatDate(sheet.date), timeRange(sheet)].filter(Boolean).join(" · ")}
-        {place(sheet, locations).name && <>{" · "}<Place sheet={sheet} locations={locations} /></>}
+        {[team ? teamLabel(team) : "", sheet.game?.label && `For: ${sheet.game.label}`, formatDate(sheetDate(sheet)), sheetTime(sheet)].filter(Boolean).join(" · ")}
+        {place(sheet, locations).name ? <> · <Place sheet={sheet} locations={locations} /></> : null}
       </p>
-      {sheet.notes && <p className="signup-notes">{sheet.notes}</p>}
+      {sheet.notes ? <p className="signup-notes">{sheet.notes}</p> : null}
       <ul className="signup-slots">
         {sheet.slots.map((slot) => {
           const open = slot.needed - slot.filled;
@@ -328,11 +330,9 @@ function SheetModal({ siteId, sheet, team, locations, onChange, onClose }) {
                 <span className={open > 0 ? "pill pill-warn" : "pill pill-live"}>{open > 0 ? `${open} of ${slot.needed} open` : "Full"}</span>
                 <span className="signup-slot-action">
                   {slot.mine && !sheet.past && (
-                    <button className="btn btn-sm" disabled={!!busy} onClick={() => act(slot.slot_id, false)}>{busy === slot.slot_id ? "…" : "I can't make it"}</button>
+                    <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act(slot.slot_id, false)}>{busy === slot.slot_id ? "…" : "I can't make it"}</button>
                   )}
-                  {slot.can_sign_up && (
-                    <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(slot.slot_id, true)}>{busy === slot.slot_id ? "…" : "I'll do it"}</button>
-                  )}
+                  {slot.can_sign_up ? <button type="button" className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => act(slot.slot_id, true)}>{busy === slot.slot_id ? "…" : "I'll do it"}</button> : null}
                 </span>
               </div>
               {slot.volunteers.length > 0 && (
@@ -402,7 +402,7 @@ export default function Signups({ site }) {
         band={{
           site,
           note: !upcoming.length ? "No sign-ups coming up." : needed ? `${some(needed, "volunteer")} still needed.` : "Every spot is taken.",
-          actions: canManage && <button className="home-band-button solid" onClick={() => setEditing({ sheet: null })}>+ Sign-up</button>,
+          actions: canManage && <button type="button" className="home-band-button solid" onClick={() => setEditing({ sheet: null })}>+ Sign-up</button>,
           below: (
             <BandTabs label="Volunteer Sign-up" value={view} onChange={setView}
               tabs={[["upcoming", "Upcoming", "calendar", upcoming.length], ["past", "Past", "clock", past.length]]} />
@@ -430,9 +430,9 @@ export default function Signups({ site }) {
         emptyText={view === "past" ? "No past sign-ups." : canManage ? "No sign-ups coming up. Post one for snacks, the scorebook, or anything else the team needs." : "No sign-ups coming up."}
         footer={pager}
         columns={[
-          { label: "Date", render: (s) => <DateCell date={s.date} /> },
-          { label: "Time", render: (s) => <span className="one-line">{timeRange(s) || "—"}</span> },
-          { label: "Sign-up", lead: true, render: (s) => <span className="game-name"><strong>{s.title}</strong>{s.notes && <NoteIcon text={s.notes} />}</span> },
+          { label: "Date", render: (s) => <DateCell date={sheetDate(s)} /> },
+          { label: "Time", render: (s) => <span className="one-line">{sheetTime(s) || "—"}</span> },
+          { label: "Sign-up", lead: true, render: (s) => <span className="game-name"><strong>{s.title}</strong>{s.notes ? <NoteIcon text={s.notes} /> : null}</span> },
           { label: "Team", render: (s) => <span className="clip">{teamOf(s.team_id) ? teamLabel(teamOf(s.team_id)) : "—"}</span> },
           { label: "Where", render: (s) => <Place sheet={s} locations={data.locations} /> },
           { label: "Needed for", render: (s) => <span className="clip">{s.slots.map((slot) => slot.task).join(", ")}</span> },
@@ -449,23 +449,20 @@ export default function Signups({ site }) {
         ]}
         rowActions={(s) => (
           <>
-            {canHelp(s) && <button className="btn btn-sm btn-primary" onClick={() => setOpenId(s.sheet_id)}>Help</button>}
-            {s.can_manage && (
-              <>
+            {canHelp(s) && <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpenId(s.sheet_id)}>Help</button>}
+            {s.can_manage ? <>
                 <IconButton icon="edit" label="Edit sign-up" onClick={() => setEditing({ sheet: s })} />
                 {s.slots.some((slot) => slot.filled) && <IconButton icon="send" label="Message volunteers" onClick={() => setMessaging(s)} />}
                 <WithTooltip label="Download CSV">
                   <a className="icon-button" aria-label="Download CSV" href={csvHref(s)} download={`${s.title || "sign-up"} volunteers.csv`}><Icon name="download" /></a>
                 </WithTooltip>
                 <IconButton icon="trash" label="Delete sign-up" className="danger" onClick={() => { setDeleteError(""); setDeleting(s); }} />
-              </>
-            )}
+              </> : null}
           </>
         )}
       />
       {opened && <SheetModal siteId={siteId} sheet={opened} team={teamOf(opened.team_id)} locations={data.locations} onChange={replace} onClose={() => setOpenId("")} />}
-      {editing && (
-        <SheetEditor
+      {editing ? <SheetEditor
           siteId={siteId}
           data={data}
           sheet={editing.sheet}
@@ -475,11 +472,9 @@ export default function Signups({ site }) {
             replace(sheet);
             setEditing(null);
           }}
-        />
-      )}
-      {messaging && <MessageVolunteers siteId={siteId} sheet={messaging} onClose={() => setMessaging(null)} />}
-      {deleting && (
-        <ConfirmModal
+        /> : null}
+      {messaging ? <MessageVolunteers siteId={siteId} sheet={messaging} onClose={() => setMessaging(null)} /> : null}
+      {deleting ? <ConfirmModal
           title="Delete sign-up"
           message={`“${deleting.title}” and everyone signed up for it will be removed. This can't be undone.`}
           error={deleteError}
@@ -493,8 +488,7 @@ export default function Signups({ site }) {
               setDeleteError(e.message);
             }
           }}
-        />
-      )}
+        /> : null}
     </>
   );
 }

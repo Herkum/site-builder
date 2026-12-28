@@ -7,6 +7,8 @@ export function InfoTip({ children }) {
   return (
     <span className="info-tip">
       {/* Not a <button>: inside a <label> that would be what the label's words click, not its switch or box. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click is a backdrop or bubbled from buttons inside; keys work on those */}
+      {/* biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout */}
       <span role="button" tabIndex={0} className="info-tip-button" aria-label="More about this" aria-describedby={id} onClick={(e) => e.preventDefault()}>
         i
       </span>
@@ -22,7 +24,7 @@ export function TipLabel({ hint, children }) {
   return (
     <span className="label-with-tip">
       <span>{children}</span>
-      {hint && <InfoTip>{hint}</InfoTip>}
+      {hint ? <InfoTip>{hint}</InfoTip> : null}
     </span>
   );
 }

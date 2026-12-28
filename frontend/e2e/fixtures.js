@@ -5,6 +5,7 @@ import { test as base, expect } from "@playwright/test";
 import { PEOPLE, homeToolLabels, savedClub, screen, signIn } from "./support.js";
 
 export const test = base.extend({
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a fixture's first parameter to destructure
   // eslint-disable-next-line no-empty-pattern
   club: async ({}, provide) => provide(savedClub()),
   as: async ({ page, club }, provide) => {
@@ -17,6 +18,7 @@ export const test = base.extend({
   open: async ({ page, club }, provide) => {
     await provide(async (slug, action) => {
       await page.goto(screen(club.siteId, slug, action));
+      // biome-ignore lint/suspicious/noPlaywrightNetworkidle: each screen fills from several API calls; specs read it right after
       await page.waitForLoadState("networkidle");
       return page;
     });

@@ -9,6 +9,8 @@ from botocore.exceptions import ClientError
 import common
 from common import db
 
+api = common.Api(__name__)
+
 # Presigned URLs need SigV4 and the bucket's region (see backend/CLAUDE.md, Gotchas).
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"], config=Config(signature_version="s3v4"))
 
@@ -210,11 +212,12 @@ def _download(f, access, body, email):
     return common.json_response(200, {"url": url, "filename": filename})
 
 
-def _purge(now=None):
+@api.job("purge_files")
+def purge(event):
     """Daily: erase deleted files (every S3 version) once they have been
     deleted longer than the club's Club Info `file_retention_days`. The row
     stays as `purged` and FileLog keeps the history."""
-    now = now or common.now_ms()
+    now = common.now_ms()
     purged = 0
     kwargs = {}
     while True:
@@ -267,77 +270,89 @@ def _erase(key):
         kwargs = {"KeyMarker": page.get("NextKeyMarker"), "VersionIdMarker": page.get("NextVersionIdMarker")}
 
 
-@common.audited
-def handler(event, context):
-    if event.get("purge_files") is True and "requestContext" not in event:
-        return _purge()
-    email = common.caller_email(event)
-    if not email:
-        return common.json_response(401, {"error": "unauthorized"})
+# Both owners have the same routes: .../players/{player_id}/files and
+# .../families/{family_id}/files.
+def _route(method, rest=""):
+    def add(fn):
+        for owner in ("players/{player_id}", "families/{family_id}"):
+            api.route(f"{method} /sites/{{site_id}}/{owner}/files{rest}", who=_viewer)(fn)
+        return fn
+    return add
 
-    method = event["requestContext"]["http"]["method"]
-    params = event.get("pathParameters") or {}
-    site_id, file_id = params.get("site_id"), params.get("file_id")
-    # The owner: a player or a family (by route).
-    field, table = ("family_id", db.families) if params.get("family_id") else ("player_id", db.players)
-    owner_id = params.get(field)
-    is_download = event.get("routeKey", "").endswith("/download")
 
-    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if site_id else None
-    owner = table.get_item(Key={"site_id": site_id, field: owner_id}).get("Item") if site and owner_id else None
-    if owner and field == "player_id":
-        owner["_rows"] = common.person_rows(db.players, site_id, common.person_of(owner)) or [owner]
-    owner_ids = [r["player_id"] for r in owner["_rows"]] if owner and field == "player_id" else [owner_id]
-    access = _access(site, email, field, owner) if owner else None
-    # No access looks the same as no such player or family.
-    if access is None:
-        return common.json_response(404, {"error": "not found"})
+def _viewer(req):
+    """`who`: someone who may see this player's or family's files, and as
+    what (`req.access`, _access). No access looks the same as no such player
+    or family. Sets `req.field` (the owner's id field) and `req.owner_ids`
+    (all of a person's player rows)."""
+    site = common.club_exists(req)
+    req.field, table = ("family_id", db.families) if req.params.get("family_id") else ("player_id", db.players)
+    owner = req.get_or_404(table, **{req.field: req.params.get(req.field)})
+    req.owner_ids = [owner[req.field]]
+    if req.field == "player_id":
+        owner["_rows"] = common.person_rows(db.players, req.site_id, common.person_of(owner)) or [owner]
+        req.owner_ids = [r["player_id"] for r in owner["_rows"]]
+    req.access = _access(site, req.email, req.field, owner)
+    if req.access is None:
+        raise common.NotFound()
+    return site
 
-    if not file_id:
-        if method == "GET":
-            return _list(field, owner_ids, access)
-        if method == "POST":
-            body = common.json_body(event)
-            if access == "viewer" or (access == "parent" and body.get("file_id")):
-                return common.json_response(403, {"error": "Only admins can replace files. Parents may add new files."})
-            return _start_upload(site_id, field, owner_id, body, email)
-        return common.json_response(400, {"error": "unsupported request"})
 
-    f = db.player_files.get_item(Key={"site_id": site_id, "file_id": file_id}).get("Item")
-    if not f or f.get(field) not in owner_ids:
-        return common.json_response(404, {"error": "not found"})
-    if access == "parent" and f.get("status") == "uploading" and f.get("created_by") == email:
-        if method == "PUT" and common.json_body(event).get("confirm") is True:
-            return _confirm_upload(f, email, access)
-    if access != "admin" and f.get("status") != "ready":
-        return common.json_response(404, {"error": "not found"})
+def _file(req):
+    """The file; anyone but admins sees only ready ones, and a parent the one
+    they're still uploading."""
+    f = req.get_or_404(db.player_files, file_id=req.params.get("file_id"))
+    own_upload = req.access == "parent" and f.get("status") == "uploading" and f.get("created_by") == req.email
+    confirming = req.method == "PUT" and own_upload and req.body.get("confirm") is True
+    if f.get(req.field) not in req.owner_ids or (req.access != "admin" and f.get("status") != "ready" and not confirming):
+        raise common.NotFound()
+    if req.access != "admin" and req.method in ("PUT", "DELETE") and not confirming:
+        raise common.Forbidden("Only Club Managers can change files.")
+    return f
 
-    if method == "POST" and is_download:
-        return _download(f, access, common.json_body(event), email)
-    if access != "admin":
-        return common.json_response(403, {"error": "Only Club Managers can change files."})
 
-    if method == "PUT":
-        body = common.json_body(event)
-        if body.get("confirm") is True:
-            return _confirm_upload(f, email, access)
-        if "name" in body and f.get("status") == "ready":
-            name = str(body.get("name") or "").strip()[:NAME_LIMIT]
-            if not name:
-                return common.json_response(400, {"error": "Give the file a name."})
-            f["name"] = name
-            f.update(updated_at=common.now_ms(), updated_by=email)
-            _log(f, "renamed", email, f.get("version_id", ""), commit=True)
-            return common.json_response(200, _view(f, "admin"))
-        return common.json_response(400, {"error": "unsupported request"})
+@_route("GET")
+def list_files(req):
+    return _list(req.field, req.owner_ids, req.access)
 
-    if method == "DELETE":
-        if f.get("status") != "ready":
-            return common.json_response(404, {"error": "not found"})
-        # A delete marker: the versions stay, for admins and the log.
-        s3.delete_object(Bucket=common.FILES_BUCKET, Key=_key(f))
-        f.update({"status": "deleted", "deleted_at": common.now_ms(), "deleted_by": email})
-        _log(f, "deleted", email, f.get("version_id", ""), commit=True)
-        return common.json_response(204, {})
 
-    return common.json_response(400, {"error": "unsupported request"})
+@_route("POST")
+def start_upload(req):
+    if req.access == "viewer" or (req.access == "parent" and req.body.get("file_id")):
+        raise common.Forbidden("Only admins can replace files. Parents may add new files.")
+    return _start_upload(req.site_id, req.field, req.params[req.field], req.body, req.email)
+
+
+@_route("PUT", "/{file_id}")
+def update(req):
+    f, body = _file(req), req.body
+    if body.get("confirm") is True:
+        return _confirm_upload(f, req.email, req.access)
+    if "name" not in body or f.get("status") != "ready":
+        raise common.Bad("unsupported request")
+    name = str(body.get("name") or "").strip()[:NAME_LIMIT]
+    if not name:
+        raise common.Bad("Give the file a name.")
+    f.update(name=name, updated_at=common.now_ms(), updated_by=req.email)
+    _log(f, "renamed", req.email, f.get("version_id", ""), commit=True)
+    return 200, _view(f, "admin")
+
+
+@_route("DELETE", "/{file_id}")
+def delete(req):
+    f = _file(req)
+    if f.get("status") != "ready":
+        raise common.NotFound()
+    # A delete marker: the versions stay, for admins and the log.
+    s3.delete_object(Bucket=common.FILES_BUCKET, Key=_key(f))
+    f.update({"status": "deleted", "deleted_at": common.now_ms(), "deleted_by": req.email})
+    _log(f, "deleted", req.email, f.get("version_id", ""), commit=True)
+    return 204, {}
+
+
+@_route("POST", "/{file_id}/download")
+def download(req):
+    return _download(_file(req), req.access, req.body, req.email)
+
+
+handler = api

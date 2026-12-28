@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { dollars } from "./Billing.jsx";
-import { ImageField } from "./Fields.jsx";
-import { ScreenBar } from "./TopBar.jsx";
+import { api, clubRow, dollars, formatDate, localDate, localRow, setClubZone, timeRange } from "../common.js";
+import { ImageField, ScreenBar } from "./ui.js";
 
 // A Sponsor's own sponsorships (#/sites/<id>/sponsor/sponsorship; the
 // sponsors Lambda's sponsorship.py). Only theirs: level, dates, what they
@@ -13,6 +11,7 @@ export default function MySponsorship({ siteId }) {
   const [data, setData] = useState(null);
   const [site, setSite] = useState({ site_id: siteId, name: "" });
   const [error, setError] = useState("");
+  setClubZone(site.info?.timezone); // times show in the browser's zone (format.js)
   useEffect(() => {
     api.getSponsorship(siteId).then(setData, (e) => setError(e.message));
     api.listSites().then((clubs) => setSite(clubs.find((c) => c.site_id === siteId) || { site_id: siteId }), () => {});
@@ -50,7 +49,7 @@ function Sponsorship({ siteId, sponsor, onSaved }) {
         {when ? ` · ${when}` : ""}
         {!sponsor.approved && " · not on the website until the club approves it"}
       </p>
-      {level.description && <p className="muted">{level.description}</p>}
+      {level.description ? <p className="muted">{level.description}</p> : null}
       {level.benefits?.length > 0 && <ul>{level.benefits.map((b) => <li key={b}>{b}</li>)}</ul>}
       <Listing siteId={siteId} sponsor={sponsor} onSaved={onSaved} />
       <Message siteId={siteId} sponsor={sponsor} limit={level.message_limit} onSaved={onSaved} />
@@ -69,7 +68,7 @@ function Sponsorship({ siteId, sponsor, onSaved }) {
   );
 }
 
-function useSave(siteId, sponsor, onSaved) {
+function useSave(onSaved) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function save(send) {
@@ -91,7 +90,7 @@ function useSave(siteId, sponsor, onSaved) {
 function Listing({ siteId, sponsor, onSaved }) {
   const shown = sponsor.listing_pending || sponsor;
   const [draft, setDraft] = useState({ name: shown.name || "", logo: shown.logo || "", website: shown.website || "" });
-  const { busy, error, save } = useSave(siteId, sponsor, onSaved);
+  const { busy, error, save } = useSave(onSaved);
   return (
     <form className="sponsorship-part" onSubmit={(e) => { e.preventDefault(); save(() => api.updateSponsorship(siteId, sponsor.sponsor_id, draft)); }}>
       <h2>Name, logo and link <Status pending={sponsor.listing_pending} rejected={sponsor.listing_rejected} approvedText={sponsor.approved ? "On the website" : ""} /></h2>
@@ -99,15 +98,15 @@ function Listing({ siteId, sponsor, onSaved }) {
       <label className="field"><span>Name to show</span><input value={draft.name} maxLength={100} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
       <label className="field"><span>Website</span><input value={draft.website} placeholder="https://" maxLength={500} onChange={(e) => setDraft({ ...draft, website: e.target.value })} /></label>
       <div className="field"><span>Logo</span><ImageField field={{ uploadOnly: true }} value={draft.logo} onChange={(logo) => setDraft({ ...draft, logo })} /></div>
-      {error && <p role="alert" className="error-text">{error}</p>}
-      <button className="btn btn-primary" disabled={busy}>{busy ? "Sending…" : "Send for approval"}</button>
+      {error ? <p role="alert" className="error-text">{error}</p> : null}
+      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Sending…" : "Send for approval"}</button>
     </form>
   );
 }
 
 function Message({ siteId, sponsor, limit, onSaved }) {
   const [text, setText] = useState("");
-  const { busy, error, save } = useSave(siteId, sponsor, onSaved);
+  const { busy, error, save } = useSave(onSaved);
   const max = Number(limit) || 1000;
   async function send(e) {
     e.preventDefault();
@@ -116,7 +115,7 @@ function Message({ siteId, sponsor, limit, onSaved }) {
   return (
     <form className="sponsorship-part" onSubmit={send}>
       <h2>Message <Status pending={sponsor.message_pending} rejected={sponsor.message_rejected} approvedText={sponsor.message ? "On the website" : ""} /></h2>
-      {sponsor.message && <blockquote>{sponsor.message}</blockquote>}
+      {sponsor.message ? <blockquote>{sponsor.message}</blockquote> : null}
       {sponsor.message_pending ? (
         <p className="small">Sent: “{sponsor.message_pending.text}”. A message can't be changed once sent.</p>
       ) : (
@@ -125,24 +124,25 @@ function Message({ siteId, sponsor, limit, onSaved }) {
             <span>{sponsor.message ? "A new message" : "Your message"} <span className="muted small">(up to {max} characters; final once sent)</span></span>
             <textarea rows={3} maxLength={max} value={text} onChange={(e) => setText(e.target.value)} />
           </label>
-          {error && <p role="alert" className="error-text">{error}</p>}
-          <button className="btn btn-primary" disabled={busy || !text.trim()}>Send for approval</button>
+          {error ? <p role="alert" className="error-text">{error}</p> : null}
+          <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>Send for approval</button>
         </>
       )}
     </form>
   );
 }
 
-const EMPTY_EVENT = { title: "", date: "", time: "", end_time: "", details: "", link: "" };
+// Typed in the browser's zone (localRow marks it), saved in the club's.
+const EMPTY_EVENT = localRow({ title: "", date: "", time: "", end_time: "", details: "", link: "" });
 const EVENT_STATUS = { pending: "Waiting for approval", approved: "On the club's schedule", rejected: "Not approved" };
 
 function Events({ siteId, sponsor, limit, onSaved }) {
   const [draft, setDraft] = useState(EMPTY_EVENT);
-  const { busy, error, save } = useSave(siteId, sponsor, onSaved);
+  const { busy, error, save } = useSave(onSaved);
   const set = (key) => (e) => setDraft({ ...draft, [key]: e.target.value });
   async function post(e) {
     e.preventDefault();
-    if (await save(() => api.postSponsorEvent(siteId, sponsor.sponsor_id, draft))) setDraft(EMPTY_EVENT);
+    if (await save(() => api.postSponsorEvent(siteId, sponsor.sponsor_id, clubRow(draft)))) setDraft(EMPTY_EVENT);
   }
   return (
     <form className="sponsorship-part" onSubmit={post}>
@@ -153,7 +153,7 @@ function Events({ siteId, sponsor, limit, onSaved }) {
           <tbody>
             {sponsor.events.map((ev) => (
               <tr key={ev.event_id}>
-                <td>{ev.title}</td><td>{ev.date}{ev.time ? ` ${ev.time}` : ""}</td>
+                <td>{ev.title}</td><td>{formatDate(localDate(ev))}{ev.time ? ` ${timeRange(ev)}` : ""}</td>
                 <td>{EVENT_STATUS[ev.status]}{ev.reason ? `: ${ev.reason}` : ""}</td>
               </tr>
             ))}
@@ -169,8 +169,8 @@ function Events({ siteId, sponsor, limit, onSaved }) {
       </div>
       <label className="field"><span>Details</span><textarea rows={2} maxLength={1000} value={draft.details} onChange={set("details")} /></label>
       <label className="field"><span>More info link</span><input value={draft.link} placeholder="https://" onChange={set("link")} /></label>
-      {error && <p role="alert" className="error-text">{error}</p>}
-      <button className="btn btn-primary" disabled={busy || !draft.title.trim() || !draft.date}>Post for approval</button>
+      {error ? <p role="alert" className="error-text">{error}</p> : null}
+      <button type="submit" className="btn btn-primary" disabled={busy || !draft.title.trim() || !draft.date}>Post for approval</button>
     </form>
   );
 }

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": {
+    "includes": [
+      "src/**/*.{js,jsx}",
+      "scripts/**/*.js",
+      "dev/**/*.js",
+      "e2e/**/*.{js,mjs}",
+      "*.js"
+    ]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "a11y": {
+        "noAutofocus": "warn",
+        "noLabelWithoutControl": "warn",
+        "noNoninteractiveElementToInteractiveRole": "warn",
+        "noNoninteractiveTabindex": "warn",
+        "noStaticElementInteractions": "warn",
+        "noSvgWithoutTitle": "warn",
+        "useAriaPropsSupportedByRole": "warn",
+        "useButtonType": "warn",
+        "useFocusableInteractive": "warn",
+        "useKeyWithClickEvents": "warn",
+        "useMediaCaption": "warn",
+        "useSemanticElements": "warn",
+        "useValidAriaRole": {
+          "level": "warn",
+          "options": {
+            "ignoreNonDom": true
+          }
+        }
+      },
+      "complexity": "warn",
+      "correctness": "warn",
+      "performance": "warn",
+      "security": "warn",
+      "suspicious": "warn",
+      "style": "warn"
+    }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noTernary": "off",
+            "noNestedTernary": "off",
+            "noJsxLiterals": "off",
+            "noMagicNumbers": "off",
+            "useNamingConvention": "off",
+            "useBlockStatements": "off",
+            "noDefaultExport": "off",
+            "noImplicitBoolean": "off",
+            "useFilenamingConvention": "off",
+            "useExportsLast": "off",
+            "noExcessiveLinesPerFile": "off",
+            "noContinue": "off",
+            "noInlineStyles": "off",
+            "noProcessEnv": "off",
+            "useUnicodeRegex": "off",
+            "useNamedCaptureGroup": "off",
+            "useExplicitLengthCheck": "off",
+            "noNegationElse": "off",
+            "noIncrementDecrement": "off",
+            "useNumericSeparators": "off",
+            "noParameterAssign": "off",
+            "useDestructuring": "off",
+            "noExportedImports": "off",
+            "useComponentExportOnlyModules": "off",
+            "useConsistentTestIt": "off",
+            "useGlobalThis": "off",
+            "useConsistentCurlyBraces": "off"
+          },
+          "complexity": {
+            "noExcessiveCognitiveComplexity": "off",
+            "noExcessiveLinesPerFunction": "off",
+            "useSimplifiedLogicExpression": "off",
+            "noUselessStringConcat": "off",
+            "useMaxParams": "off",
+            "noImplicitCoercions": "off",
+            "noForEach": "off"
+          },
+          "correctness": {
+            "noNodejsModules": "off",
+            "noProcessGlobal": "off",
+            "noUndeclaredDependencies": "off",
+            "useImportExtensions": "off",
+            "noEmptyPattern": "warn",
+            "useExhaustiveDependencies": "warn",
+            "noReactNativeRawText": "off",
+            "noSolidDestructuredProps": "off",
+            "useQwikValidLexicalScope": "off",
+            "useImageSize": "off"
+          },
+          "performance": {
+            "noBarrelFile": "off",
+            "noReExportAll": "off",
+            "noNamespaceImport": "off",
+            "useSolidForComponent": "off",
+            "noImgElement": "off",
+            "noJsxPropsBind": "off"
+          },
+          "security": {
+            "noSecrets": "off"
+          },
+          "suspicious": {
+            "noConsole": "off",
+            "noBitwiseOperators": "off",
+            "noArrayIndexKey": "warn",
+            "noAssignInExpressions": "warn",
+            "noShadowRestrictedNames": "warn",
+            "useIterableCallbackReturn": "warn",
+            "noReactSpecificProps": "off",
+            "useExpect": "off",
+            "noFocusedTests": "off",
+            "noSkippedTests": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "e2e/**",
+        "scripts/**"
+      ],
+      "linter": {
+        "rules": {
+          "performance": {
+            "useTopLevelRegex": "off"
+          }
+        }
+      }
+    }
+  ]
+}

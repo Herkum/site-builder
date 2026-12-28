@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { publishedUrl } from "../../api.js";
-import { IconButton } from "../Icons.jsx";
+import { publishedUrl } from "../../common.js";
+import { IconButton } from "../ui.js";
 
 // The top bar's ⋯: the site's address, Help, and (canPublish) Unpublish.
 export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
@@ -10,24 +10,23 @@ export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
   useEffect(() => {
     if (!open) return;
     const close = (e) => box.current && !box.current.contains(e.target) && setOpen(false);
-    const escape = (e) => e.key === "Escape" && setOpen(false);
+    const onEscape = (e) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", onEscape);
     return () => {
       document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", onEscape);
     };
   }, [open]);
   const url = publishedUrl(site);
   return (
     <div className="publish-menu" ref={box}>
       <IconButton icon="more" label="Address, help and more" aria-expanded={open} onClick={() => setOpen(!open)} />
-      {open && (
-        <div className="publish-menu-list" role="menu">
+      {open ? <div className="publish-menu-list" role="menu">
           <p className="muted small">
             {site.published_at ? "Live at" : "Will be live at"} <code>{url}</code>
           </p>
-          <button
+          <button type="button"
             role="menuitem"
             onClick={() => {
               navigator.clipboard?.writeText(url).then(() => setCopied(true), () => {});
@@ -40,7 +39,7 @@ export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
             Schedule, news, staff, and Club Info changes update the live site by themselves. Pages and style go live when you
             Publish.
           </p>
-          <button
+          <button type="button"
             role="menuitem"
             onClick={() => {
               setOpen(false);
@@ -49,8 +48,7 @@ export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
           >
             Help
           </button>
-          {canPublish && site.published_at && (
-            <button
+          {canPublish && site.published_at ? <button type="button"
               role="menuitem"
               className="danger"
               onClick={() => {
@@ -59,10 +57,8 @@ export default function PublishMenu({ site, canPublish, onHelp, onUnpublish }) {
               }}
             >
               Unpublish website…
-            </button>
-          )}
-        </div>
-      )}
+            </button> : null}
+        </div> : null}
     </div>
   );
 }

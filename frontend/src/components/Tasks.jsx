@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api.js";
-import { lastFirst } from "../mail.js";
-import { money } from "../registration.js";
-import { ACTIONS, WORKSPACES, workspaceHref } from "../workspaces.js";
-import { DateCell } from "./ClubSections.jsx";
-import { some } from "./HomeLook.jsx";
-import { IconButton } from "./Icons.jsx";
-import { usePages } from "./Pager.jsx";
-import RecordSection from "./RecordSection.jsx";
+import { ACTIONS, WORKSPACES, api, lastFirst, money, workspaceHref } from "../common.js";
+import { DateCell, IconButton, RecordSection, some, usePages } from "./ui.js";
 
 // Tasks (the tasks Lambda): what needs someone's action, worked out from
 // club data on every load. A task goes away once it's done; there's nothing
@@ -107,12 +100,12 @@ export default function Tasks({ site, roles }) {
           render: (t) => (
             <span className="game-name">
               <span className="clip">{t.detail || "—"}</span>
-              {t.pending_family && <span className="pill pill-warn">Family not approved</span>}
-              {t.spots != null && <span className="pill">{t.spots} open</span>}
+              {t.pending_family ? <span className="pill pill-warn">Family not approved</span> : null}
+              {t.spots !== null && t.spots !== undefined && <span className="pill">{t.spots} open</span>}
             </span>
           ),
         },
-        { label: "Amount", num: true, render: (t) => (t.amount_cents != null ? <strong>{money(t.amount_cents)}</strong> : "—") },
+        { label: "Amount", num: true, render: (t) => (t.amount_cents !== null && t.amount_cents !== undefined ? <strong>{money(t.amount_cents)}</strong> : "—") },
       ]}
       rowActions={(t) => {
         const action = kindOf(t)?.action;
@@ -129,7 +122,7 @@ export default function Tasks({ site, roles }) {
             )}
             {t.kind === "sponsor_review" && (
               <>
-                {t.photo && <a className="btn btn-sm" href={t.photo} target="_blank" rel="noreferrer">View logo</a>}
+                {t.photo ? <a className="btn btn-sm" href={t.photo} target="_blank" rel="noreferrer">View logo</a> : null}
                 <IconButton icon="check" label="Approve" disabled={!!busy} onClick={() => approve(t)} />
                 <IconButton icon="x" label="Reject" className="danger" disabled={!!busy} onClick={() => approve(t, "reject")} />
               </>

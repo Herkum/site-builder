@@ -1,9 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api } from "../api.js";
-import { MY_CLUBS, clubPriceCents } from "../buying.js";
-import { currentEmail, logout } from "../auth.js";
+import { MY_CLUBS, WORKSPACES, api, clubPriceCents, clubRoles, currentEmail, logout, rolesOf, workspaceHref } from "../common.js";
 import { Icon } from "./Icons.jsx";
-import { WORKSPACES, clubRoles, rolesOf, workspaceHref } from "../workspaces.js";
 
 // The bar at the top of Home and of every screen but Web Builder, which has
 // tools of its own there: the club menu, then the account menu.
@@ -17,18 +14,18 @@ function Menu({ label, className = "", align = "left", children }) {
   useEffect(() => {
     if (!open) return;
     const outside = (e) => !ref.current.contains(e.target) && setOpen(false);
-    const escape = (e) => {
+    const onEscape = (e) => {
       if (e.key !== "Escape") return;
       setOpen(false);
       ref.current.querySelector("button").focus();
     };
     document.addEventListener("mousedown", outside);
     document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", onEscape);
     return () => {
       document.removeEventListener("mousedown", outside);
       document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", onEscape);
     };
   }, [open]);
   return (
@@ -37,6 +34,8 @@ function Menu({ label, className = "", align = "left", children }) {
         {label}
         <Icon name="chevron" />
       </button>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click is a backdrop or bubbled from buttons inside; keys work on those */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing) */}
       <div id={id} className={`home-menu-list ${align}`} hidden={!open} onClick={() => setOpen(false)}>
         {children}
       </div>
@@ -93,18 +92,16 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
         <div className="home-topbar-club">
           <div className="logo-mark small" role="img" aria-label="Site Builder" />
           {mine ? <ClubSwitcher sites={sites} site={mine} onChoose={onChoose} /> : <strong className="home-club-name">{site?.name || "Site Builder"}</strong>}
-          {task && (
-            <>
+          {task ? <>
               <a className="btn home-button" href="#/" aria-label="Home">
                 <Icon name="home" />
                 <span>Home</span>
               </a>
               <div className="task-title">
                 <strong>{task.name}</strong>
-                {task.role && <span className="muted small">{task.role}</span>}
+                {task.role ? <span className="muted small">{task.role}</span> : null}
               </div>
-            </>
-          )}
+            </> : null}
         </div>
         <Menu
           align="right"
@@ -116,9 +113,9 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
             </>
           }
         >
-          {staffRole && <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a>}
+          {staffRole ? <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a> : null}
           {clubPriceCents() > 0 && sites?.some((s) => rolesOf(s).includes("club_manager")) && <a href={MY_CLUBS}>My Clubs</a>}
-          {platform && <a href="#/platform">Platform</a>}
+          {platform ? <a href="#/platform">Platform</a> : null}
           <button type="button" onClick={logout}>Sign out</button>
         </Menu>
       </div>
@@ -133,8 +130,10 @@ export function ScreenBar({ site, name, role }) {
   const [sites, setSites] = useState(null);
   const [platform, setPlatform] = useState(false);
   useEffect(() => {
-    api.listSites().then(setSites, () => {});
-    api.getPlatformClubs().then(() => setPlatform(true), () => {});
+    api.listSitesAndMe().then((me) => {
+      setSites(me.clubs);
+      setPlatform(me.platform_admin === true);
+    }, () => {});
   }, []);
   function choose(id) {
     rememberClub(id);

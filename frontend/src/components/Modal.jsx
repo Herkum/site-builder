@@ -17,6 +17,7 @@ export function Modal({ title, children, onClose, footer, wide = false, classNam
   }, []);
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the click is a backdrop or bubbled from buttons inside; keys work on those
     <dialog
       ref={ref}
       className={["modal", wide && "modal-wide", className].filter(Boolean).join(" ")}
@@ -36,7 +37,7 @@ export function Modal({ title, children, onClose, footer, wide = false, classNam
         <h2>{title}</h2>
         {children}
       </div>
-      {footer && <div className="modal-footer">{footer}</div>}
+      {footer ? <div className="modal-footer">{footer}</div> : null}
     </dialog>
   );
 }
@@ -49,17 +50,18 @@ export function ConfirmModal({ title, message, confirmLabel = "Delete", busy, er
       busy={busy}
       footer={
         <>
-          <button className="btn" onClick={onClose} disabled={busy}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn btn-danger" onClick={onConfirm} disabled={busy}>
+          <button type="button" className="btn btn-danger" onClick={onConfirm} disabled={busy}>
+            {/* biome-ignore lint/suspicious/noLeakedRender: text either way, never a stray 0 */}
             {busy ? "Working…" : confirmLabel}
           </button>
         </>
       }
     >
       <p>{message}</p>
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : null}
     </Modal>
   );
 }

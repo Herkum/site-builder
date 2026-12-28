@@ -21,9 +21,9 @@ export function usePages(items, reset, first = 10) {
           {[10, 25, 50].map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
       </label>
-      <button className="btn btn-sm" disabled={page === 0} onClick={() => go(page - 1)}>‹ Previous</button>
+      <button type="button" className="btn btn-sm" disabled={page === 0} onClick={() => go(page - 1)}>‹ Previous</button>
       <span className="small">Page {page + 1} of {pages}</span>
-      <button className="btn btn-sm" disabled={page >= pages - 1} onClick={() => go(page + 1)}>Next ›</button>
+      <button type="button" className="btn btn-sm" disabled={page >= pages - 1} onClick={() => go(page + 1)}>Next ›</button>
     </div>
   );
   return [items.slice(page * size, (page + 1) * size), pager];

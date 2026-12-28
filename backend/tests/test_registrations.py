@@ -211,7 +211,7 @@ class RegistrationTest(unittest.TestCase):
     def test_admins_save_an_older_programs_form(self):
         """Settings an older program lacks, sent as their defaults, aren't a change."""
         sid, team, other, sam, program, *_ = self.club()
-        body = dict(capacity=0, schedule="", divisions=program["divisions"], fee_cents=20000)
+        body = {"capacity": 0, "schedule": "", "divisions": program["divisions"], "fee_cents": 20000}
         put = lambda b: self.call("PUT", "/sites/{site_id}/programs/{program_id}", site_id=sid,  # noqa: E731
                                   program_id=program["program_id"], body=b)
         self.assertEqual(put(body)[0], 200)
@@ -264,7 +264,7 @@ class RegistrationTest(unittest.TestCase):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         self.billing = th.load_handler("billing")
         pid = program["program_id"]
-        ledger = lambda: [e for e in self.tables["Ledger"].items.values()]  # noqa: E731
+        ledger = lambda: list(self.tables["Ledger"].items.values())  # noqa: E731
         rid = self.register(sid, program_id=pid, division_id=u14, player_id=sam["player_id"])[1]["registration_id"]
         self.assertEqual(ledger(), [])  # nothing until accepted
         reg = self.decide(sid, rid, status="accepted")[1]
@@ -436,7 +436,7 @@ class RegistrationTest(unittest.TestCase):
         mine = next(p for p in view["programs"] if p["program_id"] == pid)
         self.assertEqual((len(mine["waivers"]), len(mine["questions"]), mine["donation"], view["online"]), (1, 3, None, True))
         # Submitting: waivers signed, required answers, a valid code.
-        base = dict(program_id=pid, division_id=u14, player_id=sam["player_id"])
+        base = {"program_id": pid, "division_id": u14, "player_id": sam["player_id"]}
         sign = [{"waiver_id": wid, "agreed": True, "signed_name": "Dan Parent"}]
         self.assertIn("sign", self.register(sid, **base, answers={shirt: "M"})[1]["error"])
         self.assertIn("Shirt size", self.register(sid, **base, waivers=sign)[1]["error"])
@@ -477,7 +477,7 @@ class RegistrationTest(unittest.TestCase):
         # The second checkout can't record a second payment for the registration.
         row = self.tables["Payments"].items[(sid, second["payment_id"])]
         self.assertEqual(self.billing.record_payment(site, row, "4242", th.DAN)["status"], "canceled")
-        entries = sorted(((e["kind"], e["amount_cents"]) for e in self.tables["Ledger"].items.values()))
+        entries = sorted((e["kind"], e["amount_cents"]) for e in self.tables["Ledger"].items.values())
         self.assertEqual(entries, [("donation", 2500), ("payment", 13500)])
         # Once: no second Pay now; accepting bills the fee, which the payment covers.
         view = self.call("GET", "/sites/{site_id}/family/registrations", user=th.DAN, site_id=sid)[1]
@@ -811,7 +811,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertNotIn("555-0199", json.dumps(row))
         # Admins only.
         self.add_staff(sid, "mgr@example.com", "club_manager")
-        e2 = th.event("GET", user="mgr@example.com", site_id=sid)
+        e2 = th.event("GET", user="mgr@example.com", site_id=sid) | {"routeKey": "GET /sites/{site_id}/audit"}
         self.assertEqual(audit.handler(e2, None)["statusCode"], 403)
 
     def test_email_and_text_rules_and_choices_per_contact(self):

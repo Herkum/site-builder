@@ -1,6 +1,9 @@
 // Cognito Hosted UI with Authorization Code + PKCE (no client secret), as
 // basketball-website's, with the ?code= callback on the root URL.
 
+const BASE64_PADDING_RE = /[=]+$/;
+const ADMIN_LOGIN_RE = /^\/admin\/login\/?$/;
+
 const config = () => window.APP_CONFIG;
 
 // The sign-in (and a dev impersonation) is in localStorage, so tabs opened
@@ -12,7 +15,7 @@ const store = globalThis.localStorage;
 function base64UrlEncode(bytes) {
   let binary = "";
   for (const b of new Uint8Array(bytes)) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(BASE64_PADDING_RE, "");
 }
 
 async function sha256Base64Url(input) {
@@ -64,7 +67,7 @@ export const signInProviders = () =>
 // https://<domain>/admin/login: the Platform Admin sign-in. CloudFront serves
 // the app there (infra/s3_app.tf `app_paths`; Vite does in dev); it shows
 // Platform's sign-in and comes back to #/platform.
-export const atAdminLogin = () => /^\/admin\/login\/?$/.test(window.location.pathname);
+export const atAdminLogin = () => ADMIN_LOGIN_RE.test(window.location.pathname);
 
 export async function startLogin(provider) {
   const verifier = randomText();
@@ -181,7 +184,7 @@ export function onTokenChange(onChange) {
 export function logout() {
   // Our own pass (common/session.py): Cognito has no sign-in to end.
   const ours = tokenClaims().iss === "site-builder";
-  TOKEN_KEYS.forEach((k) => store.removeItem(k));
+  TOKEN_KEYS.forEach((k) => { store.removeItem(k); });
   sessionStorage.clear();
   if (ours) {
     window.history.replaceState(null, "", window.location.pathname);

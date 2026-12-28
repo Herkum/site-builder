@@ -1,8 +1,7 @@
-import { clubTimeZone } from "../clubTimeZones.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { clubTimeZone, withLevelDates } from "../common.js";
 import { albumPages, renderPage } from "../render/render.js";
 import siteCss from "../../../shared/site.css?raw";
-import { withLevelDates } from "../sponsors.js";
 
 // The generic player picture for development (frontend/public/dev/player.svg),
 // as a full URL since the preview frame has no address of its own.
@@ -410,6 +409,7 @@ export default function Preview({
   // While the frame's <head> and page stay the same, edits are swapped in as
   // new body content; otherwise it reloads (srcdoc). Updates wait for a ready
   // frame.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: redraws on new HTML; send and the block order are read as they are then
   useEffect(() => {
     const parts = splitPage(rendered);
     const key = `${page?.page_id}\n${parts.head}`;
@@ -439,6 +439,7 @@ export default function Preview({
     return () => clearTimeout(id);
   }, [rendered, selectedBlockId, selectedLabel, page?.page_id, !!onInsertBlock]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one listener; send only posts to the frame
   useEffect(() => {
     function onMessage(e) {
       if (e.source !== iframeRef.current?.contentWindow || !e.data?.sb) return;
@@ -485,12 +486,10 @@ export default function Preview({
 
   return (
     <div ref={stageRef} className={`preview-stage preview-${device}`}>
-      {albumPage && (
-        <div className="preview-album-bar">
+      {albumPage ? <div className="preview-album-bar">
           <span>Album page: {albumPage.title} (as published at photos/…)</span>
           <button type="button" className="btn btn-sm" onClick={() => setAlbumId(null)}>Back to {pickedPage?.title || "the page"}</button>
-        </div>
-      )}
+        </div> : null}
       {/* No allow-same-origin: the preview runs user content and must not
           reach the editor's localStorage token. */}
       <iframe ref={iframeRef} title="Page preview" sandbox="allow-scripts" srcDoc={html} style={frameStyle} />

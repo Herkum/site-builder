@@ -207,6 +207,7 @@ export function WithTooltip({ label, className = "", children }) {
   const { tip, handlers } = useTooltip();
   return (
     <>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip */}
       <span className={className} aria-label={label} role="img" tabIndex={0} {...handlers}>
         {children}
       </span>
@@ -220,6 +221,7 @@ export function IconLabel({ icon, label, className = "" }) {
   const { tip, handlers } = useTooltip();
   return (
     <>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: focusable on purpose: keyboard users scroll it or read its tooltip */}
       <span className={className} aria-label={label} role="img" tabIndex={0} {...handlers}>
         <Icon name={icon} />
       </span>

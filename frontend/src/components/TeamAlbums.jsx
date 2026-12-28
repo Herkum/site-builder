@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { TEAM_ALBUM_TYPES, api } from "../api.js";
-import { teamLabel } from "../teams.js";
-import { formatDate } from "./ClubSections.jsx";
-import { BandTabs, some } from "./HomeLook.jsx";
-import { ConfirmModal, Modal } from "./Modal.jsx";
-import { IconButton } from "./Icons.jsx";
-import RecordSection from "./RecordSection.jsx";
+import { TEAM_ALBUM_TYPES, api, formatDate, teamLabel } from "../common.js";
+import { BandTabs, ConfirmModal, IconButton, Modal, RecordSection, some } from "./ui.js";
 
 // Team albums (messages Lambda, team_albums.py): photos and videos the
 // team's Team Parents share with the team. Team-only, never on the website:
@@ -39,7 +34,7 @@ export default function TeamAlbums({ site }) {
     load();
   }, [load]);
 
-  const replace = (album) => setData((d) => ({ ...d, albums: d.albums.map((a) => (a.album_id === album.album_id ? album : a)) }));
+  const replace = (updated) => setData((d) => ({ ...d, albums: d.albums.map((a) => (a.album_id === updated.album_id ? updated : a)) }));
 
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!teams) return <p className="muted">Loading…</p>;
@@ -59,7 +54,7 @@ export default function TeamAlbums({ site }) {
           site,
           below: tabs,
           note: data ? `${some(albums.length, "album")}.` : "Loading…",
-          actions: data?.can_create && <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New album</button>,
+          actions: data?.can_create && <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>+ New album</button>,
         }}
         listTitle="Albums"
         compact
@@ -75,7 +70,7 @@ export default function TeamAlbums({ site }) {
             lead: true,
             render: (a) => (
               <span className="game-name">
-                {a.items.find((i) => i.type === "image") ? <img className="news-thumb" src={a.items.find((i) => i.type === "image").url} alt="" /> : null}
+                {a.items.some((i) => i.type === "image") ? <img className="news-thumb" src={a.items.find((i) => i.type === "image").url} alt="" /> : null}
                 <strong>{a.title}</strong>
               </span>
             ),
@@ -89,12 +84,12 @@ export default function TeamAlbums({ site }) {
       {album && <AlbumModal siteId={siteId} teamId={teamId} album={album} limits={data.limits} onChange={replace}
         onDeleted={() => { setOpen(""); setData((d) => ({ ...d, albums: d.albums.filter((a) => a.album_id !== album.album_id) })); }}
         onClose={() => setOpen("")} />}
-      {creating && <NewAlbum onClose={() => setCreating(false)} onSave={async (title) => {
+      {creating ? <NewAlbum onClose={() => setCreating(false)} onSave={async (title) => {
         const made = await api.createTeamAlbum(siteId, teamId, title);
         setData((d) => ({ ...d, albums: [made, ...d.albums] }));
         setCreating(false);
         setOpen(made.album_id);
-      }} />}
+      }} /> : null}
     </>
   );
 }
@@ -116,13 +111,14 @@ function NewAlbum({ onSave, onClose }) {
   return (
     <Modal title="New album" onClose={onClose} footer={
       <>
-        {error && <span className="error-text">{error}</span>}
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" disabled={busy || !title.trim()} onClick={save}>Create</button>
+        {error ? <span className="error-text">{error}</span> : null}
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !title.trim()} onClick={save}>Create</button>
       </>
     }>
       <label className="field">
         <span>Title</span>
+        {/* biome-ignore lint/a11y/noAutofocus: opens on request (a dialog or menu), so focus starts in it */}
         <input value={title} maxLength={100} placeholder="e.g. Spring tournament" onChange={(e) => setTitle(e.target.value)} autoFocus />
       </label>
     </Modal>
@@ -166,25 +162,21 @@ function AlbumModal({ siteId, teamId, album, limits, onChange, onDeleted, onClos
   return (
     <Modal title={album.title} wide onClose={onClose} footer={
       <>
-        {error && <span role="alert" className="error-text">{error}</span>}
-        {busy && <span className="muted small">{busy}</span>}
-        {manage && (
-          <>
+        {error ? <span role="alert" className="error-text">{error}</span> : null}
+        {busy ? <span className="muted small">{busy}</span> : null}
+        {manage ? <>
             <input ref={fileRef} type="file" multiple hidden accept={[...TEAM_ALBUM_TYPES.image, ...TEAM_ALBUM_TYPES.video].join(",")}
               onChange={(e) => e.target.files?.length && add(e.target.files)} />
-            <button className="btn" disabled={!!busy || full} onClick={() => fileRef.current?.click()}>Add photos and videos</button>
+            <button type="button" className="btn" disabled={!!busy || full} onClick={() => fileRef.current?.click()}>Add photos and videos</button>
             <IconButton icon="trash" label="Delete album" className="danger outline" onClick={() => setDeleting(true)} />
-          </>
-        )}
-        <button className="btn btn-primary" onClick={onClose}>Close</button>
+          </> : null}
+        <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
       </>
     }>
-      {manage && (
-        <p className="muted small">
+      {manage ? <p className="muted small">
           Up to {limits?.items || 100} an album; photos up to {limits?.image_mb || 10} MB, videos up to {limits?.video_mb || 30} MB
           (MP4 or MOV). Only the team sees them.
-        </p>
-      )}
+        </p> : null}
       {album.items.length === 0 ? (
         <p className="muted">No photos or videos yet.</p>
       ) : (
@@ -192,7 +184,9 @@ function AlbumModal({ siteId, teamId, album, limits, onChange, onDeleted, onClos
           {album.items.map((item, i) => (
             <figure key={item.item_id}>
               {item.type === "video"
-                ? <video src={item.url} controls preload="metadata" />
+                ? 
+                  // biome-ignore lint/a11y/useMediaCaption: families' own uploads; no captions exist for them
+                  <video src={item.url} controls preload="metadata" />
                 : <a href={item.url} target="_blank" rel="noreferrer"><img src={item.url} alt={item.caption || `Photo ${i + 1}`} loading="lazy" /></a>}
               <figcaption>
                 {manage ? (
@@ -200,18 +194,14 @@ function AlbumModal({ siteId, teamId, album, limits, onChange, onDeleted, onClos
                     onBlur={(e) => e.target.value !== item.caption &&
                       save({ items: keep(album.items.map((x) => (x.item_id === item.item_id ? { ...x, caption: e.target.value } : x))) })} />
                 ) : item.caption}
-                {manage && (
-                  <IconButton icon="x" label="Remove" className="danger" onClick={() => save({ items: keep(album.items.filter((x) => x.item_id !== item.item_id)) })} />
-                )}
+                {manage ? <IconButton icon="x" label="Remove" className="danger" onClick={() => save({ items: keep(album.items.filter((x) => x.item_id !== item.item_id)) })} /> : null}
               </figcaption>
             </figure>
           ))}
         </div>
       )}
-      {deleting && (
-        <ConfirmModal title="Delete this album?" message={`“${album.title}” and its ${some(album.items.length, "photo or video", "photos and videos")} will be deleted.`}
-          onConfirm={async () => { await api.deleteTeamAlbum(siteId, teamId, album.album_id); onDeleted(); }} onClose={() => setDeleting(false)} />
-      )}
+      {deleting ? <ConfirmModal title="Delete this album?" message={`“${album.title}” and its ${some(album.items.length, "photo or video", "photos and videos")} will be deleted.`}
+          onConfirm={async () => { await api.deleteTeamAlbum(siteId, teamId, album.album_id); onDeleted(); }} onClose={() => setDeleting(false)} /> : null}
     </Modal>
   );
 }

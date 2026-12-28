@@ -5,7 +5,7 @@ export default function EditingHeader({ page, block, onBackToPage }) {
     return (
       <div className="edit-context edit-context-page">
         <span className="edit-context-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7" />
           </svg>
         </span>

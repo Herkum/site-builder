@@ -37,10 +37,14 @@ export default async function globalSetup() {
 
   // A season (future dates; registration open from today) and two teams.
   const now = new Date();
+  // Registration opens on today's date at UTC-12, the earliest anywhere: the
+  // seasons Lambda's floor, and never after the club's own day (the UTC date
+  // is tomorrow's in Pacific time from 4pm, when registration wasn't open yet).
+  const earliestToday = new Date(now.getTime() - 12 * 3600000);
   const start = new Date(now.getTime() + 30 * 86400000);
   const end = new Date(now.getTime() + 150 * 86400000);
   const season = await must(P.admin, "POST", club("/seasons"), {
-    name: "E2E Season", start_date: iso(start), end_date: iso(end), registration_opens: iso(now), registration_closes: iso(end),
+    name: "E2E Season", start_date: iso(start), end_date: iso(end), registration_opens: iso(earliestToday), registration_closes: iso(end),
   });
   // Blue: coached, managed and scored (the Scorekeeper is a tag, not
   // staff); Gold has none of them.

@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ColorInput } from "../Fields.jsx";
-import { Icon } from "../Icons.jsx";
-import { InfoTip, TipLabel } from "../InfoTip.jsx";
+import { ColorInput, Icon, InfoTip, TipLabel } from "../ui.js";
 import { DEFAULT_THEME, FONT_PAIRS, HEADER_SETTINGS, LAYOUT_DEFAULTS, PAGE_BG_SETTINGS, STYLE_VARS, resolveTheme, wordsOn } from "../../render/render.js";
 import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles, defaultSurface, useFontPreviewCss } from "../WebsiteStyleSections.jsx";
 
@@ -18,7 +16,7 @@ function FoldBox({ title, tip, open, onToggle, children }) {
         </button>
         <InfoTip>{tip}</InfoTip>
       </div>
-      {open && children}
+      {open ? children : null}
     </section>
   );
 }
@@ -60,6 +58,7 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
             const value = theme[key];
             const fallback = key === "secondary" ? theme.primary : key === "on_primary" ? wordsOn(theme.primary) : defaultSurface(theme);
             return (
+              // biome-ignore lint/a11y/noStaticElementInteractions: handles events from the buttons inside it (Escape, drop targets, closing)
               <div
                 key={key}
                 className={focus === key ? "site-color-row on" : "site-color-row"}
@@ -77,11 +76,9 @@ function SiteColors({ theme, setTheme, open, onToggle }) {
                     <strong>{label}</strong>
                   </TipLabel>
                   {/* Under the description, so the row keeps its shape. */}
-                  {optional && value && (
-                    <button type="button" className="link-button" onClick={() => setTheme({ [key]: "" })}>
+                  {optional && value ? <button type="button" className="link-button" onClick={() => setTheme({ [key]: "" })}>
                       {resetText}
-                    </button>
-                  )}
+                    </button> : null}
                 </span>
                 <ColorInput value={value || fallback} label={label} onChange={(v) => setTheme({ [key]: v })} />
               </div>
@@ -165,6 +162,7 @@ function Swatches({ label, hint, colors, value, onChange, children }) {
       </TipLabel>
       <div className="swatches" role="radiogroup" aria-label={label}>
         {colors.map(([name, color]) => (
+          // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
           <button
             key={color}
             type="button"
@@ -199,6 +197,7 @@ function HeadlineFonts({ theme, setTheme }) {
         {Object.entries(FONT_PAIRS).map(([key, pair]) => {
           const on = !custom && theme.fonts === key;
           return (
+            // biome-ignore lint/a11y/useSemanticElements: an ARIA group/radio widget on purpose: a <fieldset> or native radios would change its layout
             <button
               key={key}
               type="button"
@@ -251,6 +250,7 @@ const TUNE_TABS = [
 // Resetting one screen (`which`, a RESETS key) or, without it, everything.
 function ResetStyle({ which, theme, updateSite }) {
   const [asking, setAsking] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closes the question when the section changes
   useEffect(() => setAsking(false), [which]);
   if (!asking) {
     return (
@@ -297,7 +297,8 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
   const toggleBox = (id) =>
     setOpenBoxes((was) => {
       const next = new Set(was);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   const go = (next) => {
@@ -327,11 +328,9 @@ export default function WebsiteStyle({ site, theme, setTheme, updateSite }) {
           value={theme.secondary}
           onChange={(secondary) => setTheme({ secondary })}
         >
-          {theme.secondary && (
-            <button type="button" className="link-button" onClick={() => setTheme({ secondary: "" })}>
+          {theme.secondary ? <button type="button" className="link-button" onClick={() => setTheme({ secondary: "" })}>
               Don't use one
-            </button>
-          )}
+            </button> : null}
         </Swatches>
         <HeadlineFonts theme={theme} setTheme={setTheme} />
         <div className="style-rows">

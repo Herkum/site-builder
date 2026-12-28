@@ -3,6 +3,12 @@
 // schedule Lambda checks each one as if typed.
 
 // The file's columns, for the Import CSV dialog: [name, needed, what goes in].
+const CSV_QUOTE_RE = /[",\n]/;
+const BOM_RE = /^\uFEFF/;
+const CSV_ISO_DATE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+const CSV_US_DATE_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
+const CSV_TIME_RE = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?$/;
+
 export const CSV_COLUMNS = [
   ["Date", "Yes", "2027-01-09 or 1/9/2027"],
   ["Team", "Yes", "The team's name, as in your club"],
@@ -15,7 +21,7 @@ export const CSV_COLUMNS = [
   ["Notes", "", "Anything families should know"],
 ];
 
-const csvCell = (value) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+const csvCell = (value) => (CSV_QUOTE_RE.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 
 // A file that imports as it is: the club's own teams and locations, from a
 // week after `today` (YYYY-MM-DD).
@@ -43,7 +49,7 @@ export function parseCsv(text) {
   let row = [];
   let field = "";
   let quoted = false;
-  const src = String(text).replace(/^\uFEFF/, "");
+  const src = String(text).replace(BOM_RE, "");
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quoted) {
@@ -75,9 +81,9 @@ const pad = (n) => String(n).padStart(2, "0");
 
 export function csvDate(value) {
   const v = String(value || "").trim();
-  let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  let m = v.match(CSV_ISO_DATE_RE);
   if (m) return valid(+m[1], +m[2], +m[3]);
-  m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  m = v.match(CSV_US_DATE_RE);
   if (m) return valid(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[1], +m[2]);
   return "";
 }
@@ -91,7 +97,7 @@ function valid(y, mo, d) {
 export function csvTime(value) {
   const v = String(value || "").trim().toLowerCase().replace(/\./g, "");
   if (!v) return "";
-  const m = v.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?$/);
+  const m = v.match(CSV_TIME_RE);
   if (!m) return null;
   let h = +m[1];
   const min = m[2] ? +m[2] : 0;
@@ -128,7 +134,9 @@ export function gamesFromCsv(text, { teams, locations, teamLabel }) {
   });
   if (!("date" in col) || !("team" in col)) return { rows: [], problems: ["The first row needs Date and Team columns (download the template)."] };
   const teamKeys = new Map();
-  for (const t of teams) [t.name, teamLabel(t), `${t.name} ${t.division || ""}`].forEach((k) => k && teamKeys.set(norm(k), t.team_id));
+  for (const t of teams) {
+    for (const k of [t.name, teamLabel(t), `${t.name} ${t.division || ""}`]) if (k) teamKeys.set(norm(k), t.team_id);
+  }
   const venue = new Map(locations.map((l) => [norm(l.name), l.location_id]));
   const rows = [];
   const problems = [];
@@ -140,9 +148,9 @@ export function gamesFromCsv(text, { teams, locations, teamLabel }) {
     const time = csvTime(get("time"));
     const end = csvTime(get("end_time"));
     const kind = norm(get("kind")).startsWith("prac") ? "practice" : "game";
-    if (!date) return problems.push(`${line}: "${get("date")}" isn't a date (use 2027-01-09 or 1/9/2027).`);
-    if (!team_id) return problems.push(`${line}: no team "${get("team")}" you can add to.`);
-    if (time === null || end === null) return problems.push(`${line}: check the time.`);
+    if (!date) { problems.push(`${line}: "${get("date")}" isn't a date (use 2027-01-09 or 1/9/2027).`); return; }
+    if (!team_id) { problems.push(`${line}: no team "${get("team")}" you can add to.`); return; }
+    if (time === null || end === null) { problems.push(`${line}: check the time.`); return; }
     const place = get("location");
     rows.push({
       kind, team_id, date, time, end_time: kind === "practice" ? end : "",

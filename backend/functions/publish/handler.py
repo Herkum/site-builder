@@ -11,6 +11,8 @@ import common
 from common import db
 import renderer
 
+api = common.Api(__name__)
+
 s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 lambda_client = boto3.client("lambda", region_name=os.environ["AWS_REGION"])
 # The editor, where the published header's "Sign in" link goes.
@@ -476,35 +478,57 @@ def _changes(site):
     return {"published": True, "published_at": site["published_at"], "pages": pages, "style": style, "count": count}
 
 
-@common.audited
-def handler(event, context):
-    # Direct invokes (no requestContext): {"site_id"} after a club data save,
-    # {"nightly": true} from EventBridge. Only IAM principals can send them.
-    if "requestContext" not in event:
-        if event.get("unpublish"):  # a platform takedown (sites Lambda)
-            return {"unpublish": _run(event["unpublish"], "DELETE")["statusCode"]} if _read(event["unpublish"]) else {}
-        if event.get("nightly"):
-            return {"checked": _refresh_all()}
-        if event.get("site_id"):
-            # A busy async invocation must fail so Lambda retries it.
-            result = _run(event["site_id"], "refresh") if _read(event["site_id"]) else "not published"
-            print(json.dumps({"site_id": event["site_id"], "refresh": result}))
-            return {"refresh": result}
-        return {"error": "unsupported event"}
+# Direct invokes (jobs): only IAM principals can send them.
 
-    method = event["requestContext"]["http"]["method"]
-    site_id = (event.get("pathParameters") or {}).get("site_id")
-    site, error = common.club_for_role(event, site_id, allowed=("site_builder",))
-    if error:
-        return error
 
-    if method == "GET":
-        return common.json_response(200, _changes(site))
-    if method == "POST" and common.publish_blocked(site):
-        return common.json_response(403, {"error": common.publish_blocked(site)})
-    if method in ("POST", "DELETE"):
-        try:
-            return _run(site_id, method)
-        except common.ClubBusy:
-            return common.json_response(409, {"error": "The site is being updated. Try again in a moment."})
-    return common.json_response(400, {"error": "unsupported request"})
+@api.job("unpublish", payload=True)
+def takedown(event):
+    """A platform takedown (sites Lambda): {"unpublish": site_id}."""
+    return {"unpublish": _run(event["unpublish"], "DELETE")["statusCode"]} if _read(event["unpublish"]) else {}
+
+
+@api.job("nightly")
+def refresh_all(event):
+    """Hourly, from EventBridge."""
+    return {"checked": _refresh_all()}
+
+
+@api.job("site_id", payload=True)
+def refresh(event):
+    """After a club data save (common.refresh_site). A busy club raises: an
+    async invocation must fail so Lambda retries it."""
+    site_id = event["site_id"]
+    result = _run(site_id, "refresh") if _read(site_id) else "not published"
+    print(json.dumps({"site_id": site_id, "refresh": result}))
+    return {"refresh": result}
+
+
+BUILDERS = ("site_builder",)  # and Admins
+
+
+def _run_now(req):
+    try:
+        return _run(req.site_id, req.method)
+    except common.ClubBusy:
+        raise common.Conflict("The site is being updated. Try again in a moment.") from None
+
+
+@api.route("GET /sites/{site_id}/publish", who=BUILDERS)
+def changes(req):
+    return 200, _changes(req.site)
+
+
+@api.route("POST /sites/{site_id}/publish", who=BUILDERS)
+def publish(req):
+    blocked = common.publish_blocked(req.site)
+    if blocked:
+        raise common.Forbidden(blocked)
+    return _run_now(req)
+
+
+@api.route("DELETE /sites/{site_id}/publish", who=BUILDERS)
+def unpublish(req):
+    return _run_now(req)
+
+
+handler = api
