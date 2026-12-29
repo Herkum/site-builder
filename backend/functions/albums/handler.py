@@ -183,6 +183,7 @@ def _save(album, body):
 
 @api.route("POST /sites/{site_id}/albums", who=EDITORS)
 def create(req):
+    common.plan_has(req.site, "albums")
     album = {"site_id": req.site_id, "album_id": str(uuid.uuid4()), "date": "", "description": "", "tags": [], "photos": [], "conversions": {}}
     _save(album, req.body)
     return 201, album
@@ -190,6 +191,7 @@ def create(req):
 
 @api.route("PUT /sites/{site_id}/albums/{album_id}", who=EDITORS)
 def update(req):
+    common.plan_has(req.site, "albums")
     album = req.get_or_404(db.albums, album_id=req.params.get("album_id"))
     _save(album, req.body)
     return 200, album

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   MY_CLUBS, WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
-  isLoggedIn, logout, managerRoute, onTokenChange, priceLabel, signInProviders, startLogin, tokenExpiresAt,
+  isLoggedIn, logout, managerRoute, offerText, onTokenChange, signInProviders, startLogin, tokenExpiresAt,
   workspaceBySlug, workspaceHref,
 } from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
@@ -149,9 +149,9 @@ function SignInSwitch({ kind, price }) {
 
 function SignIn({ kind, error }) {
   const providers = signInProviders();
-  const price = clubPriceCents() > 0 && priceLabel(clubPriceCents());
+  const price = clubPriceCents() > 0 && offerText();
   const words = SIGN_IN[kind];
-  const text = kind === "manager" ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.` : words.text;
+  const text = kind === "manager" ? `Buy a club${price ? ` (${price})` : ""}, or pay for the ones you manage.` : words.text;
   return (
     <main className="centered-page">
       <div className="login-card sign-in">

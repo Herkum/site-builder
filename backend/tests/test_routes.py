@@ -42,7 +42,7 @@ class RoutesTest(unittest.TestCase):
         for function in gateway_routes():
             handler = th.load_handler(function)
             public |= {key for key, (_fn, who) in handler.api.routes.items() if who == handler.common.PUBLIC}
-        self.assertEqual(public, {"POST /unsubscribe", "POST /signin"})
+        self.assertEqual(public, {"POST /unsubscribe", "POST /signin", "GET /plans"})
 
 
 if __name__ == "__main__":

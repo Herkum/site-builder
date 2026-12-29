@@ -9,7 +9,7 @@ Editor --> Google, Microsoft or Amazon (optional) --> signin Lambda --> our own 
 Editor --> API Gateway (sign-in on every route) --> Lambda (Python) --> DynamoDB
 Editor --> uploads Lambda (presigned POST) --> browser uploads to S3 sites bucket
 Publish Lambda --> renders HTML --> S3 sites bucket
-Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...)
+Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...; <slug>.<sites_domain>/... once set)
 ```
 
 ## Two origins
@@ -58,9 +58,14 @@ reader accepts both):
   Manager who isn't also an Admin may only add someone as Admin, give or
   take the Admin role, or delete an Admin-only row (`_manager_change` in
   the staff Lambda; no profiles, other roles or disabling). They don't run
-  the club (`RUNS_CLUB` in common.py is just `admin`). The role comes only
-  from **buying a club** or from a **Platform Admin**; Edit Access never
-  grants, removes or deletes it, and a save leaving it out keeps it. Only
+  the club (`RUNS_CLUB` in common.py is just `admin`). **Club Managers
+  belong to the entity** (decided and built 2026-12-28; Entities, below):
+  each is Club Manager and Admin of every club it has, now and later; a
+  club has no Club Manager of its own. The role comes only from **buying a
+  club**, from a **Platform Admin** or from another of the entity's **Club
+  Managers**; Edit Access never grants, removes or deletes it, a save
+  leaving it out keeps it, and a Club Manager's Admin role can't be taken
+  away there (`MANAGER_ADMIN_ERROR`). Only
   Club Managers (and Platform Admins, and anyone given a free set-up)
   create clubs. Admins still keep `PROTECTED_ROLES` (Admin, Accounting,
   Team Manager) to themselves.
@@ -380,6 +385,7 @@ approved). Disabled people (Edit Access) are in no team.
 | Parents & Coaches (`team`) | coaches, parents | same |
 | Parents | parents | same |
 | Coaches & Team Parents | coaches, Team Parent | same |
+| Coaches (`coaches_only`) | coaches and Team Managers only | same |
 | Players + Coaches (`players`) | the team's players and coaches (no parents) | same; only coaches attach files |
 | Chosen people (`dm-<id>`) | the two or more adults picked (coach or parent) | same, while at least two are still on the team |
 
@@ -734,11 +740,38 @@ page; `Platform.jsx`; `GET
 - **Take down** (a reason, emailed to the club's admins): sets `takedown`
   `{at, by, reason}`, unpublishes (async `{"unpublish": site_id}` to the
   publish Lambda) and refuses Publish until **Restore**. Data stays.
-- **Club Managers**: `PUT` with `club_manager` (email, name) gives that Staff
-  row the `club_manager` and `admin` roles, keeping the rest of it (409 if the
-  club disabled their access); `remove_club_manager` takes only that role
-  away, or the row when it was the only one. `GET` lists each club's
-  `managers`, read by scanning Staff. No other staff are returned.
+- **Club Managers** are an entity's `managers` (`entities.py`): `POST
+  /platform/entities/{entity_id}/managers` (email, name) and `DELETE
+  .../managers/{email}`, and the same without `/platform` for the entity's
+  own Club Managers (My Clubs › Organizations). Adding writes `club_manager`
+  and `admin` on the person's Staff row in every club of the entity, keeping
+  the rest of it (409 if a club disabled their access), and emails them and
+  each club's Admins. Removing takes `club_manager` and `admin` off every
+  club, always (other roles stay; the row goes with no role left); the
+  last one can't be removed, so its clubs always have an Admin.
+  `sync_club` makes a club's Club Managers exactly its entity's: when a club
+  is made in it (buying, a bundle's club, `POST /sites`) or moved to it.
+  Entities from before (no `managers`) take their clubs' Club Managers the
+  first time they're read (`ensure`; Platform › Clubs runs it for all). `GET
+  /platform/clubs` still lists each club's `managers` from Staff.
+- **Entities** (built 2026-12-28; `sites/entities.py`, the ClubEntities
+  table, Platform › Entities): who owns clubs, a **business, school or
+  non-profit** by name (`ENTITY_KINDS`). Platform › Clubs is grouped by
+  entity ("No entity" last); `PUT /platform/clubs/{site_id}` `{action:
+  "entity", entity_id}` moves a club (**every club belongs to one**: "" is
+  refused, and the entity needs a Club Manager), **its bundle's clubs with
+  it**, and its Club Managers become the new entity's. **Its buyer names it
+  when buying** (Organization, `entity` on `POST /purchases` and `POST
+  /sites`, required for a new club: `{entity_id}` of one they're Club
+  Manager of, or `{name, kind}`; paying puts the club in it, or in the
+  buyer's own entity of that name and type, else a new one,
+  `entities.resolve`: never another buyer's by name; the buyer becomes its
+  Club Manager), and a bundle's new club takes its entity. An entity with
+  clubs can't be deleted. Clicking a club (`GET /platform/clubs/{site_id}`,
+  `purchases.club_history`) shows its entity, plan or bundle, paid year,
+  Club Managers, **every purchase** that paid for it (a bundle's
+  included), its free set-up, and the **codes used** with whether each is
+  still usable (`codes.state`).
 - **Subscriptions** (Clubs' Paid through column): `cancel_subscription`
   (a reason, emailed to its Club Managers) sets `subscription_canceled`,
   so the club can't be renewed and runs out (grace, stopped, deleted);
@@ -760,26 +793,164 @@ page; `Platform.jsx`; `GET
 ### Buying a club
 
 Clubs paying Site Builder (`sites/purchases.py`, `MyClubs.jsx`,
-`buying.js`), not the clubs' own money. **Off until Terraform has
-`club_yearly_price`** (dollars; `CLUB_PRICE_CENTS` for the Lambda,
-`clubPriceCents` in `config.js` for the signed-out page). With it:
+`buying.js`), not the clubs' own money. **On while a plan is on sale**
+(Platform › Plans, below; prices live in the ClubPlans table, not
+Terraform, since 2026-12-28) and there's a payment provider. The editor
+reads what's for sale before it draws from **`GET /plans`** (sites Lambda,
+no sign-in, throttled: names, prices, limits; `loadOffer` in buying.js,
+main.jsx). With one on sale:
 
 - The sign-in page has **Buy a club** and **Club Manager sign-in**
   (`#/manager`), instead of Register a new club. `POST /sites` answers 403,
-  except to platform admins and anyone given a free set-up. Without a price,
+  except to platform admins and anyone given a free set-up. With none on sale,
   someone already on a club's staff creates one only if they're a Club
   Manager somewhere (only Club Managers create clubs).
 - **My Clubs** (`#/manager`): the clubs you're Club Manager of, paid through
   when, and your payments with receipts. Anyone signed in can buy; only a
   club's Club Managers pay for another year, up to 60 days early, added to
   the end of the paid one.
+- **Plans** (Platform › Plans; `sites/plans.py`, the ClubPlans table;
+  built 2026-12-28): a name, yearly price, on sale or hidden, and what's
+  included (`PLAN_LIMITS` in constants.py: `site_builder`, `families`,
+  `teams`, `store`, `albums`, `storage_gb`, `retention_days` for albums and
+  messages, `integrations`, none built yet; counts 0 = no limit; `clubs`,
+  the bundle size, 1-50; `clubs_min`, its fewest when a range, 0 = fixed). Buyers see them in the order Platform Admins
+  drag them into (`PUT /platform/plan-order`; new ones last). With plans
+  on sale the buyer picks one (`plan_id`); renewing keeps the club's plan,
+  or another, **at today's price**. The purchase keeps a copy of the plan
+  (`plan` `{plan_id, name, limits}`) and paying puts it on the club (Sites
+  `plan`), so a changed plan reaches a club when it renews.
+  `common.plan_limits(site)`: no plan = no limits (clubs from before, free
+  set-ups). A plan is **on sale while Enabled and between its dates**
+  (`starts`/`ends`, optional, Pacific, both included; `on_sale` in
+  plans.py), for buying and renewing alike: after its end its clubs renew
+  on another plan. **A plan never bought can be deleted** (`DELETE
+  /platform/plans/{plan_id}`); one bought (paid, or waiting for approval
+  or payment: `sold` in the list) can only be **Disabled**.
+- **Bundles** (a plan's `clubs` over 1; built 2026-12-28): one purchase
+  a year covers that many clubs. Paying makes the first; that purchase
+  (the bundle row) keeps `bundle_sites`, `bundle_clubs`, `bundle_rev`, and
+  each club has `bundle` `{email, purchase_id}`. The buyer **or any of its
+  Club Managers** (since 2026-12-29: the entity's) sets up the rest in My
+  Clubs (`POST /purchases/{purchase_id}/clubs`, `add_club`,
+  `_bundle_for`: own address, the bundle's plan and paid year, the
+  entity's Club Managers as its Club Managers and Admins; not the free
+  clubs' per-account limit). My Clubs' Renew on each of its clubs says
+  "Renew bundle". Renewing any of them
+  (its Club Managers) renews all, at the plan's price
+  (`bundle_site_ids` on the purchase), only on a plan covering as many
+  clubs as are set up; each must fit the plan. A refund takes the year
+  back from all. A deleted club frees its place.
+- **A range of clubs, priced per club** (a plan's `clubs_min` from 1 to
+  under `clubs`; decided and built 2026-12-28; `plans.per_club`,
+  `clubs_range`, `price_for`): the price is **per club a year**. The buyer
+  picks how many at checkout (`clubs` on `POST /purchases`, kept on the
+  purchase; the bundle's `bundle_clubs`), and **again at each renewal**,
+  within the range and never fewer than are set up; a code's amount comes
+  off the whole. Such a club is always a bundle, even of 1. **Adding clubs
+  during the year** (My Clubs › Add clubs; `POST /purchases` `{site_id,
+  add_clubs}`, kind `more`, `_start_more`): any of its Club Managers, while it's paid and its plan is on sale, up to the plan's
+  most, at today's price per club × the days left in the paid year / 365
+  (`add_each_cents`, at least $1); no codes. Paying adds the places
+  (`more_paid` on the bundle row, so once); the year doesn't move. Approval
+  works as for any purchase; a refund takes the places back (never below
+  the clubs set up). `GET /plans`' `from_cents` is a range's fewest clubs.
+- **Changing plan during the year** (decided and built 2026-12-29; My
+  Clubs › Change plan; `POST /purchases` `{site_id, change_plan}`, kind
+  `change`, `_start_change`): a paid club's Club Managers move it (a
+  bundle: all its clubs) to a plan on sale that **costs more**, paying the
+  difference between the two plans at today's prices × the days left in
+  the paid year / 365 (`_change_quote`, at least $1; no codes). The
+  paid-through date stays; it renews on the new plan. A range plan keeps
+  the bundle's number of clubs within its range; never fewer than are set
+  up. A plan that costs the same or less waits for the renewal. The
+  too-big check applies as for renewals. The club GET of My Clubs lists
+  each club's `changes` (`{plan_id, cents, clubs}`). Paying sets every
+  club's `plan` (only while still on `from_plan`); approval works as for
+  any purchase; a refund puts them back on `from_plan`, the year staying.
+- **Approval** (a plan's `approval`; decided and built 2026-12-28): its
+  purchases start `pending` (`needs_approval`; a new club's address held)
+  and nothing is charged. Platform Admins are emailed; in Platform ›
+  Purchases they **Approve** (`open`, `approved_at`: the buyer pays by card
+  within 14 days, `APPROVED_MS`; a declined card keeps the address),
+  **Decline** (a reason, emailed; address let go), or mark it **paid by
+  check or cash** (`paid_offline`: `method`, `reference`, `paid_by`; not
+  while a card payment is under way). **The club is made only once it's
+  paid**, never at approval. `PUT /platform/purchases/{id}` `action`
+  approve / decline / paid / refund. My Clubs lists `waiting` purchases.
+- **Discount codes** (Platform › Codes; `sites/codes.py`, the ClubCodes
+  table; built 2026-12-28): each is **for one email**, usable only
+  **between its first and last day** (both included, Pacific), typed at
+  checkout (`code` on `POST /purchases`, in the buy form and Renew). It
+  works on new clubs, renewals or both (`applies` both/club/year) and on
+  any plan or only some (`plan_ids`). Percent (1-99) or amount off the
+  plan's price, never below $1 (a free club is a Free set-up); `max_uses`
+  (default 1, 0 = no limit). The purchase keeps `discount` `{code, cents,
+  list_cents}`; a use counts when it's paid (`codes.used`, in `_finish`),
+  and a card isn't charged if another purchase used it up meanwhile.
+  Someone else's code reads as unknown. A refund doesn't give the use back.
+- **Limits are enforced** (built 2026-12-28; `plan_has`, `plan_full`,
+  `active_teams` in common.py; `test_plan_limits.py`). Each refusal is a
+  403 naming the plan and "its Club Manager can move it to another plan in
+  My Clubs":
+  - `site_builder` off: no page creates or edits (pages Lambda), no
+    Publish, no Website Style save (sites PUT `theme`). Club Info still
+    saves.
+  - `teams`: teams POST stops at the limit, counting teams whose season
+    hasn't ended (or with no season).
+  - `families`: families POST and the **online join** stop at the limit;
+    a refused join emails the club's admins (each time; joins are already
+    throttled to 50 a club a day).
+  - `store` off: `store_for_sale` is empty (nothing to buy in checkout, the
+    cart or Give), published pages get no items (`_club_data`), and Club
+    Info's store can't change.
+  - `albums` off: no album creates or edits (albums Lambda) and no team
+    albums or uploads to them; deleting still works, to clean up.
+  - `retention_days`: how long after a season ends its messages and team
+    albums are kept (messages Lambda `_keep_days`, the daily cleanup, and
+    club-wide inbox messages), else `RETENTION_DAYS` (90).
+  - `storage_gb`: album space, **website and team albums together**
+    (decided 2026-12-28; `album_bytes` in common.py lists the club's files
+    in both buckets: `uploads/<site>/albums/` and
+    `files/<site>/teams/*/albums/`; message files don't count). Once used
+    up, new album uploads are refused (uploads Lambda, category `albums`;
+    team albums' `start_upload`); one file may go a little over; deleting
+    makes room. `GET .../storage` (uploads Lambda, admins and Content
+    Editors) gives `{used_bytes, limit_bytes}`, shown in Content › Photos.
+  - `own_domain` (`OWN_DOMAIN`): `connect` or `either` lets Admins put
+    the website on a domain the club owns (Club Info › Web address;
+    aws-and-deploy.md); `register` or `either` lets them have us register
+    one (Get a new domain; never without a plan).
+  - `integrations`: stored, not enforced yet.
+  The editor hides what the plan leaves out (`planAllows` in buying.js:
+  Home's Web Builder, Team Albums and Store tools; Content's Photos and
+  Club Info's Store tabs, unless there's something left to clean up).
+- **Moving to a smaller plan waits for a clean-up** (decided and built
+  2026-12-28; `_too_big` in purchases.py, `plan_usage`/`over_plan` in
+  common.py): renewing on another plan is refused (409 with `over`) while
+  the club has more **families, teams (seasons not over) or album space**
+  than it allows; a feature the plan leaves out (website, store, albums)
+  just stops, since deleting still works. Re-checked before the card is
+  charged (not charged), at approval and when marked paid. The refusal
+  records the plan on the club (`plan_cleanup`) and emails its Admins
+  once; their Home's **Needs you** lists what's over, each with Clean up
+  (Parents, Teams, Content › Photos; the club GET's `plan_check`,
+  `planRows` in home.js), then "fits now". Paying for any plan the club
+  fits drops it. **Staying on the same plan is never refused**, even when
+  its limits shrank: Needs you shows what's over, and nothing new is
+  added past them.
 - `POST /purchases` opens a checkout (an hour) at today's price; `POST
   .../pay` pays through `common/payments.py`, the same mock as Billing until
   Stripe. A new club's address is held before the card is charged and let go
   if it's declined; the club is made only once it's paid. One that stops
   after the charge is finished on the next read (`done`).
 - The buyer is Club Manager and Admin. The site gets `paid_through`; the
-  `ClubPurchases` table keeps every purchase, also after the club is deleted.
+  `ClubPurchases` table keeps every purchase, also after the club is deleted
+  (`email` + `purchase_id`; index `by_site`, so **every Club Manager of a
+  club sees its purchases, waiting ones and bundles** in My Clubs, with who
+  paid: `_for_club`, decided 2026-12-29).
+- **Only Platform Admins move a club to another organization** (Platform ›
+  Clubs, `action` "entity"; decided 2026-12-29): never its Club Managers.
 - **When a year ends** (`subscription_state` in common.py; decided
   2026-12-26): for `GRACE_DAYS` (30) everything keeps working ("grace";
   Renew email once). Then the club is **stopped** (`club_stopped`):
@@ -932,7 +1103,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo`, `info`
   (Club Info, also `nonprofit`, `ein`, `file_retention_days`),
-  `send_lists`, `billing_settings`, `approval`/`approved_*`, `takedown`,
+  `send_lists`, `billing_settings`, `approval`/`approved_*`, `takedown`, `entity_id` (ClubEntities), `bundle` (its bundle purchase), `plan_cleanup`,
   `paid_through` (a bought club's paid year), `subscription_canceled`
   `{at, by, reason}`, `stopped_at`, `notices` (subscription emails sent),
   `created_*`/`updated_at`/`published_at`, `theme`: `primary`/
@@ -1196,23 +1367,52 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   checks and writes; DELETE needs `base_updated_at`; deleting or renaming
   a linked-to page is refused. One item: 400KB limit (413).
 - **Slugs** - `slug` -> `site_id`, conditional put; fixed after creation.
+  Also a club's own domain (`kind` "domain"; slugs never have a dot), then
+  `released` + `tenant_id` until its tenant is deleted. Sites `domain`:
+  `{name, status pending/live/failed, tenant_id, target, added_*,
+  checked_at, error, extra (www.), registered {operation_id, at, by,
+  price_cents, owner, owner_email}}`, status also `registering` (the club
+  GET drops `tenant_id`; `domain_options` {connect, register} says what
+  the plan offers). `registered_domains`: ones we registered that left the
+  website, still the club's.
+- **ClubPlans** - `plan_id` (12 hex). `name`, `description`, `starts`/`ends`, `price_cents`
+  (yearly), `active`, `approval` (purchases wait for a Platform Admin), `order`, `limits`
+  (`PLAN_LIMITS` keys), created/updated at/by. Platform-wide, no club.
+- **ClubEntities** - `entity_id` (12 hex). `name`, `kind`
+  business/school/nonprofit, `note`, `managers` (its Club Managers, up to
+  20: `{email, name, added_at, added_by}`; unset = from before, filled from
+  its clubs on first read), created/updated at/by. Platform-wide; clubs name
+  theirs (Sites `entity_id`). Losing Club Manager takes Admin with it.
+- **ClubCodes** - `code` (uppercase). `email`, `kind` percent/amount,
+  `percent` or `amount_cents`, `starts`/`ends`, `applies`, `plan_ids` ([] =
+  any), `max_uses`, `uses`, `active`, `note`, created/updated at/by.
+  Platform-wide; turned off, never deleted.
 
 New clubs start from `_club_template()`: Home, About Us, Schedule, News &
 Events, Sponsors, Team Store, Donate, Register.
 
 ## API (`infra/api.tf`)
 
-Every route is JWT-protected; visitors read static files. `...` =
+Every route is JWT-protected except `POST /signin`, `POST /unsubscribe`
+and `GET /plans`; visitors read static files. `...` =
 `/sites/{site_id}`. No per-resource GETs: the club GET returns everything.
 The **media** Lambda has no routes (EventBridge).
 
 | Route | Lambda | Who |
 | --- | --- | --- |
 | `GET/POST /sites` | sites | any user (their clubs with `roles`/`family_roles`; create, up to 3) |
-| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay` | sites | anyone signed in, their own purchases; another year: the club's Club Managers |
-| `GET /platform/clubs`, `PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore, Club Managers, cancel or resume a subscription) |
+| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs and a plan change: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
+| `GET /platform/clubs`, `GET/PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore, cancel or resume a subscription, entity; GET one: its purchases and codes) |
+| `POST /platform/entities`, `PUT/DELETE /platform/entities/{entity_id}` | sites | platform admins (who owns clubs) |
+| `POST /platform/entities/{entity_id}/managers`, `DELETE .../managers/{email}` | sites | platform admins (an entity's Club Managers: Club Manager and Admin of all its clubs) |
+| `POST /entities/{entity_id}/managers`, `DELETE .../managers/{email}` | sites | the entity's own Club Managers (My Clubs › Organizations) |
 | `GET /platform/purchases`, `PUT /platform/purchases/{purchase_id}`, `POST /platform/grants` | sites | platform admins (every purchase, refunds, free set-ups) |
+| `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | sites | platform admins (the plans clubs buy, and their order) |
+| `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
+| `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
 | `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, site builder (look only); DELETE admin |
+| `PUT/DELETE .../domain`, `POST .../domain/check` | sites | admin (the website on a domain the club owns; domains.py) |
+| `POST .../domain/search`, `POST .../domain/register` | sites | admin (a domain we register for the club; domain_buy.py) |
 | `POST .../pages`, `PUT/DELETE .../pages/{id}` | pages | admin, site builder |
 | `GET/POST/DELETE .../publish` | publish | admin, site builder (GET: changes since Publish) |
 | `POST .../staff`, `PUT/DELETE .../staff/{email}`, `PUT .../access/{email}` | staff | admin; club manager (Admins only: add, give or take the role, delete an Admin); any staff PUT their own profile (not roles: My Staff Profile) |
@@ -1246,6 +1446,7 @@ The **media** Lambda has no routes (EventBridge).
 | `GET/POST .../outbox`, `PUT/DELETE .../outbox/{outbox_id}` | messages | admin (club or any team); a team's coaches and Team Parent (that team) |
 | `PUT .../outbox-lists` | messages | admin (saved send lists) |
 | `GET/POST .../signups`, `PUT/DELETE .../signups/{sheet_id}`, `POST/DELETE .../signups/{sheet_id}/slots/{slot_id}` | signups | admins and Team Parents manage; the team's parents take or give up a spot (managers remove one with `?person=`); its coaches read; `POST .../signups/{sheet_id}/message`: managers email its volunteers |
+| `GET .../storage` | uploads | admin, content editor (album space used and the plan's limit) |
 | `POST /uploads` | uploads | the club's staff and families (`site_id`; images 10 MB; `video: true` 30 MB; `preview: true` adds a JPEG) |
 | `GET .../audit` | audit | admin |
 | `GET/PUT .../family/preferences` | contacts | parents (their families' people), staff (their own) |

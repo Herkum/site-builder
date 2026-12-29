@@ -22,7 +22,8 @@ Volunteer Sign-up (read-only).
    the teams they're assigned to (not other teams, not club-wide events).
 7. **Announcements** to the whole team: parents and players (players
    under 13 read them once a parent approved their sign-in).
-8. **Parents & Coaches** and **Coaches & Team Parents** channels.
+8. **Parents & Coaches**, **Coaches & Team Parents** and **Coaches**
+   (coaches and Team Managers only) channels.
 9. **Players + Coaches** group with file attachments (PDF, JPEG, PNG), only
    where an Admin turned it on, never for 13U and younger.
 10. **Message chosen adults** on the team; never a single player.

@@ -13,7 +13,9 @@ import { FAMILY_ROLES, ROLE_ORDER } from "./constants.js";
 // differently (a coach's Content is just their teams' schedule).
 export const ACTIONS = {
   clubs: { label: "Clubs", description: "Every club: approve new ones, take a site down or restore it (Platform Admins)." },
-  club_managers: { label: "Club Managers", description: "Every club's Club Managers: add or remove one (Platform Admins)." },
+  entities: { label: "Entities", description: "Who owns clubs: businesses, schools and non-profits, each with its clubs and their Club Managers (Platform Admins)." },
+  plans: { label: "Plans", description: "What clubs can buy: each plan's price and what it includes (Platform Admins)." },
+  codes: { label: "Codes", description: "Discount codes for buying or renewing a club: one email each, between two dates (Platform Admins)." },
   purchases: { label: "Purchases", description: "Every club bought or renewed, refunds, and letting someone set up a club free (Platform Admins)." },
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
   tasks: { label: "Tasks", description: "What needs action: families to approve, registrations to review, payments." },
@@ -62,8 +64,8 @@ export const WORKSPACES = {
   platform_admin: {
     slug: "platform",
     label: "Platform Admin",
-    description: "Every club, its Club Managers and their purchases.",
-    actions: ["clubs", "club_managers", "purchases"],
+    description: "Every club, its Club Managers, the plans clubs buy, and their purchases.",
+    actions: ["clubs", "entities", "plans", "codes", "purchases"],
   },
   admin: {
     slug: "admin",

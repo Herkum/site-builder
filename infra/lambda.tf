@@ -1,7 +1,4 @@
 locals {
-  # A club's yearly price, 0 = free: also with no way to pay it.
-  club_price_cents = var.payment_provider == "" ? 0 : floor(var.club_yearly_price * 100 + 0.5)
-
   logs_statement = {
     Effect   = "Allow"
     Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
@@ -42,6 +39,8 @@ locals {
   }
 
   club_tables_env = {
+    # Club websites at https://<slug>.<sites_domain>/ (sites_dns.tf); "" = off.
+    SITES_DOMAIN               = var.sites_domain
     SITES_TABLE_NAME           = aws_dynamodb_table.sites.name
     PAGES_TABLE_NAME           = aws_dynamodb_table.pages.name
     STAFF_TABLE_NAME           = aws_dynamodb_table.staff.name
@@ -138,15 +137,80 @@ locals {
         FILES_BUCKET     = aws_s3_bucket.player_files.id
         # Buying clubs (purchases.py).
         CLUB_PURCHASES_TABLE_NAME = aws_dynamodb_table.club_purchases.name
+        CLUB_PLANS_TABLE_NAME     = aws_dynamodb_table.club_plans.name
+        CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
+        CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
         PAYMENT_PROVIDER          = var.payment_provider
-        CLUB_PRICE_CENTS          = tostring(local.club_price_cents)
+        # Clubs' own domains (domains.py, club_domains.tf).
+        CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
       })
       statements = [
+        # Clubs' own domains (domains.py): a tenant per domain on the
+        # club-domains distribution, with a certificate CloudFront manages.
+        {
+          Effect = "Allow"
+          Action = ["cloudfront:CreateDistributionTenant", "cloudfront:GetDistributionTenant", "cloudfront:UpdateDistributionTenant",
+          "cloudfront:DeleteDistributionTenant", "cloudfront:GetManagedCertificateDetails", "cloudfront:ListConnectionGroups"]
+          Resource = "*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["acm:RequestCertificate", "acm:DescribeCertificate", "acm:DeleteCertificate"]
+          Resource = "*"
+        },
+        # Domains we register for clubs (domain_buy.py): Route 53 Domains
+        # charges our account; the registration makes a zone we point at the
+        # club's tenant. Clubs keep them: never DeleteDomain.
+        {
+          Effect = "Allow"
+          Action = ["route53domains:CheckDomainAvailability", "route53domains:ListPrices", "route53domains:RegisterDomain",
+          "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew"]
+          Resource = "*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["route53:ListHostedZonesByName", "route53:ChangeResourceRecordSets"]
+          Resource = "*"
+        },
+        # Released domains waiting for their tenant to be deleted (domains.daily).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Scan"]
+          Resource = aws_dynamodb_table.slugs.arn
+        },
+        # Album space, for plan limits (common.album_bytes): team albums'
+        # files. (The sites bucket's listing is below, for club deletion.)
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.player_files.arn
+          Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+        },
         # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:Scan"]
-          Resource = aws_dynamodb_table.club_purchases.arn
+          Resource = [aws_dynamodb_table.club_purchases.arn, "${aws_dynamodb_table.club_purchases.arn}/index/*"]
+        },
+        # Plans clubs are bought on (Platform › Plans; plans.py). DeleteItem:
+        # only a plan never bought (plans.delete).
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.club_plans.arn
+        },
+        # Discount codes for buying a club (Platform › Codes; codes.py). No DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"]
+          Resource = aws_dynamodb_table.club_codes.arn
+        },
+        # Who owns clubs (Platform › Clubs; entities.py). DeleteItem: only an
+        # entity with no clubs.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
+          Resource = aws_dynamodb_table.club_entities.arn
         },
         # Saving Club Info refreshes the live site ({{club.*}} tags).
         local.invoke_publish_statement,
@@ -374,7 +438,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:Query"]
-          Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn]
+          Resource = [aws_dynamodb_table.schedule.arn, aws_dynamodb_table.players.arn, aws_dynamodb_table.seasons.arn]
         },
         local.family_write_statement,
         local.access_blocks_read_statement,
@@ -642,9 +706,23 @@ locals {
     # Team messages: members come from club data on every request; the
     # daily cleanup (below) scans clubs and deletes expired teams' rows.
     messages = {
-      env     = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id })
+      env     = merge(local.club_tables_env, { FILES_BUCKET = aws_s3_bucket.player_files.id, SITES_BUCKET = aws_s3_bucket.sites.id })
       timeout = 60 # reminders and scheduled announcements go through every club
       statements = [
+        # Album space (common.album_bytes): listing the club's album files in
+        # both buckets, nothing else.
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.sites.arn
+          Condition = { StringLike = { "s3:prefix" = ["uploads/*"] } }
+        },
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.player_files.arn
+          Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+        },
         # Downloads, uploads and removals of message files go to FileLog.
         local.record_activity_statement,
         local.access_blocks_read_statement,
@@ -1048,8 +1126,23 @@ locals {
       env = merge(local.club_tables_env, {
         SITES_BUCKET = aws_s3_bucket.sites.id
         SITES_ORIGIN = local.sites_origin
+        FILES_BUCKET = aws_s3_bucket.player_files.id
       })
       statements = [
+        # Album space (common.album_bytes): listing the club's album files in
+        # both buckets, nothing else.
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.sites.arn
+          Condition = { StringLike = { "s3:prefix" = ["uploads/*"] } }
+        },
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.player_files.arn
+          Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+        },
         local.access_blocks_read_statement,
         local.families_read_statement,
         {

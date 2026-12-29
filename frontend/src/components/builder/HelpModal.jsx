@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Modal } from "../ui.js";
 import { clubTags } from "../../render/render.js";
-import { CLUB_INFO_LABELS } from "../ClubInfo.jsx";
+import { CLUB_INFO_LABELS } from "../clubInfoFields.js";
 
 // Web Builder's Help (the top bar's Help button): reference for building the
 // website. One topic per tab; add a topic to TOPICS.

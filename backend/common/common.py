@@ -101,6 +101,30 @@ db = _Tables()
 # Where things are (only the Lambdas that use one have it set).
 SITES_BUCKET = os.environ.get("SITES_BUCKET", "")
 SITES_ORIGIN = os.environ.get("SITES_ORIGIN", "")
+# Club websites' own domain (Terraform `sites_domain`): each club at
+# https://<slug>.<SITES_DOMAIN>/. Empty: at SITES_ORIGIN/<slug>/, as before.
+SITES_DOMAIN = os.environ.get("SITES_DOMAIN", "")
+
+
+def live_domain(site):
+    """The club's own domain once its website is live there (sites
+    domains.py), else ""."""
+    domain = (site or {}).get("domain")
+    return domain.get("name", "") if isinstance(domain, dict) and domain.get("status") == "live" else ""
+
+
+def site_url(slug, domain=""):
+    """A club website's address: its own domain (live_domain), its subdomain,
+    or its folder on the shared address."""
+    if domain:
+        return f"https://{domain}/"
+    return f"https://{slug}.{SITES_DOMAIN}/" if SITES_DOMAIN else f"{SITES_ORIGIN}/{slug}/"
+
+
+def site_base_path(slug):
+    """What a published page's links start with: "/" on the club's own
+    subdomain, else its folder on the shared address."""
+    return "/" if SITES_DOMAIN else f"/{slug}/"
 FILES_BUCKET = os.environ.get("FILES_BUCKET", "")
 
 
@@ -220,6 +244,114 @@ def subscription_state(site, today=None):
     return ("grace" if days <= GRACE_DAYS else "stopped" if days < DELETE_DAYS else "delete"), days
 
 
+def plan_limits(site):
+    """What the club's plan lets it have (PLAN_LIMITS keys). No plan: no
+    limits (clubs from before plans, free set-ups)."""
+    stored = (site or {}).get("plan") or {}
+    limits = stored.get("limits") if isinstance(stored, dict) else None
+    return {**PLAN_LIMITS, **{k: v for k, v in (limits or {}).items() if k in PLAN_LIMITS}}
+
+
+PLAN_FEATURES = {"site_builder": "a website (Web Builder)", "store": "the Store", "albums": "Photo Albums"}
+PLAN_COUNTS = {"teams": "teams", "families": "families"}
+CHANGE_PLAN = "Its Club Manager can move it to another plan in My Clubs."
+
+
+def plan_has(site, feature):
+    """Raises Forbidden when the club's plan doesn't include `feature`
+    (PLAN_FEATURES)."""
+    if not plan_limits(site)[feature]:
+        raise Forbidden(f"{site.get('name') or 'This club'}'s plan doesn't include {PLAN_FEATURES[feature]}. {CHANGE_PLAN}")
+
+
+def plan_full(site, what, count):
+    """The error when the club already has as many `what` (PLAN_COUNTS) as
+    its plan allows, else "". 0 = no limit."""
+    limit = int(plan_limits(site)[what] or 0)
+    if limit and count >= limit:
+        return f"{site.get('name') or 'This club'}'s plan allows {limit:,} {PLAN_COUNTS[what]}, and it has {count:,}. {CHANGE_PLAN}"
+    return ""
+
+
+GB = 1024 ** 3
+
+
+def album_bytes(site_id, s3):
+    """How much the club's photo albums take: website albums (sites bucket,
+    uploads/<site>/albums/: originals, previews, converted videos) and team
+    albums (files bucket, files/<site>/teams/<team>/albums/). Listed, not
+    counted as uploads happen, so it can't drift."""
+    pages = s3.get_paginator("list_objects_v2")
+    total = sum(o.get("Size", 0) for page in pages.paginate(Bucket=SITES_BUCKET, Prefix=f"uploads/{site_id}/albums/")
+                for o in page.get("Contents", []))
+    return total + sum(o.get("Size", 0) for page in pages.paginate(Bucket=FILES_BUCKET, Prefix=f"files/{site_id}/teams/")
+                       for o in page.get("Contents", []) if "/albums/" in o["Key"])
+
+
+def album_space(site, s3):
+    """{used_bytes, limit_bytes (0 = no limit)} for the club's albums."""
+    limit = int(plan_limits(site)["storage_gb"] or 0) * GB
+    return {"used_bytes": album_bytes(site["site_id"], s3), "limit_bytes": limit}
+
+
+def album_space_full(site, s3):
+    """Why an album upload is refused (the plan's album space is used up),
+    or "". Checked when an upload starts; one file may go a little over."""
+    if not int(plan_limits(site)["storage_gb"] or 0):
+        return ""
+    space = album_space(site, s3)
+    if space["used_bytes"] < space["limit_bytes"]:
+        return ""
+    return (f"{site.get('name') or 'This club'}'s plan has {space['limit_bytes'] // GB:,} GB for photo albums (website and team albums), "
+            f"and {space['used_bytes'] / GB:,.1f} GB is used. Delete photos or videos you don't need, or ask its Club Manager "
+            "to move it to a bigger plan in My Clubs.")
+
+
+OVER_LABELS = {"families": "families", "teams": "teams (seasons not over yet)", "storage_gb": "GB of album photos and videos"}
+
+
+def needs_storage(*limits):
+    """Whether any of these plans' limits caps album space (worth listing S3)."""
+    return any(lim.get("albums", True) and int(lim.get("storage_gb") or 0) for lim in limits)
+
+
+def plan_usage(site, s3=None):
+    """What the club uses of what plans count: families, teams whose season
+    isn't over, and (with `s3`) album space in GB."""
+    sid = site["site_id"]
+    usage = {"families": len(query_all(db.families, sid)), "teams": len(active_teams(sid, club_today(site)))}
+    if s3 is not None:
+        usage["storage_gb"] = round(album_bytes(sid, s3) / GB, 2)
+    return usage
+
+
+def over_plan(limits, usage):
+    """Where the club is over `limits` (a plan's): [{what, label, used,
+    limit}]. Only counts block a smaller plan; a feature it leaves out just
+    stops (deleting still works)."""
+    out = []
+    for what in ("families", "teams", "storage_gb"):
+        limit = int(limits.get(what) or 0)
+        if what == "storage_gb" and not limits.get("albums", True):
+            continue  # no albums at all: nothing to fit
+        if limit and what in usage and usage[what] > limit:
+            out.append({"what": what, "label": OVER_LABELS[what], "used": usage[what], "limit": limit})
+    return out
+
+
+def over_text(name, over):
+    """"Too big for Basic: 40 families (it allows 25), …"."""
+    parts = [f"{o['used']:,} {o['label']} (it allows {o['limit']:,})" for o in over]
+    return f"The club has more than the {name} plan allows: {'; '.join(parts)}."
+
+
+def active_teams(site_id, today):
+    """Teams counted against the plan: those whose season hasn't ended
+    (or that have no season)."""
+    ended = {s["season_id"] for s in query_all(db.seasons, site_id) if valid_date(s.get("end_date") or "") and s["end_date"] < today}
+    return [t for t in query_all(db.teams, site_id) if t.get("season_id") not in ended]
+
+
 def club_stopped(site):
     """Stopped for not renewing: past the grace period."""
     return bool(site) and subscription_state(site)[0] in ("stopped", "delete")
@@ -268,7 +400,10 @@ def club_today(site):
 def store_for_sale(site, today):
     """The store's items on sale: switched on, and between their start and
     end dates (both days included; either may be empty). Mirrors `_store` in
-    renderer.py and `forSale` in home.js."""
+    renderer.py and `forSale` in home.js. None when the club's plan has no
+    Store."""
+    if not plan_limits(site)["store"]:
+        return []
     return [i for i in (site.get("info") or {}).get("store") or []
             if i.get("on") == "on" and (i.get("start_date") or "") <= today <= (i.get("end_date") or "9999")]
 

@@ -194,6 +194,7 @@ def _page_of(req, pages):
 @api.route("POST /sites/{site_id}/pages", who=BUILDERS)
 @_locked
 def create(req, pages):
+    common.plan_has(req.site, "site_builder")
     if len(pages) >= MAX_PAGES:
         raise common.Bad(f"A site can have up to {MAX_PAGES} pages.")
     body = req.body
@@ -220,6 +221,7 @@ def create(req, pages):
 @api.route("PUT /sites/{site_id}/pages/{page_id}", who=BUILDERS)
 @_locked
 def update(req, pages):
+    common.plan_has(req.site, "site_builder")
     page, siblings = _page_of(req, pages)
     read_version, old_path, slug = page.get("updated_at"), page.get("path"), req.site["slug"]
     _check_version(page, req.body)

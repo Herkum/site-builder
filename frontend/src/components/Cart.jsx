@@ -1,14 +1,8 @@
-import { useEffect, useState } from "react";
-import {
-  QUANTITIES, addRegistration, api, cartCount, changeCart, dollars, money, personName, pullCart,
-  refreshCart, sameLine, toCents, useCart, workspaceHref,
-} from "../common.js";
+import { useState } from "react";
+import { QUANTITIES, addRegistration, api, cartCount, changeCart, dollars, money, personName, sameLine, toCents, useCart } from "../common.js";
 import { IconButton, SectionBand, some } from "./ui.js";
+import { cartHref, useCartData } from "./cartData.js";
 
-// A parent's cart: registrations to pay for and store items, in one
-// payment. On its own screen (CartSection) and beside the store.
-
-export const cartHref = (siteId) => workspaceHref(siteId, "parent", "cart");
 const lineName = (line) => [line.name, [line.size, line.color].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
 
 // "Add a donation?", when a non-profit club's program asks: the suggested
@@ -50,25 +44,6 @@ export function DonationPick({ donation, onChange }) {
       <p className="muted small">The club is a non-profit. A donation is optional and doesn&apos;t affect the registration.</p>
     </fieldset>
   );
-}
-
-// What the cart is checked against: the family's registrations and the store.
-export function useCartData(siteId) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState("");
-  const [gone, setGone] = useState([]);
-  useEffect(() => {
-    Promise.all([api.getMyRegistrations(siteId), api.getGiveInfo(siteId), pullCart(siteId)]).then(([family, info]) => {
-      const payable = family.registrations.filter((r) => r.pay_now && r.fee_cents > 0);
-      changeCart(siteId, (cart) => {
-        const now = refreshCart(cart, payable.map((r) => r.registration_id), info.store);
-        setGone(now.gone);
-        return now.cart;
-      });
-      setData({ info, payable, programs: Object.fromEntries(family.programs.map((p) => [p.program_id, p])) });
-    }, (e) => setError(e.message));
-  }, [siteId]);
-  return { data, error, gone };
 }
 
 // `brief`: beside the store, only what's in it and the way to the cart.

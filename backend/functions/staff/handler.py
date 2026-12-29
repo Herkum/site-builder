@@ -96,7 +96,9 @@ PROTECTED_ERROR = "Only Admins grant or remove the Admin, Accounting and Team Ma
 
 
 MANAGER_ERROR = "A Club Manager adds and removes the club's Admins, nothing else."
-CLUB_MANAGER_ERROR = "Club Managers come from buying a club or from Site Builder, not from Edit Access."
+CLUB_MANAGER_ERROR = ("Club Managers belong to the club's organization: they come from buying a club, from its other Club Managers "
+                      "(My Clubs) or from Site Builder, not from Edit Access.")
+MANAGER_ADMIN_ERROR = "Club Managers are Admins of every club of their organization: remove them as Club Manager in My Clubs instead."
 
 
 def _manager_change(method, member, body):
@@ -170,6 +172,8 @@ def _allowed_change(req, existing):
         wanted, _ = _parse_roles(body)
         if wanted is not None and "club_manager" in wanted and "club_manager" not in common.staff_roles(existing):
             raise common.Forbidden(CLUB_MANAGER_ERROR)
+        if wanted is not None and {"club_manager", "admin"} <= common.staff_roles(existing) and "admin" not in wanted:
+            raise common.Forbidden(MANAGER_ADMIN_ERROR)
         if wanted is not None and "club_manager" in common.staff_roles(existing) and "club_manager" not in wanted:
             body = {**body, "roles": [*wanted, "club_manager"]}
             body.pop("role", None)

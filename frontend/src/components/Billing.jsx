@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { CHARGE_CLASS, api, dollars, finishCart, formatDate, lastFirst, ordinal, pullCart, teamLabel, toCents, todayIso } from "../common.js";
 import { BandTabs, DateCell, IconButton, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some, useFit, usePages } from "./ui.js";
 import { PERIODS, attention, periodDates, revenue } from "../revenue.js";
-import { storeHash } from "./StoreOrder.jsx";
-import { cartHref } from "./Cart.jsx";
+import { storeHash } from "./storeLinks.js";
+import { cartHref } from "./cartData.js";
 
 const CSV_QUOTE_RE = /[",\n]/;
 const STORE_PREFIX_RE = /^Store: /;

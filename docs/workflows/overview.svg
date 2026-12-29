@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1078" height="784" viewBox="0 0 1078 784" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Who grants each role workflow">
+<svg xmlns="http://www.w3.org/2000/svg" width="1078" height="801" viewBox="0 0 1078 801" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Who grants each role workflow">
 <title>Who grants each role workflow</title>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker></defs>
-<rect width="1078" height="784" fill="#ffffff"/>
+<rect width="1078" height="801" fill="#ffffff"/>
 <rect width="1078" height="74" fill="#334155"/>
 <text x="24" y="32" font-size="22" font-weight="700" fill="#ffffff">Who grants each role</text>
 <text x="24" y="56" font-size="13" fill="#ffffff" fill-opacity="0.9">Access is club data: granting it writes a row and (for staff and family sign-ins) emails an invite.</text>
@@ -30,26 +30,27 @@
 <text x="58" y="397" font-size="13" fill="#0f172a">sponsorship: becomes the</text>
 <text x="58" y="414" font-size="13" fill="#0f172a">club's Sponsor</text>
 <text x="58" y="431" font-size="11" fill="#64748b">Sponsor packages › Buy</text>
-<rect x="24" y="455" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="24" y="455" width="232" height="103" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
 <circle cx="40" cy="473" r="10" fill="#334155"/>
 <text x="40" y="477" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
 <text x="58" y="478" font-size="13" fill="#0f172a">Platform Admin makes</text>
-<text x="58" y="495" font-size="13" fill="#0f172a">someone a club's Club</text>
-<text x="58" y="512" font-size="13" fill="#0f172a">Manager and Admin</text>
-<text x="58" y="529" font-size="11" fill="#64748b">Platform › Club Managers</text>
-<rect x="24" y="553" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-<circle cx="40" cy="571" r="10" fill="#334155"/>
-<text x="40" y="575" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
-<text x="58" y="576" font-size="13" fill="#0f172a">Buying a club makes you its</text>
-<text x="58" y="593" font-size="13" fill="#0f172a">Club Manager and Admin</text>
-<text x="58" y="610" font-size="13" fill="#0f172a">(once a price is set)</text>
-<text x="58" y="627" font-size="11" fill="#64748b">Sign-in, My Clubs</text>
-<rect x="24" y="651" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-<circle cx="40" cy="669" r="10" fill="#334155"/>
-<text x="40" y="673" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
-<text x="58" y="674" font-size="13" fill="#0f172a">Platform Admin lets someone</text>
-<text x="58" y="691" font-size="13" fill="#0f172a">set up a club free</text>
-<text x="58" y="708" font-size="11" fill="#64748b">Platform › Purchases</text>
+<text x="58" y="495" font-size="13" fill="#0f172a">someone an entity's Club</text>
+<text x="58" y="512" font-size="13" fill="#0f172a">Manager: Admin of all its</text>
+<text x="58" y="529" font-size="13" fill="#0f172a">clubs</text>
+<text x="58" y="546" font-size="11" fill="#64748b">Platform › Entities</text>
+<rect x="24" y="570" width="232" height="86" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="588" r="10" fill="#334155"/>
+<text x="40" y="592" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="58" y="593" font-size="13" fill="#0f172a">Buying a club makes you its</text>
+<text x="58" y="610" font-size="13" fill="#0f172a">Club Manager and Admin</text>
+<text x="58" y="627" font-size="13" fill="#0f172a">(once a price is set)</text>
+<text x="58" y="644" font-size="11" fill="#64748b">Sign-in, My Clubs</text>
+<rect x="24" y="668" width="232" height="69" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<circle cx="40" cy="686" r="10" fill="#334155"/>
+<text x="40" y="690" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="58" y="691" font-size="13" fill="#0f172a">Platform Admin lets someone</text>
+<text x="58" y="708" font-size="13" fill="#0f172a">set up a club free</text>
+<text x="58" y="725" font-size="11" fill="#64748b">Platform › Purchases</text>
 <rect x="290" y="98" width="232" height="34" rx="8" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/>
 <text x="406.0" y="120" font-size="14" font-weight="700" fill="#0f172a" text-anchor="middle">Club staff</text>
 <line x1="526" y1="115" x2="552" y2="115" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
@@ -119,10 +120,10 @@
 <text x="856" y="380" font-size="13" fill="#0f172a">child's sign-in (13+ is</text>
 <text x="856" y="397" font-size="13" fill="#0f172a">automatic)</text>
 <text x="856" y="414" font-size="11" fill="#64748b">My Family</text>
-<rect x="24" y="744" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-<text x="50" y="756" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
-<rect x="284" y="744" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
-<text x="310" y="756" font-size="12" fill="#334155">Planned, not built yet</text>
-<rect x="484" y="744" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
-<text x="510" y="756" font-size="12" fill="#334155">Can see, can't change</text>
+<rect x="24" y="761" width="18" height="14" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="50" y="773" font-size="12" fill="#334155">Built (grey text: where in the app)</text>
+<rect x="284" y="761" width="18" height="14" rx="3" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="310" y="773" font-size="12" fill="#334155">Planned, not built yet</text>
+<rect x="484" y="761" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2 3"/>
+<text x="510" y="773" font-size="12" fill="#334155">Can see, can't change</text>
 </svg>

@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import {
-  CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
+  CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, planAllows, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
   toCents, toDollars, todayIso,
 } from "../common.js";
-import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
+import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
+import { CONTACT_FIELDS, LEGAL_FIELDS, SOCIAL_FIELDS, WEBSITE_FIELDS } from "./clubInfoFields.js";
 
 const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
 const SOCIAL_PREFIX_RE = /^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i;
@@ -13,38 +14,7 @@ const BARE_DOMAIN_RE = /^(?:www\.)?[a-z0-9.-]+\.[a-z]+\//i;
 const AT_SIGNS_RE = /^@+/;
 const LIST_SEPARATOR_RE = /[,\n]/;
 
-// Club Info: identity (name, description, icon) and contacts, used on the
-// site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
-// Lambda checks social links.
-
-const CONTACT_FIELDS = [
-  { name: "email", label: "Contact email", type: "text", placeholder: "e.g. info@yourclub.org", half: true },
-  { name: "phone", label: "Contact phone", type: "text", half: true },
-  {
-    name: "street_address",
-    label: "Street address",
-    hint: "Where the club is: its gym, field, or office. On the website it links to Google Maps.",
-  },
-  {
-    name: "mailing_address",
-    label: "Mailing address",
-    hint: "Where post goes: a PO box is fine. Checks are mailed here.",
-  },
-];
 const [MAILING, STREET] = ["mailing_address", "street_address"].map((name) => CONTACT_FIELDS.find((f) => f.name === name));
-const WEBSITE_FIELDS = [
-  { name: "website", label: "Main website", type: "url", half: true, placeholder: "https://… (if the club has its own)" },
-];
-const SOCIAL_FIELDS = [
-  { name: "instagram", label: "Instagram", domain: "instagram.com" },
-  { name: "x", label: "X (Twitter)", domain: "x.com", alias: "twitter.com" },
-  { name: "facebook", label: "Facebook", domain: "facebook.com", alias: "fb.com" },
-  { name: "tiktok", label: "TikTok", domain: "tiktok.com", handle: true },
-  { name: "youtube", label: "YouTube", domain: "youtube.com", alias: "youtu.be", handle: true },
-  { name: "threads", label: "Threads", domain: "threads.net", alias: "threads.com", handle: true },
-];
-export const INFO_FIELDS = [...CONTACT_FIELDS, ...WEBSITE_FIELDS, ...SOCIAL_FIELDS];
-
 // Keep full URLs in the draft for tags and publishing. Older links may
 // use a different supported domain or a channel path instead of a handle.
 function socialParts(field, value) {
@@ -107,13 +77,6 @@ function SocialAccount({ field, value, onChange }) {
   );
 }
 
-// The club's own terms, published as a page of the website (legal/terms/)
-// linked from every page's footer. The privacy and cookie policies are Site
-// Builder's, the same on every site (the renderers' PRIVACY_POLICY,
-// COOKIE_POLICY).
-const LEGAL_HINT =
-  "Published as its own page, linked from the footer of every page. Leave empty for none. Markdown: # headings, **bold**, - lists, [link](https://…).";
-export const LEGAL_FIELDS = [{ name: "terms", label: "Terms", type: "textarea", rows: 15, hint: LEGAL_HINT }];
 // Ways to pay the club. No money goes through us. Venmo, Cash App, PayPal
 // store only the name; a check shows the mailing address. The sites Lambda
 // checks each.
@@ -321,9 +284,6 @@ function StoreItems({ items: stored, onSave, ...shared }) {
   );
 }
 
-// Each Club Info setting's label, by key (also Help's Website tags).
-export const CLUB_INFO_LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
-
 const PROFILE_FIELDS = [
   {
     name: "logo",
@@ -481,6 +441,225 @@ function Addresses({ values, onChange }) {
 }
 
 // A white box of settings; `tip` explains it.
+// Club Info › Web address (admins): where the website is, and connecting a
+// domain the club owns (sites/domains.py). Saved at once, not in the draft.
+const DOMAIN_STATE = {
+  pending: ["Waiting for DNS", "Add the record below at your domain's registrar. It can take up to a day after that; check back, or we'll check daily."],
+  live: ["Live", "The website is at this domain. Its usual address still works."],
+  failed: ["Couldn't connect", ""],
+  registering: ["Registering", "This takes from a few minutes to a few hours. The owner's email gets a message from the registrar: confirm it within 15 days, or the domain is suspended."],
+};
+// Runs one domain action: `busy` names it, the answer's domain goes on the site.
+function useDomainAction(site, onSaved) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function run(what, call) {
+    setBusy(what);
+    setError("");
+    try {
+      const answer = await call();
+      onSaved({ ...site, domain: answer?.domain ?? null });
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      setBusy("");
+    }
+  }
+  return { busy, error, setError, run };
+}
+
+function usualAddress(site) {
+  const sub = window.APP_CONFIG.sitesDomain;
+  return sub ? `https://${site.slug}.${sub}/` : `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;
+}
+
+function WebAddress({ site, onSaved }) {
+  const action = useDomainAction(site, onSaved);
+  const domain = site.domain;
+  const usual = usualAddress(site);
+  return (
+    <>
+      <Box title="Website address" tip="Where the published website is. Every club has its own address on Site Builder.">
+        <dl className="detail-list">
+          <dt>Usual address</dt><dd><a href={usual} target="_blank" rel="noreferrer">{usual}</a></dd>
+          {domain ? <><dt>Own domain</dt><dd><strong>{domain.name}</strong> · <DomainPill domain={domain} /></dd></> : null}
+        </dl>
+      </Box>
+      {domain ? <OwnDomain site={site} action={action} /> : null}
+      {!domain && site.domain_options?.register ? <RegisterDomain site={site} action={action} /> : null}
+      {!domain && site.domain_options?.connect ? <ConnectDomain site={site} action={action} /> : null}
+    </>
+  );
+}
+
+function DomainPill({ domain }) {
+  const [label] = DOMAIN_STATE[domain.status] || [domain.status];
+  return <span className={domain.status === "live" ? "pill pill-live" : "pill"}>{label}</span>;
+}
+
+function FooterError({ error }) {
+  return error ? <span className="modal-footer-error" role="alert">{error}</span> : null;
+}
+
+// A connected domain: the DNS record until it's live, Check now, Remove.
+function OwnDomain({ site, action }) {
+  const { busy, error, setError, run } = action;
+  const [removing, setRemoving] = useState(false);
+  const domain = site.domain;
+  const help = domain.error || DOMAIN_STATE[domain.status]?.[1];
+  const remove = async () => {
+    if (await run("remove", () => api.removeDomain(site.site_id))) setRemoving(false);
+  };
+  return (
+    <Box title="Your own domain">
+      {help ? <p className="muted">{help}</p> : null}
+      {domain.status === "live" || domain.registered ? null : (
+        <table className="home-table home-table-compact">
+          <thead><tr><th>Type</th><th>Name (host)</th><th>Value (points to)</th></tr></thead>
+          <tbody><tr><td>CNAME</td><td><code>{domain.name}</code></td><td><code>{domain.target}</code></td></tr></tbody>
+        </table>
+      )}
+      <div className="modal-footer flush">
+        <FooterError error={removing ? "" : error} />
+        <button type="button" className="btn btn-danger-outline" disabled={!!busy} onClick={() => { setError(""); setRemoving(true); }}>Remove</button>
+        {domain.status === "pending" || domain.status === "registering" ? (
+          <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => run("check", () => api.checkDomain(site.site_id))}>
+            {busy === "check" ? "Checking…" : "Check now"}
+          </button>
+        ) : null}
+      </div>
+      {removing ? <ConfirmModal
+          title={`Stop using ${domain.name}?`}
+          message="The website stops answering at this domain (its usual address keeps working). You can then remove the DNS record."
+          confirmLabel="Remove"
+          busy={busy === "remove"}
+          error={error}
+          onConfirm={remove}
+          onClose={() => { setRemoving(false); setError(""); }} /> : null}
+    </Box>
+  );
+}
+
+// A new domain we register for the club (sites/domain_buy.py): search a
+// name, pick a free ending, then the owner (the club) and its agreement.
+function RegisterDomain({ site, action }) {
+  const [name, setName] = useState("");
+  const [results, setResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [picked, setPicked] = useState("");
+  async function search(e) {
+    e.preventDefault();
+    setSearching(true);
+    setSearchError("");
+    try {
+      setResults((await api.searchDomain(site.site_id, name)).results);
+    } catch (err) {
+      setSearchError(err.message);
+    } finally {
+      setSearching(false);
+    }
+  }
+  return (
+    <Box title="Get a new domain" tip="We register it for the club, included in your plan, and set it up: the website answers at the domain and at www. The club is its owner, so it can take the domain with it.">
+      <form className="stack" onSubmit={search}>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} placeholder="lincolnhoops" maxLength={63} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="modal-footer flush">
+          <FooterError error={searchError} />
+          <button type="submit" className="btn" disabled={searching || !name.trim()}>{searching ? "Searching…" : "Search"}</button>
+        </div>
+      </form>
+      {results ? (
+        <table className="home-table home-table-compact">
+          <tbody>
+            {results.map((r) => (
+              <tr key={r.name}>
+                <td><strong>{r.name}</strong></td>
+                <td>{r.available ? "Available · included in your plan" : "Taken"}</td>
+                <td className="row-actions">{r.available ? <button type="button" className="btn btn-primary" onClick={() => setPicked(r.name)}>Register</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {picked ? <RegisterOwner site={site} name={picked} action={action} onClose={() => setPicked("")} /> : null}
+    </Box>
+  );
+}
+
+const OWNER_TYPES = [["association", "Association (a club or non-profit)"], ["company", "Company"], ["person", "Person"]];
+const OWNER_FIELDS = [
+  { name: "type", label: "Owner", type: "select", half: true, options: OWNER_TYPES },
+  { name: "organization", label: "Organization", type: "text", half: true, showIf: (v) => v.type !== "person" },
+  { name: "first_name", label: "First name", type: "text", half: true },
+  { name: "last_name", label: "Last name", type: "text", half: true },
+  { name: "email", label: "Email (must be confirmed)", type: "email", half: true },
+  { name: "phone", label: "Phone", type: "tel", half: true },
+  { name: "address", label: "Street address", type: "text" },
+  { name: "city", label: "City", type: "text", half: true },
+  { name: "state", label: "State", type: "select", half: true, options: [["", "Choose"], ...STATES] },
+  { name: "zip", label: "ZIP code", type: "text", half: true },
+];
+
+// Who owns the domain: the club, prefilled from Club Info.
+function RegisterOwner({ site, name, action, onClose }) {
+  const { busy, error, run } = action;
+  const info = site.info || {};
+  const where = splitAddress(info.mailing_address || info.street_address);
+  const [values, setValues] = useState({ type: "association", organization: site.name || "", first_name: "", last_name: "",
+    email: info.email || "", phone: info.phone || "", address: where.street, city: where.city, state: where.state, zip: where.zip });
+  const [agree, setAgree] = useState(false);
+  const submit = async () => {
+    if (await run("register", () => api.registerDomain(site.site_id, { domain: name, contact: values, agree }))) onClose();
+  };
+  return (
+    <Modal title={`Register ${name}`} onClose={onClose} busy={busy === "register"}
+      footer={
+        <>
+          <FooterError error={error} />
+          <button type="button" className="btn" onClick={onClose} disabled={busy === "register"}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={!!busy || !agree} onClick={submit}>{busy === "register" ? "Registering…" : "Register"}</button>
+        </>
+      }>
+      <p className="muted">The owner is listed on the registration (kept private where the ending allows). Use the club&apos;s details: it owns the domain.</p>
+      <FieldList fields={OWNER_FIELDS} values={values} onChange={setValues} />
+      <label className="check-row">
+        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+        <span>The club agrees to the domain registration terms, and its owner email will confirm the registrar&apos;s message within 15 days.</span>
+      </label>
+    </Modal>
+  );
+}
+
+function ConnectDomain({ site, action }) {
+  const { busy, error, run } = action;
+  const [name, setName] = useState("");
+  const connect = async (e) => {
+    e.preventDefault();
+    if (await run("connect", () => api.connectDomain(site.site_id, name))) setName("");
+  };
+  return (
+    <Box title="Use your own domain" tip="Use a domain the club owns, like www.yourclub.org. Use a www. (or other) subdomain: most registrars can't point the bare domain here, but can forward it to www.">
+      <form className="stack" onSubmit={connect}>
+        <label className="field">
+          <span>Domain</span>
+          <input value={name} placeholder="www.yourclub.org" maxLength={253} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <p className="muted small">Next you add one DNS record (a CNAME) where the domain is registered. Your email isn&apos;t affected.</p>
+        <div className="modal-footer flush">
+          <FooterError error={error} />
+          <button type="submit" className="btn btn-primary" disabled={!!busy || !name.trim()}>{busy === "connect" ? "Connecting…" : "Connect"}</button>
+        </div>
+      </form>
+    </Box>
+  );
+}
+
 function Box({ title, tip, className = "", children }) {
   return (
     <section className={`home-needs info-box ${className}`}>
@@ -662,8 +841,9 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
       <BandTabs label="Club information" value={tab} onChange={selectTab} tabs={[
         ["overview", "Overview", "home", mark("overview", null)],
         ["links", "Web & social", "layout", mark("links", null)],
+        ...(canEditPayments ? [["address", "Web address", "external", site.domain ? site.domain.name : null]] : []),
         ["payments", "Payments", "card", some(payments.length, "method")],
-        ["store", "Store", "shirt", some(store.length, "item")],
+        ...(planAllows(site, "store") || store.length ? [["store", "Store", "shirt", some(store.length, "item")]] : []),
         ["policies", "Policies", "clipboard", mark("policies", null)],
       ]} />
     ),
@@ -701,6 +881,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         <div {...panel("links")}>
           <LinksPanel values={values} editInfo={editInfo} />
         </div>
+        {canEditPayments ? <div {...panel("address")}><WebAddress site={site} onSaved={onSaved} /></div> : null}
         {!canEditPayments && LOCKED[tab] ? (
           <section className="home-needs info-locked">
             <p>{LOCKED[tab]}</p>

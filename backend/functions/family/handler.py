@@ -395,7 +395,15 @@ def _join(site, email, body):
     if common.access_blocked(site_id, email):
         return common.json_response(403, {"error": "Ask the club about your access."})
     since = common.now_ms() - DAY_MS
-    recent = [f for f in common.query_all(db.families, site_id) if f.get("source") == "online" and int(f.get("created_at") or 0) >= since]
+    families = common.query_all(db.families, site_id)
+    if common.plan_full(site, "families", len(families)):
+        # Full (the plan's family limit): refused, and the admins told.
+        name = site.get("name") or "The club"
+        common.send_email(common.club_staff_emails(site_id, {"admin"}), f"{name} is full: a family couldn't join",
+                   f"{email} tried to join {name} online, but the club has as many families as its plan allows. {common.CHANGE_PLAN} "
+                   f"Or remove families you no longer need (Parents), then ask them to try again.\n\n{common.app_link('#/')}", site=site)
+        return common.json_response(403, {"error": f"{name} can't take new families online right now. Contact the club to join."})
+    recent = [f for f in families if f.get("source") == "online" and int(f.get("created_at") or 0) >= since]
     if len(recent) >= JOINS_PER_CLUB_PER_DAY:
         return common.json_response(429, {"error": "Lots of families are joining right now. Try again tomorrow, or ask the club to add you."})
     if _joined_today(email, since) >= JOINS_PER_ACCOUNT_PER_DAY:

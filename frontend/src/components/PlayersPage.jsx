@@ -5,13 +5,11 @@ import {
 } from "../common.js";
 import { ConfirmModal, FieldList, Icon, IconButton, IconLabel, ImageField, Modal, RecordSection, TipLabel, WithTooltip, some } from "./ui.js";
 import { FilesModal } from "./PlayerFiles.jsx";
+import { roster } from "./playerFields.js";
 
 const DIGITS_RE = /^\d+$/;
 
 const nameOf = (p) => [p.first_name, p.last_name].filter(Boolean).join(" ") || "Player";
-export const roster = [
-  ["number", "Number"], ["position", "Position"], ["grade", "Grade"], ["height", "Height"], ["weight", "Weight (lb)"],
-];
 const text = (name, label) => ({ name, label, type: "text", half: true });
 const personEmail = (p) => p.contact_email || p.email || "";
 

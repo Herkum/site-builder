@@ -26,8 +26,9 @@ Manager **doesn't create teams** or set their name, season or division
    to).
 8. Check each team's roster.
 9. **Team messages**: the same channels as a coach on your teams
-   (Announcements, Parents & Coaches, Coaches & Team Parents, Players +
-   Coaches where on), shown as Team Manager.
+   (Announcements, Parents & Coaches, Coaches & Team Parents, **Coaches**
+   (coaches and Team Managers only), Players + Coaches where on), shown as
+   Team Manager.
 
 ## Can see (read-only)
 

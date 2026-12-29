@@ -1,7 +1,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { FAMILY_ROLES, RELATIONSHIPS, ROLE_ORDER } from "../src/constants.js";
-import { byUrgency, clubPriceCents, managerRoute, priceLabel } from "../src/buying.js";
+import { byUrgency, clubPriceCents, managerRoute, priceLabel, setOffer } from "../src/buying.js";
 import { homeTools, mySchedule, scheduleSources, toolGroups } from "../src/home.js";
 import { relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
 import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
@@ -30,8 +30,9 @@ describe("Platform Admin (platform-admin.md)", () => {
     assert.equal(WORKSPACES.platform_admin.slug, "platform"); // #/platform
   });
 
-  test("06, 08 Platform › Club Managers", () => {
-    assert.ok(WORKSPACES.platform_admin.actions.includes("club_managers"));
+  test("06, 08 Platform › Entities: each entity's clubs and their Club Managers", () => {
+    assert.ok(WORKSPACES.platform_admin.actions.includes("entities"));
+    assert.ok(!WORKSPACES.platform_admin.actions.includes("club_managers"));
   });
 
   test("09-10 Platform › Purchases", () => {
@@ -40,15 +41,13 @@ describe("Platform Admin (platform-admin.md)", () => {
 });
 
 describe("Club Manager (club-manager.md)", () => {
-  test("01 Buy a club, once there's a price", () => {
-    globalThis.window = { APP_CONFIG: { clubPriceCents: 50000 } };
+  test("01 Buy a club, once a plan is on sale", () => {
+    setOffer({ plans: [{ plan_id: "p", price_cents: 50000 }], from_cents: 50000 });
     assert.equal(priceLabel(clubPriceCents()), "$500");
     assert.deepEqual(managerRoute("#/register"), { name: "manager", step: "buy", purchaseId: "" });
-    globalThis.window = { APP_CONFIG: {} }; // free: registering a club stays
+    setOffer({}); // none on sale: registering a club stays
     assert.equal(managerRoute("#/register"), null);
     assert.equal(managerRoute("#/manager/pay/p-1").purchaseId, "p-1");
-    // biome-ignore lint/performance/noDelete: `window` must be gone, not undefined, for the code under test
-delete globalThis.window;
   });
 
   test("04 what needs paying comes first", () => {

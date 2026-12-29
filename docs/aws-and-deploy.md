@@ -11,8 +11,10 @@
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
-- `club_yearly_price` (terraform.tfvars, dollars, e.g. `500`): new clubs are
-  bought, and Club Managers pay each year. Unset = free to create. While
+- Club prices are **plans** in Platform › Plans (the ClubPlans table), not
+  Terraform (`club_yearly_price` was removed 2026-12-28; delete it from
+  terraform.tfvars if it's there). With a plan on sale, new clubs are
+  bought and Club Managers pay each year; none = free to create. While
   `payment_provider` is `mock`, a test card "buys" a club and no money moves.
 - `platform_admins` (terraform.tfvars, list of emails): who approves new
   clubs and takes sites down at `#/platform`. Unset = new clubs publish
@@ -21,19 +23,25 @@
 ## Sign in with Google, Microsoft or Amazon
 
 Straight with each, not through Cognito, which keeps email + password
-(docs/architecture.md, "Signing in"). Each is off until both of its values
-are in `infra/terraform.tfvars`. Deploy this code once with none set, then
-add them and `terraform apply` again: that switches every API route from API
-Gateway's Cognito check to our `authorizer` Lambda.
+(docs/architecture.md, "Signing in"). Each is off until its client ID is in
+`infra/terraform.tfvars`. **Secrets never go in Terraform** (since
+2026-12-28): they're in the encrypted Parameter Store parameter
+`/site-builder/signin-providers`, which Terraform makes and never writes
+(`ignore_changes`); `backend/scripts/set_signin_keys.py` puts them in (dry run
+unless `--apply`; Google reads its downloaded `client_secret_*.json`, which
+.gitignore keeps out of Git; never printed). Keys first, then the client ID
+and `terraform apply`: that switches every API route from API Gateway's
+Cognito check to our `authorizer` Lambda. Running Lambdas keep keys they've
+read until they restart.
 
 All three need the same redirect address: the `signin_redirect_uri` output
 (the app's own address, with the `/` at the end).
 
 | | Where to register | Settings | tfvars |
 | --- | --- | --- | --- |
-| Google | Google Cloud Console: OAuth client, Web application | Authorized redirect URI. Publish the consent screen, or only its test users get in | `google_client_id`, `google_client_secret` |
-| Microsoft | Azure, Entra ID, App registrations | Accounts: "any organizational directory and personal Microsoft accounts". Redirect URI as **Web**. A client secret: it expires, note the date. Token configuration, optional claims on the **ID** token: `email` and `xms_edov` (if it isn't in the list, add it to `optionalClaims.idToken` in the Manifest) | `microsoft_client_id`, `microsoft_client_secret` |
-| Amazon | developer.amazon.com, Login with Amazon: security profile | Allowed Return URLs, under Web Settings | `amazon_client_id`, `amazon_client_secret` |
+| Google | Google Cloud Console: OAuth client, Web application | Authorized redirect URI. Publish the consent screen, or only its test users get in | `google_client_id` (secret: `set_signin_keys.py google --file …`) |
+| Microsoft | Azure, Entra ID, App registrations | Accounts: "any organizational directory and personal Microsoft accounts". Redirect URI as **Web**. A client secret: it expires, note the date. Token configuration, optional claims on the **ID** token: `email` and `xms_edov` (if it isn't in the list, add it to `optionalClaims.idToken` in the Manifest) | `microsoft_client_id` (secret: `set_signin_keys.py microsoft --client-id …`) |
+| Amazon | developer.amazon.com, Login with Amazon: security profile | Allowed Return URLs, under Web Settings | `amazon_client_id` (secret: `set_signin_keys.py amazon --client-id …`) |
 
 When one fails, the `signin` Lambda's log has the provider's own reason.
 
@@ -71,6 +79,62 @@ follows `local.app_origin`: Cognito callbacks, API and upload CORS,
 Published pages keep links to the old address until they're republished or
 refreshed; the redirect covers them. Sign-in providers (none set yet) need
 `signin_redirect_uri`'s new value.
+
+## Club website addresses (sites_domain)
+
+Off until `sites_domain` is set in terraform.tfvars (a Route 53 zone in this
+account; `sites_zone` when it's a subdomain of one). Then every club is at
+`https://<slug>.<sites_domain>/` (`infra/sites_dns.tf`: a `*.` certificate
+and DNS record, the sites distribution's alias): pages stay in the bucket's
+`<slug>/` folder, the sites function maps the subdomain to it, and old
+`<cloudfront>/<slug>/...` links redirect there (301). Published pages link
+from `/` (`common.site_base_path`); the fingerprint includes the address,
+so the hourly check re-renders every live site after the apply. Links typed
+into blocks as `/<slug>/...` keep working. Slugs that name a subdomain a
+domain needs (`www`, `mail`, `app`...) are reserved (`RESERVED_SLUGS`).
+
+Set to `team-manager.us` (decided 2026-12-28): clubs are its subdomains;
+the editor's own `team-manager.us` and `www.` records win over the
+wildcard. Plans record **Own domain** (`own_domain` in `PLAN_LIMITS`,
+`OWN_DOMAIN`: "" / `connect` / `register` / `either`; not enforced yet).
+
+**A domain the club owns** (built 2026-12-28; plans' `own_domain`
+`connect`/`either`, or no plan): Club Info › Web address (admins) takes
+`www.yourclub.org`, the sites Lambda (`domains.py`) makes a **tenant** of
+the club-domains distribution (`infra/club_domains.tf`, a CloudFormation
+stack: the 5.x provider has no multi-tenant distribution; the sites
+distribution is untouched) with `slug` = its folder (the origin path), and
+shows the one CNAME to add: the domain -> the default connection group's
+routing endpoint. CloudFront issues the certificate once that points
+here; **Check now** (or the daily `subscriptions_daily` run) moves it
+`pending` -> `live` and emails the Admins. Then links and Publish go
+there (`live_domain`, `site_url`); the usual address keeps working.
+Removing (or deleting the club) disables the tenant; the daily run deletes
+it once CloudFront has. One club per domain (a Slugs row named after it).
+The function puts the host in the cache key (`x-club-host`). Apex domains
+need a DNS provider with ALIAS records; the screen says to use `www.`.
+
+**A domain we register for the club** (built 2026-12-28; plans'
+`own_domain` `register`/`either`, never without a plan, since we pay):
+Web address › Get a new domain searches a name in `.com`, `.org`, `.net`
+(`TLDS` in `domain_buy.py`; `.us` needs extra legal details) up to
+`MAX_PRICE_USD` (30) a year to register or renew, and registers the one
+picked through Route 53 Domains in our AWS account (charged to it; renews
+itself). **The club is the registrant** (its contact details, privacy on;
+the owner email must confirm the registrar's message within 15 days).
+`registering` until Route 53 finishes (Check now or the daily run:
+`advance`), then a tenant for the domain and `www.`, records in the zone
+the registration made (an alias for the domain, a CNAME for `www.`), and
+`pending` -> `live` as above. Removing it from the website keeps it the
+club's (`registered_domains` on the site; hand it over with Route 53's
+transfer code); deleting the club turns off auto-renew.
+
+Planned next (decided 2026-12-28, not built):
+
+- **An entity's subdomain** with its clubs as folders
+  (`lincolnhoops.<domain>/basketball/`): a host -> entity lookup
+  (CloudFront KeyValueStore) in the sites function; entity names and club
+  addresses share one namespace.
 
 ## Deploying
 

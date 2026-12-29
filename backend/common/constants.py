@@ -122,5 +122,39 @@ MAX_BODY = 2000
 MAX_SUBJECT = 120
 MAX_CENTS = 10_000_000  # $100,000 per entry
 
+# Plans a club is bought on (Platform › Plans; sites/plans.py). A club keeps
+# a copy of its plan's limits on its Sites row (`plan`); common.plan_limits
+# reads it. A club with no plan (made before plans, or free) has these: no
+# limits, as before. Counts and sizes: 0 = no limit.
+PLAN_LIMITS = {
+    "site_builder": True,  # Web Builder and Publish
+    "families": 0,  # families the club can have
+    "teams": 0,
+    "store": True,
+    "albums": True,  # Photo Albums
+    "storage_gb": 0,  # album disk space
+    "retention_days": 90,  # albums and messages, after the season ends
+    "integrations": [],  # INTEGRATIONS keys
+    "clubs": 1,  # clubs one purchase covers (a bundle; sites/purchases.py)
+    # Fewest clubs, when the bundle is a range (clubs_min to clubs; 0 = a
+    # fixed `clubs`): the buyer picks how many, and the price is per club.
+    "clubs_min": 0,
+    # The club's website on its own domain instead of <slug>.team-manager.us
+    # (aws-and-deploy.md, "Club website addresses"); OWN_DOMAIN keys,
+    # recorded, not built yet.
+    "own_domain": "",
+}
+# How a plan's club gets its own domain: one it already owns (a DNS record
+# at its registrar), one we register for it (the yearly fee in the plan's
+# price), or the buyer picks.
+OWN_DOMAIN = {"": "No", "connect": "Connect one the club owns", "register": "We register one for the club", "either": "Either"}
+MAX_BUNDLE_CLUBS = 50
+# Who owns clubs (Platform › Clubs; sites/entities.py).
+ENTITY_KINDS = {"business": "Business", "school": "School", "nonprofit": "Non-profit"}
+# Add-ons a plan can include; none built yet (the UI says "coming soon").
+INTEGRATIONS = {"instagram": "Instagram"}
+RETENTION_CHOICES = (30, 90, 180, 365, 730, 1095)
+MAX_PLANS = 30
+
 
 __all__ = [name for name in dir() if name.isupper()]

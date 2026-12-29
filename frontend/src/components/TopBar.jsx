@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { MY_CLUBS, WORKSPACES, api, clubPriceCents, clubRoles, currentEmail, logout, publishedUrl, rolesOf, workspaceHref } from "../common.js";
 import { Icon } from "./Icons.jsx";
+import { rememberClub } from "./clubMemory.js";
 
 // The bar at the top of Home and of every screen but Web Builder, which has
 // tools of its own there: the club menu, then the account menu.
@@ -42,25 +43,6 @@ function Menu({ label, className = "", align = "left", children }) {
       </div>
     </div>
   );
-}
-
-// The club last open on this browser. Storage can be blocked; Home then
-// opens the first club.
-const LAST_CLUB = "home_club";
-export function lastClub() {
-  try {
-    return window.localStorage.getItem(LAST_CLUB);
-  } catch {
-    return null;
-  }
-}
-
-export function rememberClub(id) {
-  try {
-    window.localStorage.setItem(LAST_CLUB, id);
-  } catch {
-    // Not remembered; the switch still works.
-  }
 }
 
 function ClubSwitcher({ sites, site, onChoose }) {

@@ -5,6 +5,7 @@ window.APP_CONFIG = {
   redirectUri: "${redirect_uri}",
   logoutUri: "${logout_uri}",
   sitesOrigin: "${sites_origin}",
+  // Club websites at https://<slug>.<sitesDomain>/ ("" = sitesOrigin/<slug>/).
+  sitesDomain: "${sites_domain}",
   signInProviders: ${sign_in_providers},
-  clubPriceCents: ${club_price_cents},
 };

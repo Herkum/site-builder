@@ -1,3 +1,4 @@
+import { planAllows } from "./buying.js";
 import { cartCount, readCart } from "./cart.js";
 import { localRow } from "./format.js";
 import { money } from "./registration.js";
@@ -44,11 +45,15 @@ const HINTS = {
 
 // Every action from the person's roles in the club, once, through the first
 // role in clubRoles order (staff first, Admin first).
+// Tools a club's plan may leave out.
+const PLAN_TOOLS = { pages: "site_builder", team_albums: "albums", store: "store" };
+
 export function homeTools(site) {
   const seen = new Set();
   const tools = [];
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true, site.statement !== false)) {
+      if (PLAN_TOOLS[action] && !planAllows(site, PLAN_TOOLS[action])) continue; // not on the club's plan
       if (action === "store" && !site.info?.store?.some((item) => forSale(item))) continue; // nothing for sale
       if (action === "cart" && !cartCount(readCart(site.site_id))) continue;
       const copy = role === "parent" && seen.has(action) && PARENT_COPIES[action];
@@ -213,6 +218,29 @@ export function upcoming(events, today) {
 // Tasks as short rows: families to approve one by one (approved right on
 // Home, first three), the rest one row per kind.
 const APPROVALS_SHOWN = 3;
+// Where the club is over a plan (the club GET's `plan_check`, admins): over
+// the smaller plan its Club Manager picked (renewing on it waits for this
+// clean-up), or over its own plan (its limits shrank). Rows for Needs you.
+const CLEAN_UP = { families: "parents", teams: "teams", storage_gb: "schedule" };
+
+export function planRows(check) {
+  if (!check) return [];
+  const rows = [];
+  const over = (plan, detail) => {
+    for (const o of plan.over) {
+      const used = o.what === "storage_gb" ? Number(o.used).toLocaleString(undefined, { maximumFractionDigits: 1 }) : o.used;
+      rows.push({ key: `plan-${plan.plan_id}-${o.what}`, title: `${used} ${o.label}: the ${plan.name} plan allows ${o.limit}`,
+        detail, action: CLEAN_UP[o.what], button: "Clean up" });
+    }
+  };
+  if (check.wanted) {
+    if (check.wanted.over.length) over(check.wanted, `Clean up so the club can move to ${check.wanted.name}`);
+    else rows.push({ key: "plan-ready", title: `The club fits the ${check.wanted.name} plan now`, detail: "Its Club Manager can renew on it in My Clubs" });
+  }
+  if (check.current) over(check.current, "No new ones until the club is under its plan");
+  return rows;
+}
+
 export function taskRows(tasks) {
   const of = (kind) => tasks.filter((t) => t.kind === kind);
   const rows = [];

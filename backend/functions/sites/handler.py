@@ -4,11 +4,17 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import unquote
 
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+import codes
+import domain_buy
+import domains
+import entities
+import plans
 import purchases
 import common
 from common import db
@@ -26,7 +32,9 @@ s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
 # A slug is the club's top-level folder on the sites distribution, so it
 # can't collide with the folders the platform itself serves from.
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
-RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static"}
+# Also each club's subdomain (common.site_url): names a site domain needs for itself.
+RESERVED_SLUGS = {"_assets", "uploads", "assets", "api", "admin", "www", "static", "app", "auth", "mail", "email", "smtp", "ftp",
+                  "help", "support", "status", "docs", "blog", "sites", "ns1", "ns2"}
 # Website Style, stored as short strings; the renderers accept only listed
 # values or hex, so nothing here reaches a page as raw CSS.
 THEME_KEYS = (
@@ -475,7 +483,8 @@ def _list_clubs(email, me=False):
     for site_id, access in family.items():
         site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
         if site:
-            public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at")}
+            # `plan`: what Home offers (a plan without the Store: no Store tool).
+            public = {k: site.get(k) for k in ("site_id", "name", "slug", "logo", "theme", "info", "published_at", "updated_at", "plan")}
             clubs.append({**public, "roles": [], **access})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     if me:
@@ -495,10 +504,10 @@ def _clubs_created_by(email):
     return count
 
 
-def _check_new_club(email, body):
+def _check_new_club(email, body, limit=True):
     """A new club's {name, slug, timezone} from a request, or an error."""
-    # No limit once clubs cost real money.
-    if email not in common.platform_admins() and not purchases.real_money() and _clubs_created_by(email) >= MAX_CLUBS_PER_ACCOUNT:
+    # No limit once clubs cost real money, or for a bundle's clubs.
+    if limit and email not in common.platform_admins() and not purchases.real_money() and _clubs_created_by(email) >= MAX_CLUBS_PER_ACCOUNT:
         return None, common.json_response(429, {"error": f"One account can create up to {MAX_CLUBS_PER_ACCOUNT} clubs. Contact support for more."})
     zone = body.get("timezone", common.PACIFIC)
     if zone not in common.CLUB_TIME_ZONES:
@@ -519,7 +528,7 @@ def _create_club(email, body):
     # (an Admin) somewhere.
     free = purchases.unused_grant(email) if email not in common.platform_admins() else None
     if email not in common.platform_admins() and not free:
-        if purchases.price_cents():
+        if purchases.selling():
             return common.json_response(403, {"error": "Buy a club to set one up."})
         rows = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
         if rows and not any("club_manager" in common.staff_roles(m) for m in rows):
@@ -527,6 +536,7 @@ def _create_club(email, body):
     new, error = _check_new_club(email, body)
     if error:
         return error
+    named = entities.clean_named(body, email)  # every club belongs to an entity
     name, slug, site_id = new["name"], new["slug"], str(uuid.uuid4())
     try:
         db.slugs.put_item(Item={"slug": slug, "site_id": site_id}, ConditionExpression="attribute_not_exists(slug)")
@@ -537,6 +547,8 @@ def _create_club(email, body):
     # Whoever creates a club is its Club Manager, and its Admin (decided
     # 2026-12-26: only Club Managers create clubs; the Admin role doesn't).
     made = _new_club(site_id, email, name, slug, new["timezone"], theme=body.get("theme"), roles=["admin", "club_manager"])
+    entities.place(made["site"], entities.resolve(email, named), email)
+    made["staff"] = common.query_all(db.staff, site_id)
     if free:
         purchases.use_grant(free, site_id)
     return common.json_response(201, made)
@@ -759,12 +771,13 @@ def _delete_club(site, actor=""):
             batch.delete_item(Key={"email": link["email"], "link": link["link"]})
     _delete_versions(f"files/{site_id}/")
     db.slugs.delete_item(Key={"slug": site["slug"]})
+    domains.release(site, deleting=True)
     db.sites.delete_item(Key={"site_id": site_id})
     return common.json_response(204, {})
 
 
 PLATFORM_FIELDS = ("site_id", "name", "slug", "created_by", "created_at", "updated_at", "published_at", "approval", "approved_at",
-                   "approved_by", "takedown", "paid_through", "subscription_canceled", "stopped_at")
+                   "approved_by", "takedown", "paid_through", "subscription_canceled", "stopped_at", "plan", "entity_id", "bundle")
 
 
 def _scan(table):
@@ -788,52 +801,6 @@ def _platform_club(site, staff):
             "subscription": purchases._status(site)}
 
 
-def _make_club_manager(site, body, caller):
-    """Makes an email the club's Club Manager and Admin, on the staff or not.
-    Returns an error or None."""
-    site_id, club = site["site_id"], site.get("name") or "a club"
-    email = common.lower(body.get("email"))
-    if not common.EMAIL_RE.match(email) or len(email) > 254:
-        return common.json_response(400, {"error": "Enter a valid email address."})
-    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item")
-    if (member or {}).get("disabled") is True or common.access_blocked(site_id, email):
-        return common.json_response(409, {"error": f"{club} disabled {email}'s access. One of its Admins has to enable it first, in Edit Access."})
-    roles = common.staff_roles(member)
-    if {"admin", "club_manager"} <= roles:
-        return common.json_response(409, {"error": f"{email} is already {club}'s Club Manager."})
-    admins = common.club_staff_emails(site_id, {"admin"})
-    member = member or {"site_id": site_id, "email": email, "name": "", "added_at": common.now_ms(), "added_by": caller}
-    member["roles"] = sorted(roles | {"admin", "club_manager"}, key=common.ROLES.index)
-    member.pop("role", None)
-    member["name"] = member.get("name") or " ".join(str(body.get("name") or "").split())[:100]
-    db.staff.put_item(Item=member)
-    common.send_email([email], f"You're now Club Manager of {club}",
-               f"Site Builder made you {club}'s Club Manager and Admin.\n\nSign in (or create an account) with this email address: "
-               f"{common.app_link('#/club/' + site_id)}")
-    common.send_email([a for a in admins if a != email], f"{club} has a new Club Manager",
-               f"Site Builder made {email} {club}'s Club Manager and Admin.\n\nReply to this email if that's a surprise.", site=site)
-    return None
-
-
-def _remove_club_manager(site, body):
-    """Takes the Club Manager role away. Their other roles there (Admin too)
-    stay; with none, they're off the staff. Returns an error or None."""
-    site_id, email = site["site_id"], common.lower(body.get("email"))
-    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item") if email else None
-    roles = common.staff_roles(member)
-    if "club_manager" not in roles:
-        return common.json_response(404, {"error": "They aren't this club's Club Manager any more. Reload the page."})
-    roles.discard("club_manager")
-    if roles:
-        member["roles"] = sorted(roles, key=common.ROLES.index)
-        member.pop("role", None)
-        db.staff.put_item(Item=member)
-    else:
-        db.staff.delete_item(Key={"site_id": site_id, "email": email})
-        common.refresh_site(site_id)  # they leave the website's staff blocks
-    return None
-
-
 def _unpublish(site_id):
     boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
                                   Payload=json.dumps({"unpublish": site_id}))
@@ -841,8 +808,14 @@ def _unpublish(site_id):
 
 @api.job("subscriptions_daily")
 def subscriptions_daily(event):
-    """The daily subscription check (EventBridge)."""
-    return purchases.daily(_scan, _unpublish, _delete_club)
+    """The daily subscription check (EventBridge), and own domains: delete
+    released ones, re-check those waiting for DNS."""
+    done = purchases.daily(_scan, _unpublish, _delete_club)
+    try:
+        return {**(done if isinstance(done, dict) else {"subscriptions": done}), "domains": domains.daily(_scan)}
+    except Exception as error:  # subscriptions are done: report, don't fail them
+        print(f"domains daily: {error}")
+        return done
 
 
 # --- platform admins ---
@@ -857,19 +830,84 @@ def _platform_admin(req):
 @api.route("GET /platform/clubs", who=_platform_admin)
 def platform_clubs(req):
     """Every club with its Club Managers."""
+    sites = list(_scan(db.sites))
+    entities.ensure_all(sites)  # entities from before their Club Managers were their own
     staff = {}
     for m in _scan(db.staff):
         if "club_manager" in common.staff_roles(m):
             staff.setdefault(m["site_id"], []).append(m)
-    clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in _scan(db.sites)]
+    clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in sites]
     clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
-    return 200, {"clubs": clubs}
+    return 200, {"clubs": clubs, "entities": entities.all_entities(), "entity_kinds": common.ENTITY_KINDS}
+
+
+@api.route("GET /platform/clubs/{site_id}", who=_platform_admin)
+def platform_club(req):
+    """One club: its plan or bundle, Club Managers, purchases and codes."""
+    site = common.club_exists(req)
+    return 200, {"club": _platform_club(site, common.query_all(db.staff, req.site_id)), **purchases.club_history(site, _scan)}
+
+
+@api.route("POST /platform/entities", who=_platform_admin)
+def create_entity(req):
+    return 201, entities.create(req.body, req.email)
+
+
+@api.route("PUT /platform/entities/{entity_id}", who=_platform_admin)
+def update_entity(req):
+    return 200, entities.update(req.params["entity_id"], req.body, req.email)
+
+
+@api.route("DELETE /platform/entities/{entity_id}", who=_platform_admin)
+def delete_entity(req):
+    entities.delete(req.params["entity_id"], list(_scan(db.sites)))
+    return 204, {}
+
+
+@api.route("POST /platform/entities/{entity_id}/managers", who=_platform_admin)
+def add_entity_manager(req):
+    """Club Manager (and Admin) of every club of the entity."""
+    return 200, entities.add_manager(req.params["entity_id"], req.body, req.email)
+
+
+@api.route("DELETE /platform/entities/{entity_id}/managers/{email}", who=_platform_admin)
+def remove_entity_manager(req):
+    return 200, entities.remove_manager(req.params["entity_id"], unquote(req.params["email"]), req.email)
+
+
+def _entity_manager(req):
+    """`who`: the entity's own Club Managers (My Clubs)."""
+    if req.email not in entities.emails(entities.ensure(entities.get(req.params["entity_id"]))):
+        raise common.NotFound()
+
+
+@api.route("POST /entities/{entity_id}/managers", who=_entity_manager)
+def add_my_entity_manager(req):
+    return 200, entities.add_manager(req.params["entity_id"], req.body, req.email)
+
+
+@api.route("DELETE /entities/{entity_id}/managers/{email}", who=_entity_manager)
+def remove_my_entity_manager(req):
+    return 200, entities.remove_manager(req.params["entity_id"], unquote(req.params["email"]), req.email)
+
+
+def _set_entity(site, body, actor):
+    """Puts the club, and the rest of its bundle, in an entity, which needs
+    a Club Manager: its Club Managers become the clubs'."""
+    entity = entities.ensure(entities.get(str(body.get("entity_id") or "")))
+    if not entity:
+        raise common.Bad("Pick an entity from the list: every club belongs to one.")
+    if not entities.emails(entity):
+        raise common.Bad(f"Add a Club Manager to {entity['name']} first (Platform › Entities).")
+    bundle = purchases._bundle_of(site)
+    for club in purchases._bundle_clubs(bundle) if bundle else [site]:
+        entities.place(club, entity, actor)
 
 
 @api.route("PUT /platform/clubs/{site_id}", who=_platform_admin)
 def platform_change(req):
-    """Approve new clubs, take sites down and restore them, add and remove
-    Club Managers."""
+    """Approve new clubs, take sites down and restore them, subscriptions,
+    and which entity a club belongs to."""
     site, site_id, email, body = common.club_exists(req), req.site_id, req.email, req.body
     action, now = body.get("action"), common.now_ms()
     name = site.get("name") or "Your club"
@@ -903,15 +941,28 @@ def platform_change(req):
                    f"It works until {site.get('paid_through') or 'its paid year ends'}. Reply to this email to ask about it.", site=site)
     elif action == "resume_subscription":
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE subscription_canceled")
-    elif action in ("club_manager", "remove_club_manager"):
-        error = _make_club_manager(site, body, email) if action == "club_manager" else _remove_club_manager(site, body)
-        if error:
-            return error
-    else:
-        return common.json_response(400, {"error": "Pick approve, takedown, restore, cancel_subscription, resume_subscription, club_manager "
-                                            "or remove_club_manager."})
+    elif action == "entity":
+        _set_entity(site, body, email)
+    else:  # Club Managers are the entity's (Platform › Entities)
+        return common.json_response(400, {"error": "Pick approve, takedown, restore, cancel_subscription, resume_subscription or entity."})
     site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
     return 200, _platform_club(site, common.query_all(db.staff, site_id))
+
+
+@api.route("GET /platform/codes", who=_platform_admin)
+def platform_codes(req):
+    """Platform › Codes: discount codes for buying a club."""
+    return 200, codes.overview()
+
+
+@api.route("POST /platform/codes", who=_platform_admin)
+def create_code(req):
+    return 201, codes.create(req.body, req.email, plans.ids())
+
+
+@api.route("PUT /platform/codes/{code}", who=_platform_admin)
+def update_code(req):
+    return 200, codes.update(req.params["code"], req.body, req.email, plans.ids())
 
 
 @api.route("GET /platform/purchases", who=_platform_admin)
@@ -921,10 +972,46 @@ def platform_purchases(req):
 
 
 @api.route("PUT /platform/purchases/{purchase_id}", who=_platform_admin)
-def refund(req):
-    if req.body.get("action") != "refund":
-        raise common.Bad("unsupported request")
-    return purchases.refund(req.body.get("email"), req.params["purchase_id"], req.body, req.email)
+def change_purchase(req):
+    """Refund a paid purchase; approve, decline or mark paid (check or cash)
+    one waiting for approval."""
+    body, purchase_id, action = req.body, req.params["purchase_id"], req.body.get("action")
+    if action == "refund":
+        return purchases.refund(body.get("email"), purchase_id, body, req.email)
+    if action == "approve":
+        return purchases.approve(body.get("email"), purchase_id, req.email)
+    if action == "decline":
+        return purchases.decline(body.get("email"), purchase_id, body, req.email)
+    if action == "paid":
+        return purchases.paid_offline(body.get("email"), purchase_id, body, req.email, _new_club)
+    raise common.Bad("Pick refund, approve, decline or paid.")
+
+
+@api.route("GET /platform/plans", who=_platform_admin)
+def platform_plans(req):
+    """Platform › Plans: every plan, on sale or not, and the choices."""
+    return 200, plans.overview()
+
+
+@api.route("POST /platform/plans", who=_platform_admin)
+def create_plan(req):
+    return 201, plans.create(req.body, req.email)
+
+
+@api.route("PUT /platform/plans/{plan_id}", who=_platform_admin)
+def update_plan(req):
+    return 200, plans.update(req.params["plan_id"], req.body, req.email)
+
+
+@api.route("DELETE /platform/plans/{plan_id}", who=_platform_admin)
+def delete_plan(req):
+    plans.delete(req.params["plan_id"])
+    return 204, {}
+
+
+@api.route("PUT /platform/plan-order", who=_platform_admin)
+def order_plans(req):
+    return 200, plans.reorder(req.body, req.email)
 
 
 @api.route("POST /platform/grants", who=_platform_admin)
@@ -934,6 +1021,13 @@ def grant(req):
 
 
 # --- buying a club: everyone sees and pays only their own (purchases.py) ---
+
+
+@api.route("GET /plans", who=common.PUBLIC)
+def plans_on_sale(req):
+    """The plans on sale, for the signed-out page (Buy a club): names,
+    prices and what's included, nothing else."""
+    return 200, purchases.public_offer()
 
 
 @api.route("GET /purchases", who=common.SIGNED_IN)
@@ -949,6 +1043,12 @@ def start_purchase(req):
 @api.route("GET /purchases/{purchase_id}", who=common.SIGNED_IN)
 def read_purchase(req):
     return purchases.read(req.email, req.params["purchase_id"], _new_club)
+
+
+@api.route("POST /purchases/{purchase_id}/clubs", who=common.SIGNED_IN)
+def bundle_club(req):
+    """Sets up another club of a bundle they bought (My Clubs)."""
+    return purchases.add_club(req.email, req.params["purchase_id"], req.body, _check_new_club, _new_club)
 
 
 @api.route("POST /purchases/{purchase_id}/pay", who=common.SIGNED_IN)
@@ -980,6 +1080,22 @@ def _staff_member(req):
     return site
 
 
+def _plan_check(site):
+    """Admins' clean-up card on Home: where the club is over its own plan
+    (its limits shrank) or over the smaller plan a Club Manager picked
+    (`plan_cleanup`, purchases._wants_smaller). None when there's nothing."""
+    current, wanted = site.get("plan"), site.get("plan_cleanup")
+    if not current and not wanted:
+        return None
+    limits = {name: {**common.PLAN_LIMITS, **p.get("limits", {})} for name, p in (("current", current), ("wanted", wanted)) if p}
+    usage = common.plan_usage(site, s3 if common.needs_storage(*limits.values()) else None)
+    out = {name: {"plan_id": p.get("plan_id"), "name": p.get("name"), "over": common.over_plan(limits[name], usage)}
+           for name, p in (("current", current), ("wanted", wanted)) if p}
+    if not wanted and not out["current"]["over"]:
+        return None
+    return {**out, "usage": usage}
+
+
 @api.route("GET /sites/{site_id}", who=_staff_member)
 def read(req):
     site, site_id, member, roles = req.site, req.site_id, req.member, req.roles
@@ -1002,7 +1118,9 @@ def read(req):
             for p in players if not limited or p.get("team_id") in mine
         ]
     return 200, {
-        "site": site,
+        # The domain without CloudFront's ids; whether the plan offers one.
+        "site": {**{k: v for k, v in site.items() if k != "domain"}, "domain": domains.view(site),
+                 "domain_options": domains.options(site) if common.RUNS_CLUB & set(roles) else None},
         "roles": roles,
         "pages": common.query_all(db.pages, site_id),
         "seasons": seasons,
@@ -1019,6 +1137,8 @@ def read(req):
         # The day each family sign-in email last opened the portal
         # (family Lambda): admins spot emails nobody uses (typos).
         "seen": _seen(site_id) if common.RUNS_CLUB & set(roles) else {},
+        # Over the plan, or the smaller one picked (Home's clean-up card).
+        "plan_check": _plan_check(site) if common.RUNS_CLUB & set(roles) else None,
         # Parents' records (the Parents section): admins and Club
         # Managers; Accounting reads them for Registration.
         "families": families if REGISTRATION_ROLES & set(roles) else [],
@@ -1043,6 +1163,12 @@ def update(req):
         raise common.Forbidden("Only Club Managers and Web Builders can change club settings.")
     if {"info", "name", "description", "logo"} & set(body) and not common.RUNS_CLUB & roles:
         raise common.Forbidden("Only Club Managers can change the club's info.")
+    if "theme" in body and body["theme"] != site.get("theme"):
+        common.plan_has(site, "site_builder")  # the Website Style
+    if isinstance(body.get("info"), dict) and not common.plan_limits(site)["store"]:
+        wanted, _error = _clean_store(body["info"].get("store"))
+        if wanted != ((site.get("info") or {}).get("store") or []):
+            common.plan_has(site, "store")
     if isinstance(body.get("info"), dict) and "admin" not in roles:
         wanted, _error = _clean_payments(body["info"].get("payments"))
         if wanted != ((site.get("info") or {}).get("payments") or []):
@@ -1062,6 +1188,47 @@ def delete(req):
             return _delete_club(req.site, req.email)
     except common.ClubBusy:
         raise common.Conflict("The site is being updated. Try again in a moment.") from None
+
+
+# --- the club's own domain (Club Info › Web address; domains.py) ---
+
+
+def _runs_club(req):
+    if not common.RUNS_CLUB & set(req.roles):
+        raise common.Forbidden("Only Admins change the website's address.")
+
+
+@api.route("PUT /sites/{site_id}/domain", who=_staff_member)
+def connect_domain(req):
+    _runs_club(req)
+    return 200, {"domain": domains.connect(req.site, req.body, req.email)}
+
+
+@api.route("POST /sites/{site_id}/domain/search", who=_staff_member)
+def search_domain(req):
+    _runs_club(req)
+    return 200, domain_buy.search(req.site, req.body)
+
+
+@api.route("POST /sites/{site_id}/domain/register", who=_staff_member)
+def register_domain(req):
+    _runs_club(req)
+    return 200, {"domain": domain_buy.register(req.site, req.body, req.email)}
+
+
+@api.route("POST /sites/{site_id}/domain/check", who=_staff_member)
+def check_domain(req):
+    _runs_club(req)
+    return 200, {"domain": domains.check(req.site)}
+
+
+@api.route("DELETE /sites/{site_id}/domain", who=_staff_member)
+def remove_domain(req):
+    _runs_club(req)
+    if not isinstance(req.site.get("domain"), dict):
+        raise common.NotFound()
+    domains.release(req.site)
+    return 204, {}
 
 
 handler = api

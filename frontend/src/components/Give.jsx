@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, dollars, toCents } from "../common.js";
-import StoreOrder, { cameFromClub, storeHash } from "./StoreOrder.jsx";
+import StoreOrder from "./StoreOrder.jsx";
+import { cameFromClub, storeHash } from "./storeLinks.js";
 import { MockCheckout, OrderLines } from "./Billing.jsx";
 
 // Giving and the store, from a published site's Payments block ("Give

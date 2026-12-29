@@ -64,7 +64,8 @@ def _club_data(site):
     site_id = site["site_id"]
     return {
         "identity": {f: site.get(f, "") for f in IDENTITY_FIELDS},
-        "info": site.get("info") or {},
+        # A plan without the Store: no items on the site (Store blocks show nothing).
+        "info": (site.get("info") or {}) if common.plan_limits(site)["store"] else {**(site.get("info") or {}), "store": []},
         "news": common.query_all(db.news, site_id),
         # Staff whose access is disabled don't appear on the site either.
         "staff": [m for m in common.query_all(db.staff, site_id) if m.get("disabled") is not True],
@@ -191,16 +192,40 @@ def _fingerprint(data, today):
         "players": players,
         "locations": locations,
         "albums": albums,
+        # Where the site lives (its own subdomain, or a folder): moving to
+        # subdomains re-renders every live site on the next check.
+        "address": "subdomain" if common.SITES_DOMAIN else "folder",
     }
     return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=common.DecimalEncoder).encode()).hexdigest()
+
+
+def _root_links(value, slug):
+    """Links typed into blocks as /<slug>/... (and the templates' buttons),
+    from "/" instead: for a site at its own address (subdomain or domain),
+    where /<slug>/ isn't a folder. Markdown and Custom HTML links too."""
+    if isinstance(value, dict):
+        return {k: _root_links(v, slug) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_root_links(v, slug) for v in value]
+    if not isinstance(value, str):
+        return value
+    folder = f"/{slug}/"
+    if value == f"/{slug}" or value.startswith(folder):
+        value = "/" + value[len(folder):]
+    for before in ("](", 'href="', "href='"):
+        value = value.replace(before + folder, before + "/")
+    return value
 
 
 def _write_site(site, pages, data, now):
     """Renders every page to S3 and removes pages that no longer exist."""
     slug = site["slug"]
+    base_path = common.site_base_path(slug)
+    if base_path == "/":
+        pages = [{**p, "blocks": _root_links(p.get("blocks"), slug)} if isinstance(p.get("blocks"), list) else p for p in pages]
     ctx = dict(
         data,
-        base_path=f"/{slug}/",
+        base_path=base_path,
         css_href="/_assets/site.css",
         preview=False,
         year=now.year,
@@ -288,7 +313,7 @@ def _commit(site, pages, slot, data, now):
             ":fp": _fingerprint(data, now.date().isoformat()),
         },
     )
-    return common.json_response(200, {"url": f"{common.SITES_ORIGIN}/{site['slug']}/", "published_at": published_at})
+    return common.json_response(200, {"url": common.site_url(site["slug"], common.live_domain(site)), "published_at": published_at})
 
 
 def _refresh(site):
@@ -520,6 +545,7 @@ def changes(req):
 
 @api.route("POST /sites/{site_id}/publish", who=BUILDERS)
 def publish(req):
+    common.plan_has(req.site, "site_builder")
     blocked = common.publish_blocked(req.site)
     if blocked:
         raise common.Forbidden(blocked)

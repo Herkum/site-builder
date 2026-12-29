@@ -1,25 +1,33 @@
 # Sign-in with Google, Microsoft or Amazon, straight with each (not through
 # Cognito, which keeps email + password). The signin Lambda gives out our own
 # pass; the authorizer Lambda checks that or a Cognito token on every route.
-# A provider is on once both its values are in terraform.tfvars. With none on,
-# the API keeps checking Cognito's tokens by itself (api.tf).
+# A provider is on once its client ID is in terraform.tfvars; its secret is
+# never in Terraform (below). With none on, the API keeps checking Cognito's
+# tokens by itself (api.tf).
 
 locals {
-  signin_keys = {
-    google    = { client_id = var.google_client_id, client_secret = var.google_client_secret }
-    microsoft = { client_id = var.microsoft_client_id, client_secret = var.microsoft_client_secret }
-    amazon    = { client_id = var.amazon_client_id, client_secret = var.amazon_client_secret }
+  # Client IDs are public (the browser sends them).
+  signin_ids = {
+    google    = var.google_client_id
+    microsoft = var.microsoft_client_id
+    amazon    = var.amazon_client_id
   }
-  # Client IDs are public (the browser sends them); whether a secret is set
-  # isn't one either.
-  signin_client_ids = { for name, keys in local.signin_keys : name => keys.client_id if keys.client_id != "" && nonsensitive(keys.client_secret != "") }
+  signin_client_ids = { for name, id in local.signin_ids : name => id if id != "" }
   signin_enabled    = length(local.signin_client_ids) > 0
 }
 
+# Every provider's client ID and secret: {"google": {"client_id",
+# "client_secret"}, ...}. Terraform makes it empty and never writes it again:
+# backend/scripts/set_signin_keys.py puts the keys in, so no secret is in
+# terraform.tfvars or the state.
 resource "aws_ssm_parameter" "signin_providers" {
   name  = "/${var.project_name}/signin-providers"
   type  = "SecureString"
-  value = jsonencode({ for name in keys(local.signin_client_ids) : name => local.signin_keys[name] })
+  value = "{}"
+
+  lifecycle {
+    ignore_changes = [value]
+  }
 }
 
 # Signs our pass. Changing it signs out everyone who came in with one.

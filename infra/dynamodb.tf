@@ -502,6 +502,57 @@ resource "aws_dynamodb_table" "payments" {
   }
 }
 
+# Plans clubs are bought on (Platform › Plans; sites/plans.py): price and
+# limits. A purchase and its club keep a copy. Turned off, never deleted.
+resource "aws_dynamodb_table" "club_plans" {
+  name         = "${var.project_name}-ClubPlans"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "plan_id"
+
+  attribute {
+    name = "plan_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Discount codes for buying a club (Platform › Codes; sites/codes.py): one
+# email, a date window, percent or amount off. Turned off, never deleted.
+resource "aws_dynamodb_table" "club_codes" {
+  name         = "${var.project_name}-ClubCodes"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "code"
+
+  attribute {
+    name = "code"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Who owns clubs (Platform › Clubs; sites/entities.py): a business, school or
+# non-profit, by name. Clubs name theirs (Sites `entity_id`).
+resource "aws_dynamodb_table" "club_entities" {
+  name         = "${var.project_name}-ClubEntities"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "entity_id"
+
+  attribute {
+    name = "entity_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Clubs paying Site Builder (sites/purchases.py): a buyer's purchases, each a
 # new club or another year of one. Kept when the club is deleted.
 resource "aws_dynamodb_table" "club_purchases" {
@@ -518,6 +569,20 @@ resource "aws_dynamodb_table" "club_purchases" {
   attribute {
     name = "purchase_id"
     type = "S"
+  }
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  # Every purchase of one club, whoever bought it (My Clubs: an entity's
+  # other Club Managers see its payments). Free set-ups have no site_id.
+  global_secondary_index {
+    name            = "by_site"
+    hash_key        = "site_id"
+    range_key       = "purchase_id"
+    projection_type = "ALL"
   }
 
   point_in_time_recovery {

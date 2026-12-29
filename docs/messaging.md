@@ -41,6 +41,7 @@ R = reads, P = reads and posts, — = no access.
 | Parents & Coaches (`team`) | P | P (as Parent) | P | — | R |
 | Parents (`parents`) | — | P (as Parent) | P | — | R |
 | Coaches & Team Parents (`coaches`) | P | P | — | — | R |
+| Coaches (`coaches_only`): the team's coaches and Team Managers | P | — | — | — | R |
 | Players + Coaches (`players`), only when `players_group` is on, never 13U and younger | P + attach | — | — | P | R |
 | Chosen people (`dm-<id>`) | P (own) | P (own) | P (own) | — | R (all) |
 

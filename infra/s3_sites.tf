@@ -37,26 +37,36 @@ resource "aws_cloudfront_origin_access_control" "sites" {
 }
 
 # S3 behind OAC has no directory indexes: /x/ is rewritten to /x/index.html,
-# and /x redirects to /x/ so relative URLs resolve.
+# and /x redirects to /x/ so relative URLs resolve. With sites_domain set
+# (sites_dns.tf), <slug>.<domain>/x is the bucket's <slug>/x (shared
+# _assets/ and uploads/ as they are; a link already starting /<slug>/
+# too), and the CloudFront address's /<slug>/x moves there for good.
 resource "aws_cloudfront_function" "sites_index" {
   name    = "${var.project_name}-sites-index"
   runtime = "cloudfront-js-2.0"
   publish = true
   code    = <<-JS
+    var DOMAIN = "${var.sites_domain}";
+    var SHARED = ["_assets", "uploads"];
+    function moved(location) {
+      return { statusCode: 301, statusDescription: "Moved Permanently", headers: { location: { value: location } } };
+    }
     function handler(event) {
       var request = event.request;
       var uri = request.uri;
-      if (uri.endsWith("/")) {
-        request.uri = uri + "index.html";
-        return request;
+      var host = request.headers.host ? request.headers.host.value.toLowerCase() : "";
+      var first = uri.split("/")[1] || "";
+      var club = DOMAIN && host.endsWith("." + DOMAIN) ? host.slice(0, -DOMAIN.length - 1) : "";
+      if (DOMAIN && !club && first && SHARED.indexOf(first) === -1 && /^[a-z0-9-]+$/.test(first)) {
+        return moved("https://" + first + "." + DOMAIN + (uri.slice(first.length + 1) || "/"));
       }
-      if (uri.split("/").pop().indexOf(".") === -1) {
-        return {
-          statusCode: 301,
-          statusDescription: "Moved Permanently",
-          headers: { location: { value: uri + "/" } },
-        };
+      if (uri.split("/").pop().indexOf(".") === -1 && !uri.endsWith("/")) {
+        return moved(uri + "/");
       }
+      if (club && SHARED.indexOf(first) === -1 && first !== club) {
+        uri = "/" + club + uri;
+      }
+      request.uri = uri.endsWith("/") ? uri + "index.html" : uri;
       return request;
     }
   JS
@@ -159,8 +169,14 @@ resource "aws_cloudfront_distribution" "sites" {
     }
   }
 
+  # Club subdomains (sites_dns.tf), when sites_domain is set.
+  aliases = local.sites_on_domain ? ["*.${var.sites_domain}"] : []
+
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = local.sites_on_domain ? null : true
+    acm_certificate_arn            = local.sites_on_domain ? aws_acm_certificate_validation.sites[0].certificate_arn : null
+    ssl_support_method             = local.sites_on_domain ? "sni-only" : null
+    minimum_protocol_version       = local.sites_on_domain ? "TLSv1.2_2021" : null
   }
 }
 
@@ -175,7 +191,8 @@ resource "aws_s3_bucket_policy" "sites" {
       Action    = "s3:GetObject"
       Resource  = "${aws_s3_bucket.sites.arn}/*"
       Condition = {
-        StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.sites.arn }
+        # Both distributions: clubs' subdomains and their own domains (club_domains.tf).
+        StringEquals = { "AWS:SourceArn" = [aws_cloudfront_distribution.sites.arn, aws_cloudformation_stack.club_domains.outputs["Arn"]] }
       }
     }]
   })

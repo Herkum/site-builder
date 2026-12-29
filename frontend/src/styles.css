@@ -336,9 +336,18 @@ textarea {
 }
 
 .input-prefix input {
+  flex: 1;
   border: 0;
   border-radius: 0;
   min-width: 0;
+}
+
+/* The club's address ends in its domain: always shown whole. */
+.input-prefix span.input-suffix {
+  flex-shrink: 0;
+  max-width: none;
+  border-right: 0;
+  border-left: 1px solid var(--border);
 }
 
 .image-field {
@@ -1356,6 +1365,41 @@ textarea {
 
 .danger-text {
   color: var(--danger);
+}
+
+/* Buying a club: the plans on sale, one radio each (MyClubs.jsx). */
+.plan-choices legend {
+  padding: 0;
+  margin-bottom: 5px;
+  font-weight: 600;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.plan-entity-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* Picking one of theirs, with no new one to name: the list takes the row. */
+.plan-entity > .field:only-of-type {
+  grid-column: 1 / -1;
+}
+
+.plan-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plan-choice {
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .checklist {
@@ -7071,4 +7115,48 @@ th[aria-sort="descending"] .th-sort-arrow {
 
 .give-level.active {
   border-color: var(--accent);
+}
+
+/* Platform › Clubs: one club's facts, label beside value. */
+.detail-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 16px;
+}
+.detail-list dt {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.detail-list dd {
+  margin: 0;
+}
+
+/* Buy a club: organization (one of theirs, or a new one and its type), side by side. */
+.plan-entity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+/* An entity's Club Managers: add one under the table; its clubs below. */
+.entity-manager-add {
+  display: grid;
+  grid-template-columns: 2fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 12px;
+}
+.entity-clubs-title {
+  margin: 20px 0 8px;
+  font-size: var(--fs-lg);
+}
+.entity-clubs {
+  margin: 0;
+  padding-left: 20px;
+}
+@media (max-width: 719px) {
+  .entity-manager-add {
+    grid-template-columns: 1fr;
+  }
 }

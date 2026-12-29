@@ -67,7 +67,9 @@ export const CLUB_STATUS = {
   // stopped (website offline, nobody in) until renewed; deleted at a year.
   grace: ["Ended: renew within 30 days", "pill pill-danger"],
   stopped: ["Stopped: renew to turn it back on", "pill pill-danger"],
-  unpaid: ["Not paid", "pill pill-warn"],
+  // Never bought (a club from before plans, or a free set-up): it works, with
+  // no plan's limits; its Club Managers can put it on a plan.
+  unpaid: ["No plan yet", "pill"],
 };
 
 // --- People and roles ---
@@ -185,3 +187,6 @@ export const TEAM_ALBUM_TYPES = { image: ["image/jpeg", "image/png", "image/webp
 export const FILE_TYPES = { "application/pdf": "PDF", "image/jpeg": "JPEG", "image/png": "PNG" };
 export const FILE_ACCEPT = Object.keys(FILE_TYPES).join(",");
 export const FILE_LIMIT = 10 * 1024 * 1024;
+
+// Who owns clubs (the sites Lambda's ENTITY_KINDS; GET /plans sends them too).
+export const ENTITY_KINDS = { business: "Business", school: "School", nonprofit: "Non-profit" };
