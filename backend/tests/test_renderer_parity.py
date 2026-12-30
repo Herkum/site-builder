@@ -1472,7 +1472,7 @@ class RendererParityTest(unittest.TestCase):
         html = renderer.render_page(SITE, PAGES[:1], renderer.legal_pages(infos[0])[0], {"base_path": "/s/", "css_href": "/c.css", "year": 2026, "info": infos[0]})
         # The privacy policy is the platform's too, ending with the club's
         # contacts; a club's own text is ignored.
-        self.assertIn("<h1>Privacy policy</h1><p>Last updated: December 25, 2026</p>", html)
+        self.assertIn("<h1>Privacy policy</h1><p>Last updated: December 29, 2026</p>", html)
         self.assertNotIn("We keep", html)
         self.assertIn("<li><strong>Email:</strong> hi@club.example</li>", html)
         self.assertIn("<li><strong>Mail:</strong> PO Box 1, Town, ST &lt;b&gt;x&lt;/b&gt; <strong>y</strong>", html)
@@ -2011,7 +2011,7 @@ class RendererSafetyTest(unittest.TestCase):
         first = html.index("sb-people")
         order = [html.index(n, first) for n in ("Multi Role", "President", "Amy", "Builder", "Odd role", "String roles", "Zed Coach")]
         self.assertIn('<h3>Multi Role</h3><p class="sb-person-title">Coach</p>', html)  # Coach over Club admin
-        self.assertIn('<h3>Builder</h3></div>', html)  # no public title for site builders
+        self.assertIn('<h3>Builder</h3></div>', html)  # no public title for Team Managers
         self.assertEqual(order, sorted(order))
         self.assertIn('data-block-id="c-old"><div class="sb-inner"><div class="sb-narrow"><h2>Contact</h2></div></div></section>', html)
 

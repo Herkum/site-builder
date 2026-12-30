@@ -2,29 +2,11 @@ import { useEffect, useId, useState } from "react";
 import { FieldList, Icon } from "../ui.js";
 import { isBanner } from "../../render/render.js";
 import { BLOCK_TYPES } from "../../blockTypes.js";
-import { blockLayoutFields, cardFields } from "../WebsiteStyleSections.jsx";
+import { blockLayoutFields, cardFields } from "../websiteStyle.js";
 import { changedKeys } from "./useEditHistory.js";
+import { blockForm } from "./blockForm.js";
 
 const LAST_ITEM_RE = /, (\w+)$/;
-
-// The form a block edits with: its own, or for a retired block the one
-// `becomes(props)` gives. A field's `fallback` is what the renderers use when
-// the prop is unset.
-export function blockForm(block) {
-  const def = BLOCK_TYPES[block.type];
-  const becomes = def.becomes ? def.becomes(block.props || {}) : null;
-  const type = becomes ? becomes.type : block.type;
-  const props = becomes ? becomes.props : block.props || {};
-  const values = {
-    ...Object.fromEntries(
-      BLOCK_TYPES[type].fields
-        .filter((f) => f.fallback !== undefined)
-        .map((f) => [f.name, typeof f.fallback === "function" ? f.fallback(props) : f.fallback])
-    ),
-    ...props,
-  };
-  return { type, values };
-}
 
 // Fields shown for these values (showIf: fields that depend on another
 // choice), with their club-dependent options filled in.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   MY_CLUBS, WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
-  isLoggedIn, logout, managerRoute, onTokenChange, priceLabel, signInProviders, startLogin, tokenExpiresAt,
+  isLoggedIn, logout, managerRoute, offerText, onTokenChange, signInProviders, startLogin, tokenExpiresAt,
   workspaceBySlug, workspaceHref,
 } from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
@@ -128,7 +128,7 @@ const SIGN_IN = {
   },
   join: { heading: "Club member sign-in", text: "Sign in, or create an account if you're new to the club, to register your children." },
   give: { heading: "Sign in to continue", text: "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email." },
-  platform: { heading: "Platform Admin sign-in", text: "For the people who run Site Builder. Use your Platform Admin email.", button: "Sign in" },
+  platform: { heading: "Platform Admin sign-in", text: "For the people who run team-manager.us. Use your Platform Admin email.", button: "Sign in" },
   manager: { heading: "Club Manager sign-in", button: "Sign in" },
   member: { heading: "Club member sign-in", text: "Use the email your club has on file for you as a player, parent, coach or staff member." },
 };
@@ -149,9 +149,9 @@ function SignInSwitch({ kind, price }) {
 
 function SignIn({ kind, error }) {
   const providers = signInProviders();
-  const price = clubPriceCents() > 0 && priceLabel(clubPriceCents());
+  const price = clubPriceCents() > 0 && offerText();
   const words = SIGN_IN[kind];
-  const text = kind === "manager" ? `Buy a club${price ? ` (${price} a year)` : ""}, or pay for the ones you manage.` : words.text;
+  const text = kind === "manager" ? `Buy a club${price ? ` (${price})` : ""}, or pay for the ones you manage.` : words.text;
   return (
     <main className="centered-page">
       <div className="login-card sign-in">

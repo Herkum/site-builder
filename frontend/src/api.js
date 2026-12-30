@@ -56,6 +56,13 @@ export const api = {
   getSite: (siteId) => apiFetch(`/sites/${siteId}`),
   updateSite: (siteId, fields) => apiFetch(`/sites/${siteId}`, { method: "PUT", body: fields }),
   deleteSite: (siteId) => apiFetch(`/sites/${siteId}`, { method: "DELETE" }),
+  // The website on a domain the club owns (sites/domains.py).
+  connectDomain: (siteId, domain) => apiFetch(`/sites/${siteId}/domain`, { method: "PUT", body: { domain } }),
+  checkDomain: (siteId) => apiFetch(`/sites/${siteId}/domain/check`, { method: "POST" }),
+  // A new domain we register for the club (sites/domain_buy.py).
+  searchDomain: (siteId, name) => apiFetch(`/sites/${siteId}/domain/search`, { method: "POST", body: { name } }),
+  registerDomain: (siteId, body) => apiFetch(`/sites/${siteId}/domain/register`, { method: "POST", body }),
+  removeDomain: (siteId) => apiFetch(`/sites/${siteId}/domain`, { method: "DELETE" }),
 
   createPage: (siteId, page) => apiFetch(`/sites/${siteId}/pages`, { method: "POST", body: page }),
   updatePage: (siteId, pageId, fields) => apiFetch(`/sites/${siteId}/pages/${pageId}`, { method: "PUT", body: fields }),
@@ -178,10 +185,47 @@ export const api = {
   // Platform admins only (404 for everyone else).
   getPlatformClubs: () => apiFetch("/platform/clubs"),
   platformAction: (siteId, body) => apiFetch(`/platform/clubs/${siteId}`, { method: "PUT", body }),
+  // One club for Platform Admins: plan or bundle, Club Managers, purchases, codes.
+  getPlatformClub: (siteId) => apiFetch(`/platform/clubs/${siteId}`),
+  saveEntity: (entity, entityId) => apiFetch(entityId ? `/platform/entities/${encodeURIComponent(entityId)}` : "/platform/entities",
+    { method: entityId ? "PUT" : "POST", body: entity }),
+  deleteEntity: (entityId) => apiFetch(`/platform/entities/${encodeURIComponent(entityId)}`, { method: "DELETE" }),
+  // An entity's Club Managers: Platform Admins (`platform`), or its own Club Managers (My Clubs).
+  addEntityManager: (entityId, body, platform) => apiFetch(`${platform ? "/platform" : ""}/entities/${encodeURIComponent(entityId)}/managers`, { method: "POST", body }),
+  removeEntityManager: (entityId, email, platform) =>
+    apiFetch(`${platform ? "/platform" : ""}/entities/${encodeURIComponent(entityId)}/managers/${encodeURIComponent(email)}`, { method: "DELETE" }),
   getPlatformPurchases: () => apiFetch("/platform/purchases"),
   refundPurchase: (purchase, reason) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
     { method: "PUT", body: { action: "refund", email: purchase.email, reason } }),
+  // A purchase waiting for approval: {action: "approve"}, {action: "decline", reason},
+  // or {action: "paid", method: "check"|"cash", reference}.
+  reviewPurchase: (purchase, body) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
+    { method: "PUT", body: { email: purchase.email, ...body } }),
   grantFreeClub: (email) => apiFetch("/platform/grants", { method: "POST", body: { email } }),
+  // Plans clubs are bought on (sites/plans.py): {plans, integrations, retention_choices, defaults}.
+  getPlatformPlans: () => apiFetch("/platform/plans"),
+  // Another club of a bundle the person bought (My Clubs).
+  addBundleClub: (purchaseId, club) => apiFetch(`/purchases/${encodeURIComponent(purchaseId)}/clubs`, { method: "POST", body: club }),
+  deletePlan: (planId) => apiFetch(`/platform/plans/${encodeURIComponent(planId)}`, { method: "DELETE" }),
+  orderPlans: (planIds) => apiFetch("/platform/plan-order", { method: "PUT", body: { plan_ids: planIds } }),
+  // The plan's album space a club uses (uploads Lambda): {used_bytes, limit_bytes}.
+  getStorage: (siteId) => apiFetch(`/sites/${siteId}/storage`),
+  // Club Info › Usage (sites Lambda, Admins): the website's visits and album space.
+  getUsage: (siteId) => apiFetch(`/sites/${siteId}/usage`),
+  // Add-ons clubs buy on top of their plan (sites/addons.py): {addons, adds}.
+  getPlatformAddons: () => apiFetch("/platform/addons"),
+  saveAddon: (body, addonId) => apiFetch(addonId ? `/platform/addons/${encodeURIComponent(addonId)}` : "/platform/addons",
+    { method: addonId ? "PUT" : "POST", body }),
+  // One club in My Clubs (sites/manager.py), and its website sent elsewhere
+  // or on a maintenance page ({offline: {mode, url, message}} or {offline: null}).
+  getManagedClub: (siteId) => apiFetch(`/manager/clubs/${encodeURIComponent(siteId)}`),
+  setClubWebsite: (siteId, offline) => apiFetch(`/manager/clubs/${encodeURIComponent(siteId)}/website`, { method: "PUT", body: { offline } }),
+  // Discount codes for buying a club (sites/codes.py).
+  getPlatformCodes: () => apiFetch("/platform/codes"),
+  saveCode: (body, code) => apiFetch(code ? `/platform/codes/${encodeURIComponent(code)}` : "/platform/codes",
+    { method: code ? "PUT" : "POST", body }),
+  savePlan: (plan, planId) => apiFetch(planId ? `/platform/plans/${encodeURIComponent(planId)}` : "/platform/plans",
+    { method: planId ? "PUT" : "POST", body: plan }),
   // Buying clubs and paying for another year (sites/purchases.py): the
   // person's own. `body`: {name, slug, timezone}, or {site_id}.
   getPurchases: () => apiFetch("/purchases"),
@@ -398,6 +442,10 @@ async function postToS3(upload, file, oversize) {
   if (!response.ok) throw new Error(response.status === 400 && oversize ? oversize : `Upload failed (${response.status})`);
 }
 
+// A club website's address: its own domain once live there, its subdomain
+// when the sites domain is set (common.site_url), else its folder.
 export function publishedUrl(site) {
-  return `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;
+  if (site.domain?.status === "live") return `https://${site.domain.name}/`;
+  const domain = window.APP_CONFIG.sitesDomain;
+  return domain ? `https://${site.slug}.${domain}/` : `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;
 }

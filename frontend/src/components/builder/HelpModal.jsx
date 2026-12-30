@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Modal } from "../ui.js";
 import { clubTags } from "../../render/render.js";
-import { CLUB_INFO_LABELS } from "../ClubInfo.jsx";
+import { CLUB_INFO_LABELS } from "../clubInfoFields.js";
 
 // Web Builder's Help (the top bar's Help button): reference for building the
 // website. One topic per tab; add a topic to TOPICS.
@@ -37,7 +37,7 @@ export default function HelpModal({ site, onClose }) {
             detail in Club Info and every page using the tag updates. Select a tag to copy it.
           </p>
           <ClubTagList site={site} />
-          <p className="muted small">A tag Site Builder doesn't know stays on the page as typed. An empty detail shows nothing.</p>
+          <p className="muted small">A tag Team Manager doesn't know stays on the page as typed. An empty detail shows nothing.</p>
         </div>
       )}
       {topic === "policies" && (
@@ -45,11 +45,11 @@ export default function HelpModal({ site, onClose }) {
           <p>Every page's footer links to these:</p>
           <ul>
             <li>
-              <strong>Privacy policy</strong>: Site Builder's, the same on every club's site, written and kept up to date by Site Builder. It ends
+              <strong>Privacy policy</strong>: Team Manager's, the same on every club's site, written and kept up to date by Team Manager. It ends
               with the club's contact email and mailing address (else street address) from Club Info.
             </li>
             <li>
-              <strong>Cookie policy</strong>: Site Builder's too. It lists any visitor analytics the club turns on in Club Info.
+              <strong>Cookie policy</strong>: Team Manager's too. It lists any visitor analytics the club turns on in Club Info.
             </li>
             <li>
               <strong>Terms</strong>: the club's own, when an admin adds them in Club Info › Policies.

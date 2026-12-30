@@ -2,33 +2,33 @@
 
 ![Admin workflow](admin.svg)
 
-**Who:** anyone another Admin gives the role, and the club's Club Manager,
-who is its Admin too (only Club Managers create clubs: whoever creates or
-buys one is its Club Manager and Admin, since 2026-12-27). Everything in
-the club. The last Admin can't lose the role.
+Admins manage club operations. An Admin or Club Manager can grant the
+Admin role. Every Club Manager also holds this role in each club their
+organization owns. The last Admin must retain access.
 
-**Tiles:** Tasks, Activity, Club Info, Web Builder, Content, Sponsors,
-Players, Parents, Teams, Registration, Messages, Volunteer Sign-up,
-Billing (read-only: changing it is Accounting's), Edit Access.
+**Tools** include Tasks, Activity, Club Info, Web Builder, Content, Sponsors,
+Players, Parents, Teams, Registration, Messages, Team Albums, Volunteer
+Sign-up, Store, Billing and Edit Access. Updating Billing requires Accounting.
 
 ## Workflow
 
-1. **The club is created** by its Club Manager ([Club Manager](club-manager.md)):
-   **New club** on Home (or Buy a club when clubs are sold): name and web
-   address (fixed afterwards). Up to 3 clubs per account. They're its
-   Admin too.
-2. **Being an Admin doesn't create clubs**: creating one makes you its
-   Club Manager.
+1. Create a club through **New club** or **Buy a club**, depending on
+   the plans on sale. Choose a name and permanent slug. The default
+   account limit for free clubs is three.
+2. Creating a club grants Club Manager and Admin access. The Admin role
+   alone does not grant permission to create another club.
 3. Starter pages are made (Home, About Us, Schedule, News & Events,
    Sponsors, Team Store, Donate, Register). With platform approval on,
    Publish waits for a Platform Admin.
 4. **Club Info › Overview**: name, description, logo, email, phone,
-   addresses, website, time zone, sport, non-profit and EIN.
-5. **Club Info**: social links, terms (the privacy and cookie policies are
-   Site Builder's), analytics IDs, how long deleted files are kept.
+   addresses, website, time zone, sport, nonprofit status and EIN.
+   Use **Club Info › Web address** to [connect or register a domain](../aws-and-deploy.md#custom-domains)
+   when the plan allows it.
+5. **Club Info**: social links, terms (the privacy and cookie policies are from
+   team-manager.us), analytics IDs, how long deleted files are kept.
 6. **Payment methods** (Club Info › Payments): Venmo, PayPal, Zelle, Cash
    App, check, link, with QR codes. Admin-only.
-7. **Populate the Store** (Club Info › Store): up to 30 items with name,
+7. **Populate the Store** (Transactions › Store): up to 30 items with name,
    price, description and picture, each on or off. Admin-only.
 8. **Add staff and assign roles** (Edit Access), other Admins included:
    one or more roles each; each new person gets an invite email.
@@ -71,16 +71,15 @@ Sign-up for every team, Disable access, delete the club.
 - Who has signed in, and when (Parents)
 - Under-13 sign-in approvals (parents decide) (Players)
 
-## Changed 2026-12-27
+## Role boundaries
 
-- **Admins read Billing but don't change it** (decided 2026-12-26):
-  billing families, recording payments and credits, voiding, recurring
-  bills and the money tasks (overdue balances, refunds) are Accounting's.
-  A person can hold several roles, so an Admin who handles money gives
-  themselves Accounting in Edit Access.
-- **The Admin assigns every role but Club Manager**, which comes only from
-  buying a club or a Platform Admin; Club Managers also add and remove
-  Admins. A Platform Admin can let someone set up a club free; see
-  [club-manager.md](club-manager.md).
+- Admins can view Billing. To record payments, issue credits, void entries
+  or manage recurring bills, an Admin also needs Accounting.
+- Admins grant club staff roles through Edit Access. Manage Club Manager
+  access through the [organization](club-manager.md). Club Managers can
+  also add and remove Admins.
 
-Related: access.md; architecture.md.
+## Related guides
+
+- [Access and permissions](../access.md)
+- [Architecture](../architecture.md)

@@ -27,7 +27,7 @@ ROLES = {
                 ("A Club Manager (or someone new) creates a club (up to 3): its Club Manager and Admin", "Home › New club"),
                 ("Platform admin approves the club so it can publish (when approval is on)", "#/platform"),
                 ("Anyone signed in buys a sponsorship: becomes the club's Sponsor", "Sponsor packages › Buy"),
-                ("Platform Admin makes someone a club's Club Manager and Admin", "Platform › Club Managers"),
+                ("Platform Admin makes someone an entity's Club Manager: Admin of all its clubs", "Platform › Entities"),
                 ("Buying a club makes you its Club Manager and Admin (once a price is set)", "Sign-in, My Clubs"),
                 ("Platform Admin lets someone set up a club free", "Platform › Purchases"),
             ]),
@@ -68,9 +68,9 @@ ROLES = {
                 ("Approve: the club can publish", "Platform"),
             ]),
             ("Club Managers", [
-                ("Make someone Club Manager (and Admin) of an existing club", "Platform"),
+                ("Make someone an entity's Club Manager (and Admin of its clubs)", "Platform › Entities"),
                 ("Let someone set up a club without paying", "Platform › Purchases"),
-                ("See and manage Club Managers: their clubs; add or remove", "Platform › Club Managers"),
+                ("See and manage Club Managers: their clubs; add or remove", "Platform › Entities"),
             ]),
             ("Purchases", [
                 ("See each club's subscription: paid through, grace, stopped", "Platform › Clubs"),
@@ -88,12 +88,12 @@ ROLES = {
             ("What they've paid for each club, with receipts", "My Clubs › Payments"),
         ],
         "title": "Club Manager",
-        "subtitle": "Pays for clubs and manages their Admins, nothing else. From buying a club or a Platform Admin.",
+        "subtitle": "Belongs to the organization: Club Manager and Admin of all its clubs. Pays for them and manages their Admins.",
         "color": "#7c3aed",
         "stages": [
             ("Get clubs", [
                 ("Buy a club: account, name and address, pay for a year (once a price is set)", "Sign-in, My Clubs"),
-                ("Or a Platform Admin makes you Club Manager of a club", "Platform"),
+                ("Or a Platform Admin or your organization's Club Manager adds you", "Platform, My Clubs"),
                 ("Or a Platform Admin lets you set up a club free", "Platform"),
                 ("Become the Admin of each club you buy or are assigned", "My Clubs, Platform"),
             ]),
@@ -104,6 +104,7 @@ ROLES = {
             ("Manage Admins", [
                 ("Add a club's Admins", "Edit Access"),
                 ("Remove a club's Admins", "Edit Access"),
+                ("Add or remove your organization's Club Managers", "My Clubs › Organizations"),
             ]),
         ],
     },
@@ -128,7 +129,7 @@ ROLES = {
                 ("Name, logo, contacts, time zone, sport", "Club Info › Overview"),
                 ("Social links, terms, analytics, file retention", "Club Info"),
                 ("Payment methods: Venmo, Zelle, PayPal, check...", "Club Info › Payments"),
-                ("Populate the Store: items, prices, pictures", "Club Info › Store"),
+                ("Populate the Store: items, prices, pictures", "Transactions › Store"),
             ]),
             ("People", [
                 ("Add staff and assign roles, other Admins too: invite emailed", "Edit Access"),

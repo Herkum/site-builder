@@ -4,7 +4,8 @@ import {
   priceText, statusClass, statusLabel, termLines, useCart,
 } from "../common.js";
 import { BandTabs, ConfirmModal, IconButton, Modal, NoteIcon, RecordSection, some, usePages } from "./ui.js";
-import { DonationPick, cartHref } from "./Cart.jsx";
+import { DonationPick } from "./Cart.jsx";
+import { cartHref } from "./cartData.js";
 
 // Parents' Registration (registrations Lambda). A program may have waivers
 // to sign, questions to answer and a discount code; once submitted, the fee

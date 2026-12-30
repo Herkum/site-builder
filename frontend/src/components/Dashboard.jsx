@@ -3,6 +3,8 @@ import { CLUB_TIME_ZONES, MY_CLUBS, PACIFIC, api, clubPriceCents, setClubZone, w
 import { Modal, TopBar, lastClub, rememberClub } from "./ui.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import ClubHome from "./ClubHome.jsx";
+import { EntityPicker } from "./EntityManagers.jsx";
+import { entityBody, entityReady, firstEntity } from "./entities.js";
 
 const TRAILING_DASHES_RE = /-+$/;
 const HTTPS_PREFIX_RE = /^https:\/\//;
@@ -16,8 +18,31 @@ function slugify(name) {
     .replace(TRAILING_DASHES_RE, "");
 }
 
+// Register a new club (free): it goes in one of their organizations, or a
+// new one, as buying does; they're its Club Manager.
+function RegisterClub({ onMade }) {
+  const [mine, setMine] = useState(null);
+  const [entity, setEntity] = useState({ name: "", kind: "" });
+  useEffect(() => {
+    api.getPurchases().then((d) => {
+      setMine(d.entities || []);
+      setEntity(firstEntity(d.entities));
+    }, () => setMine([]));
+  }, []);
+  if (!mine) return null;
+  return (
+    <ClubForm title="Register a new club" submitLabel="Create club" busyLabel="Creating…" note="You'll be its Club Manager and Admin."
+      onClose={() => window.location.replace("#/members")} ready={entityReady(entity)}
+      onSubmit={async (club) => onMade((await api.createSite({ ...club, entity: entityBody(entity) })).site)}>
+      <EntityPicker mine={mine} value={entity} onChange={setEntity} />
+    </ClubForm>
+  );
+}
+
 // A new club's name, address and time zone: to register it, or buy it (MyClubs).
-export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClose }) {
+// `ready`: false while something the form's children ask for is missing
+// (the organization), so Continue waits for it.
+export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClose, children, ready = true }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [timezone, setTimezone] = useState(PACIFIC);
@@ -56,7 +81,7 @@ export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClos
         <label className="field">
           <span>Address</span>
           <div className="input-prefix">
-            <span>{window.APP_CONFIG.sitesOrigin.replace(HTTPS_PREFIX_RE, "")}/</span>
+            {window.APP_CONFIG.sitesDomain ? null : <span>{window.APP_CONFIG.sitesOrigin.replace(HTTPS_PREFIX_RE, "")}/</span>}
             <input
               value={slug}
               maxLength={40}
@@ -65,6 +90,7 @@ export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClos
                 setSlug(e.target.value.toLowerCase());
               }}
             />
+            {window.APP_CONFIG.sitesDomain ? <span className="input-suffix">.{window.APP_CONFIG.sitesDomain}</span> : null}
           </div>
           <small>Lowercase letters, numbers, and dashes. This can't be changed later.</small>
         </label>
@@ -74,13 +100,14 @@ export function ClubForm({ title, submitLabel, busyLabel, note, onSubmit, onClos
             {CLUB_TIME_ZONES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
+        {children}
         {note ? <p className="muted small">{note}</p> : null}
         {error ? <p className="error-text" role="alert">{error}</p> : null}
         <div className="modal-footer flush">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={busy || !name.trim() || !slug}>
+          <button type="submit" className="btn btn-primary" disabled={busy || !name.trim() || !slug || !ready}>
             {/* biome-ignore lint/suspicious/noLeakedRender: text either way, never a stray 0 */}
             {busy ? busyLabel : submitLabel}
           </button>
@@ -95,12 +122,14 @@ export default function Dashboard({ email, registering }) {
   const [error, setError] = useState("");
   const [siteId, setSiteId] = useState(lastClub);
   const [platform, setPlatform] = useState(false);
+  const [manager, setManager] = useState(false);
   useEffect(() => {
     // Platform admins get a link to approve clubs and take sites down.
     api.listSitesAndMe().then(
       (me) => {
         setSites(me.clubs);
         setPlatform(me.platform_admin === true);
+        setManager(me.club_manager === true);
       },
       (e) => setError(e.message)
     );
@@ -116,7 +145,7 @@ export default function Dashboard({ email, registering }) {
 
   return (
     <div className="dashboard">
-      <TopBar site={site} sites={sites} platform={platform} email={email} onChoose={choose} />
+      <TopBar site={site} sites={sites} platform={platform} manager={manager} email={email} onChoose={choose} />
 
       <main>
         {site ? <ClubHome key={site.site_id} site={site} email={email} /> : null}
@@ -125,7 +154,15 @@ export default function Dashboard({ email, registering }) {
           <div className="home-inner home-body">
             {error ? <p className="error-text" role="alert">{error}</p> : null}
             {!sites && !error && <p className="muted">Loading…</p>}
-            {sites && sites.length === 0 && (
+            {sites && sites.length === 0 && manager ? (
+              // A Club Manager whose organization has no club yet.
+              <div className="empty-state">
+                <h1>No clubs yet</h1>
+                <p>You're a Club Manager. Your organization's clubs show here once one is bought or set up.</p>
+                <a className="btn btn-primary" href={MY_CLUBS}>Open My Clubs</a>
+              </div>
+            ) : null}
+            {sites && sites.length === 0 && !manager && (
               <div className="empty-state">
                 <h1>No clubs linked yet</h1>
                 {platform ? <a className="btn btn-primary" href="#/platform">Open Platform</a> : null}
@@ -140,14 +177,10 @@ export default function Dashboard({ email, registering }) {
         )}
       </main>
 
-      {registering && sites ? <ClubForm title="Register a new club" submitLabel="Create club" busyLabel="Creating…"
-          onClose={() => window.location.replace("#/members")}
-          onSubmit={async (club) => {
-            const { site: created } = await api.createSite(club);
-            choose(created.site_id);
-            window.location.replace(workspaceHref(created.site_id, "admin"));
-          }}
-        /> : null}
+      {registering && sites ? <RegisterClub onMade={(created) => {
+          choose(created.site_id);
+          window.location.replace(workspaceHref(created.site_id, "admin"));
+        }} /> : null}
     </div>
   );
 }

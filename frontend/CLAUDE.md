@@ -1,12 +1,12 @@
 # Frontend (the editor)
 
-Loads under `frontend/`. React 19 + Vite, plain JS. `src/render/render.js`
-must match `renderer.py` byte for byte (docs/rendering.md). Lint:
-`npm run lint`, `npm run lint:css`.
+The editor uses React 19, Vite and plain JavaScript. The preview in
+`src/render/render.js` must match the HTML from `renderer.py` byte for
+byte. See [Rendering](../docs/rendering.md). Use `npm run lint` for ESLint
+and `npm run lint:css` for Stylelint. Follow the
+[verification policy](../CLAUDE.md#verification) for tests and Biome.
 
 ## Shared code and imports
-
-As `import common` does for the Lambdas:
 
 - **`src/common.js`**: one import for shared code (`api`, `formatDate`,
   `teamLabel`, `workspaceHref`...) and every constant.
@@ -17,10 +17,10 @@ As `import common` does for the Lambdas:
   screen uses stays in the screen; the website's stay in `render.js`.
 - **`src/format.js`**: how dates, times, games and money read.
 
-Screens import from `common.js` and `ui.js`; the files those two list import
-each other directly, never `common.js` or `ui.js` (that would load in a
-circle, and the `scripts/` tests load them in Node). Names must be unique
-across each: `export *` silently drops one that's in two files.
+Screens import from `common.js` and `ui.js`. To avoid circular imports,
+the modules they re-export must import one another directly. Keep exported
+names unique within each entry point. If two modules export the same name,
+`export *` omits the ambiguous export.
 
 ## Routes and workspaces
 
@@ -35,8 +35,8 @@ Registration block: Registration for parents, else `JoinClub`),
 buys a sponsorship; the mock checkout is Billing.jsx's
 `MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
-Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); admins
-Approve it in Parents.
+Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); Admins
+approve the family in Parents.
 
 **Home** (`Dashboard.jsx`; `TopBar.jsx`: club menu and account menu, also on
 every screen but Web Builder, with a Home button; `ClubHome.jsx`:
@@ -61,7 +61,7 @@ localStorage), combining all the person's roles, no role picker:
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.
 - **Tools**, each once, grouped (`toolGroups`): Your family, Coaching,
-  Family and team, Website, Players and Teams, Registration/Billing,
+  Family and team, Website, Players and Teams, Transactions,
   Communications, Club settings; one group alone has no heading. A shared
   action opens through the first role in `clubRoles` order, except Players,
   Registration and Billing, which a parent also gets as "My players" / "My
@@ -195,11 +195,19 @@ keeps the table in its box by shortening `.clip` text and row names;
 
 - **Club Info** (`ClubInfo.jsx`): Overview, Web & social and Policies are one
   draft, saved from the bar at the bottom (`.settings-save`; a tab with changes
-  says Unsaved). Payments and Store are `RecordSection` tables, admins only,
-  each change saved at once (`saveList`) with the last saved info, never the draft.
+  says Unsaved). Payments and **Transactions › Store** (the separate
+  `manage_store` Admin action) use `RecordSection` and `saveClubList` to
+  save immediately. The Parent `store` action is for shopping.
   The band is only its tabs (`band.bare`: tip and Add button on the table's box).
   An address is saved as two lines of text and edited in parts (`AddressInputs`);
-  "Same as mailing address" saves the same text in both.
+  "Same as mailing address" saves the same text in both. **Usage** (admins,
+  `ClubUsage`, `GET .../usage`): website visits and album space, totals and
+  album by album (`WebsiteVisits`, `AlbumSpace` in `UsagePanels.jsx`, shared
+  with the club page in My Clubs and Platform). Content › Photos has each
+  album's Space (`GET .../storage`). **Web address**
+  (admins, `WebAddress`): the usual address and the club's own domain
+  (connect, the CNAME to add, Check now, Remove; or Get a new domain:
+  search, then the owner form, `RegisterOwner`), each saved at once.
 - **Cart** (parents, `Cart.jsx`, `cart.js`): fees of submitted registrations
   and store items, paid at once (`api.startCart`). Each person's cart is on
   the server; the browser keeps a copy per club and person (`cartSync.js`
@@ -210,13 +218,38 @@ keeps the table in its box by shortening `.clip` text and row names;
   `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
   only while something is for sale.
 - **My Clubs** (`MyClubs.jsx`, `#/manager`): Club Managers buy clubs and pay
-  for another year; off without `clubPriceCents` (`buying.js`). A stopped
+  for another year; **Organizations** (the entities they're Club Manager
+  of) opens `EntityManagers` (`EntityManagers.jsx`, shared with Platform ›
+  Entities) to add and remove its Club Managers (moving a club to another
+  organization is Platform › Clubs only). Every Club Manager of a club sees
+  its bundles and payments (Paid by names another's); each of a bundle's
+  clubs says "Renew bundle"; a club never bought says "No plan yet" and
+  "Choose a plan" (one given a plan by hand with no paid year, `no_year`:
+  "Not paid yet" and "Pay for a year"); only who started a checkout sees Pay now.
+  A row opens the club's own page (`ManagedClub.jsx`, `#/manager/club/<id>`;
+  words in `manager.js`): plan and usage bars, renewal and why, buying for it
+  (add-ons: `BuyAddon`), purchases, web address with the redirect or
+  maintenance page (`Offline`), and its Admins history. The Address column
+  links to the live site. Buy a club and Register a
+  new club pick one of theirs or name a new one (`EntityPicker`); off while no plan is on sale (`clubPriceCents`/
+  `plansOnSale` in `buying.js`, from `GET /plans` before the app draws). A stopped
   club (the club list's `stopped`) shows only a notice on Home (`StoppedClub`).
 - **Club Manager** workspace: Edit Access with `managerOnly` (the Admin role
   only) and My Staff Profile; Club Manager is never offered in Edit Access.
 - **Platform** (`Platform.jsx`, `#/platform`): Clubs (approve, take down,
-  Paid through, cancel or resume a subscription), Club Managers, Purchases
-  (refund, Free set-up).
+  Paid through, cancel or resume a subscription; grouped by entity, a row
+  opens its plan, purchases and codes), Entities (a row opens its Club Managers,
+  Club Manager and Admin of all its clubs, added and removed there, and its
+  clubs; no Club Managers tab; every club is in one), Plans
+  (price, needs approval, what's included; `planSummary` in buying.js; a
+  range of clubs, Fewest clubs, is priced per club: `perClub`, `clubsRange`,
+  `planTotal`, `planPrice`; My Clubs' `ClubCount` picks how many, `AddClubs`
+  adds some during the year, `ChangePlan` moves to a pricier plan for the
+  rest of the year from the club's `changes`),
+  Add-ons (`Addons`: what each adds, its yearly price), Codes (discount codes), Purchases (approve, decline, paid by check or
+  cash, refund, Free set-up). My Clubs' buy form and Renew pick a plan
+  (`PlanChoice`) and take a code (`CodeInput`); `waiting` purchases show
+  in a notice.
 - **Tasks** (`Tasks.jsx`): one table, by kind in `KINDS` order; a row opens
   its screen, a family is approved right there.
 - **My Sponsorship** (`MySponsorship.jsx`, `#/sites/<id>/sponsor/sponsorship`;
@@ -280,3 +313,8 @@ token. Actions are recorded as that person. Restart after editing
   ...), `--fs-*`, `--radius-*`; `npm run lint:css` rejects literal sizes
   and radii.
 - **Keep the preview sandboxed**: `sandbox="allow-scripts"` only.
+- **A `.jsx` file exports only components** (decided 2026-12-29), or Vite
+  can't Fast Refresh it ("export is incompatible") and reloads every file
+  that imports it. Constants, helpers and hooks go in a plain `.js` file
+  beside it (`websiteStyle.js`, `useFit.js`, `entities.js`, ...); `ui.js`
+  re-exports the shared ones (`some`, `rememberClub`, `parseColor`).

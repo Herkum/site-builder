@@ -2,16 +2,17 @@
 
 ![Coach workflow](coach.svg)
 
-**Who:** staff with the Coach role, assigned to teams (Teams ›
-coaches). Everything below is for their own teams.
+Admins grant the Coach role. An Admin or Team Manager then assigns the
+coach to specific teams. Coaches can manage those teams’ schedules and
+view their rosters, but cannot access player files.
 
-**Tiles:** Content (their teams' schedule), Players, Teams, Messages,
+**Tools** include Content, Players, Teams, Messages, Team Albums and
 Volunteer Sign-up (read-only).
 
 ## Workflow
 
 1. Added with the Coach role in Edit Access; invite email.
-2. **Assigned to teams** by an Admin (today also a Club Manager) or the
+2. **Assigned to teams** by an Admin or the
    team's Team Manager; losing the Coach role unassigns them.
 3. Team **description and photo**.
 4. **Roster**: public details, private details and guardian contacts
@@ -22,7 +23,8 @@ Volunteer Sign-up (read-only).
    the teams they're assigned to (not other teams, not club-wide events).
 7. **Announcements** to the whole team: parents and players (players
    under 13 read them once a parent approved their sign-in).
-8. **Parents & Coaches** and **Coaches & Team Parents** channels.
+8. **Parents & Coaches**, **Coaches & Team Parents** and **Coaches**
+   (coaches and Team Managers only) channels.
 9. **Players + Coaches** group with file attachments (PDF, JPEG, PNG), only
    where an Admin turned it on, never for 13U and younger.
 10. **Message chosen adults** on the team; never a single player.
@@ -42,4 +44,6 @@ Volunteer Sign-up (read-only).
 - Edit roster details, families, other teams; volunteer unless also a
   parent of the team.
 
-Related: messaging.md.
+## Related guides
+
+- [Messaging permissions](../messaging.md)

@@ -2,11 +2,11 @@
 
 ![Player workflow](player.svg)
 
-**Who:** a player signing in with their own email: automatic at 13+ (by
-birth date), and under 13 once their original parent approves (COPPA; no
-birth date counts as under 13).
+Players sign in with their own email address. Players under 13 need
+approval from their original parent. The same rule applies when the
+player's birth date is missing.
 
-**Tiles:** My Profile, Messages.
+**Tools** include My Profile, Messages and Team Albums.
 
 ## Workflow
 
@@ -33,4 +33,7 @@ birth date counts as under 13).
 - Change their name, birth date, team or bio; see teammates' private
   details.
 
-Related: messaging.md; access.md, "Player sign-in".
+## Related guides
+
+- [Messaging permissions](../messaging.md)
+- [Access and permissions](../access.md)

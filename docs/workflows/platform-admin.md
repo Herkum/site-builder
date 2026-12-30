@@ -2,12 +2,13 @@
 
 ![Platform Admin workflow](platform-admin.svg)
 
-**Who:** people running Site Builder itself, not a club. Listed in
-Terraform's `platform_admins` (terraform.tfvars). **Off today**: with the
-list empty, new clubs publish without approval.
+Platform Admins manage Team Manager across clubs. Terraform lists their
+email addresses in `platform_admins`. When this list is empty, new clubs
+can publish without approval.
 
-**Sees:** `#/platform`: every club's name, address, creator and Club
-Managers, never club data.
+The Platform workspace (`#/platform`) shows club details, organizations,
+plans, add-ons, codes and purchases. Access to a club's internal records
+requires a separate club role.
 
 ## Workflow
 
@@ -19,18 +20,24 @@ Managers, never club data.
 3. **Email: New club to approve** arrives when someone creates a club.
 4. Review the club in Platform: name, address, who created it.
 5. **Approve**: until then the club builds freely but Publish is refused.
-6. **Make someone Club Manager of an existing club** (**+ Club Manager**, or
-   the people icon on a club's row); they also become its Admin. They're
-   emailed, and so are the club's other Admins. Refused if the club disabled
-   their access.
+6. **Make someone Club Manager of an entity** (Platform › Entities: open
+   it, **+ Club Manager**): Club Managers belong to the entity (decided
+   2026-12-28), so they become Club Manager and Admin of **every club it
+   has, and of any added later**. They're emailed, and so are each club's
+   Admins. Refused if one of its clubs disabled their access. A club has no
+   Club Manager of its own.
 7. **Let someone set up a club without paying** (Platform › Purchases ›
    **+ Free set-up**, by email; they're emailed how): one club each, as its
-   Club Manager and Admin. The only other way to become a Club Manager is
-   buying a club ([club-manager.md](club-manager.md)).
-8. **See and manage Club Managers** (Platform › Club Managers): a row for
-   each person and club, including those a club's Admin made; add or remove
-   one. Removing takes only that role: they stay the club's Admin if they
-   are one. If it was their only role there, they're off the club's staff.
+   Club Manager and Admin. A person can also [buy a club](club-manager.md)
+   or join an organization through an existing Club Manager.
+8. **See and manage Club Managers** (Platform › Entities: open an entity
+   for its Club Managers and clubs); add or remove one there. Removing takes
+   the role off every club of the entity, and Admin with it, always; with
+   no role left they're off that club's staff. **The last one stays**: add another first. **Every
+   club belongs to an entity**: moving one (the shield icon in Clubs; a
+   bundle moves together) swaps its Club Managers for the new entity's,
+   which needs one first. Entities from before take their clubs' Club
+   Managers the first time Platform opens.
 9. **See each club's yearly subscription** (Platform › Clubs, Paid
    through: due, in its 30-day grace period, or stopped for not renewing;
    a stopped club is deleted a year after its year ended) and **every
@@ -54,4 +61,6 @@ Managers, never club data.
 
 - Open a club's data, pages or people other than its Club Managers (unless also staff of that club).
 
-Related: architecture.md, "Abuse protection".
+## Related guides
+
+- [Architecture](../architecture.md)

@@ -13,7 +13,10 @@ import { FAMILY_ROLES, ROLE_ORDER } from "./constants.js";
 // differently (a coach's Content is just their teams' schedule).
 export const ACTIONS = {
   clubs: { label: "Clubs", description: "Every club: approve new ones, take a site down or restore it (Platform Admins)." },
-  club_managers: { label: "Club Managers", description: "Every club's Club Managers: add or remove one (Platform Admins)." },
+  entities: { label: "Entities", description: "Who owns clubs: businesses, schools and non-profits, each with its clubs and their Club Managers (Platform Admins)." },
+  plans: { label: "Plans", description: "What clubs can buy: each plan's price and what it includes (Platform Admins)." },
+  addons: { label: "Add-ons", description: "Extras a club buys on top of its plan, such as more album space (Platform Admins)." },
+  codes: { label: "Codes", description: "Discount codes for buying or renewing a club: one email each, between two dates (Platform Admins)." },
   purchases: { label: "Purchases", description: "Every club bought or renewed, refunds, and letting someone set up a club free (Platform Admins)." },
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
   tasks: { label: "Tasks", description: "What needs action: families to approve, registrations to review, payments." },
@@ -44,6 +47,7 @@ export const ACTIONS = {
     label: "Billing",
     description: "Bill families, record payments and credits, and see who owes.",
   },
+  manage_store: { label: "Store", description: "Manage products, prices and sale dates." },
   store: { label: "Store", description: "Buy the club's uniforms and gear." },
   cart: { label: "Cart", description: "Registrations and store items to pay for, together." },
   signups: {
@@ -57,19 +61,19 @@ export const ACTIONS = {
 };
 
 export const WORKSPACES = {
-  // Not a club role (so not in ROLE_ORDER): runs Site Builder itself, with a
+  // Not a club role (so not in ROLE_ORDER): runs Team Manager itself, with a
   // sign-in and screen of its own, #/platform (Platform.jsx).
   platform_admin: {
     slug: "platform",
     label: "Platform Admin",
-    description: "Every club, its Club Managers and their purchases.",
-    actions: ["clubs", "club_managers", "purchases"],
+    description: "Every club, its Club Managers, the plans clubs buy, and their purchases.",
+    actions: ["clubs", "entities", "plans", "addons", "codes", "purchases"],
   },
   admin: {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "team_albums", "billing", "activity", "profile"],
+    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "team_albums", "billing", "manage_store", "activity", "profile"],
     describe: {
       messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
       signups: "Post sign-ups for any team: date, time, place, and how many volunteers for what; see who's signed up.",
@@ -92,7 +96,7 @@ export const WORKSPACES = {
   site_builder: {
     slug: "site-builder",
     // Named for the screen it opens (Web Builder), so the screen and role
-    // share one name; the app itself is "Site Builder".
+    // share one name; the app itself is "Team Manager".
     label: "Web Builder",
     description: "The website's pages and look.",
     actions: ["pages", "messages", "profile"],

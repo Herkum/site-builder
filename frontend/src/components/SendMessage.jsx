@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { EMAIL_ONLY_NOTE, MAX_BODY, MAX_SUBJECT, PACIFIC, TEAM_GROUPS, api, wayOut, withSubject } from "../common.js";
+import { EMAIL_ONLY_NOTE, MAX_BODY, MAX_SUBJECT, TEAM_GROUPS, api, wayOut, withSubject } from "../common.js";
 import { ConfirmModal, DateCell, IconButton, InfoTip, Modal, NoteIcon, TipLabel } from "./ui.js";
+import { quietHoursWarning, results, whenLabel } from "./sendMessage.js";
 
 // Announcements, inside Messages (messages Lambda, outbox.py): admins and
 // Club Managers to the whole club or any team; a team's coaches and Team
@@ -15,22 +16,6 @@ const toLocalInput = (ms) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 const fromLocalInput = (value) => (value ? new Date(value).getTime() : Number.NaN);
-
-export function whenLabel(ms) {
-  return new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
-
-// Texts before 8am or from 9pm club time still go: this only warns.
-export function quietHoursWarning(ms, timezone) {
-  if (!Number.isFinite(ms)) return "";
-  let hour;
-  try {
-    hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: timezone || PACIFIC }).format(new Date(ms)));
-  } catch {
-    hour = new Date(ms).getHours();
-  }
-  return hour >= 8 && hour < 21 ? "" : "That's before 8am or after 9pm in the club's time zone: texts may wake people up. They'll still go.";
-}
 
 // Now, or a date and time.
 function SendTime({ later, value, onChange, timezone }) {
@@ -159,15 +144,6 @@ export function Composer({ siteId, data, row, onSaved, onClose }) {
       {values.later && !data.by_preference && <p className="muted small">{EMAIL_ONLY_NOTE}</p>}
     </Modal>
   );
-}
-
-export function results(row) {
-  const r = row.results || {};
-  const parts = [];
-  if (r.people) parts.push(`${r.people} in Messages`);
-  if (row.channels.includes("email")) parts.push(`${r.emails || 0} email${r.emails === 1 ? "" : "s"}`);
-  if (row.channels.includes("sms")) parts.push(`${r.texts || 0} text${r.texts === 1 ? "" : "s"}`);
-  return parts.join(" · ");
 }
 
 // Why some phones got no text: "3 hasn't agreed to texts".

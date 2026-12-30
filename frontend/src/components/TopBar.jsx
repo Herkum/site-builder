@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { MY_CLUBS, WORKSPACES, api, clubPriceCents, clubRoles, currentEmail, logout, publishedUrl, rolesOf, workspaceHref } from "../common.js";
 import { Icon } from "./Icons.jsx";
+import { rememberClub } from "./clubMemory.js";
 
 // The bar at the top of Home and of every screen but Web Builder, which has
 // tools of its own there: the club menu, then the account menu.
@@ -44,25 +45,6 @@ function Menu({ label, className = "", align = "left", children }) {
   );
 }
 
-// The club last open on this browser. Storage can be blocked; Home then
-// opens the first club.
-const LAST_CLUB = "home_club";
-export function lastClub() {
-  try {
-    return window.localStorage.getItem(LAST_CLUB);
-  } catch {
-    return null;
-  }
-}
-
-export function rememberClub(id) {
-  try {
-    window.localStorage.setItem(LAST_CLUB, id);
-  } catch {
-    // Not remembered; the switch still works.
-  }
-}
-
 function ClubSwitcher({ sites, site, onChoose }) {
   const canRegister = sites.some((s) => rolesOf(s).includes("admin"));
   if (sites.length === 1 && !canRegister) return <strong className="home-club-name">{site.name}</strong>;
@@ -87,7 +69,7 @@ function ClubSwitcher({ sites, site, onChoose }) {
 function WebsiteLink({ club }) {
   if (!clubRoles(club).some((r) => WORKSPACES[r]?.actions.includes("pages"))) return null;
   if (club.takedown) return <span className="home-site-status muted small" title={club.takedown.reason || ""}>Website taken down</span>;
-  if (club.approval === "pending") return <span className="home-site-status muted small" title="You can build the website now and publish it once Site Builder approves the club.">Waiting for approval</span>;
+  if (club.approval === "pending") return <span className="home-site-status muted small" title="You can build the website now and publish it once Team Manager approves the club.">Waiting for approval</span>;
   if (!club.published_at) return <span className="home-site-status muted small">Website not published yet</span>;
   const when = new Date(Number(club.published_at)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
@@ -100,15 +82,15 @@ function WebsiteLink({ club }) {
 
 // `sites`: the person's clubs, null while they load. `task` (screens, not
 // Home): { name, role }, what's open, beside a Home button.
-export function TopBar({ site, sites, platform, email, onChoose, task }) {
+export function TopBar({ site, sites, platform, manager, email, onChoose, task }) {
   const mine = sites?.find((s) => s.site_id === site?.site_id);
   const staffRole = mine && rolesOf(mine)[0];
   return (
     <header className="home-topbar">
       <div className="home-inner">
         <div className="home-topbar-club">
-          <div className="logo-mark small" role="img" aria-label="Site Builder" />
-          {mine ? <ClubSwitcher sites={sites} site={mine} onChoose={onChoose} /> : <strong className="home-club-name">{site?.name || "Site Builder"}</strong>}
+          <div className="logo-mark small" role="img" aria-label="Team Manager" />
+          {mine ? <ClubSwitcher sites={sites} site={mine} onChoose={onChoose} /> : <strong className="home-club-name">{site?.name || "Team Manager"}</strong>}
           {task ? <>
               <a className="btn home-button" href="#/" aria-label="Home">
                 <Icon name="home" />
@@ -133,7 +115,7 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
           }
         >
           {staffRole ? <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a> : null}
-          {clubPriceCents() > 0 && sites?.some((s) => rolesOf(s).includes("club_manager")) && <a href={MY_CLUBS}>My Clubs</a>}
+          {clubPriceCents() > 0 && (manager || sites?.some((s) => rolesOf(s).includes("club_manager"))) && <a href={MY_CLUBS}>My Clubs</a>}
           {platform ? <a href="#/platform">Platform</a> : null}
           <button type="button" onClick={logout}>Sign out</button>
           </Menu>
@@ -149,15 +131,17 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
 export function ScreenBar({ site, name, role }) {
   const [sites, setSites] = useState(null);
   const [platform, setPlatform] = useState(false);
+  const [manager, setManager] = useState(false);
   useEffect(() => {
     api.listSitesAndMe().then((me) => {
       setSites(me.clubs);
       setPlatform(me.platform_admin === true);
+      setManager(me.club_manager === true);
     }, () => {});
   }, []);
   function choose(id) {
     rememberClub(id);
     window.location.hash = "#/";
   }
-  return <TopBar site={site} sites={sites} platform={platform} email={currentEmail()} onChoose={choose} task={{ name, role }} />;
+  return <TopBar site={site} sites={sites} platform={platform} manager={manager} email={currentEmail()} onChoose={choose} task={{ name, role }} />;
 }

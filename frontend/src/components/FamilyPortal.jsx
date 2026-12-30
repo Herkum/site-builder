@@ -7,7 +7,8 @@ import {
 } from "../common.js";
 import { ConfirmModal, FieldList, IconButton, ImageField, RecordSection, ScreenBar } from "./ui.js";
 import ContactPreferences from "./ContactPreferences.jsx";
-import PlayersPage, { Contact, EditDetails, PlayerEditor, roster } from "./PlayersPage.jsx";
+import PlayersPage, { Contact, EditDetails, PlayerEditor } from "./PlayersPage.jsx";
+import { roster } from "./playerFields.js";
 import Registration from "./Registration.jsx";
 import Messages from "./Messages.jsx";
 import Signups from "./Signups.jsx";

@@ -14,6 +14,7 @@ import re
 import sys
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FUNCTIONS = os.path.join(ROOT, "backend", "functions")
@@ -53,6 +54,8 @@ class Cond(tuple):
             return isinstance(value, str) and value.startswith(self.values[0])
         if self.op == "between":
             return value is not None and self.values[0] <= value <= self.values[1]
+        if self.op == "gte":
+            return value is not None and value >= self.values[0]
         return self.attr in item
 
 
@@ -69,6 +72,9 @@ class Key:
     def between(self, low, high):
         return Cond("between", self.name, low, high)
 
+    def gte(self, value):
+        return Cond("gte", self.name, value)
+
     def exists(self):
         return ("exists", self.name)
 
@@ -79,6 +85,15 @@ def stored(value):
     if isinstance(value, Decimal):
         return str(value)
     raise TypeError(f"Unsupported type {type(value)} for value {value!r}")
+
+
+# Some of DynamoDB's reserved words (the whole list is ~570): an
+# UpdateExpression naming one bare fails in AWS, so the fake fails too.
+RESERVED = {"OFFLINE", "STATUS", "NAME", "DATE", "TIME", "COUNT", "DATA", "VALUE", "VALUES", "KEY",
+            "SIZE", "ORDER", "COMMENT", "SOURCE", "USER", "LEVEL", "LIMIT", "ROLE", "ROLES", "TTL",
+            "ACTION", "TYPE", "YEAR", "MONTH", "DAY", "HOUR", "STATE", "TIMESTAMP", "URL", "OWNER",
+            "GROUP", "BY", "AT", "TO", "FROM", "TOTAL", "PERCENT",
+            "SECTION", "TEXT", "TITLE", "KIND", "REFERENCE", "METHOD", "PLAN", "LOCATION", "MODE"}
 
 
 class FakeTable:
@@ -95,7 +110,7 @@ class FakeTable:
     @staticmethod
     def _check(item, condition, names, values):
         """The condition forms the Lambdas use: AND/OR of attribute_exists(f),
-        attribute_not_exists(f), f = :v (f may be #name). Raises as
+        attribute_not_exists(f), f = :v (f may be #name, or a path #a.b). Raises as
         DynamoDB does."""
         if not condition:
             return
@@ -109,14 +124,25 @@ class FakeTable:
             if " OR " in term:
                 return any(holds(t) for t in term.split(" OR "))
             if term.startswith(("attribute_exists(", "attribute_not_exists(")):
-                field = (names or {}).get(term[term.index("(") + 1:-1], term[term.index("(") + 1:-1])
-                return (field in item) == term.startswith("attribute_exists(")
+                here, found = item, True  # a path (addons.#k) too
+                for part in term[term.index("(") + 1:-1].split("."):
+                    part = (names or {}).get(part, part)
+                    if not isinstance(here, dict) or part not in here:
+                        found = False
+                        break
+                    here = here[part]
+                return found == term.startswith("attribute_exists(")
             if " < " in term:
                 field, placeholder = term.split(" < ")
                 return field in item and item[field] < values[placeholder]
             field, placeholder = term.split(" = ")
-            field = (names or {}).get(field, field)
-            return field in item and item[field] == values[placeholder]
+            here = item  # a nested path (#plan.plan_id) reads into maps
+            for part in field.split("."):
+                part = (names or {}).get(part, part)
+                if not isinstance(here, dict) or part not in here:
+                    return False
+                here = here[part]
+            return here == values[placeholder]
 
         if not all(holds(t) for t in condition.split(" AND ")):
             raise ClientError("ConditionalCheckFailedException")
@@ -132,6 +158,9 @@ class FakeTable:
     def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None, ExpressionAttributeNames=None,
                     ConditionExpression=None):
         # Handles "SET a = :x, b = :y" and "REMOVE a, b" (a may be a #name).
+        bare = set(re.findall(r"(?<![#:\w])([A-Za-z_]\w*)", re.sub(r"\w+\(", "(", UpdateExpression)))
+        if bad := {w for w in bare if w.upper() in RESERVED}:
+            raise AssertionError(f"DynamoDB reserved word in UpdateExpression: {sorted(bad)}")
         self._check(self.items.get(self._key(Key)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         item = self.items[self._key(Key)]
         names = ExpressionAttributeNames or {}
@@ -146,13 +175,20 @@ class FakeTable:
                     for part in parents:  # a nested map path, which must exist
                         target = target[part]
                     append = re.fullmatch(r"list_append\(if_not_exists\((\w+), (:\w+)\), (:\w+)\)", placeholder)
+                    missing = re.fullmatch(r"if_not_exists\((\w+), (:\w+)\)", placeholder)
                     if append:
                         target[leaf] = item.get(append[1], values[append[2]]) + values[append[3]]
+                    elif missing:
+                        target[leaf] = item.get(missing[1], values[missing[2]])
                     else:
                         target[leaf] = values[placeholder]
             else:
                 for field in body.split(", "):
-                    item.pop(names.get(field, field), None)
+                    *parents, leaf = [names.get(part, part) for part in field.split(".")]
+                    target = item
+                    for part in parents:
+                        target = target.get(part, {})
+                    target.pop(leaf, None)
 
     def scan(self, **kwargs):
         # FilterExpression is ignored; callers re-check what they need.
@@ -208,7 +244,12 @@ class FakePaginator:
             yield {"Versions": [{"Key": k, "VersionId": v["VersionId"]} for k, v in versions if not v.get("marker")],
                    "DeleteMarkers": [{"Key": k, "VersionId": v["VersionId"]} for k, v in versions if v.get("marker")]}
             return
-        yield {"Contents": [{"Key": k, "LastModified": getattr(self.s3, "modified", {}).get(k, 0)}
+        if Bucket == "files-bucket":  # the versioned bucket: current versions only, as S3 lists them
+            current = {k: vs[-1] for k, vs in sorted(self.s3.versions.items()) if k.startswith(Prefix) and vs and not vs[-1].get("marker")}
+            yield {"Contents": [{"Key": k, "Size": v.get("ContentLength", 0)} for k, v in current.items()]}
+            return
+        sizes = getattr(self.s3, "sizes", {})
+        yield {"Contents": [{"Key": k, "LastModified": getattr(self.s3, "modified", {}).get(k, 0), "Size": sizes.get(k, 0)}
                             for k in sorted(self.s3.objects) if k.startswith(Prefix)]}
 
 
@@ -252,6 +293,9 @@ class FakeS3:
 
     def put_object(self, Bucket, Key, Body, **kwargs):
         self.objects[Key] = Body
+
+    def get_object(self, Bucket, Key, **kwargs):
+        return {"Body": types.SimpleNamespace(read=lambda: self.objects[Key])}
 
     def upload_version(self, Key, size=100, content_type="application/pdf"):
         """What a browser's presigned POST to the files bucket does."""
@@ -329,6 +373,11 @@ TABLE_KEYS = {
     "BillSchedules": ("site_id", "schedule_id"),
     "Carts": ("site_id", "email"),
     "ClubPurchases": ("email", "purchase_id"),
+    "ClubPlans": ("plan_id",),
+    "ClubAddons": ("addon_id",),
+    "SiteVisits": ("site_id", "day"),
+    "ClubCodes": ("code",),
+    "ClubEntities": ("entity_id",),
     "Signups": ("site_id", "sheet_id"),
     "Ledger": ("site_id", "entry_id"),
     "Payments": ("site_id", "payment_id"),
@@ -424,6 +473,11 @@ def install_fakes():
             "BILL_SCHEDULES_TABLE_NAME": "BillSchedules",
             "CARTS_TABLE_NAME": "Carts",
             "CLUB_PURCHASES_TABLE_NAME": "ClubPurchases",
+            "CLUB_PLANS_TABLE_NAME": "ClubPlans",
+            "CLUB_ADDONS_TABLE_NAME": "ClubAddons",
+            "SITE_VISITS_TABLE_NAME": "SiteVisits",
+            "CLUB_CODES_TABLE_NAME": "ClubCodes",
+            "CLUB_ENTITIES_TABLE_NAME": "ClubEntities",
             "SIGNUPS_TABLE_NAME": "Signups",
             "LEDGER_TABLE_NAME": "Ledger",
             "PAYMENTS_TABLE_NAME": "Payments",
@@ -467,6 +521,15 @@ def load_handler(name):
 ALICE, BOB, CAROL = "alice@example.com", "bob@example.com", "carol@example.com"
 # Family: DAN and FRAN are guardians, ERIN a team parent, KID a player.
 DAN, ERIN, FRAN, KID = "dan@example.com", "erin@example.com", "fran@example.com", "kid@example.com"
+
+
+def sell_clubs(test, price_cents=50000, plan_id="standard0001", **limits):
+    """Puts a plan on sale (Platform › Plans), so clubs are bought."""
+    from constants import PLAN_LIMITS
+    plan = {"plan_id": plan_id, "name": "Standard", "price_cents": price_cents, "active": True, "order": 0, "approval": False,
+            "limits": {**PLAN_LIMITS, **limits}}
+    test.tables["ClubPlans"].put_item(Item=plan)
+    return plan
 
 
 def event(method, user=ALICE, body=None, verified="true", **path):
@@ -530,7 +593,7 @@ class HandlerTest(unittest.TestCase):
         self.billing = load_handler("billing")
 
     def create_club(self, slug="my-club", user=ALICE):
-        status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug})
+        status, body = call(self.sites, "POST", user=user, body={"name": "My Club", "slug": slug, "entity": {"name": f"{user} org", "kind": "business"}})
         self.assertEqual(status, 201, body)
         return body["site"]["site_id"], body
 
@@ -541,7 +604,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
 
     def add_staff(self, sid, email, role):
-        if role == "club_manager":  # granted by buying a club or by Site Builder, not Edit Access
+        if role == "club_manager":  # granted by buying a club or by Team Manager, not Edit Access
             self.tables["Staff"].put_item(Item={"site_id": sid, "email": email, "roles": ["club_manager"], "name": ""})
             return
         status, body = call(self.staff, "POST", body={"email": email, "role": role}, site_id=sid)
@@ -670,7 +733,7 @@ class HandlerTest(unittest.TestCase):
 
     def test_slug_is_globally_unique(self):
         self.create_club(slug="taken")
-        status, body = call(self.sites, "POST", user=BOB, body={"name": "Mine", "slug": "taken"})
+        status, body = call(self.sites, "POST", user=BOB, body={"name": "Mine", "slug": "taken", "entity": {"name": "Bob org", "kind": "business"}})
         self.assertEqual(status, 409)
 
     def test_update_club_ignores_slug_and_cleans_theme(self):
@@ -706,16 +769,19 @@ class HandlerTest(unittest.TestCase):
         self.s3.put_object = put
         logged = len([k for k in self.tables["AuditLog"].items if k[0] == sid])
         self.assertGreater(logged, 5)
+        roles_logged = len([k for k in self.tables["AuditLog"].items if k[0] == sid + "#roles"])
+        self.assertGreater(roles_logged, 0)  # the club's creator, the staff added
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         # The audit log is archived (gzipped JSON Lines) with who deleted the club.
         [key] = [k for k in self.s3.objects if k.startswith(f"archives/{sid}/audit-")]
         rows = [json.loads(line) for line in gzip.decompress(self.s3.objects.pop(key)).decode().splitlines()]
-        self.assertEqual(len(rows), logged + 1)
+        self.assertEqual(len(rows), logged + roles_logged + 1)
         self.assertEqual((rows[-1]["actor"], rows[-1]["club"]["slug"]), (ALICE, "my-club"))
         self.assertEqual(self.s3.objects, {})
         self.assertEqual(self.s3.versions, {})  # every version of every player file
         for table in self.tables.values():
-            self.assertEqual(table.items, {}, table.name)
+            if table.name != "ClubEntities":  # platform-wide: the club's entity stays
+                self.assertEqual(table.items, {}, table.name)
 
     # Pages and publishing
 
@@ -1017,7 +1083,7 @@ class HandlerTest(unittest.TestCase):
     def test_club_info_legal_pages(self):
         sid, _ = self.create_club()
         put = lambda info: call(self.sites, "PUT", body={"info": info}, site_id=sid)
-        # A club's own privacy text isn't kept: every site gets Site Builder's.
+        # A club's own privacy text isn't kept: every site gets Team Manager's.
         status, site = put({"privacy": "# Ours", "terms": "x" * 40000, "email": "hello@club.org", "mailing_address": " PO Box 1 \n\n Town, ST "})
         self.assertEqual((status, "privacy" in site["info"], len(site["info"]["terms"])), (200, False, 30000))
         call(self.publish, "POST", site_id=sid)
@@ -1112,6 +1178,34 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.publish, "DELETE", site_id=sid)[0], 204)
         self.assertEqual(self.s3.objects, {})
         self.assertNotIn("published_at", call(self.sites, "GET", site_id=sid)[1]["site"])
+
+    def test_publish_on_the_clubs_own_subdomain(self):
+        # With a sites domain, links start at "/" and the answer names the
+        # subdomain; the pages stay in the club's folder in the bucket.
+        sid, _ = self.create_club()
+        call(self.publish, "POST", site_id=sid)
+        folder_hash = self.tables["Sites"].items[(sid,)]["published_fingerprint"]
+        with mock.patch.object(self.publish.common, "SITES_DOMAIN", "clubs.example"):
+            status, body = call(self.publish, "POST", site_id=sid)
+            self.assertEqual((status, body["url"]), (200, "https://my-club.clubs.example/"))
+            index = self.s3.objects["my-club/index.html"]
+            self.assertIn(b'href="/about/"', index)
+            self.assertIn(b'<a class="sb-brand" href="/">', index)
+            self.assertIn(b'<a href="/legal/privacy/">', index)
+            # Links saved in blocks as /my-club/... start at "/" too (they'd
+            # break on the club's own domain).
+            self.assertIn(b'href="/register/"', index)
+            self.assertNotIn(b'href="/my-club/', index)
+            self.assertIn("my-club/about/index.html", self.s3.objects)
+            # Moving to subdomains changes every fingerprint, so live sites re-render.
+            self.assertNotEqual(folder_hash, self.tables["Sites"].items[(sid,)]["published_fingerprint"])
+
+    def test_site_addresses(self):
+        common = self.publish.common
+        with mock.patch.object(common, "SITES_DOMAIN", ""), mock.patch.object(common, "SITES_ORIGIN", "https://d1.example"):
+            self.assertEqual((common.site_url("lincoln"), common.site_base_path("lincoln")), ("https://d1.example/lincoln/", "/lincoln/"))
+        with mock.patch.object(common, "SITES_DOMAIN", "clubs.example"):
+            self.assertEqual((common.site_url("lincoln"), common.site_base_path("lincoln")), ("https://lincoln.clubs.example/", "/"))
 
     def test_publish_does_not_touch_other_clubs_with_a_shared_prefix(self):
         sid, _ = self.create_club(slug="shop")
@@ -1222,7 +1316,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.news, "POST", site_id=sid, body={"date": "2026-12-01"}), (400, {"error": "Give it a title."}))
         self.assertEqual(call(self.news, "POST", user=BOB, site_id=sid, body={})[0], 404)  # not on the staff
         self.assertEqual(self.news.handler({"monthly_fees": True}, None)["statusCode"], 400)  # no such job
-        logged = [r for r in self.tables["AuditLog"].items.values() if r["route"] == "POST /sites/{site_id}/news"]
+        logged = [r for r in self.tables["AuditLog"].items.values() if r.get("route") == "POST /sites/{site_id}/news"]
         self.assertEqual(len(logged), 1)
         self.assertEqual(logged[0]["fields"], ["date", "title"])
         with self.assertRaises(TypeError):  # who is required
@@ -1267,7 +1361,8 @@ class HandlerTest(unittest.TestCase):
         self.tables["Staff"].put_item(Item={"site_id": sid, "email": BOB, "role": "admin"})
         self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["roles"], ["admin"])
         self.assertEqual(call(self.publish, "POST", user=BOB, site_id=sid)[0], 200)
-        # Counted as an admin, so ALICE can step down.
+        # Counted as an admin, so ALICE can step down (not as a Club Manager).
+        self.tables["Staff"].items[(sid, ALICE)]["roles"] = ["admin"]
         self.assertEqual(call(self.staff, "PUT", body={"roles": ["coach"]}, site_id=sid, email=ALICE)[0], 200)
 
     def test_a_club_always_keeps_one_admin(self):
@@ -2534,13 +2629,13 @@ class HandlerTest(unittest.TestCase):
         sid, team, other, sam = self.family_club()
         tid = team["team_id"]
         chans = lambda user: {c["id"]: c["can_post"] for c in self.team_view(user, sid, tid)["channels"]}  # noqa: E731
-        self.assertEqual(chans(BOB), {"announcements": True, "team": True, "coaches": True})
+        self.assertEqual(chans(BOB), {"announcements": True, "team": True, "coaches": True, "coaches_only": True})
         self.assertEqual(chans(DAN), {"announcements": False, "team": True, "parents": True})
         self.assertEqual(chans(ERIN), {"announcements": True, "team": True, "parents": True, "coaches": True})
         # Admins read every team's groups but post only through a membership.
         admin = self.team_view(ALICE, sid, tid)
         self.assertEqual({c["id"]: (c["joined"], c["can_post"]) for c in admin["channels"]},
-                         dict.fromkeys(("announcements", "team", "parents", "coaches"), (False, False)))
+                         dict.fromkeys(("announcements", "team", "parents", "coaches", "coaches_only"), (False, False)))
         self.assertIsNotNone(self.team_view(ALICE, sid, other["team_id"]))
         self.assertIsNone(self.team_view(DAN, sid, other["team_id"]))
         self.assertEqual([t["name"] for t in self.msg("GET", "x@y.com", sid)[1]["teams"]], ["U14"])
@@ -3641,6 +3736,7 @@ class HandlerTest(unittest.TestCase):
         # ALICE is now the only admin with access: BOB can't disable her (he can't
         # get in), and her Admin role can't be removed.
         self.assertEqual(self.set_access(sid, ALICE, True, user=BOB)[0], 404)
+        self.tables["Staff"].items[(sid, ALICE)]["roles"] = ["admin"]  # a Club Manager keeps Admin anyway
         self.assertEqual(call(self.staff, "PUT", body={"roles": ["coach"]}, site_id=sid, email=ALICE)[0], 400)
         self.add_staff(sid, CAROL, "admin")
         self.assertEqual(self.set_access(sid, CAROL, True)[0], 200)
@@ -3681,26 +3777,40 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(list(seen), [DAN.lower()])
         self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["seen"], {})  # coaches don't get it
 
-    def test_deleted_files_erased_after_the_clubs_retention(self):
+    def test_deleted_files_and_old_versions_erased_after_a_month(self):
         sid, _team, _other, sam = self.family_club()
         pid = sam["player_id"]
+        month = 31 * 86400 * 1000
         fid = self.add_file(sid, pid)["file_id"]
         key = f"files/{sid}/{pid}/{fid}"
         self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=pid, file_id=fid)[0], 204)
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # keep forever by default
-        site = self.tables["Sites"].items[(sid,)]
-        site.setdefault("info", {})["file_retention_days"] = "30"
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # not 30 days yet
-        self.tables["PlayerFiles"].items[(sid, fid)]["deleted_at"] -= 31 * 86400 * 1000
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 1})
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 0})  # not a month yet
+        self.tables["PlayerFiles"].items[(sid, fid)]["deleted_at"] -= month
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 1, "old_versions": 0})
         self.assertNotIn(key, self.s3.versions)
         row = self.tables["PlayerFiles"].items[(sid, fid)]
         self.assertTrue(row["purged_at"])
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # once
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 0})  # once
         self.assertIn("purged", [r["action"] for r in self.tables["FileLog"].items.values()])
         self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 204)  # no live files left
-        # Club Info accepts only the listed choices.
-        self.assertEqual(call(self.sites, "PUT", body={"info": {"file_retention_days": "12"}}, site_id=sid)[0], 400)
+        # A file replaced twice: the first version goes a month after the second replaced it.
+        pid2 = next(p["player_id"] for p in self.tables["Players"].items.values() if p["site_id"] == sid and p.get("first_name") == "Jo")
+        fid2 = self.add_file(sid, pid2)["file_id"]
+        key2 = f"files/{sid}/{pid2}/{fid2}"
+        for _ in range(2):
+            self.add_file(sid, pid2, file_id=fid2)
+        row = self.tables["PlayerFiles"].items[(sid, fid2)]
+        self.assertEqual(len(row["versions"]), 3)
+        row["versions"][1]["at"] -= month  # the second replaced the first a month ago
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 1})
+        row = self.tables["PlayerFiles"].items[(sid, fid2)]
+        self.assertEqual([v["version_id"] for v in row["versions"]], ["v2", "v3"])
+        self.assertEqual([v["VersionId"] for v in self.s3.versions[key2]], ["v2", "v3"])
+        self.assertIn("old version purged", [r["action"] for r in self.tables["FileLog"].items.values()])
+        # Club Info no longer keeps a choice: an old one is dropped on save.
+        status, saved = call(self.sites, "PUT", body={"info": {"file_retention_days": "365"}}, site_id=sid)
+        self.assertEqual(status, 200, saved)
+        self.assertNotIn("file_retention_days", self.tables["Sites"].items[(sid,)].get("info", {}))
 
     def test_platform_approval_limit_and_takedown(self):
         def platform(method, user=BOB, site_id=None, body=None):

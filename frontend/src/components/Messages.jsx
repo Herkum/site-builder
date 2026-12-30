@@ -4,7 +4,8 @@ import {
   filterInbox, formatDate, inboxOf, peopleIn, placeLabel, sharedBy, subjectOf, withSubject,
 } from "../common.js";
 import { BandTabs, ConfirmModal, IconButton, IconLabel, InfoTip, Modal, SectionBand } from "./ui.js";
-import { Announcements, Composer, ListsModal, results, whenLabel } from "./SendMessage.jsx";
+import { Announcements, Composer, ListsModal } from "./SendMessage.jsx";
+import { results, whenLabel } from "./sendMessage.js";
 import ContactPreferences from "./ContactPreferences.jsx";
 import RecipientPicker from "./RecipientPicker.jsx";
 
@@ -23,6 +24,7 @@ const WHO_READS = {
   team: "Coaches and parents of this team.",
   parents: "Parents of this team. Coaches aren't in this group.",
   coaches: "Coaches and the Team Parent.",
+  coaches_only: "This team's coaches and Team Managers only: no Team Parent, parents or players.",
   players: "This team's players and coaches only: parents aren't in this group. Coaches can attach plays.",
   direct: "Just the people in it, Club Managers and Admins.",
 };

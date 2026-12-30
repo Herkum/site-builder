@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ColorInput, Icon, InfoTip, TipLabel } from "../ui.js";
 import { DEFAULT_THEME, FONT_PAIRS, HEADER_SETTINGS, LAYOUT_DEFAULTS, PAGE_BG_SETTINGS, STYLE_VARS, resolveTheme, wordsOn } from "../../render/render.js";
-import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles, defaultSurface, useFontPreviewCss } from "../WebsiteStyleSections.jsx";
+import { BlockLayoutDefaults, ColorSchemes, FontPickers, HeaderFooter, PageBackground, TextStyles } from "../WebsiteStyleSections.jsx";
+import { defaultSurface, useFontPreviewCss } from "../websiteStyle.js";
 
 // A Website style box that folds to its title (with its tooltip).
 function FoldBox({ title, tip, open, onToggle, children }) {

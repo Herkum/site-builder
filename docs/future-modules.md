@@ -1,34 +1,34 @@
 # Possible future modules
 
-Ideas kept out of TODO.md: each would be its own module, if built at all.
-Nothing here is planned.
+These ideas are separate from the [roadmap](../TODO.md). Each would need
+a scope, a cost estimate and a decision to proceed.
 
-## Scouting reports (team members only)
+## Scouting reports
 
-- A team's coach (or admin) uploads a report (PDF/images) and/or notes
-  per scheduled game; players on that team can view it (parents too?).
-- Private: never published; a private bucket served by short-lived
-  presigned GETs after checking roster or staff.
-- Replace/delete; optional team notification.
+- Let coaches or Admins attach notes, PDFs and images to scheduled games.
+- Limit access to the team's players and authorized staff. Decide whether
+  parents should also have access.
+- Use private storage and short-lived download links. Check team membership
+  before issuing a link.
+- Support replacing and deleting reports, with optional team notifications.
 
-## Social posting (moved from TODO.md, 2026-12-25)
+## Social posting
 
-- Compose once (text, photos, link) to the site's news plus connected
-  accounts.
-- Instagram: Graph API with a Business/Creator account linked to a
-  Facebook Page, Meta app review (start early), media required. Facebook
-  comes almost free.
-- X: paid API tier; check pricing first.
-- Per-club OAuth, encrypted tokens (Secrets Manager/KMS), refresh;
-  scheduled posts and per-platform history.
+- Publish news, photos and links to the club website and connected accounts.
+- Evaluate Instagram, Facebook and X. Confirm account requirements,
+  permissions, app review, media restrictions and pricing before planning
+  each integration.
+- Use per-club OAuth credentials, encrypted token storage, token refresh,
+  scheduled posts and a publishing history for each platform.
 
 ## Storefront (added 2026-12-25)
 
-A full shop, growing out of today's Store (Club Info › Store, up to 30
-items, one price each, a Buy button, signed-in buyers, recorded as a
-ledger `sale` outside every balance). Sizes and colors to pick from,
-start and end dates (spirit-wear windows), and one
-cart for store items and registrations, came 2026-12-26.
+The existing Store supports up to 30 items, one price per item, size and
+color choices, and sales windows. Signed-in customers can check out with
+store items and registrations in the same cart. Store sales appear in the
+ledger without affecting family balances.
+
+Possible extensions include the following.
 
 - Catalog: categories, several photos, each size and color with its own
   price and stock (sold out per variant), many more than 30 items.
@@ -47,87 +47,37 @@ cart for store items and registrations, came 2026-12-26.
 - Needs real payments first (Stripe Connect, TODO.md) and a new role or
   Accounting for orders.
 
-## Website addresses and schools (added 2026-12-26)
+## Shared addresses for schools and organizations
 
-Today every site is a folder on the sites CloudFront address
-(`d32521faw7s6yt.cloudfront.net/<slug>/`). The club would pick its address
-in Club Info › Web & social (Admins only), instead of only typing its Main
-website:
+Clubs already have [individual subdomains and custom domain options](aws-and-deploy.md#custom-domains).
+A school could also list its clubs under one address, with separate paths
+such as `newbury-park.team-manager.us/football/` and
+`newbury-park.team-manager.us/basketball/`.
 
-1. **Part of a school**: `newbury-park.<domain>/football`,
-   `newbury-park.<domain>/basketball`. For a school with several clubs.
-2. **Its own subdomain**: `rowdy-bulldogs.<domain>`.
-3. **Its own domain, in Route 53** (our AWS account): the app adds the DNS
-   records itself.
-4. **Its own domain, at another provider**: the app shows the records to
-   copy, and a Check button. A root domain (no `www`) can't be a CNAME at
-   every provider: use `www` and forward the root to it.
+- Use the existing organization record to group clubs. Each club would
+  retain its own staff, families, billing records and published pages.
+- Reserve organization subdomains alongside club subdomains. Decide
+  whether club paths must be unique globally or only within a school.
+- Map the hostname to the organization in the CloudFront function, then
+  route each path to the corresponding club. Update the renderer's base
+  path and preserve existing links through redirects.
+- Decide who can approve new clubs under a school's address and whether
+  schools can use a custom domain. The school's landing page could list
+  each club's name, icon and link.
 
-A **School** is new: a name, a subdomain, and the clubs in it.
+## Traffic spikes and cost controls
 
-- A club's folder name is unique within its school (slugs are unique across
-  the whole app today, and fixed at creation).
-- Schools and clubs' own subdomains share one list of names.
-- Clubs in a school share only the address: staff, families, billing and
-  website stay separate.
-- The school's own address lists its clubs (icon, name, link).
-- A school could have its own domain later (options 3 and 4).
+The [API configuration](../infra/api.tf) sets a default throttle of
+50 requests per second with a burst limit of 100. Several routes have
+lower limits. Heavy traffic can affect other clubs and increase costs.
 
-How it might be built:
+1. Evaluate a monthly AWS Budget alert and choose recipients and a threshold.
+2. Compare current CloudFront pricing options for the editor, published
+   sites and multi-tenant distribution. Verify eligibility, cache policy
+   requirements and web application firewall support for each distribution.
+3. Consider caching published pages for one minute. Determine whether clubs
+   can tolerate that delay after publishing and how to handle takedowns.
+4. Evaluate Lambda concurrency limits and per-client rate limits. Measure
+   their impact on legitimate traffic before choosing thresholds.
 
-- One wildcard certificate (`*.<domain>`, ACM in us-east-1) and Route 53
-  records cover options 1 and 2. Clubs' own domains: CloudFront SaaS Manager
-  (a multi-tenant distribution, a tenant and managed certificate per
-  domain); its Terraform resources need a recent AWS provider.
-  It can't be on a CloudFront flat-rate plan (see Traffic floods and cost).
-- Pages are published with `/<slug>/` in every link, so a new address means
-  a new base path and a republish. Old addresses redirect.
-- Published sites stay on a different origin from the editor's.
-
-To decide first:
-
-- The application's domain, and whether it's in Route 53 in the same AWS
-  account.
-- Who approves a club joining a school: an Admin of a club already in it
-  (suggested), or the platform admins. Without approval, anyone could
-  publish under a school's name.
-
-## Traffic floods and cost (added 2026-12-26)
-
-A DoS attempt probably wouldn't take the published sites down (static files
-on CloudFront, AWS Shield Standard), but nothing caps what it costs: they're
-pay-as-you-go per request and per GB. The API is capped at 50 requests a
-second (burst 100, `infra/api.tf`), shared by everyone, so a flood there
-could lock people out of the app. There is no AWS budget, alarm or WAF in
-Terraform.
-
-Rough cost (typical US prices, not checked): 100 million page requests about
-$100; 10 TB of downloads, e.g. one video over and over, about $800; the API
-at its cap for a month about $130 plus Lambda and DynamoDB.
-
-In this order:
-
-1. **Spending alert**: an AWS Budget that emails when the month passes an
-   amount (Terraform). It warns; it doesn't stop charges.
-2. **CloudFront flat-rate plan** for the sites distribution, and maybe the
-   app's: no overage charges, WAF and per-IP rate limiting included. Free: 1M
-   requests and 100 GB a month, 3 per account; Pro: 10M and 50 TB, $15 a
-   month. Well over it for months, AWS may slow the site instead of billing.
-   - First replace `forwarded_values` and the TTLs in `infra/s3_sites.tf` and
-     `infra/s3_app.tf` with cache policies: plans don't support them.
-   - A WAF web ACL per distribution (not shared), then pick the plan in the
-     AWS console (or CLI).
-   - Not for AWS Free Tier accounts or multi-tenant distributions (clubs' own
-     domains, above).
-3. **Cache pages for about a minute**: they're `no-cache` now
-   (`publish/handler.py`), so every view also asks S3. A published change
-   would then take up to a minute to show.
-4. Maybe: a concurrency limit on the Lambdas, and a WAF rate limit in front
-   of the API (through CloudFront; an HTTP API can't have one itself).
-
-To decide first: the monthly amount for the alert, Free or Pro, and whether
-a minute's delay after publishing is fine.
-
-Sources: AWS docs, "CloudFront flat-rate pricing plans"
-(docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html),
-read 2026-12-26. Check prices and limits again before building.
+For pricing research, see the [CloudFront pricing plan guide](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html).

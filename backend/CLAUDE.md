@@ -1,13 +1,14 @@
 # Backend (Lambdas)
 
-Loads under `backend/`. `functions/publish/renderer.py` must match
-`render.js` byte for byte (docs/rendering.md).
+The published HTML from `functions/publish/renderer.py` must match the
+editor preview byte for byte. See [Rendering](../docs/rendering.md).
 
 ## Functions
 
-Adding one: a folder under `backend/functions/`, an entry in
-`local.functions` (`infra/lambda.tf`: env vars + IAM; every function can
-read Staff), and its routes in `local.routes`.
+To add an API Lambda, create a folder in `backend/functions/`, configure
+its environment and IAM permissions in `local.functions` in `infra/lambda.tf`,
+and register its routes in `infra/api.tf`. Use `local.routes` for protected
+routes and `local.public_routes` for public endpoints.
 
 Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
@@ -46,8 +47,9 @@ Handlers `import common` and call `common.<name>(...)`; tables come from
 name a local `common` or `db`, and don't name a function's file like one in
 `backend/common`. Tests patch `<handler>.common.<name>` and `<handler>.db.<table>`.
 
-Tests: `python3 -m unittest discover backend/tests` (in-memory fakes, no
-AWS; the parity test needs `node`). Lint: `.venv/bin/ruff check backend`.
+Backend tests use in-memory fakes and require `boto3`. Renderer parity also
+requires Node.js. Follow the [verification policy](../CLAUDE.md#verification)
+for tests and Ruff.
 One-off data scripts in `scripts/` are dry runs unless `--apply`.
 
 ## Player and family files
@@ -62,7 +64,8 @@ carry `player_id` or `family_id` (indexes `by_player`, `by_family`).
 - Admins add, replace, rename, delete: presigned POST, then
   `PUT ... {"confirm": true}` records the S3 version (`head_object`).
   Replace = new version; delete = delete marker. Only admins get old
-  versions or deleted files.
+  versions or deleted files, for a month (`FILE_KEEP_DAYS`; the daily
+  `purge_files` erases them, and a lifecycle rule backs it up).
 - Admins and families linking the player (a family's
   own files: that family) download the current version via a 5-minute
   presigned GET (`Content-Disposition: attachment`). Families count only

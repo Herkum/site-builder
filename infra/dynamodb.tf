@@ -502,7 +502,101 @@ resource "aws_dynamodb_table" "payments" {
   }
 }
 
-# Clubs paying Site Builder (sites/purchases.py): a buyer's purchases, each a
+# Plans clubs are bought on (Platform › Plans; sites/plans.py): price and
+# limits. A purchase and its club keep a copy. Turned off, never deleted.
+resource "aws_dynamodb_table" "club_plans" {
+  name         = "${var.project_name}-ClubPlans"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "plan_id"
+
+  attribute {
+    name = "plan_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Add-ons clubs buy on top of their plan (Platform › Add-ons; sites/addons.py):
+# a yearly price and what each adds. A club keeps a copy. Turned off, never
+# deleted.
+# Club website visits, one row a club a day (UTC), counted from the sites
+# distribution's logs (sites/visits.py): views, visitors, top pages. Rows
+# expire after about 13 months (`expires`).
+resource "aws_dynamodb_table" "site_visits" {
+  name         = "${var.project_name}-SiteVisits"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "day"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "day"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expires"
+    enabled        = true
+  }
+}
+
+resource "aws_dynamodb_table" "club_addons" {
+  name         = "${var.project_name}-ClubAddons"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "addon_id"
+
+  attribute {
+    name = "addon_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Discount codes for buying a club (Platform › Codes; sites/codes.py): one
+# email, a date window, percent or amount off. Turned off, never deleted.
+resource "aws_dynamodb_table" "club_codes" {
+  name         = "${var.project_name}-ClubCodes"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "code"
+
+  attribute {
+    name = "code"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Who owns clubs (Platform › Clubs; sites/entities.py): a business, school or
+# non-profit, by name. Clubs name theirs (Sites `entity_id`).
+resource "aws_dynamodb_table" "club_entities" {
+  name         = "${var.project_name}-ClubEntities"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "entity_id"
+
+  attribute {
+    name = "entity_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+# Clubs paying Team Manager (sites/purchases.py): a buyer's purchases, each a
 # new club or another year of one. Kept when the club is deleted.
 resource "aws_dynamodb_table" "club_purchases" {
   name         = "${var.project_name}-ClubPurchases"
@@ -518,6 +612,20 @@ resource "aws_dynamodb_table" "club_purchases" {
   attribute {
     name = "purchase_id"
     type = "S"
+  }
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  # Every purchase of one club, whoever bought it (My Clubs: an entity's
+  # other Club Managers see its payments). Free set-ups have no site_id.
+  global_secondary_index {
+    name            = "by_site"
+    hash_key        = "site_id"
+    range_key       = "purchase_id"
+    projection_type = "ALL"
   }
 
   point_in_time_recovery {

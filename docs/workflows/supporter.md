@@ -2,10 +2,9 @@
 
 ![Supporter workflow](supporter.svg)
 
-**Who:** someone **signed in with a verified email** who has no role in
-the club: they give or buy from the club's website. Every financial
-transaction needs this login (disabled emails can't). A Parent or Sponsor
-who gives or buys does it the same way.
+Supporters sign in with a verified email to donate or make purchases
+without joining the club. Parents and Sponsors use the same checkout.
+An email blocked by the club cannot complete checkout.
 
 ## Workflow
 
@@ -27,4 +26,6 @@ who gives or buys does it the same way.
 
 - Anything in the club beyond paying: no family, team or staff screens.
 
-Related: architecture.md, "Giving and the store".
+## Related guides
+
+- [Architecture](../architecture.md)

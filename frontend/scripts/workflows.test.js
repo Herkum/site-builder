@@ -1,7 +1,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { FAMILY_ROLES, RELATIONSHIPS, ROLE_ORDER } from "../src/constants.js";
-import { byUrgency, clubPriceCents, managerRoute, priceLabel } from "../src/buying.js";
+import { byUrgency, clubPriceCents, managerRoute, priceLabel, setOffer } from "../src/buying.js";
 import { homeTools, mySchedule, scheduleSources, toolGroups } from "../src/home.js";
 import { relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
 import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
@@ -30,8 +30,9 @@ describe("Platform Admin (platform-admin.md)", () => {
     assert.equal(WORKSPACES.platform_admin.slug, "platform"); // #/platform
   });
 
-  test("06, 08 Platform › Club Managers", () => {
-    assert.ok(WORKSPACES.platform_admin.actions.includes("club_managers"));
+  test("06, 08 Platform › Entities: each entity's clubs and their Club Managers", () => {
+    assert.ok(WORKSPACES.platform_admin.actions.includes("entities"));
+    assert.ok(!WORKSPACES.platform_admin.actions.includes("club_managers"));
   });
 
   test("09-10 Platform › Purchases", () => {
@@ -40,15 +41,13 @@ describe("Platform Admin (platform-admin.md)", () => {
 });
 
 describe("Club Manager (club-manager.md)", () => {
-  test("01 Buy a club, once there's a price", () => {
-    globalThis.window = { APP_CONFIG: { clubPriceCents: 50000 } };
+  test("01 Buy a club, once a plan is on sale", () => {
+    setOffer({ plans: [{ plan_id: "p", price_cents: 50000 }], from_cents: 50000 });
     assert.equal(priceLabel(clubPriceCents()), "$500");
     assert.deepEqual(managerRoute("#/register"), { name: "manager", step: "buy", purchaseId: "" });
-    globalThis.window = { APP_CONFIG: {} }; // free: registering a club stays
+    setOffer({}); // none on sale: registering a club stays
     assert.equal(managerRoute("#/register"), null);
     assert.equal(managerRoute("#/manager/pay/p-1").purchaseId, "p-1");
-    // biome-ignore lint/performance/noDelete: `window` must be gone, not undefined, for the code under test
-delete globalThis.window;
   });
 
   test("04 what needs paying comes first", () => {
@@ -64,10 +63,10 @@ delete globalThis.window;
 });
 
 describe("Admin (admin.md)", () => {
-  test("04-19 every club screen: Club Info, Web Builder, Content, Sponsors, Teams, Players, Parents, Registration, Messages, Edit Access, Sign-ups, Billing, Tasks, Activity", () => {
+  test("04-19 every club screen: Club Info, Web Builder, Content, Sponsors, Teams, Players, Parents, Registration, Messages, Edit Access, Sign-ups, Billing, Store, Tasks, Activity", () => {
     assert.deepEqual(actions("admin"), sorted([
       "tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration",
-      "messages", "staff", "signups", "team_albums", "billing", "activity", "profile",
+      "messages", "staff", "signups", "team_albums", "billing", "manage_store", "activity", "profile",
     ]));
     const ws = WORKSPACES.admin;
     for (const flag of ["scheduleAll", "teamsAll", "pages", "publish"]) assert.equal(ws[flag], true, flag);
@@ -121,9 +120,9 @@ describe("Accounting (accounting.md)", () => {
     assert.deepEqual(actions("accounting"), sorted(["tasks", "registration", "billing", "messages", "profile"]));
   });
 
-  test("Home puts Registration and Billing under Registration/Billing", () => {
+  test("Home puts Registration and Billing under Transactions", () => {
     const groups = toolGroups(homeTools({ site_id: "club1", roles: ["accounting"] }));
-    assert.deepEqual(groups.find((g) => g.key === "money").tools.map((t) => t.action), ["registration", "billing"]);
+    assert.deepEqual(groups.find((g) => g.name === "Transactions").tools.map((t) => t.action), ["registration", "billing"]);
   });
 
   test("03, 06 manages registrations, no fees", () => {

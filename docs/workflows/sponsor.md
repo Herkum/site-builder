@@ -2,16 +2,12 @@
 
 ![Sponsor workflow](sponsor.svg)
 
-**Who:** anyone signed in who **bought a sponsorship** (built 2026-12-27).
-A sponsor the club enters itself in Sponsors is still just a record; this
-role is for the ones bought online.
+Buying a sponsorship online gives the purchaser access to **My Sponsorship**
+(`#/sites/<id>/sponsor/sponsorship`). Adding a sponsor manually in Sponsors
+does not grant this access.
 
-**Tiles:** My Sponsorship (`#/sites/<id>/sponsor/sponsorship`).
-
-**Decided (2026-12-26):** **nothing shows until the Admin approves it**:
-the name, logo and link (so no one can pose as another business), the
-message and each event. **A message or event can't be changed once
-posted**, so nothing inappropriate can be swapped in after approval.
+An Admin reviews the listing, message and each event before publication.
+Once submitted, messages and events cannot be edited.
 
 ## Workflow
 
@@ -53,4 +49,7 @@ Lambda's `sponsorship.py` serves `.../sponsorship` and the Admin's
 `review`. Websites skip a row while `approval` is "pending"
 (`shown_sponsors`, Preview.jsx).
 
-Related: architecture.md, "Sponsors"; rendering.md, "Sponsor packages".
+## Related guides
+
+- [Architecture](../architecture.md)
+- [Rendering](../rendering.md)

@@ -1,3 +1,4 @@
+import { planAllows } from "./buying.js";
 import { cartCount, readCart } from "./cart.js";
 import { localRow } from "./format.js";
 import { money } from "./registration.js";
@@ -26,7 +27,7 @@ const CLUB_HINTS = {
   pages: "Pages, look, publishing", schedule: "Games, events, news", sponsors: "Sponsors and levels", players: "Rosters and files",
   parents: "Contacts and sign-in", teams: "Divisions and coaches", registration: "Programs and sign-ups", billing: "Charges and payments",
   messages: "Inbox and announcements", signups: "Snacks, scorekeeping", team_albums: "Team photos, team only", info: "Contact details, payments",
-  staff: "Staff and roles", activity: "Who changed what",
+  manage_store: "Items, prices and sale dates", staff: "Staff and roles", activity: "Who changed what",
 };
 const HINTS = {
   admin: CLUB_HINTS,
@@ -44,11 +45,16 @@ const HINTS = {
 
 // Every action from the person's roles in the club, once, through the first
 // role in clubRoles order (staff first, Admin first).
+// Tools a club's plan may leave out.
+const PLAN_TOOLS = { pages: "site_builder", team_albums: "albums", store: "store" };
+
 export function homeTools(site) {
   const seen = new Set();
   const tools = [];
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true, site.statement !== false)) {
+      if (PLAN_TOOLS[action] && !planAllows(site, PLAN_TOOLS[action])) continue; // not on the club's plan
+      if (action === "manage_store" && !planAllows(site, "store") && !site.info?.store?.length) continue;
       if (action === "store" && !site.info?.store?.some((item) => forSale(item))) continue; // nothing for sale
       if (action === "cart" && !cartCount(readCart(site.site_id))) continue;
       const copy = role === "parent" && seen.has(action) && PARENT_COPIES[action];
@@ -65,16 +71,16 @@ const GROUPS = [
   ["player", "Player"],
   ["coaching", "Coaching"],
   ["shared", "Family and team"],
-  ["website", "Website"],
+  ["settings", "Club Management"],
+  ["website", "Website Admin"],
+  ["money", "Transactions"],
   ["teams", "Players and Teams"],
-  ["money", "Registration/Billing"],
   ["communication", "Communications"],
-  ["settings", "Club settings"],
 ];
 const ACTION_GROUPS = {
   pages: "website", schedule: "website", sponsors: "website",
   teams: "teams", players: "teams", parents: "teams", seasons: "teams", scores: "teams",
-  registration: "money", billing: "money",
+  registration: "money", billing: "money", manage_store: "money",
   messages: "communication", signups: "communication", team_albums: "communication",
   info: "settings", staff: "settings", activity: "settings",
 };
@@ -213,6 +219,35 @@ export function upcoming(events, today) {
 // Tasks as short rows: families to approve one by one (approved right on
 // Home, first three), the rest one row per kind.
 const APPROVALS_SHOWN = 3;
+// Where the club is over a plan (the club GET's `plan_check`, admins): over
+// the smaller plan its Club Manager picked (renewing on it waits for this
+// clean-up), or over its own plan (its limits shrank). Rows for Needs you.
+const CLEAN_UP = { families: "parents", teams: "teams", storage_gb: "schedule" };
+
+export function planRows(check) {
+  if (!check) return [];
+  const rows = [];
+  const over = (plan, detail) => {
+    for (const o of plan.over) {
+      const used = o.what === "storage_gb" ? Number(o.used).toLocaleString(undefined, { maximumFractionDigits: 1 }) : o.used;
+      rows.push({ key: `plan-${plan.plan_id}-${o.what}`, title: `${used} ${o.label}: the ${plan.name} plan allows ${o.limit}`,
+        detail, action: CLEAN_UP[o.what], button: "Clean up" });
+    }
+  };
+  if (check.wanted) {
+    if (check.wanted.over.length) over(check.wanted, `Clean up so the club can move to ${check.wanted.name}`);
+    else rows.push({ key: "plan-ready", title: `The club fits the ${check.wanted.name} plan now`, detail: "Its Club Manager can renew on it in My Clubs" });
+  }
+  if (check.current) over(check.current, "No new ones until the club is under its plan");
+  // Near or at a limit (not over): before it stops new ones.
+  for (const n of check.current?.near || []) {
+    const used = n.what === "storage_gb" ? Number(n.used).toLocaleString(undefined, { maximumFractionDigits: 1 }) : n.used;
+    rows.push({ key: `plan-near-${n.what}`, title: `${used} of ${n.limit} ${n.label}${n.level === "full" ? ": full" : ""}`,
+      detail: n.level === "full" ? `Nothing new until there's room; its Club Manager can buy more in My Clubs` : `Near the ${check.current.name} plan's limit; its Club Manager can buy more in My Clubs` });
+  }
+  return rows;
+}
+
 export function taskRows(tasks) {
   const of = (kind) => tasks.filter((t) => t.kind === kind);
   const rows = [];

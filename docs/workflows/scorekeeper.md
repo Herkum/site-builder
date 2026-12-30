@@ -2,25 +2,23 @@
 
 ![Scorekeeper workflow](scorekeeper.svg)
 
-**Who:** anyone a team **tags** as its Scorekeeper (Teams › Scorekeepers,
-by an Admin or the team's Team Manager; up to 6 a team). **Not staff**
-(decided 2026-12-26, built 2026-12-27): no Staff row, no staff profile,
-not in the staff list, and no view of club data, only their teams' games
-to score. They **enter and correct the scores of those teams' scheduled
-games and nothing else**.
+An Admin or Team Manager can assign up to six Scorekeepers per team in
+**Teams › Scorekeepers**. This assignment lets a person enter and correct
+scores for scheduled games on those teams. It does not create a staff
+record or grant access to other club data.
 
 ## Workflow
 
 1. An Admin or the team's Team Manager tags your email on the team
-   (Teams › Scorekeepers). You're emailed "Keep score for <team>" with a
+   (Teams › Scorekeepers). You're emailed "Keep score for `<team>`" with a
    sign-in link; you may not have an account yet.
 2. Sign in: Home shows **Scores**.
 3. **Enter the score** of a game of a team that tags you (Scores: each
    team's games, played first).
 4. **Correct a score** the same way, any time.
 5. The website updates itself.
-6. Untagged (or access disabled in Edit Access): the club is gone from
-   your Home.
+6. Removing the assignment ends scoring access for that team. If you
+   have no other roles or assignments, the club disappears from Home.
 
 A coach tagged as Scorekeeper on a team they don't coach enters its scores
 from Content, beside their own teams.
@@ -36,4 +34,7 @@ from Content, beside their own teams.
 - Practices or events, news, rosters, messages, Club Info, or anything
   else of the club; no My Staff Profile.
 
-Related: access.md; architecture.md, "Family roles".
+## Related guides
+
+- [Access and permissions](../access.md)
+- [Architecture](../architecture.md)

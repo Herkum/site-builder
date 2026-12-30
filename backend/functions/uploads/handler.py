@@ -93,6 +93,11 @@ def upload(req):
     # Every key is a fresh uuid, so the object never changes and can be
     # cached forever.
     category = body.get("category") if body.get("category") in CATEGORIES else "other"
+    if category == "albums":  # the plan's album space
+        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") or {"site_id": site_id}
+        full = common.album_space_full(site, s3)
+        if full:
+            raise common.Forbidden(full)
     name = f"uploads/{site_id}/{category}/{uuid.uuid4()}"
     key = f"{name}.{extension}"
     now = common.now_ms()
@@ -107,6 +112,15 @@ def upload(req):
         row["preview_key"] = preview_key
     db.uploads.put_item(Item=row)
     return 200, result
+
+
+@api.route("GET /sites/{site_id}/storage", who=common.staff("content_editor"))
+def storage(req):
+    """How much of the plan's album space the club uses, and each album's
+    (Content › Photos)."""
+    catalog = common.album_catalog(req.site_id, s3)
+    limit = int(common.plan_limits(req.site)["storage_gb"] or 0) * common.GB
+    return 200, {"used_bytes": catalog["total"], "limit_bytes": limit, "albums": catalog["albums"], "loose": catalog["loose"]}
 
 
 def _preview_for(site_id, email, url):

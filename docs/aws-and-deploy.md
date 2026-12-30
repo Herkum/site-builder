@@ -11,8 +11,10 @@
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
-- `club_yearly_price` (terraform.tfvars, dollars, e.g. `500`): new clubs are
-  bought, and Club Managers pay each year. Unset = free to create. While
+- Club prices are **plans** in Platform › Plans (the ClubPlans table), not
+  Terraform (`club_yearly_price` was removed 2026-12-28; delete it from
+  terraform.tfvars if it's there). With a plan on sale, new clubs are
+  bought and Club Managers pay each year; none = free to create. While
   `payment_provider` is `mock`, a test card "buys" a club and no money moves.
 - `platform_admins` (terraform.tfvars, list of emails): who approves new
   clubs and takes sites down at `#/platform`. Unset = new clubs publish
@@ -20,20 +22,28 @@
 
 ## Sign in with Google, Microsoft or Amazon
 
-Straight with each, not through Cognito, which keeps email + password
-(docs/architecture.md, "Signing in"). Each is off until both of its values
-are in `infra/terraform.tfvars`. Deploy this code once with none set, then
-add them and `terraform apply` again: that switches every API route from API
-Gateway's Cognito check to our `authorizer` Lambda.
+Cognito handles email and password sign-in. The editor connects directly
+to each enabled social provider. See [Signing in](architecture.md#signing-in)
+for the authentication flow.
+
+1. Store provider credentials in the encrypted Parameter Store parameter
+   `/site-builder/signin-providers`. Terraform creates the parameter and
+   ignores subsequent value changes. Use `backend/scripts/set_signin_keys.py`
+   with the arguments below. It previews changes unless you add `--apply`.
+2. Set the corresponding client ID in `infra/terraform.tfvars`. Keep client
+   secrets out of Terraform and Git.
+3. Apply the Terraform changes. Enabling a provider switches protected
+   routes to the `authorizer` Lambda. Running Lambda instances cache
+   credentials until they restart.
 
 All three need the same redirect address: the `signin_redirect_uri` output
 (the app's own address, with the `/` at the end).
 
 | | Where to register | Settings | tfvars |
 | --- | --- | --- | --- |
-| Google | Google Cloud Console: OAuth client, Web application | Authorized redirect URI. Publish the consent screen, or only its test users get in | `google_client_id`, `google_client_secret` |
-| Microsoft | Azure, Entra ID, App registrations | Accounts: "any organizational directory and personal Microsoft accounts". Redirect URI as **Web**. A client secret: it expires, note the date. Token configuration, optional claims on the **ID** token: `email` and `xms_edov` (if it isn't in the list, add it to `optionalClaims.idToken` in the Manifest) | `microsoft_client_id`, `microsoft_client_secret` |
-| Amazon | developer.amazon.com, Login with Amazon: security profile | Allowed Return URLs, under Web Settings | `amazon_client_id`, `amazon_client_secret` |
+| Google | Google Cloud Console: OAuth client, Web application | Authorized redirect URI. Publish the consent screen, or only its test users get in | `google_client_id` (secret: `set_signin_keys.py google --file …`) |
+| Microsoft | Azure, Entra ID, App registrations | Accounts: "any organizational directory and personal Microsoft accounts". Redirect URI as **Web**. A client secret: it expires, note the date. Token configuration, optional claims on the **ID** token: `email` and `xms_edov` (if it isn't in the list, add it to `optionalClaims.idToken` in the Manifest) | `microsoft_client_id` (secret: `set_signin_keys.py microsoft --client-id …`) |
+| Amazon | developer.amazon.com, Login with Amazon: security profile | Allowed Return URLs, under Web Settings | `amazon_client_id` (secret: `set_signin_keys.py amazon --client-id …`) |
 
 When one fails, the `signin` Lambda's log has the provider's own reason.
 
@@ -72,6 +82,85 @@ Published pages keep links to the old address until they're republished or
 refreshed; the redirect covers them. Sign-in providers (none set yet) need
 `signin_redirect_uri`'s new value.
 
+## Club website addresses (sites_domain)
+
+Terraform provisions shared infrastructure. **Adding a customer domain
+does not require a Terraform change or apply.** The sites Lambda manages
+each domain through AWS APIs. Admins start in **Club Info › Web address**.
+
+### Default club addresses
+
+With `sites_domain = "team-manager.us"`, clubs use
+`https://<slug>.team-manager.us/`. Explicit DNS records for the editor
+and `www` take precedence over the wildcard. If `sites_domain` is empty,
+clubs use the sites distribution's CloudFront address with a `/<slug>/` path.
+
+`infra/sites_dns.tf` configures the wildcard certificate, DNS record and
+distribution alias. Set `sites_zone` if the domain is a subdomain of an
+existing Route 53 zone. The CloudFront function maps each subdomain to
+its S3 folder and redirects old CloudFront links. Existing `/<slug>/` links
+still work. The hourly refresh detects address changes and updates published
+pages. `RESERVED_SLUGS` protects names such as `www`, `mail` and `app`.
+
+### Custom domains
+
+`infra/club_domains.tf` provisions a shared multi-tenant CloudFront
+distribution through CloudFormation. The sites Lambda enforces the plan's
+`own_domain` setting. A club without a plan can connect an existing domain
+but cannot register a new one.
+
+| Plan setting | Connect an existing domain | Register a new domain |
+| --- | --- | --- |
+| Empty | No | No |
+| `connect` | Yes | No |
+| `register` | No | Yes |
+| `either` | Yes | Yes |
+
+**Connecting an existing domain**
+
+1. The Admin enters a hostname such as `www.yourclub.org`.
+2. [domains.py](../backend/functions/sites/domains.py) reserves the name
+   in Slugs, creates a tenant for the club's S3 folder and requests a
+   managed certificate. The cache key includes `x-club-host`.
+3. The customer adds the displayed CNAME at their DNS provider. For an
+   apex domain, use a provider that supports an appropriate alias record.
+
+**Registering a new domain**
+
+1. The Admin selects **Get a new domain**, chooses an available name and
+   provides the club's contact details. [domain_buy.py](../backend/functions/sites/domain_buy.py)
+   supports `.com`, `.org` and `.net`. At purchase, both registration and
+   renewal prices must be at most $30 per year.
+2. Route 53 Domains registers the name for one year with automatic renewal.
+   The platform's AWS account pays the fee. The club is the registrant.
+   The editor instructs the owner to confirm the registrar's email within
+   15 days.
+3. The status remains `registering` until Route 53 reports success. The
+   Lambda then creates a tenant for the apex and `www`, saves `pending`,
+   and writes A and AAAA aliases for the apex and a CNAME for `www`.
+
+**Activation and removal**
+
+**Check now** and the daily `subscriptions_daily` job advance registration
+and check pending domains. The app marks the domain `live` when CloudFront
+has issued the certificate, activated all names and deployed the tenant.
+It emails the Admins and uses the custom address for site links. The
+default address continues to work.
+
+If a newly registered domain stays pending, inspect the hosted zone and
+the sites Lambda logs. `advance` saves `pending` before writing DNS records.
+If that write fails, subsequent checks inspect CloudFront without retrying
+the DNS update. Missing records require manual recovery.
+
+Removing a domain disables its tenant. The daily job deletes the tenant
+after CloudFront finishes disabling it. Removing a registered domain from
+a site preserves its registration in `registered_domains`. A transfer
+requires a Route 53 authorization code. When deleting a club, the app
+attempts to disable auto-renewal for its attached registered domain.
+
+The proposed [shared addresses for schools and organizations](future-modules.md#shared-addresses-for-schools-and-organizations)
+would group several clubs under one subdomain.
+
 ## Deploying
 
 Build first: `npm run build` makes `frontend/dist` and the minified
@@ -93,12 +182,21 @@ deploy, but `shared/site.css` changes reach every live site on apply.
 
 ## Tests and lint
 
+Agents must follow the [verification policy](../CLAUDE.md#verification).
+Run tests, Ruff and Biome only through `$team-checks` on explicit request.
+Each command below is independent and starts at the repository root.
+
+```sh
+(cd frontend && npm run lint)       # ESLint
+(cd frontend && npm run lint:css)   # Stylelint
 ```
-python3 -m unittest discover backend/tests
-.venv/bin/ruff check backend          # ruff.toml; pip install ruff
-cd frontend && npm run lint           # eslint.config.js
-cd frontend && npm run lint:biome     # biome.json (lint only; warnings are the existing backlog)
-cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
+
+The following commands are available on explicit request.
+
+```sh
+.venv/bin/python -m unittest discover backend/tests
+.venv/bin/ruff check backend
+(cd frontend && npm run lint:biome)
 ```
 
 Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);

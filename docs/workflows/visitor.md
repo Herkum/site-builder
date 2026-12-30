@@ -2,19 +2,16 @@
 
 ![Visitor workflow](visitor.svg)
 
-**Who:** anyone on the club's public website who **isn't signed in**.
-Browses only. **Anyone paying for anything needs a valid login**: the
-Give, Buy, Register and sponsor-package buttons ask them to sign in (or
-create an account) first, and they continue as a
-[Supporter](supporter.md), [Parent](parent.md) or [Sponsor](sponsor.md).
+Visitors can browse the public website without signing in. To pay or
+register, they must sign in with a verified email. They can then continue
+as a [Supporter](supporter.md), [Parent](parent.md) or [Sponsor](sponsor.md).
 
 ## Workflow
 
-1. Browse: schedule and scores, news, rosters, staff, sponsors, programs.
-2. Give, Buy, Register or a sponsor package: asked to **sign in or create
-   an account** (verified email) first.
-3. Signed in, they continue as a Supporter (gives or buys), Parent (joins
-   and registers) or Sponsor (planned: buys a sponsorship).
+1. Browse the club's public pages.
+2. Choose **Give**, **Buy**, **Register** or a sponsorship package.
+3. Sign in or create an account and verify the email address. Continue
+   with the purchase, donation or registration.
 
 ## Can see (read-only)
 
@@ -29,4 +26,6 @@ create an account) first, and they continue as a
   without signing in. Never anonymous (built: the billing Lambda refuses
   a checkout without a verified email).
 
-Related: architecture.md, "Giving and the store".
+## Related guides
+
+- [Architecture](../architecture.md)

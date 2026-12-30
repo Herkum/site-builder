@@ -31,7 +31,7 @@ export function subjectOf(row) {
 
 // Who in a team's group can be written to alone: its coaches and parents,
 // never a player. A coach who's also a parent goes by Coach.
-const IN_GROUP = { parents: ["Parent", "Team Parent"], coaches: ["Coach", "Team Parent"], players: ["Coach"] };
+const IN_GROUP = { parents: ["Parent", "Team Parent"], coaches: ["Coach", "Team Parent"], coaches_only: ["Coach", "Team Manager"], players: ["Coach"] };
 export const peopleIn = (channelId, people) => people.filter((p) => !IN_GROUP[channelId] || IN_GROUP[channelId].includes(p.role));
 
 // "Lee Jr., Dan" from "Dan Lee Jr."; one word, or a role standing in for a

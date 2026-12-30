@@ -70,6 +70,10 @@ resource "aws_s3_bucket_policy" "player_files" {
 }
 
 # Uploads that were started but never confirmed leave no multipart debris.
+# Old versions and deleted files: the files Lambda's daily purge erases them
+# after FILE_KEEP_DAYS (30, constants.py) and updates their rows; this rule
+# expires anything left (team album and message files too) a day later, and
+# the delete markers left with nothing under them.
 resource "aws_s3_bucket_lifecycle_configuration" "player_files" {
   bucket     = aws_s3_bucket.player_files.id
   depends_on = [aws_s3_bucket_versioning.player_files]
@@ -80,6 +84,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "player_files" {
     filter {}
     abort_incomplete_multipart_upload {
       days_after_initiation = 1
+    }
+  }
+
+  rule {
+    id     = "old-versions-one-month"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 31
+    }
+    expiration {
+      expired_object_delete_marker = true
     }
   }
 }

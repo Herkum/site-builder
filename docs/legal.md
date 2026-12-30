@@ -1,27 +1,27 @@
 # Legal and compliance (open)
 
-Items that need counsel, a policy, an agreement or a business decision
-rather than code alone. Engineering items (audit log, abuse limits, email
-and texting rules, per-contact opt-in, per-club uploads) are in TODO.md and
-docs/architecture.md. None of this is legal advice: have counsel review.
+Use this checklist to track decisions that require legal review, a policy
+or an agreement. The financial terms below are proposals for review.
+See the [roadmap](../TODO.md) and [architecture guide](architecture.md)
+for implementation details.
 
 ## Before a public launch
 
-- [ ] **Under-13 sign-in (COPPA)**: a parent's "Allow my child to sign in"
-      (`sign_in_allowed`) is lighter than COPPA's verifiable parental
-      consent. Have counsel check it; consider sign-in for 13+ only until
-      then (`SIGN_IN_AGE` in common.py and the family Lambda).
-- [ ] **Minors' data**: collected from parents, visibility limited (done in
-      code: docs/architecture.md, Player and family permissions); the
-      platform privacy policy says so.
+- [ ] **Under-13 sign-in** — Ask counsel whether the current parental
+      approval process meets applicable consent requirements. Consider
+      limiting sign-in to players aged 13 or older pending review. See
+      `SIGN_IN_AGE` in `backend/common/constants.py` and `sign_in_allowed`
+      in the family Lambda.
+- [ ] **Minors' data** — Compare the privacy policy with the information
+      collected from families and the [permissions for viewing it](access.md#family-permissions).
 - [ ] **Counsel review of the platform privacy policy** (`PRIVACY_POLICY`
       in both renderers, every site's `legal/privacy/`, drafted 2026-12-25
       from what the code does; clubs no longer write their own). Check
       COPPA wording, the controller/processor split with clubs, and
       retention claims; update both copies together (the parity test
       checks them).
-- [ ] **Platform terms of service** (between Site Builder and the clubs).
-      Clubs' own terms pages exist (Club Info), as do Site Builder's
+- [ ] **Platform terms of service** (between Team Manager and the clubs).
+      Clubs' own terms pages exist (Club Info), as do Team Manager's
       privacy and cookie policies.
 - [ ] **Photo consent for minors**: player photos are public on published
       sites; no record of a parent's consent. Decide on a consent checkbox

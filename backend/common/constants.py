@@ -80,9 +80,11 @@ PLAYERS_GROUP_MIN_AGE = 14
 # reached, and whether they're an emergency contact.
 PREFERS = ("email", "call", "text")
 
-# Club Info `file_retention_days`: how long deleted player and family files
-# are kept before a daily run erases them for good ("" = keep forever).
-FILE_RETENTION_DAYS = ("30", "90", "365", "1095", "2555")
+# How long the private files bucket keeps a deleted player or family file,
+# and an old version of one, before the daily purge erases it (decided
+# 2026-12-29: one month for every club; it was Club Info `file_retention_days`).
+# The bucket's lifecycle rule expires anything left a day later (s3_files.tf).
+FILE_KEEP_DAYS = 30
 
 ROSTER_FIELDS = ("number", "position", "grade", "height", "weight")
 
@@ -100,7 +102,7 @@ PERSON_FIELDS = ("first_name", "last_name", "birth_date", "birth_date_public", "
 PLATFORM = "*"
 
 SMS_CONSENT_TEXT = ("I agree to receive text messages from {club} about my family's teams, schedules and registrations "
-                    "through Site Builder. Message frequency varies. Message and data rates may apply. "
+                    "through Team Manager. Message frequency varies. Message and data rates may apply. "
                     "Reply STOP to opt out, HELP for help.")
 
 SMS_HOURS = (8, 21)  # outside 8:00-20:59 club time, senders get a warning
@@ -121,6 +123,46 @@ CHECKOUT_MS = 60 * 60 * 1000  # a checkout is good for an hour
 MAX_BODY = 2000
 MAX_SUBJECT = 120
 MAX_CENTS = 10_000_000  # $100,000 per entry
+
+# Plans a club is bought on (Platform › Plans; sites/plans.py). A club keeps
+# a copy of its plan's limits on its Sites row (`plan`); common.plan_limits
+# reads it. A club with no plan (made before plans, or free) has these: no
+# limits, as before. Counts and sizes: 0 = no limit.
+PLAN_LIMITS = {
+    "site_builder": True,  # Web Builder and Publish
+    "families": 0,  # families the club can have
+    "teams": 0,
+    "store": True,
+    "albums": True,  # Photo Albums
+    "storage_gb": 0,  # album disk space
+    "retention_days": 90,  # albums and messages, after the season ends
+    "integrations": [],  # INTEGRATIONS keys
+    "clubs": 1,  # clubs one purchase covers (a bundle; sites/purchases.py)
+    # Fewest clubs, when the bundle is a range (clubs_min to clubs; 0 = a
+    # fixed `clubs`): the buyer picks how many, and the price is per club.
+    "clubs_min": 0,
+    # The club's website on its own domain instead of <slug>.team-manager.us
+    # (aws-and-deploy.md, "Club website addresses"); OWN_DOMAIN keys,
+    # recorded, not built yet.
+    "own_domain": "",
+}
+# What an add-on can add to a club's plan (Platform › Add-ons; sites/addons.py).
+ADDON_ADDS = {"storage_gb": "GB of album space", "families": "families", "teams": "teams"}
+# My Clubs and Home warn when a club uses this much of a plan's limit.
+USAGE_NEAR = 0.8
+# Role changes' own AuditLog partition: "<site_id>#roles" (common.log_roles).
+ROLE_LOG = "#roles"
+# How a plan's club gets its own domain: one it already owns (a DNS record
+# at its registrar), one we register for it (the yearly fee in the plan's
+# price), or the buyer picks.
+OWN_DOMAIN = {"": "No", "connect": "Connect one the club owns", "register": "We register one for the club", "either": "Either"}
+MAX_BUNDLE_CLUBS = 50
+# Who owns clubs (Platform › Clubs; sites/entities.py).
+ENTITY_KINDS = {"business": "Business", "school": "School", "nonprofit": "Non-profit"}
+# Add-ons a plan can include; none built yet (the UI says "coming soon").
+INTEGRATIONS = {"instagram": "Instagram"}
+RETENTION_CHOICES = (30, 90, 180, 365, 730, 1095)
+MAX_PLANS = 30
 
 
 __all__ = [name for name in dir() if name.isupper()]

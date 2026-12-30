@@ -39,6 +39,9 @@ CHANNELS = {
     "team": ("Parents & Coaches", {"coach", "parent"}, {"coach", "parent"}),
     "parents": ("Parents", {"parent"}, {"parent"}),
     "coaches": ("Coaches & Team Parents", {"coach", "team_parent"}, {"coach", "team_parent"}),
+    # Coaches only (decided 2026-12-29): the team's coaches and Team
+    # Managers (who take part as "coach"); no Team Parent, parents or players.
+    "coaches_only": ("Coaches", {"coach"}, {"coach"}),
     "players": ("Players + Coaches", {"coach", "player"}, {"coach", "player"}),
 }
 # Coaches attach files in Players + Coaches (plays, strategies): private
@@ -156,12 +159,18 @@ def _flag_team_parents(members, teams):
                 member["roles"].add("team_parent")
 
 
-def _season_state(team, seasons, today):
+def _keep_days(site):
+    """How long after a season ends its messages and team albums are kept:
+    the club's plan (RETENTION_DAYS without one)."""
+    return int(common.plan_limits(site).get("retention_days") or RETENTION_DAYS)
+
+
+def _season_state(team, seasons, today, keep=RETENTION_DAYS):
     """("open" | "closed" | "expired", season end date or "")."""
     end = (seasons.get(team.get("season_id")) or {}).get("end_date") or ""
     if not common.valid_date(end) or today <= end:
         return "open", end if common.valid_date(end) else ""
-    deleted_on = (date.fromisoformat(end) + timedelta(days=RETENTION_DAYS)).isoformat()
+    deleted_on = (date.fromisoformat(end) + timedelta(days=keep)).isoformat()
     return ("closed" if today <= deleted_on else "expired"), end
 
 
@@ -184,12 +193,12 @@ def _threads(site_id, team_id):
 def _access(club, email, team_id, channel):
     """(can_read, can_post, member roles) for one channel of one team."""
     team = club["teams"].get(team_id)
-    if not team or _season_state(team, club["seasons"], club["today"])[0] == "expired":
+    if not team or _season_state(team, club["seasons"], club["today"], _keep_days(club["site"]))[0] == "expired":
         return False, False, set()
     member = club["members"][team_id].get(email)
     roles = member["roles"] if member else set()
     admin = email in club["admins"]
-    open_ = _season_state(team, club["seasons"], club["today"])[0] == "open"
+    open_ = _season_state(team, club["seasons"], club["today"], _keep_days(club["site"]))[0] == "open"
     if channel in CHANNELS:
         _label, readers, posters = CHANNELS[channel]
         if channel not in _team_channels(team):
@@ -383,7 +392,7 @@ def _in_app(club, row, emails):
     item = {"site_id": site_id, "message_id": message_id, "at": now, "subject": row.get("subject") or "", "body": row["body"],
             "author": author, "author_name": row.get("created_by_name") or club["site"].get("name") or ""}
     team = club["teams"].get(team_id)
-    if team and set(outbox.TEAM_GROUPS) <= set(row.get("groups") or []) and _season_state(team, club["seasons"], club["today"])[0] == "open":
+    if team and set(outbox.TEAM_GROUPS) <= set(row.get("groups") or []) and _season_state(team, club["seasons"], club["today"], _keep_days(club["site"]))[0] == "open":
         me = club["members"][team_id].get(author)
         db.messages.put_item(Item={**item, "msg_key": _prefix(team_id, "announcements") + message_id, "team_id": team_id,
                                       "channel": "announcements", "author_role": _role_label(me["roles"]) if me else "Club"})
@@ -457,7 +466,7 @@ def _overview(club, email, summary=False):
         return unread, max((row["at"] for row in rows), default=0)
 
     for team_id, team in sorted(club["teams"].items(), key=lambda kv: (kv[1].get("order", 0), kv[1].get("name", ""))):
-        state, end = _season_state(team, club["seasons"], club["today"])
+        state, end = _season_state(team, club["seasons"], club["today"], _keep_days(club["site"]))
         member = club["members"][team_id].get(email)
         roles = member["roles"] if member else set()
         if state == "expired" or not (roles or admin):
@@ -511,7 +520,7 @@ def _overview(club, email, summary=False):
         return common.json_response(200, {"unread": sum(m["unread"] for m in mails)})
     return common.json_response(200, {"me": {"id": common.person_id(site_id, email), "name": me_name}, "admin": admin,
                                "timezone": common.club_timezone(club["site"]),
-                               "retention_days": RETENTION_DAYS, "max_recipients": MAX_RECIPIENTS, "teams": teams,
+                               "retention_days": _keep_days(club["site"]), "max_recipients": MAX_RECIPIENTS, "teams": teams,
                                "inbox": {"unread": inbox_unread, "last_at": inbox_at},
                                # The inbox: threads, newest first.
                                "threads": sorted(mails, key=lambda m: m["at"], reverse=True)[:MAX_MAILS],
@@ -624,7 +633,7 @@ def _post_where(club, email, team_id, channel, body):
         can_read, can_post, _roles = _access(club, email, team_id, channel)
         if not can_post:
             team = club["teams"].get(team_id)
-            if team and can_read and _season_state(team, club["seasons"], club["today"])[0] == "closed":
+            if team and can_read and _season_state(team, club["seasons"], club["today"], _keep_days(club["site"]))[0] == "closed":
                 raise common.Forbidden(ENDED)
             raise common.Forbidden("You can't post here.")
         return channel, _thread(site_id, team_id, channel) if channel.startswith("dm-") else None
@@ -639,7 +648,7 @@ def _post_where(club, email, team_id, channel, body):
     if not me or not me["roles"] & ADULT_ROLES or not to or None in to:
         raise common.Forbidden("You can message coaches and parents on your own teams.")
     channel = _direct_id(team_id, {email, *to})
-    if _season_state(club["teams"][team_id], club["seasons"], club["today"])[0] != "open":
+    if _season_state(club["teams"][team_id], club["seasons"], club["today"], _keep_days(club["site"]))[0] != "open":
         raise common.Forbidden(ENDED)
     thread = _thread(site_id, team_id, channel) or {
         "site_id": site_id, "msg_key": f"t#{team_id}#{channel}", "team_id": team_id, "members": sorted({email, *to}),
@@ -795,7 +804,7 @@ def cleanup(event):
     deleted = 0
     kwargs = {}
     while True:
-        page = db.sites.scan(ProjectionExpression="site_id, info", **kwargs)
+        page = db.sites.scan(ProjectionExpression="site_id, info, #plan", ExpressionAttributeNames={"#plan": "plan"}, **kwargs)
         for site in page.get("Items", []):
             site_id = site["site_id"]
             rows = common.query_all(db.messages, site_id)
@@ -805,9 +814,9 @@ def cleanup(event):
             teams = {t["team_id"]: t for t in common.query_all(db.teams, site_id)}
             seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
             gone = {tid for tid in {r.get("team_id") for r in rows} - {CLUB}
-                    if tid not in teams or _season_state(teams[tid], seasons, today)[0] == "expired"}
+                    if tid not in teams or _season_state(teams[tid], seasons, today, _keep_days(site))[0] == "expired"}
             stale_before = common.now_ms() - STALE_UPLOAD_MS
-            old_before = common.now_ms() - RETENTION_DAYS * 24 * 3600 * 1000
+            old_before = common.now_ms() - _keep_days(site) * 24 * 3600 * 1000
             with db.messages.batch_writer() as batch:
                 for row in rows:
                     stale = row["msg_key"].startswith("a#") and row.get("status") == "uploading" and row.get("created_at", 0) < stale_before
@@ -975,6 +984,7 @@ def albums(req):
 
 @api.route("POST /sites/{site_id}/team-albums/{team_id}", who=_album_team)
 def create_album(req):
+    common.plan_has(req.club["site"], "albums")
     return team_albums.create(ALBUM_CTX, req.club, req.email, req.params["team_id"], req.body)
 
 
@@ -991,6 +1001,7 @@ def delete_album(req):
 
 @api.route("POST /sites/{site_id}/team-albums/{team_id}/{album_id}/uploads", who=_album_team)
 def upload_to_album(req):
+    common.plan_has(req.club["site"], "albums")
     return team_albums.start_upload(ALBUM_CTX, req.club, req.email, _album(req), req.body)
 
 

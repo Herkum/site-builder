@@ -17,3 +17,6 @@ frontend/e2e/.auth/
 frontend/e2e/.state/
 frontend/test-results/
 frontend/playwright-report/
+
+# Sign-in providers' downloaded credentials (Google: client_secret_*.json): never committed.
+client_secret*.json

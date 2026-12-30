@@ -29,57 +29,25 @@ variable "email_test_to" {
 }
 
 variable "google_client_id" {
-  description = "Client ID of the Google OAuth client. Optional: with its secret, adds \"Continue with Google\" (docs/aws-and-deploy.md)."
+  description = "Client ID of the Google OAuth client. Optional: adds \"Continue with Google\" (docs/aws-and-deploy.md); its secret goes in Parameter Store with backend/scripts/set_signin_keys.py."
   type        = string
-  default     = ""
-}
-
-variable "google_client_secret" {
-  description = "Client secret for google_client_id."
-  type        = string
-  sensitive   = true
   default     = ""
 }
 
 variable "microsoft_client_id" {
-  description = "Application (client) ID of the Azure app registration. Optional: with its secret, adds \"Continue with Microsoft\" (docs/aws-and-deploy.md)."
+  description = "Application (client) ID of the Azure app registration. Optional: adds \"Continue with Microsoft\" (docs/aws-and-deploy.md); its secret goes in Parameter Store with backend/scripts/set_signin_keys.py."
   type        = string
-  default     = ""
-}
-
-variable "microsoft_client_secret" {
-  description = "Client secret for microsoft_client_id."
-  type        = string
-  sensitive   = true
   default     = ""
 }
 
 variable "amazon_client_id" {
-  description = "Client ID of the Login with Amazon security profile. Optional: with its secret, adds \"Continue with Amazon\" (docs/aws-and-deploy.md)."
+  description = "Client ID of the Login with Amazon security profile. Optional: adds \"Continue with Amazon\" (docs/aws-and-deploy.md); its secret goes in Parameter Store with backend/scripts/set_signin_keys.py."
   type        = string
   default     = ""
-}
-
-variable "amazon_client_secret" {
-  description = "Client secret for amazon_client_id."
-  type        = string
-  sensitive   = true
-  default     = ""
-}
-
-variable "club_yearly_price" {
-  description = "What a club pays Site Builder for a year, in dollars. Set, new clubs are bought (\"Buy a club\" on the sign-in page) and Club Managers renew them. 0 = anyone creates a club, free. Test cards only while payment_provider is \"mock\": no money moves."
-  type        = number
-  default     = 0
-
-  validation {
-    condition     = var.club_yearly_price == 0 || var.club_yearly_price >= 1
-    error_message = "Use 0 (free), or a price of at least $1."
-  }
 }
 
 variable "platform_admins" {
-  description = "Emails of Site Builder operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
+  description = "Emails of Team Manager operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
   type        = list(string)
   default     = []
 }
@@ -88,6 +56,18 @@ variable "max_clubs_per_account" {
   description = "How many clubs one account may create (platform admins: no limit)."
   type        = number
   default     = 3
+}
+
+variable "sites_domain" {
+  description = "Club websites' domain (sites_dns.tf): each club at https://<slug>.<sites_domain>/, old .../<slug>/ links redirected. A Route 53 zone in this account (or under sites_zone). Empty = the sites CloudFront address with /<slug>/, as before."
+  type        = string
+  default     = ""
+}
+
+variable "sites_zone" {
+  description = "The Route 53 zone sites_domain's records go in, when sites_domain is a subdomain of it. Empty = sites_domain itself."
+  type        = string
+  default     = ""
 }
 
 variable "app_domain" {

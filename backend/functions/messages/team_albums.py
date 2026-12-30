@@ -149,6 +149,9 @@ def start_upload(ctx, club, email, album, body):
         return common.json_response(400, {"error": "Photos can be JPEG, PNG or WebP; videos MP4 or MOV."})
     if len(album.get("items") or []) >= MAX_ITEMS:
         return common.json_response(400, {"error": f"An album holds up to {MAX_ITEMS} photos and videos."})
+    full = common.album_space_full(club["site"], ctx["s3"])  # website and team albums share the plan's space
+    if full:
+        return common.json_response(403, {"error": full})
     site_id, team_id, album_id = club["site"]["site_id"], album["team_id"], album["album_id"]
     item_id = uuid.uuid4().hex
     s3_key = _item_key(site_id, team_id, album_id, item_id)

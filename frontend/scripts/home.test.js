@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ROLE_ORDER } from "../src/constants.js";
-import { bandColors, contrastRatio, eventDetail, eventTitle, forSale, homeTools, mySchedule, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
+import { bandColors, contrastRatio, eventDetail, eventTitle, forSale, homeTools, mySchedule, planRows, scheduleSources, taskRows, todayIn, toolGroups, upcoming, weekDays } from "../src/home.js";
 import { WORKSPACES } from "../src/workspaces.js";
 
 // node --test scripts/home.test.js
@@ -107,4 +107,38 @@ test("a store item is on sale from its start date through its end date", () => {
   assert.deepEqual(["2026-10-31", "2026-11-01", "2026-11-30", "2026-12-01"].map((day) => forSale(item, day)), [false, true, true, false]);
   assert.ok(forSale({ on: "on" }, "2026-12-26"));
   assert.ok(!forSale({ ...item, on: "" }, "2026-11-10"));
+});
+
+test("Admins manage an empty Store in Transactions and can shop separately as parents", () => {
+  const site = { roles: ["admin"], family_roles: ["parent"] };
+  const transactions = toolGroups(homeTools(site)).find((g) => g.name === "Transactions");
+  assert.deepEqual(transactions.tools.map((t) => t.label), ["Registration", "Billing", "Store"]);
+  assert.ok(!homeTools(site).some((t) => t.action === "store"));
+  const stocked = { ...site, info: { store: [{ on: "on" }] } };
+  assert.deepEqual(homeTools(stocked).filter((t) => t.label === "Store").map((t) => t.action), ["manage_store", "store"]);
+});
+
+test("a club's plan leaves out Web Builder, Team Albums and the Store", () => {
+  const site = { site_id: "c1", roles: ["admin"], info: { store: [{ on: "on" }] } };
+  const actions = (s) => homeTools(s).map((t) => t.action);
+  assert.ok(actions(site).includes("pages"));
+  const limited = { ...site, plan: { limits: { site_builder: false, albums: false, store: false } } };
+  assert.ok(actions(limited).includes("manage_store")); // Existing items remain visible.
+  assert.ok(!actions({ ...limited, info: {} }).includes("manage_store"));
+  for (const gone of ["pages", "team_albums", "store"]) assert.ok(!actions(limited).includes(gone), gone);
+});
+
+test("planRows: what to clean up before a smaller plan, and when it fits", () => {
+  assert.deepEqual(planRows(null), []);
+  const over = { what: "teams", label: "teams (seasons not over yet)", used: 3, limit: 2 };
+  const space = { what: "storage_gb", label: "GB of album photos and videos", used: 2.345, limit: 1 };
+  const rows = planRows({ wanted: { plan_id: "s", name: "Small", over: [over, space] }, current: { plan_id: "p", name: "Pro", over: [] } });
+  assert.deepEqual(rows.map((r) => [r.title, r.action]), [
+    ["3 teams (seasons not over yet): the Small plan allows 2", "teams"],
+    ["2.3 GB of album photos and videos: the Small plan allows 1", "schedule"],
+  ]);
+  const ready = planRows({ wanted: { plan_id: "s", name: "Small", over: [] } });
+  assert.equal(ready[0].title, "The club fits the Small plan now");
+  assert.equal(ready[0].action, undefined);
+  assert.equal(planRows({ current: { plan_id: "p", name: "Basic", over: [over] } })[0].detail, "No new ones until the club is under its plan");
 });

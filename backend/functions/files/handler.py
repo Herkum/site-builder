@@ -214,36 +214,61 @@ def _download(f, access, body, email):
 
 @api.job("purge_files")
 def purge(event):
-    """Daily: erase deleted files (every S3 version) once they have been
-    deleted longer than the club's Club Info `file_retention_days`. The row
-    stays as `purged` and FileLog keeps the history."""
+    """Daily: erase deleted files (every S3 version) FILE_KEEP_DAYS after
+    they were deleted, and old versions of the rest FILE_KEEP_DAYS after a
+    newer one replaced them. The row stays (`purged`, or without those
+    versions) and FileLog keeps the history."""
     now = common.now_ms()
-    purged = 0
+    cutoff = now - common.FILE_KEEP_DAYS * 86400 * 1000
+    done = {"purged": 0, "old_versions": 0}
     kwargs = {}
     while True:
         page = db.sites.scan(**kwargs)
         for site in page.get("Items", []):
-            days = str((site.get("info") or {}).get("file_retention_days") or "")
-            if days not in common.FILE_RETENTION_DAYS:
-                continue
-            cutoff = now - int(days) * 86400 * 1000
             for f in _club_files(site["site_id"]):
-                if f.get("status") != "deleted" or f.get("purged_at") or (f.get("deleted_at") or now) > cutoff:
-                    continue
-                try:
-                    _erase(_key(f))
-                except ClientError as error:
-                    print(f"purge failed for {f['file_id']}: {error}")
-                    continue
-                f.update(purged_at=now, versions=[], pending=None)
-                f.pop("pending", None)
-                _log(f, "purged", "retention", commit=True)
-                purged += 1
+                if f.get("status") == "deleted":
+                    done["purged"] += _purge_deleted(f, now, cutoff)
+                elif f.get("status") == "ready":
+                    done["old_versions"] += _purge_old_versions(f, cutoff)
         if not page.get("LastEvaluatedKey"):
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    print(f"files: {purged} purged")
-    return {"purged": purged}
+    print(f"files: {done}")
+    return done
+
+
+def _purge_deleted(f, now, cutoff):
+    if f.get("purged_at") or (f.get("deleted_at") or now) > cutoff:
+        return 0
+    try:
+        _erase(_key(f))
+    except ClientError as error:
+        print(f"purge failed for {f['file_id']}: {error}")
+        return 0
+    f.update(purged_at=now, versions=[])
+    f.pop("pending", None)
+    _log(f, "purged", "retention", commit=True)
+    return 1
+
+
+def _purge_old_versions(f, cutoff):
+    """Versions replaced more than FILE_KEEP_DAYS ago (a version's
+    successor's `at` is when it stopped being current)."""
+    versions = f.get("versions") or []
+    old = [v for v, newer in zip(versions, versions[1:]) if int(newer.get("at") or 0) < cutoff and v.get("version_id")]
+    if not old:
+        return 0
+    try:
+        s3.delete_objects(Bucket=common.FILES_BUCKET, Delete={"Objects": [{"Key": _key(f), "VersionId": v["version_id"]} for v in old],
+                                                              "Quiet": True})
+    except ClientError as error:
+        print(f"old versions purge failed for {f['file_id']}: {error}")
+        return 0
+    gone = {v["version_id"] for v in old}
+    f["versions"] = [v for v in versions if v.get("version_id") not in gone]
+    for v in old:
+        _log(f, "old version purged", "retention", v["version_id"], commit=v is old[-1])
+    return len(old)
 
 
 def _club_files(site_id):

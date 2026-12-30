@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
-  toCents, toDollars, todayIso,
+  CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, planAllows, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
+  spaceText, toCents, toDollars, todayIso,
 } from "../common.js";
-import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
+import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
+import { CONTACT_FIELDS, LEGAL_FIELDS, SOCIAL_FIELDS, WEBSITE_FIELDS } from "./clubInfoFields.js";
+import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 
 const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
 const SOCIAL_PREFIX_RE = /^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i;
@@ -13,38 +15,7 @@ const BARE_DOMAIN_RE = /^(?:www\.)?[a-z0-9.-]+\.[a-z]+\//i;
 const AT_SIGNS_RE = /^@+/;
 const LIST_SEPARATOR_RE = /[,\n]/;
 
-// Club Info: identity (name, description, icon) and contacts, used on the
-// site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
-// Lambda checks social links.
-
-const CONTACT_FIELDS = [
-  { name: "email", label: "Contact email", type: "text", placeholder: "e.g. info@yourclub.org", half: true },
-  { name: "phone", label: "Contact phone", type: "text", half: true },
-  {
-    name: "street_address",
-    label: "Street address",
-    hint: "Where the club is: its gym, field, or office. On the website it links to Google Maps.",
-  },
-  {
-    name: "mailing_address",
-    label: "Mailing address",
-    hint: "Where post goes: a PO box is fine. Checks are mailed here.",
-  },
-];
 const [MAILING, STREET] = ["mailing_address", "street_address"].map((name) => CONTACT_FIELDS.find((f) => f.name === name));
-const WEBSITE_FIELDS = [
-  { name: "website", label: "Main website", type: "url", half: true, placeholder: "https://… (if the club has its own)" },
-];
-const SOCIAL_FIELDS = [
-  { name: "instagram", label: "Instagram", domain: "instagram.com" },
-  { name: "x", label: "X (Twitter)", domain: "x.com", alias: "twitter.com" },
-  { name: "facebook", label: "Facebook", domain: "facebook.com", alias: "fb.com" },
-  { name: "tiktok", label: "TikTok", domain: "tiktok.com", handle: true },
-  { name: "youtube", label: "YouTube", domain: "youtube.com", alias: "youtu.be", handle: true },
-  { name: "threads", label: "Threads", domain: "threads.net", alias: "threads.com", handle: true },
-];
-export const INFO_FIELDS = [...CONTACT_FIELDS, ...WEBSITE_FIELDS, ...SOCIAL_FIELDS];
-
 // Keep full URLs in the draft for tags and publishing. Older links may
 // use a different supported domain or a channel path instead of a handle.
 function socialParts(field, value) {
@@ -107,13 +78,6 @@ function SocialAccount({ field, value, onChange }) {
   );
 }
 
-// The club's own terms, published as a page of the website (legal/terms/)
-// linked from every page's footer. The privacy and cookie policies are Site
-// Builder's, the same on every site (the renderers' PRIVACY_POLICY,
-// COOKIE_POLICY).
-const LEGAL_HINT =
-  "Published as its own page, linked from the footer of every page. Leave empty for none. Markdown: # headings, **bold**, - lists, [link](https://…).";
-export const LEGAL_FIELDS = [{ name: "terms", label: "Terms", type: "textarea", rows: 15, hint: LEGAL_HINT }];
 // Ways to pay the club. No money goes through us. Venmo, Cash App, PayPal
 // store only the name; a check shows the mailing address. The sites Lambda
 // checks each.
@@ -271,7 +235,10 @@ function status(item) {
   return item.start_date > today ? "Upcoming" : "Ended";
 }
 
-function StoreItems({ items: stored, onSave, ...shared }) {
+export function StoreAdmin({ site, onSaved }) {
+  const stored = site.info?.store || [];
+  const enabled = planAllows(site, "store");
+  const onSave = (list) => saveClubList(site, "store", list, onSaved);
   const items = stored.map((item, i) => ({ ...item, price: toDollars(item.price_cents), at: i,
     sizes: (item.sizes || []).filter((s) => SIZES.includes(s)),
     more_sizes: (item.sizes || []).filter((s) => !SIZES.includes(s)).join(", "),
@@ -285,11 +252,16 @@ function StoreItems({ items: stored, onSave, ...shared }) {
   }
   return (
     <RecordSection
-      {...shared}
+      title="Store"
+      band={{ site, note: enabled ? some(stored.length, "item") : "Your current plan does not include the Store. Items are read-only." }}
+      compact
+      intro="Parents can buy items from their Store screen. Add a Store block to sell on the website too. Sales appear in Billing. Online payments are in test mode until Stripe is connected."
       listTitle="Store items"
       addLabel="Item"
       rowOpens
-      canAdd={stored.length < MAX_STORE_ITEMS}
+      canAdd={enabled && stored.length < MAX_STORE_ITEMS}
+      canEdit={() => enabled}
+      canDelete={() => enabled}
       items={items}
       rowKey={(item) => item.item_id || item.at}
       rowClass={(item) => (["Hidden", "Ended"].includes(status(item)) ? "past" : "")}
@@ -321,9 +293,6 @@ function StoreItems({ items: stored, onSave, ...shared }) {
   );
 }
 
-// Each Club Info setting's label, by key (also Help's Website tags).
-export const CLUB_INFO_LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
-
 const PROFILE_FIELDS = [
   {
     name: "logo",
@@ -349,14 +318,6 @@ const ORGANIZATION_FIELDS = [
     hint: "Registered non-profits, e.g. 501(c)(3). Lets programs ask families for an optional donation when they pay at registration.",
   },
   { name: "ein", label: "EIN (tax ID)", type: "text", half: true, placeholder: "12-3456789", showIf: (v) => v.nonprofit === "on", hint: "Optional. For donation receipts." },
-  {
-    name: "file_retention_days",
-    label: "Keep deleted files",
-    type: "select",
-    half: true,
-    options: [["", "Forever"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"], ["1095", "3 years"], ["2555", "7 years"]],
-    hint: "Player and family files you delete stay restorable this long, then are erased for good. The file log stays.",
-  },
 ];
 // Visitor analytics on the published site only (never the preview). The
 // cookie policy lists whichever are on.
@@ -366,7 +327,7 @@ const ANALYTICS_FIELDS = [
   { name: "analytics_pixel", label: "Meta Pixel ID", type: "text", half: true, placeholder: "123456789012345",
     hint: "From Meta Events Manager. Blank = off." },
 ];
-const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "sport", "nonprofit", "ein", "file_retention_days", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
+const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "sport", "nonprofit", "ein", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
 function clubIdentity(site) {
@@ -481,6 +442,225 @@ function Addresses({ values, onChange }) {
 }
 
 // A white box of settings; `tip` explains it.
+// Club Info › Web address (admins): where the website is, and connecting a
+// domain the club owns (sites/domains.py). Saved at once, not in the draft.
+const DOMAIN_STATE = {
+  pending: ["Waiting for DNS", "Add the record below at your domain's registrar. It can take up to a day after that; check back, or we'll check daily."],
+  live: ["Live", "The website is at this domain. Its usual address still works."],
+  failed: ["Couldn't connect", ""],
+  registering: ["Registering", "This takes from a few minutes to a few hours. The owner's email gets a message from the registrar: confirm it within 15 days, or the domain is suspended."],
+};
+// Runs one domain action: `busy` names it, the answer's domain goes on the site.
+function useDomainAction(site, onSaved) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  async function run(what, call) {
+    setBusy(what);
+    setError("");
+    try {
+      const answer = await call();
+      onSaved({ ...site, domain: answer?.domain ?? null });
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      setBusy("");
+    }
+  }
+  return { busy, error, setError, run };
+}
+
+function usualAddress(site) {
+  const sub = window.APP_CONFIG.sitesDomain;
+  return sub ? `https://${site.slug}.${sub}/` : `${window.APP_CONFIG.sitesOrigin}/${site.slug}/`;
+}
+
+function WebAddress({ site, onSaved }) {
+  const action = useDomainAction(site, onSaved);
+  const domain = site.domain;
+  const usual = usualAddress(site);
+  return (
+    <>
+      <Box title="Website address" tip="Where the published website is. Every club has its own address on Team Manager.">
+        <dl className="detail-list">
+          <dt>Usual address</dt><dd><a href={usual} target="_blank" rel="noreferrer">{usual}</a></dd>
+          {domain ? <><dt>Own domain</dt><dd><strong>{domain.name}</strong> · <DomainPill domain={domain} /></dd></> : null}
+        </dl>
+      </Box>
+      {domain ? <OwnDomain site={site} action={action} /> : null}
+      {!domain && site.domain_options?.register ? <RegisterDomain site={site} action={action} /> : null}
+      {!domain && site.domain_options?.connect ? <ConnectDomain site={site} action={action} /> : null}
+    </>
+  );
+}
+
+function DomainPill({ domain }) {
+  const [label] = DOMAIN_STATE[domain.status] || [domain.status];
+  return <span className={domain.status === "live" ? "pill pill-live" : "pill"}>{label}</span>;
+}
+
+function FooterError({ error }) {
+  return error ? <span className="modal-footer-error" role="alert">{error}</span> : null;
+}
+
+// A connected domain: the DNS record until it's live, Check now, Remove.
+function OwnDomain({ site, action }) {
+  const { busy, error, setError, run } = action;
+  const [removing, setRemoving] = useState(false);
+  const domain = site.domain;
+  const help = domain.error || DOMAIN_STATE[domain.status]?.[1];
+  const remove = async () => {
+    if (await run("remove", () => api.removeDomain(site.site_id))) setRemoving(false);
+  };
+  return (
+    <Box title="Your own domain">
+      {help ? <p className="muted">{help}</p> : null}
+      {domain.status === "live" || domain.registered ? null : (
+        <table className="home-table home-table-compact">
+          <thead><tr><th>Type</th><th>Name (host)</th><th>Value (points to)</th></tr></thead>
+          <tbody><tr><td>CNAME</td><td><code>{domain.name}</code></td><td><code>{domain.target}</code></td></tr></tbody>
+        </table>
+      )}
+      <div className="modal-footer flush">
+        <FooterError error={removing ? "" : error} />
+        <button type="button" className="btn btn-danger-outline" disabled={!!busy} onClick={() => { setError(""); setRemoving(true); }}>Remove</button>
+        {domain.status === "pending" || domain.status === "registering" ? (
+          <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => run("check", () => api.checkDomain(site.site_id))}>
+            {busy === "check" ? "Checking…" : "Check now"}
+          </button>
+        ) : null}
+      </div>
+      {removing ? <ConfirmModal
+          title={`Stop using ${domain.name}?`}
+          message="The website stops answering at this domain (its usual address keeps working). You can then remove the DNS record."
+          confirmLabel="Remove"
+          busy={busy === "remove"}
+          error={error}
+          onConfirm={remove}
+          onClose={() => { setRemoving(false); setError(""); }} /> : null}
+    </Box>
+  );
+}
+
+// A new domain we register for the club (sites/domain_buy.py): search a
+// name, pick a free ending, then the owner (the club) and its agreement.
+function RegisterDomain({ site, action }) {
+  const [name, setName] = useState("");
+  const [results, setResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [picked, setPicked] = useState("");
+  async function search(e) {
+    e.preventDefault();
+    setSearching(true);
+    setSearchError("");
+    try {
+      setResults((await api.searchDomain(site.site_id, name)).results);
+    } catch (err) {
+      setSearchError(err.message);
+    } finally {
+      setSearching(false);
+    }
+  }
+  return (
+    <Box title="Get a new domain" tip="We register it for the club, included in your plan, and set it up: the website answers at the domain and at www. The club is its owner, so it can take the domain with it.">
+      <form className="stack" onSubmit={search}>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} placeholder="lincolnhoops" maxLength={63} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="modal-footer flush">
+          <FooterError error={searchError} />
+          <button type="submit" className="btn" disabled={searching || !name.trim()}>{searching ? "Searching…" : "Search"}</button>
+        </div>
+      </form>
+      {results ? (
+        <table className="home-table home-table-compact">
+          <tbody>
+            {results.map((r) => (
+              <tr key={r.name}>
+                <td><strong>{r.name}</strong></td>
+                <td>{r.available ? "Available · included in your plan" : "Taken"}</td>
+                <td className="row-actions">{r.available ? <button type="button" className="btn btn-primary" onClick={() => setPicked(r.name)}>Register</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {picked ? <RegisterOwner site={site} name={picked} action={action} onClose={() => setPicked("")} /> : null}
+    </Box>
+  );
+}
+
+const OWNER_TYPES = [["association", "Association (a club or non-profit)"], ["company", "Company"], ["person", "Person"]];
+const OWNER_FIELDS = [
+  { name: "type", label: "Owner", type: "select", half: true, options: OWNER_TYPES },
+  { name: "organization", label: "Organization", type: "text", half: true, showIf: (v) => v.type !== "person" },
+  { name: "first_name", label: "First name", type: "text", half: true },
+  { name: "last_name", label: "Last name", type: "text", half: true },
+  { name: "email", label: "Email (must be confirmed)", type: "email", half: true },
+  { name: "phone", label: "Phone", type: "tel", half: true },
+  { name: "address", label: "Street address", type: "text" },
+  { name: "city", label: "City", type: "text", half: true },
+  { name: "state", label: "State", type: "select", half: true, options: [["", "Choose"], ...STATES] },
+  { name: "zip", label: "ZIP code", type: "text", half: true },
+];
+
+// Who owns the domain: the club, prefilled from Club Info.
+function RegisterOwner({ site, name, action, onClose }) {
+  const { busy, error, run } = action;
+  const info = site.info || {};
+  const where = splitAddress(info.mailing_address || info.street_address);
+  const [values, setValues] = useState({ type: "association", organization: site.name || "", first_name: "", last_name: "",
+    email: info.email || "", phone: info.phone || "", address: where.street, city: where.city, state: where.state, zip: where.zip });
+  const [agree, setAgree] = useState(false);
+  const submit = async () => {
+    if (await run("register", () => api.registerDomain(site.site_id, { domain: name, contact: values, agree }))) onClose();
+  };
+  return (
+    <Modal title={`Register ${name}`} onClose={onClose} busy={busy === "register"}
+      footer={
+        <>
+          <FooterError error={error} />
+          <button type="button" className="btn" onClick={onClose} disabled={busy === "register"}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={!!busy || !agree} onClick={submit}>{busy === "register" ? "Registering…" : "Register"}</button>
+        </>
+      }>
+      <p className="muted">The owner is listed on the registration (kept private where the ending allows). Use the club&apos;s details: it owns the domain.</p>
+      <FieldList fields={OWNER_FIELDS} values={values} onChange={setValues} />
+      <label className="check-row">
+        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+        <span>The club agrees to the domain registration terms, and its owner email will confirm the registrar&apos;s message within 15 days.</span>
+      </label>
+    </Modal>
+  );
+}
+
+function ConnectDomain({ site, action }) {
+  const { busy, error, run } = action;
+  const [name, setName] = useState("");
+  const connect = async (e) => {
+    e.preventDefault();
+    if (await run("connect", () => api.connectDomain(site.site_id, name))) setName("");
+  };
+  return (
+    <Box title="Use your own domain" tip="Use a domain the club owns, like www.yourclub.org. Use a www. (or other) subdomain: most registrars can't point the bare domain here, but can forward it to www.">
+      <form className="stack" onSubmit={connect}>
+        <label className="field">
+          <span>Domain</span>
+          <input value={name} placeholder="www.yourclub.org" maxLength={253} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <p className="muted small">Next you add one DNS record (a CNAME) where the domain is registered. Your email isn&apos;t affected.</p>
+        <div className="modal-footer flush">
+          <FooterError error={error} />
+          <button type="submit" className="btn btn-primary" disabled={!!busy || !name.trim()}>{busy === "connect" ? "Connecting…" : "Connect"}</button>
+        </div>
+      </form>
+    </Box>
+  );
+}
+
 function Box({ title, tip, className = "", children }) {
   return (
     <section className={`home-needs info-box ${className}`}>
@@ -510,11 +690,6 @@ async function saveClubList(site, key, list, onSaved) {
     throw new Error("Saved, but without its sizes, colors or dates: they need the latest backend deploy. You can close this window.");
   }
 }
-
-const LOCKED = {
-  payments: "Only Admins change payment methods, since this is where families send money.",
-  store: "Only Admins change the store, since it sets prices.",
-};
 
 // Web & social: the website, social accounts and analytics.
 function LinksPanel({ values, editInfo }) {
@@ -570,8 +745,34 @@ function SaveBar({ changed, error, message, conflictBy, busy, save }) {
   return <section className="settings-save" aria-label="Unsaved changes">{body}</section>;
 }
 
-// In Home's look. Payments and Store save each change as it's made; the
+// In Home's look. Payments saves each change immediately; the
 // rest is one draft, saved from the bar that shows while it has changes.
+// Usage (Admins): the website's visits over 30 days and the album space,
+// totals and album by album (GET .../usage). Read when the tab opens.
+function ClubUsage({ site }) {
+  const [usage, setUsage] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void api.getUsage(site.site_id).then(setUsage, (e) => setError(e.message));
+  }, [site.site_id]);
+  if (error) return <p className="error-text" role="alert">{error}</p>;
+  if (!usage) return <p className="muted">Loading…</p>;
+  const { space } = usage;
+  return (
+    <div className="info-columns">
+      <Box title="Website visits" tip="Pages people opened on the club's website, from the hosting service's records (kept 30 days, then deleted). Crawlers and search engines aren't counted.">
+        <WebsiteVisits visits={usage.visits} />
+      </Box>
+      <Box title="Photo album space" tip="Website albums and team albums share the plan's album space. Each album's size is also in Content › Photos.">
+        <p className="visits-summary">
+          <strong>{spaceText(space.used_bytes)}</strong> used{space.limit_bytes ? ` of ${spaceText(space.limit_bytes)}` : " (no limit on this plan)"}
+        </p>
+        <AlbumSpace catalog={space} limitBytes={space.limit_bytes} />
+      </Box>
+    </div>
+  );
+}
+
 // canEditPayments: admins only (where families send money).
 export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = true }) {
   const top = useRef(null);
@@ -651,9 +852,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     }
   }
 
-  const saveList = (key, list) => saveClubList(site, key, list, onSaved);
-
-  const { payments = [], store = [] } = site.info || {};
+  const { payments = [] } = site.info || {};
   const mark = (key, count) => (changes[key] ? "Unsaved" : count);
   const band = {
     site,
@@ -662,25 +861,21 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
       <BandTabs label="Club information" value={tab} onChange={selectTab} tabs={[
         ["overview", "Overview", "home", mark("overview", null)],
         ["links", "Web & social", "layout", mark("links", null)],
+        ...(canEditPayments ? [["address", "Web address", "external", site.domain ? site.domain.name : null]] : []),
         ["payments", "Payments", "card", some(payments.length, "method")],
-        ["store", "Store", "shirt", some(store.length, "item")],
-        ["policies", "Policies", "clipboard", mark("policies", null)],
+        ["policies", "Policies", "clipboard", mark("policies", null)], ...(canEditPayments ? [["usage", "Usage", "chart", null]] : []),
       ]} />
     ),
   };
   const table = { title: "Club Info", band, compact: true };
-  const inTable = canEditPayments && (tab === "payments" || tab === "store");
+  const inTable = canEditPayments && tab === "payments";
   const panel = (key) => ({ role: "tabpanel", "aria-label": key, hidden: tab !== key });
 
   return (
     <div className="club-info" ref={top}>
       {tab === "payments" && canEditPayments && (
-        <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveList("payments", list)}
-          intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Site Builder. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
-      )}
-      {tab === "store" && canEditPayments && (
-        <StoreItems {...table} items={store} onSave={(list) => saveList("store", list)}
-          intro="Parents buy these on their Store screen; add a Store block to a page to sell them on the website too. Buyers sign in, pay online and get a receipt; orders show in Billing as store sales. Online payments are in test mode until Stripe is connected." />
+        <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveClubList(site, "payments", list, onSaved)}
+          intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Team Manager. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
       )}
       <div className="home-look" hidden={inTable}>
         <SectionBand site={site}>{band.below}</SectionBand>
@@ -701,14 +896,16 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         <div {...panel("links")}>
           <LinksPanel values={values} editInfo={editInfo} />
         </div>
-        {!canEditPayments && LOCKED[tab] ? (
+        {canEditPayments ? <div {...panel("address")}><WebAddress site={site} onSaved={onSaved} /></div> : null}
+        {canEditPayments && tab === "usage" ? <div {...panel("usage")}><ClubUsage site={site} /></div> : null}
+        {!canEditPayments && tab === "payments" ? (
           <section className="home-needs info-locked">
-            <p>{LOCKED[tab]}</p>
+            <p>Only Admins can change payment methods.</p>
           </section>
         ) : null}
         <div {...panel("policies")}>
           <Box title="Club terms"
-            tip="Every page's footer also links to Site Builder's privacy and cookie policies, which Site Builder writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
+            tip="Every page's footer also links to Team Manager's privacy and cookie policies, which Team Manager writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
             <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
           </Box>
         </div>

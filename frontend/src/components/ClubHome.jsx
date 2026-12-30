@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   MY_CLUBS, addDays, api, bandColors, clubRoles, eventDetail, eventTitle, homeTools, mySchedule,
-  scheduleSources, taskRows, timeRange, todayIso, toolGroups, upcoming, weekDays, workspaceHref,
+  planRows, scheduleSources, taskRows, timeRange, todayIso, toolGroups, upcoming, weekDays, workspaceHref,
 } from "../common.js";
 import { Icon } from "./ui.js";
 
@@ -10,7 +10,7 @@ import { Icon } from "./ui.js";
 
 const TOOL_ICONS = {
   pages: "layout", schedule: "calendar", sponsors: "star", players: "shirt", parents: "users", family: "users", team: "users",
-  teams: "shield", registration: "clipboard", billing: "card", messages: "message", store: "tag", cart: "cart", signups: "hand", info: "info",
+  teams: "shield", registration: "clipboard", billing: "card", manage_store: "shirt", messages: "message", store: "tag", cart: "cart", signups: "hand", info: "info",
   staff: "lock", activity: "clock", me: "shirt",
 };
 
@@ -26,13 +26,14 @@ function eventWhen(e, today) {
 
 // The club's or the person's schedule: null while loading.
 function useSchedule(site, email) {
-  const [state, setState] = useState({ schedule: null, error: "" });
+  const [state, setState] = useState({ schedule: null, error: "", planCheck: null });
   useEffect(() => {
     let current = true;
     const { staff, family, clubWide } = scheduleSources(site);
     if (staff || family) {
       Promise.all([staff ? api.getSite(site.site_id) : null, family ? api.getFamily(site.site_id) : null]).then(
-        ([club, portal]) => current && setState({ schedule: mySchedule({ club, family: portal, email, clubWide }), error: "" }),
+        ([club, portal]) =>
+          current && setState({ schedule: mySchedule({ club, family: portal, email, clubWide }), error: "", planCheck: club?.plan_check || null }),
         () => current && setState({ schedule: null, error: "Couldn't load the schedule. Reload the page to try again." })
       );
     }
@@ -92,7 +93,7 @@ function EventCards({ events, today, from = today, limit, className = "" }) {
 }
 
 // Open tasks (admins, Club Managers, Accounting) and unread messages.
-function NeedsYou({ site, tools }) {
+function NeedsYou({ site, tools, planCheck }) {
   const siteId = site.site_id;
   const linkTo = (action) => {
     const tool = tools.find((t) => t.action === action);
@@ -129,7 +130,7 @@ function NeedsYou({ site, tools }) {
     }
   }
 
-  const rows = taskRows(tasks || []);
+  const rows = [...planRows(planCheck), ...taskRows(tasks || [])];
   if (unread > 0) {
     rows.push({ key: "unread", title: `${unread} unread ${unread === 1 ? "message" : "messages"}`, detail: "From your club and teams", action: "messages", button: "Open" });
   }
@@ -156,9 +157,9 @@ function NeedsYou({ site, tools }) {
                 <button type="button" className="btn btn-primary" disabled={!!busy} aria-label={row.title} onClick={() => approve(row.approve)}>
                   {busy === row.approve.id ? "Approving…" : "Approve"}
                 </button>
-              ) : (
+              ) : row.action && linkTo(row.action) ? (
                 <a className="btn" href={linkTo(row.action)} aria-label={`${row.button}: ${row.title}`}>{row.button}</a>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>
@@ -174,7 +175,7 @@ function Tools({ site, tools, coached }) {
   const manages = clubRoles(site).includes("admin");
   return (
     <section className={`home-tools ${single ? "single" : groups.length > 5 ? "many" : ""}`}>
-      <h2>{manages ? "Manage the club" : "Your club"}</h2>
+      <h2>{manages ? "Administration" : "Your club"}</h2>
       <div className="home-groups">
         {groups.map((group) => (
           <div key={group.key}>
@@ -312,7 +313,7 @@ function ScheduleBand({ site, schedule, error, tools, clubWide }) {
 }
 
 function ClubHomeLive({ site, email }) {
-  const { schedule, error } = useSchedule(site, email);
+  const { schedule, error, planCheck } = useSchedule(site, email);
   const tools = homeTools(site);
   const { clubWide, staff, family } = scheduleSources(site);
   return (
@@ -320,7 +321,7 @@ function ClubHomeLive({ site, email }) {
       {staff || family ? <ScheduleBand site={site} schedule={schedule} error={error} tools={tools} clubWide={clubWide} /> : null}
       {/* Tasks on the left, the tools on the right (one column on phones, or without tasks). */}
       <div className="home-inner home-body">
-        <NeedsYou site={site} tools={tools} />
+        <NeedsYou site={site} tools={tools} planCheck={planCheck} />
         <Tools site={site} tools={tools} coached={schedule?.coached || []} />
       </div>
     </>

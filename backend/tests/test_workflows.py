@@ -90,9 +90,8 @@ class WorkflowTest(unittest.TestCase):
 
     def buy_club(self, user=STRANGER, slug="bought"):
         """Buys a club with the mock provider (a price set), as test_purchases."""
-        os.environ["CLUB_PRICE_CENTS"] = "50000"
-        self.addCleanup(os.environ.pop, "CLUB_PRICE_CENTS", None)
-        status, checkout = self.route("sites", "POST", "/purchases", user=user, body={"name": "Bought", "slug": slug})
+        th.sell_clubs(self)
+        status, checkout = self.route("sites", "POST", "/purchases", user=user, body={"name": "Bought", "slug": slug, "entity": {"name": "Bought LLC", "kind": "business"}})
         self.assertEqual(status, 201, checkout)
         status, bought = self.route("sites", "POST", "/purchases/{purchase_id}/pay", user=user,
                                     body={"card_number": "4242 4242 4242 4242"}, purchase_id=checkout["purchase_id"])
@@ -141,12 +140,16 @@ class PlatformAdminWorkflow(WorkflowTest):
         self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 200)
 
     def manager(self, sid, email=MANAGER, action="club_manager", user=BOB, **fields):
-        return self.platform("PUT", user=user, site_id=sid, body={"action": action, "email": email, **fields})
+        """Club Managers are the club's entity's (decided 2026-12-28)."""
+        site = self.tables["Sites"].items.get((sid,)) or {}
+        entity_id = site.get("entity_id") or "nope"
+        if action == "club_manager":
+            return self.plat("POST", "/platform/entities/{entity_id}/managers", user=user, body={"email": email, **fields}, entity_id=entity_id)
+        return self.plat("DELETE", "/platform/entities/{entity_id}/managers/{email}", user=user, entity_id=entity_id, email=email)
 
     def test_06_make_someone_club_manager_of_an_existing_club(self):
         sid, _ = self.create_club()
-        status, _ = self.platform("PUT", site_id=sid, body={"action": "club_manager", "email": MANAGER})
-        self.assertEqual(status, 200)
+        self.assertEqual(self.manager(sid)[0], 200)
         self.assertEqual(sorted(self.roles_of(MANAGER, sid)["roles"]), ["admin", "club_manager"])
 
     def test_06_tells_them_and_the_clubs_admins(self):
@@ -182,41 +185,82 @@ class PlatformAdminWorkflow(WorkflowTest):
 
     def test_07_free_set_up(self):
         """A free set-up: one club without paying, even with a price set."""
-        os.environ["CLUB_PRICE_CENTS"] = "50000"
-        self.addCleanup(os.environ.pop, "CLUB_PRICE_CENTS", None)
-        self.assertEqual(call(self.sites, "POST", user=STRANGER, body={"name": "Free", "slug": "free-club"})[0], 403)
+        th.sell_clubs(self)
+        self.assertEqual(call(self.sites, "POST", user=STRANGER, body={"name": "Free", "slug": "free-club", "entity": {"name": "Org", "kind": "business"}})[0], 403)
         self.assertEqual(self.plat("POST", "/platform/grants", user=ALICE, body={"email": STRANGER})[0], 404)  # not a platform admin
         self.assertEqual(self.plat("POST", "/platform/grants", body={"email": "nope"})[0], 400)
         self.assertEqual(self.plat("POST", "/platform/grants", body={"email": STRANGER})[0], 201)
-        status, made = call(self.sites, "POST", user=STRANGER, body={"name": "Free", "slug": "free-club"})
+        status, made = call(self.sites, "POST", user=STRANGER, body={"name": "Free", "slug": "free-club", "entity": {"name": "Org", "kind": "business"}})
         self.assertEqual((status, sorted(made["roles"])), (201, ["admin", "club_manager"]))
         self.assertNotIn("paid_through", made["site"])  # never stops
-        self.assertEqual(call(self.sites, "POST", user=STRANGER, body={"name": "Two", "slug": "two-club"})[0], 403)  # used up
+        self.assertEqual(call(self.sites, "POST", user=STRANGER, body={"name": "Two", "slug": "two-club", "entity": {"name": "Org", "kind": "business"}})[0], 403)  # used up
         grants = self.plat("GET", "/platform/purchases")[1]["grants"]
         self.assertEqual([(g["status"], g["used_site_id"]) for g in grants], [("used", made["site"]["site_id"])])
 
-    def test_08_see_and_manage_club_managers(self):
+    def test_08_club_managers_belong_to_the_entity(self):
+        """An entity's Club Managers are Club Manager and Admin of every club
+        it has, now and later (decided 2026-12-28)."""
         sid, _ = self.create_club()
-        self.add_staff(sid, CAROL, "club_manager")  # as a club's Admin grants it today
+        other, _ = self.create_club(slug="other-club")  # ALICE's entity again, by name
+        entity_id = self.tables["Sites"].items[(sid,)]["entity_id"]
+        self.assertEqual(self.tables["Sites"].items[(other,)]["entity_id"], entity_id)
         self.add_staff(sid, ERIN, "coach")
-        self.manager(sid, name="Mo Lee")
-        club = next(c for c in self.platform("GET")[1]["clubs"] if c["site_id"] == sid)
-        self.assertEqual(club["managers"], [  # and nobody else on the staff
-            {"email": ALICE, "name": "", "admin": True, "only": False, "disabled": False},  # created it
-            {"email": CAROL, "name": "", "admin": False, "only": True, "disabled": False},
-            {"email": MANAGER, "name": "Mo Lee", "admin": True, "only": False, "disabled": False},
-        ])
-        # Removed: still the club's Admin.
-        status, club = self.manager(sid, action="remove_club_manager")
-        self.assertEqual((status, [m["email"] for m in club["managers"]]), (200, [ALICE, CAROL]))
-        self.assertEqual(self.roles_of(MANAGER, sid)["roles"], ["admin"])
-        # Their only role: off the staff.
-        self.assertEqual(self.manager(sid, CAROL, "remove_club_manager")[0], 200)
-        self.assertNotIn((sid, CAROL), self.tables["Staff"].items)
-        self.assertEqual(self.manager(sid, CAROL, "remove_club_manager")[0], 404)  # already gone
-        self.assertEqual(self.manager(sid, ERIN, "remove_club_manager")[0], 404)  # never was
-        self.assertEqual(self.manager(sid, ALICE, "remove_club_manager", user=ALICE)[0], 404)
+        self.assertEqual(self.manager(sid, name="Mo Lee")[0], 200)
+        for club in (sid, other):
+            self.assertEqual(sorted(self.roles_of(MANAGER, club)["roles"]), ["admin", "club_manager"])
+        listed = self.platform("GET")[1]
+        entity = next(e for e in listed["entities"] if e["entity_id"] == entity_id)
+        self.assertEqual([m["email"] for m in entity["managers"]], [ALICE, MANAGER])
+        club = next(c for c in listed["clubs"] if c["site_id"] == sid)
+        self.assertEqual([m["email"] for m in club["managers"]], [ALICE, MANAGER])  # nobody else on the staff
+        # Edit Access can't take their Admin role.
+        self.assertEqual(call(self.staff, "PUT", body={"roles": ["coach"]}, site_id=sid, email=MANAGER)[0], 403)
+        # Removed: off every club, Admin too.
+        status, entity = self.manager(sid, action="remove_club_manager")
+        self.assertEqual((status, [m["email"] for m in entity["managers"]]), (200, [ALICE]))
+        self.assertNotIn((sid, MANAGER), self.tables["Staff"].items)
+        self.assertNotIn((other, MANAGER), self.tables["Staff"].items)
+        # Roles they had before stay.
+        self.assertEqual(self.manager(sid, ERIN)[0], 200)
+        self.assertEqual(sorted(self.roles_of(ERIN, sid)["roles"]), ["admin", "club_manager", "coach"])
+        self.assertEqual(self.manager(sid, ERIN, "remove_club_manager")[0], 200)
         self.assertEqual(self.roles_of(ERIN, sid)["roles"], ["coach"])
+        self.assertEqual(self.manager(sid, ERIN, "remove_club_manager")[0], 404)  # already gone
+        self.assertEqual(self.manager(sid, ALICE, "remove_club_manager")[0], 409)  # the last one stays
+        self.assertEqual(self.manager(sid, ALICE, "remove_club_manager", user=ALICE)[0], 404)  # not a Platform Admin
+        # The entity's own Club Managers add and remove them too (My Clubs).
+        mine = self.route("sites", "GET", "/purchases", user=ALICE)[1]["entities"]
+        self.assertEqual([(e["entity_id"], len(e["clubs"])) for e in mine], [(entity_id, 2)])
+        status, _ = self.route("sites", "POST", "/entities/{entity_id}/managers", user=ALICE, body={"email": CAROL}, entity_id=entity_id)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.route("sites", "POST", "/entities/{entity_id}/managers", user=ERIN, body={"email": DAN}, entity_id=entity_id)[0], 404)
+        # A new club in the entity has them all.
+        status, made = call(self.sites, "POST", user=CAROL, body={"name": "Third", "slug": "third-club", "entity": {"entity_id": entity_id}})
+        self.assertEqual(status, 201, made)
+        third = made["site"]["site_id"]
+        self.assertEqual(sorted(m["email"] for m in made["staff"]), [ALICE, CAROL])
+        self.assertEqual(self.route("sites", "DELETE", "/entities/{entity_id}/managers/{email}", user=CAROL, entity_id=entity_id, email=ALICE)[0], 200)
+        self.assertNotIn((third, ALICE), self.tables["Staff"].items)
+        self.assertNotIn((sid, ALICE), self.tables["Staff"].items)  # Admin goes too, even of the club she made
+        # Moving a club: the new entity's Club Managers replace the old one's.
+        status, lincoln = self.plat("POST", "/platform/entities", body={"name": "Lincoln", "kind": "school"})
+        move = {"action": "entity", "entity_id": lincoln["entity_id"]}
+        self.assertEqual(self.platform("PUT", site_id=other, body=move)[0], 400)  # needs a Club Manager first
+        self.plat("POST", "/platform/entities/{entity_id}/managers", body={"email": DAN}, entity_id=lincoln["entity_id"])
+        self.assertEqual(self.platform("PUT", site_id=other, body=move)[0], 200)
+        self.assertEqual(sorted(self.roles_of(DAN, other)["roles"]), ["admin", "club_manager"])
+        self.assertNotIn((other, CAROL), self.tables["Staff"].items)
+        self.assertEqual(self.platform("PUT", site_id=other, body={"action": "entity", "entity_id": ""})[0], 400)  # always in one
+
+    def test_08_entities_from_before_take_their_clubs_club_managers(self):
+        sid, _ = self.create_club()
+        other, _ = self.create_club(slug="other-club")
+        entity_id = self.tables["Sites"].items[(sid,)]["entity_id"]
+        del self.tables["ClubEntities"].items[(entity_id,)]["managers"]
+        self.tables["Staff"].put_item(Item={"site_id": sid, "email": CAROL, "roles": ["club_manager"], "name": "Carol"})
+        entity = next(e for e in self.platform("GET")[1]["entities"] if e["entity_id"] == entity_id)
+        self.assertEqual([(m["email"], m["name"]) for m in entity["managers"]], [(ALICE, ""), (CAROL, "Carol")])
+        self.assertEqual(sorted(self.roles_of(CAROL, other)["roles"]), ["admin", "club_manager"])
 
     def test_09_see_subscriptions(self):
         bought = self.buy_club()
@@ -271,7 +315,8 @@ class ClubManagerWorkflow(WorkflowTest):
     def test_01_03_buy_a_club_makes_you_its_club_manager_and_admin(self):
         """In full: test_purchases."""
         self.sell_clubs()
-        status, checkout = self.route("sites", "POST", "/purchases", user=STRANGER, body={"name": "X", "slug": "x-club"})
+        status, checkout = self.route("sites", "POST", "/purchases", user=STRANGER,
+                                        body={"name": "X", "slug": "x-club", "entity": {"name": "X Club", "kind": "nonprofit"}})
         self.assertEqual(status, 201)
         self.assertEqual(call(self.sites, "GET", user=STRANGER)[1], [])  # not before paying
         status, bought = self.route("sites", "POST", "/purchases/{purchase_id}/pay", user=STRANGER,
@@ -281,19 +326,20 @@ class ClubManagerWorkflow(WorkflowTest):
 
     def test_01_clubs_are_bought_not_created_free(self):
         self.sell_clubs()
-        status, _ = call(self.sites, "POST", user=STRANGER, body={"name": "X", "slug": "x-club"})
+        status, _ = call(self.sites, "POST", user=STRANGER, body={"name": "X", "slug": "x-club", "entity": {"name": "Org", "kind": "business"}})
         self.assertEqual(status, 403)
 
     def sell_clubs(self):
-        os.environ["CLUB_PRICE_CENTS"] = "50000"
-        self.addCleanup(os.environ.pop, "CLUB_PRICE_CENTS", None)
+        th.sell_clubs(self)
 
     def test_02_platform_admin_assigns_club_manager(self):
         """Or a free set-up: PlatformAdminWorkflow.test_07."""
         os.environ["PLATFORM_ADMINS"] = BOB
         self.addCleanup(os.environ.pop, "PLATFORM_ADMINS", None)
         sid, _ = self.create_club()
-        self.plat("PUT", "/platform/clubs/{site_id}", body={"action": "club_manager", "email": MANAGER}, site_id=sid)
+        # Of the club's entity: Club Manager of all its clubs (decided 2026-12-28).
+        entity_id = self.tables["Sites"].items[(sid,)]["entity_id"]
+        self.plat("POST", "/platform/entities/{entity_id}/managers", body={"email": MANAGER}, entity_id=entity_id)
         self.assertEqual(sorted(self.roles_of(MANAGER, sid)["roles"]), ["admin", "club_manager"])
 
     def daily(self):
@@ -372,7 +418,7 @@ class AdminWorkflow(WorkflowTest):
         """Only Club Managers (or someone new) create clubs."""
         sid, _ = self.create_club()
         self.add_staff(sid, BOB, "admin")
-        self.assertEqual(call(self.sites, "POST", user=BOB, body={"name": "Mine", "slug": "bobs-club"})[0], 403)
+        self.assertEqual(call(self.sites, "POST", user=BOB, body={"name": "Mine", "slug": "bobs-club", "entity": {"name": "Org", "kind": "business"}})[0], 403)
 
     def test_04_05_club_info(self):
         sid, _ = self.create_club()
@@ -883,8 +929,15 @@ class TeamManagerWorkflow(WorkflowTest):
     def test_09_team_messages(self):
         view = self.team_view(TEAM_MANAGER, self.sid, self.tid)
         chans = {c["id"]: c["can_post"] for c in view["channels"]}
-        self.assertEqual(chans, {"announcements": True, "team": True, "coaches": True})
+        self.assertEqual(chans, {"announcements": True, "team": True, "coaches": True, "coaches_only": True})
         self.assertEqual(self.msg("POST", TEAM_MANAGER, self.sid, self.tid, "announcements", body={"body": "Roster is set"})[0], 201)
+        # Coaches only (decided 2026-12-29): the team's coaches and Team
+        # Managers; no Team Parent, parents or players.
+        status, posted = self.msg("POST", TEAM_MANAGER, self.sid, self.tid, "coaches_only", body={"subject": "Lineups", "body": "Coaches only"})
+        self.assertEqual(status, 201, posted)
+        self.assertEqual(self.msg("GET", BOB, self.sid, self.tid, "coaches_only")[0], 200)
+        self.assertNotIn("coaches_only", {c["id"] for c in self.team_view(ERIN, self.sid, self.tid)["channels"]})
+        self.assertEqual(self.msg("GET", ERIN, self.sid, self.tid, "coaches_only")[0], 404)
         self.assertIn("Team Manager", {p["role"] for p in self.team_view(BOB, self.sid, self.tid)["people"]})
 
 
@@ -929,7 +982,7 @@ class CoachWorkflow(WorkflowTest):
 
     def test_07_08_channels(self):
         chans = {c["id"]: c["can_post"] for c in self.team_view(BOB, self.sid, self.tid)["channels"]}
-        self.assertEqual(chans, {"announcements": True, "team": True, "coaches": True})
+        self.assertEqual(chans, {"announcements": True, "team": True, "coaches": True, "coaches_only": True})
         self.assertEqual(self.msg("POST", BOB, self.sid, self.tid, "announcements", body={"body": "Practice at 6"})[0], 201)
 
     def test_09_players_group_once_an_admin_turns_it_on(self):
@@ -1049,6 +1102,31 @@ class TeamParentWorkflow(WorkflowTest):
         row["items"] = [{"item_id": f"{n:032x}", "s3_key": "x", "type": "image"} for n in range(th_albums.MAX_ITEMS)]
         self.tables["Messages"].put_item(Item=row)
         self.assertEqual(self.team_albums("POST", ERIN, album["album_id"], suffix="/uploads", body={"content_type": "image/png"})[0], 400)
+
+    def test_11_album_space_counts_website_and_team_albums(self):
+        """The plan's album space (storage_gb) is shared by website and team albums."""
+        gb = 1024 ** 3
+        site = self.tables["Sites"].items[(self.sid,)]
+        site["plan"] = {"plan_id": "p", "name": "Basic", "limits": {**self.sites.common.PLAN_LIMITS, "storage_gb": 1}}
+        album = self.team_albums("POST", ERIN, body={"title": "Tournament"})[1]
+        self.s3.upload_version(f"files/{self.sid}/teams/{self.tid}/albums/{album['album_id']}/old", size=gb // 2)
+        self.s3.upload_version(f"files/{self.sid}/teams/{self.tid}/messages/big.pdf", size=gb)  # message files don't count
+        site_photo = f"uploads/{self.sid}/albums/{'1' * 8}-1111-1111-1111-{'1' * 12}.jpg"
+        self.s3.objects[site_photo], self.s3.sizes = b"", {site_photo: gb // 2}
+        status, space = self.route("uploads", "GET", "/sites/{site_id}/storage", site_id=self.sid)
+        self.assertEqual((status, space["used_bytes"], space["limit_bytes"]), (200, gb, gb))
+        # Album by album: the team album; the website photo is in no album.
+        self.assertEqual([(a["kind"], a["title"], a["bytes"]) for a in space["albums"]], [("team", "Tournament", gb // 2)])
+        self.assertEqual(space["loose"], {"files": 1, "bytes": gb // 2})
+        status, body = self.team_albums("POST", ERIN, album["album_id"], suffix="/uploads", body={"content_type": "image/jpeg"})
+        self.assertEqual(status, 403)
+        self.assertIn("1 GB for photo albums", body["error"])
+        status, body = self.route("uploads", "POST", "/uploads", body={"site_id": self.sid, "content_type": "image/jpeg", "category": "albums"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.route("uploads", "POST", "/uploads", body={"site_id": self.sid, "content_type": "image/jpeg", "category": "news"})[0],
+                         200)  # other uploads aren't album space
+        del self.s3.objects[site_photo]  # deleting photos makes room
+        self.assertEqual(self.team_albums("POST", ERIN, album["album_id"], suffix="/uploads", body={"content_type": "image/jpeg"})[0], 201)
 
     def test_12_manage_own_albums_only(self):
         album = self.team_albums("POST", ERIN, body={"title": "Tournament"})[1]

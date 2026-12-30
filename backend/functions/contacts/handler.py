@@ -28,9 +28,9 @@ REMIND_WHEN = ("", "day", "hours", "both")
 STOP_WORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
 START_WORDS = {"START", "UNSTOP", "YES"}
 HELP_WORDS = {"HELP", "INFO"}
-STOP_REPLY = "Site Builder: you're unsubscribed and will get no more texts from any club. Reply START to resubscribe."
-START_REPLY = "Site Builder: texts are back on for clubs you've agreed to. Reply STOP to opt out, HELP for help."
-HELP_REPLY = ("Site Builder: club texts about teams, schedules and registrations. Msg & data rates may apply. "
+STOP_REPLY = "Team Manager: you're unsubscribed and will get no more texts from any club. Reply START to resubscribe."
+START_REPLY = "Team Manager: texts are back on for clubs you've agreed to. Reply STOP to opt out, HELP for help."
+HELP_REPLY = ("Team Manager: club texts about teams, schedules and registrations. Msg & data rates may apply. "
               "Reply STOP to opt out. Questions: contact your club.")
 
 
