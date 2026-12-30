@@ -2,11 +2,11 @@
 
 ![Web Builder workflow](web-builder.svg)
 
-**Who:** staff with the Web Builder role (Admins and Club Managers can do
-all of this too). Builds the website; the club's data (teams, schedule,
-news, Club Info) comes from other roles.
+Web Builders design and publish the club website. Admins have the same
+publishing tools. Other roles maintain the club information, schedules
+and news that appear in the blocks.
 
-**Tiles:** Web Builder.
+**Tools** include Web Builder and Messages.
 
 ## Workflow
 
@@ -40,7 +40,8 @@ news, Club Info) comes from other roles.
 ## Can't
 
 - Edit Club Info, teams, schedule or news (blocks read them).
-- *(Planned)* Use a Team Parent's team album: those are team-only, never
-  on the public website.
+- Publish private team albums on the public website.
 
-Related: rendering.md.
+## Related guides
+
+- [Rendering](../rendering.md)

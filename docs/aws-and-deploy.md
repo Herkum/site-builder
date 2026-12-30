@@ -22,17 +22,19 @@
 
 ## Sign in with Google, Microsoft or Amazon
 
-Straight with each, not through Cognito, which keeps email + password
-(docs/architecture.md, "Signing in"). Each is off until its client ID is in
-`infra/terraform.tfvars`. **Secrets never go in Terraform** (since
-2026-12-28): they're in the encrypted Parameter Store parameter
-`/site-builder/signin-providers`, which Terraform makes and never writes
-(`ignore_changes`); `backend/scripts/set_signin_keys.py` puts them in (dry run
-unless `--apply`; Google reads its downloaded `client_secret_*.json`, which
-.gitignore keeps out of Git; never printed). Keys first, then the client ID
-and `terraform apply`: that switches every API route from API Gateway's
-Cognito check to our `authorizer` Lambda. Running Lambdas keep keys they've
-read until they restart.
+Cognito handles email and password sign-in. The editor connects directly
+to each enabled social provider. See [Signing in](architecture.md#signing-in)
+for the authentication flow.
+
+1. Store provider credentials in the encrypted Parameter Store parameter
+   `/site-builder/signin-providers`. Terraform creates the parameter and
+   ignores subsequent value changes. Use `backend/scripts/set_signin_keys.py`
+   with the arguments below. It previews changes unless you add `--apply`.
+2. Set the corresponding client ID in `infra/terraform.tfvars`. Keep client
+   secrets out of Terraform and Git.
+3. Apply the Terraform changes. Enabling a provider switches protected
+   routes to the `authorizer` Lambda. Running Lambda instances cache
+   credentials until they restart.
 
 All three need the same redirect address: the `signin_redirect_uri` output
 (the app's own address, with the `/` at the end).
@@ -82,59 +84,82 @@ refreshed; the redirect covers them. Sign-in providers (none set yet) need
 
 ## Club website addresses (sites_domain)
 
-Off until `sites_domain` is set in terraform.tfvars (a Route 53 zone in this
-account; `sites_zone` when it's a subdomain of one). Then every club is at
-`https://<slug>.<sites_domain>/` (`infra/sites_dns.tf`: a `*.` certificate
-and DNS record, the sites distribution's alias): pages stay in the bucket's
-`<slug>/` folder, the sites function maps the subdomain to it, and old
-`<cloudfront>/<slug>/...` links redirect there (301). Published pages link
-from `/` (`common.site_base_path`); the fingerprint includes the address,
-so the hourly check re-renders every live site after the apply. Links typed
-into blocks as `/<slug>/...` keep working. Slugs that name a subdomain a
-domain needs (`www`, `mail`, `app`...) are reserved (`RESERVED_SLUGS`).
+Terraform provisions shared infrastructure. **Adding a customer domain
+does not require a Terraform change or apply.** The sites Lambda manages
+each domain through AWS APIs. Admins start in **Club Info › Web address**.
 
-Set to `team-manager.us` (decided 2026-12-28): clubs are its subdomains;
-the editor's own `team-manager.us` and `www.` records win over the
-wildcard. Plans record **Own domain** (`own_domain` in `PLAN_LIMITS`,
-`OWN_DOMAIN`: "" / `connect` / `register` / `either`; not enforced yet).
+### Default club addresses
 
-**A domain the club owns** (built 2026-12-28; plans' `own_domain`
-`connect`/`either`, or no plan): Club Info › Web address (admins) takes
-`www.yourclub.org`, the sites Lambda (`domains.py`) makes a **tenant** of
-the club-domains distribution (`infra/club_domains.tf`, a CloudFormation
-stack: the 5.x provider has no multi-tenant distribution; the sites
-distribution is untouched) with `slug` = its folder (the origin path), and
-shows the one CNAME to add: the domain -> the default connection group's
-routing endpoint. CloudFront issues the certificate once that points
-here; **Check now** (or the daily `subscriptions_daily` run) moves it
-`pending` -> `live` and emails the Admins. Then links and Publish go
-there (`live_domain`, `site_url`); the usual address keeps working.
-Removing (or deleting the club) disables the tenant; the daily run deletes
-it once CloudFront has. One club per domain (a Slugs row named after it).
-The function puts the host in the cache key (`x-club-host`). Apex domains
-need a DNS provider with ALIAS records; the screen says to use `www.`.
+With `sites_domain = "team-manager.us"`, clubs use
+`https://<slug>.team-manager.us/`. Explicit DNS records for the editor
+and `www` take precedence over the wildcard. If `sites_domain` is empty,
+clubs use the sites distribution's CloudFront address with a `/<slug>/` path.
 
-**A domain we register for the club** (built 2026-12-28; plans'
-`own_domain` `register`/`either`, never without a plan, since we pay):
-Web address › Get a new domain searches a name in `.com`, `.org`, `.net`
-(`TLDS` in `domain_buy.py`; `.us` needs extra legal details) up to
-`MAX_PRICE_USD` (30) a year to register or renew, and registers the one
-picked through Route 53 Domains in our AWS account (charged to it; renews
-itself). **The club is the registrant** (its contact details, privacy on;
-the owner email must confirm the registrar's message within 15 days).
-`registering` until Route 53 finishes (Check now or the daily run:
-`advance`), then a tenant for the domain and `www.`, records in the zone
-the registration made (an alias for the domain, a CNAME for `www.`), and
-`pending` -> `live` as above. Removing it from the website keeps it the
-club's (`registered_domains` on the site; hand it over with Route 53's
-transfer code); deleting the club turns off auto-renew.
+`infra/sites_dns.tf` configures the wildcard certificate, DNS record and
+distribution alias. Set `sites_zone` if the domain is a subdomain of an
+existing Route 53 zone. The CloudFront function maps each subdomain to
+its S3 folder and redirects old CloudFront links. Existing `/<slug>/` links
+still work. The hourly refresh detects address changes and updates published
+pages. `RESERVED_SLUGS` protects names such as `www`, `mail` and `app`.
 
-Planned next (decided 2026-12-28, not built):
+### Custom domains
 
-- **An entity's subdomain** with its clubs as folders
-  (`lincolnhoops.<domain>/basketball/`): a host -> entity lookup
-  (CloudFront KeyValueStore) in the sites function; entity names and club
-  addresses share one namespace.
+`infra/club_domains.tf` provisions a shared multi-tenant CloudFront
+distribution through CloudFormation. The sites Lambda enforces the plan's
+`own_domain` setting. A club without a plan can connect an existing domain
+but cannot register a new one.
+
+| Plan setting | Connect an existing domain | Register a new domain |
+| --- | --- | --- |
+| Empty | No | No |
+| `connect` | Yes | No |
+| `register` | No | Yes |
+| `either` | Yes | Yes |
+
+**Connecting an existing domain**
+
+1. The Admin enters a hostname such as `www.yourclub.org`.
+2. [domains.py](../backend/functions/sites/domains.py) reserves the name
+   in Slugs, creates a tenant for the club's S3 folder and requests a
+   managed certificate. The cache key includes `x-club-host`.
+3. The customer adds the displayed CNAME at their DNS provider. For an
+   apex domain, use a provider that supports an appropriate alias record.
+
+**Registering a new domain**
+
+1. The Admin selects **Get a new domain**, chooses an available name and
+   provides the club's contact details. [domain_buy.py](../backend/functions/sites/domain_buy.py)
+   supports `.com`, `.org` and `.net`. At purchase, both registration and
+   renewal prices must be at most $30 per year.
+2. Route 53 Domains registers the name for one year with automatic renewal.
+   The platform's AWS account pays the fee. The club is the registrant.
+   The editor instructs the owner to confirm the registrar's email within
+   15 days.
+3. The status remains `registering` until Route 53 reports success. The
+   Lambda then creates a tenant for the apex and `www`, saves `pending`,
+   and writes A and AAAA aliases for the apex and a CNAME for `www`.
+
+**Activation and removal**
+
+**Check now** and the daily `subscriptions_daily` job advance registration
+and check pending domains. The app marks the domain `live` when CloudFront
+has issued the certificate, activated all names and deployed the tenant.
+It emails the Admins and uses the custom address for site links. The
+default address continues to work.
+
+If a newly registered domain stays pending, inspect the hosted zone and
+the sites Lambda logs. `advance` saves `pending` before writing DNS records.
+If that write fails, subsequent checks inspect CloudFront without retrying
+the DNS update. Missing records require manual recovery.
+
+Removing a domain disables its tenant. The daily job deletes the tenant
+after CloudFront finishes disabling it. Removing a registered domain from
+a site preserves its registration in `registered_domains`. A transfer
+requires a Route 53 authorization code. When deleting a club, the app
+attempts to disable auto-renewal for its attached registered domain.
+
+The proposed [shared addresses for schools and organizations](future-modules.md#shared-addresses-for-schools-and-organizations)
+would group several clubs under one subdomain.
 
 ## Deploying
 
@@ -157,12 +182,21 @@ deploy, but `shared/site.css` changes reach every live site on apply.
 
 ## Tests and lint
 
+Agents must follow the [verification policy](../CLAUDE.md#verification).
+Run tests, Ruff and Biome only through `$team-checks` on explicit request.
+Each command below is independent and starts at the repository root.
+
+```sh
+(cd frontend && npm run lint)       # ESLint
+(cd frontend && npm run lint:css)   # Stylelint
 ```
-python3 -m unittest discover backend/tests
-.venv/bin/ruff check backend          # ruff.toml; pip install ruff
-cd frontend && npm run lint           # eslint.config.js
-cd frontend && npm run lint:biome     # biome.json (lint only; warnings are the existing backlog)
-cd frontend && npm run lint:css       # stylelint.config.mjs (both CSS files)
+
+The following commands are available on explicit request.
+
+```sh
+.venv/bin/python -m unittest discover backend/tests
+.venv/bin/ruff check backend
+(cd frontend && npm run lint:biome)
 ```
 
 Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);

@@ -2,12 +2,13 @@
 
 ![Platform Admin workflow](platform-admin.svg)
 
-**Who:** people running Team Manager itself, not a club. Listed in
-Terraform's `platform_admins` (terraform.tfvars). **Off today**: with the
-list empty, new clubs publish without approval.
+Platform Admins manage Team Manager across clubs. Terraform lists their
+email addresses in `platform_admins`. When this list is empty, new clubs
+can publish without approval.
 
-**Sees:** `#/platform`: every club's name, address, creator and Club
-Managers, never club data.
+The Platform workspace (`#/platform`) shows club details, organizations,
+plans, add-ons, codes and purchases. Access to a club's internal records
+requires a separate club role.
 
 ## Workflow
 
@@ -27,8 +28,8 @@ Managers, never club data.
    Club Manager of its own.
 7. **Let someone set up a club without paying** (Platform › Purchases ›
    **+ Free set-up**, by email; they're emailed how): one club each, as its
-   Club Manager and Admin. The only other way to become a Club Manager is
-   buying a club ([club-manager.md](club-manager.md)).
+   Club Manager and Admin. A person can also [buy a club](club-manager.md)
+   or join an organization through an existing Club Manager.
 8. **See and manage Club Managers** (Platform › Entities: open an entity
    for its Club Managers and clubs); add or remove one there. Removing takes
    the role off every club of the entity, and Admin with it, always; with
@@ -60,4 +61,6 @@ Managers, never club data.
 
 - Open a club's data, pages or people other than its Club Managers (unless also staff of that club).
 
-Related: architecture.md, "Abuse protection".
+## Related guides
+
+- [Architecture](../architecture.md)

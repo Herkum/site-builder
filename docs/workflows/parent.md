@@ -2,12 +2,13 @@
 
 ![Parent workflow](parent.svg)
 
-**Who:** a family's original parent (the family's parent email). Either
-joins online or is added by the club (Parents), which emails an invite.
+The original parent is the person whose email identifies the family.
+Parents can join online or accept a club invitation.
 
-**Tiles:** My Family, Players, Messages, Registration, Volunteer Sign-up,
-Billing, Store, Cart. Until a family that joined online is approved:
-Registration and Billing only.
+**Tools** include My Family, Players, Messages, Team Albums, Registration,
+Volunteer Sign-up, Billing, Store and Cart. While awaiting approval, a
+family can use Registration, Billing and Cart. Home shows Cart when it
+contains items.
 
 ## Workflow
 
@@ -51,4 +52,7 @@ Registration and Billing only.
 - Change a child's name, birth date or team; change sign-in emails already
   on file; replace or delete files.
 
-Related: access.md, "Family permissions"; architecture.md, "Registration".
+## Related guides
+
+- [Access and permissions](../access.md)
+- [Architecture](../architecture.md)

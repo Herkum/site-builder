@@ -2,14 +2,11 @@
 
 ![Accounting workflow](accounting.svg)
 
-**Who:** staff with the Accounting role, granted only by an **Admin**
-(never Club Managers). Money, and deciding
-registrations. **The only role that changes Billing** (Admins read it;
-since 2026-12-27), so an Admin who handles money is also given Accounting.
+Admins grant the Accounting role. Accounting staff can update Billing,
+review registrations, record decisions and notes, and manage discount
+codes. Only Admins can set fees or change programs.
 
-**Tiles:** Tasks (registrations and money), Registration (accept,
-waitlist, decline, notes, discount codes; programs and fees read-only),
-Billing.
+**Tools** include Tasks, Registration, Billing and Messages.
 
 ## Workflow
 
@@ -43,14 +40,13 @@ Billing.
 
 - **Program details and fees** (Registration): name, season, dates,
   divisions, capacity, waivers, questions, donation ask, invite list are
-  the Admin's and Club Manager's; fees the Admin's.
-- **Add, move or delete registrations**: Admins and Club Managers.
+  managed by Admins.
+- **Add, move or delete registrations**: Admins.
 - **Families**: add or edit families, children or contacts, or approve
   families that joined online (the Parents screen, which Accounting
   doesn't have; it sees families only in Registration and Billing).
 - **Teams and players**: teams, rosters, coaches, Team Parents.
-- **Club Info**: including payment methods and the store, which only the
-  Admin changes.
+- **Club Info and Store**. Only Admins manage payment methods and store items.
 - **Staff and roles** (Edit Access), the **website** (Web Builder,
   Content, Sponsors), **volunteer sign-ups**, and team messages (it gets
   only its own club announcements).
@@ -58,9 +54,11 @@ Billing.
 ## Built 2026-12-27
 
 - **Only the Admin sets fees** (program, division, monthly, registration;
-  `may_set_fees` in the registrations Lambda, `canSetFees` in
+  `_may_set_fees` in the registrations Lambda, `canSetFees` in
   RegistrationAdmin).
 - **Accounting accepts, waitlists and declines** and keeps notes
   (`ACCOUNTING_FIELDS`, `canDecide`), with those Tasks.
 
-Related: architecture.md, "Billing", "Registration".
+## Related guides
+
+- [Architecture](../architecture.md)

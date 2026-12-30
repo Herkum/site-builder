@@ -1,6 +1,6 @@
 import { workspaceHref } from "../common.js";
 
-// Buying from the club's store (Club Info › Store): pick an item's size and
+// Buying from the club's store (Transactions › Store): pick an item's size and
 // color, add it to the order, pay online. On the public page (Give.jsx) and
 // parents' Store screen (StoreSection). The billing Lambda prices it.
 // Checkout is a page of its own; a parent who left the club for it goes back

@@ -7,14 +7,22 @@ test.describe("Admin", () => {
     await as("admin");
     expect(await homeToolLabels(page)).toEqual([
       "Activity", "Billing", "Club Info", "Content", "Edit Access", "Messages", "Parents", "Players", "Registration",
-      "Sponsors", "Team Albums", "Teams", "Volunteer Sign-up", "Web Builder",
+      "Sponsors", "Store", "Team Albums", "Teams", "Volunteer Sign-up", "Web Builder",
     ].sort(byText));
   });
 
-  test("04-07 Club Info", async ({ as, open, page }) => {
+  test("04-06 Club Info", async ({ as, open, page }) => {
     await as("admin");
     await open("admin", "info");
-    await shows(page, "Store", "Payments");
+    await shows(page, "Payments");
+    await expect(page.getByRole("tab", { name: /^Store/ })).toHaveCount(0);
+  });
+
+  test("07 Transactions opens the Store editor", async ({ as, page }) => {
+    await as("admin");
+    await shows(page, "Transactions");
+    await page.getByRole("link", { name: /^Store/ }).click();
+    await shows(page, "Store items", "Team shirt");
   });
 
   test("08 Edit Access: the staff and their roles", async ({ as, open, page }) => {

@@ -2543,7 +2543,7 @@ const RENDERERS = {
     const items = list(obj(ctx.info).store).filter((i) => i.on === "on" && sponsorActive(i, str(ctx.today)) && str(i.name) && ITEM_ID_RE.test(str(i.item_id)));
     if (!items.length) {
       if (!ctx.preview) return "";
-      return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Club Info › Store."));
+      return section(block, [], blockHeading(p) + placeholder(ctx, "No store items for sale. Add them in Transactions › Store."));
     }
     const layout = STORE_LAYOUTS.has(p.layout) ? p.layout : "cards";
     const signIn = safeUrl(ctx.signInUrl);

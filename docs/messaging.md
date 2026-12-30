@@ -1,15 +1,14 @@
 # Messaging permissions by role
 
-Who can read, post, attach, and remove in team messaging. Source of truth:
-`backend/functions/messages/handler.py` (`CHANNELS`, `_club`, `_access`,
-`_post`, `_remove`). The summary lives in architecture.md ("Messages");
-this page is the full matrix.
+The [messages Lambda](../backend/functions/messages/handler.py) checks
+who can read, post, attach files and remove messages. See `CHANNELS`,
+`_club`, `_access`, `_post` and `_remove` for the implementation.
 
-## Who is on a team
+## Team membership
 
-Membership is worked out from club data on **every request**, never
-stored on message rows. One person can hold several roles on a team; their
-access is the **union** of those roles.
+The app checks current club records on each request. It combines the
+permissions of all roles a person holds on that team. Team Managers
+have the same channel and attachment permissions as Coaches.
 
 | Role | How you get it, per team | Not included |
 | --- | --- | --- |
@@ -88,7 +87,7 @@ Notes:
 | See a team in Messages | Members of the team; admins see every team |
 | Read a channel | Its readers (matrix above); admins always |
 | Post | Its posters, while the season is open |
-| Attach files (PDF, JPEG, PNG, 10 MB, 5 per message) | Coaches, in Players + Coaches only |
+| Attach files (PDF, JPEG, PNG, 10 MB, 5 per message) | Coaches and Team Managers in Players + Coaches only |
 | Download an attachment (5-minute link, logged in FileLog) | Anyone who reads the channel, admins included |
 | Remove a message | The writer (own messages) or any admin; the remover must be able to read the channel. Text is blanked, the row kept (`removed_by` writer/admin), attachments deleted (every version) |
 | See the team's people list (to write to chosen people) | Adult members (coaches, parents); shows name and role only, never emails |
@@ -109,7 +108,7 @@ attached to a message are deleted after a day.
 
 ## Privacy
 
-- Responses carry opaque person ids and names, **never sign-in emails**.
+- Responses carry opaque person IDs and names, **never sign-in emails**.
 - A member with no name on file shows as their role ("Coach", "Parent").
 - Players never see parent-only channels; parents never see Players +
   Coaches.

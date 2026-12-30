@@ -63,10 +63,10 @@ describe("Club Manager (club-manager.md)", () => {
 });
 
 describe("Admin (admin.md)", () => {
-  test("04-19 every club screen: Club Info, Web Builder, Content, Sponsors, Teams, Players, Parents, Registration, Messages, Edit Access, Sign-ups, Billing, Tasks, Activity", () => {
+  test("04-19 every club screen: Club Info, Web Builder, Content, Sponsors, Teams, Players, Parents, Registration, Messages, Edit Access, Sign-ups, Billing, Store, Tasks, Activity", () => {
     assert.deepEqual(actions("admin"), sorted([
       "tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration",
-      "messages", "staff", "signups", "team_albums", "billing", "activity", "profile",
+      "messages", "staff", "signups", "team_albums", "billing", "manage_store", "activity", "profile",
     ]));
     const ws = WORKSPACES.admin;
     for (const flag of ["scheduleAll", "teamsAll", "pages", "publish"]) assert.equal(ws[flag], true, flag);
@@ -120,9 +120,9 @@ describe("Accounting (accounting.md)", () => {
     assert.deepEqual(actions("accounting"), sorted(["tasks", "registration", "billing", "messages", "profile"]));
   });
 
-  test("Home puts Registration and Billing under Registration/Billing", () => {
+  test("Home puts Registration and Billing under Transactions", () => {
     const groups = toolGroups(homeTools({ site_id: "club1", roles: ["accounting"] }));
-    assert.deepEqual(groups.find((g) => g.key === "money").tools.map((t) => t.action), ["registration", "billing"]);
+    assert.deepEqual(groups.find((g) => g.name === "Transactions").tools.map((t) => t.action), ["registration", "billing"]);
   });
 
   test("03, 06 manages registrations, no fees", () => {

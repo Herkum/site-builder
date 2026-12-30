@@ -2,14 +2,12 @@
 
 ![Alternate Contact workflow](alternate-contact.svg)
 
-**Who:** a contact on a family who signs in (`can_sign_in`), added by the
-family's original parent (My Family) or by the club (Parents). Signs in as
-a Parent of that family but **manages only their own details**. A
-family has up to **3 contacts**, at most **one Spouse**.
+The original parent or an Admin can add up to three alternate contacts
+per family. Only one can be designated as a spouse. A contact with
+`can_sign_in` uses the Parent workspace and can edit only their own details.
 
-Contacts **without** sign-in (no email, or sign-in off) never log in: the
-original parent manages their details, and they get club updates by email
-or text if they asked to.
+The original parent manages contacts without sign-in access. Those
+contacts can still receive updates by email or text if they opt in.
 
 ## Workflow
 
@@ -46,10 +44,12 @@ or text if they asked to.
 
 - **Relationship is a pick list** (Spouse, Mother, Father, Grandparent,
   Guardian, Other; an older free-text value stays until changed), set by
-  the original parent for every contact (`RELATIONSHIPS`,
-  `clean_relationship` in common.py).
+  the original parent for every contact (`RELATIONSHIPS` in `constants.py`,
+  `clean_relationship` in `common.py`).
 - **The statement only for a Spouse, Mother or Father**
   (`sees_statement`); **no files** for alternate contacts (`sees_files`);
   **one Spouse** at most (`MAX_SPOUSES`).
 
-Related: access.md, "Sign-in contact".
+## Related guides
+
+- [Access and permissions](../access.md)

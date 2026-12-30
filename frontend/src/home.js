@@ -27,7 +27,7 @@ const CLUB_HINTS = {
   pages: "Pages, look, publishing", schedule: "Games, events, news", sponsors: "Sponsors and levels", players: "Rosters and files",
   parents: "Contacts and sign-in", teams: "Divisions and coaches", registration: "Programs and sign-ups", billing: "Charges and payments",
   messages: "Inbox and announcements", signups: "Snacks, scorekeeping", team_albums: "Team photos, team only", info: "Contact details, payments",
-  staff: "Staff and roles", activity: "Who changed what",
+  manage_store: "Items, prices and sale dates", staff: "Staff and roles", activity: "Who changed what",
 };
 const HINTS = {
   admin: CLUB_HINTS,
@@ -54,6 +54,7 @@ export function homeTools(site) {
   for (const role of clubRoles(site)) {
     for (const [action, label, description, soon] of actionsFor(role, site.team_parent === true, site.family_pending === true, site.statement !== false)) {
       if (PLAN_TOOLS[action] && !planAllows(site, PLAN_TOOLS[action])) continue; // not on the club's plan
+      if (action === "manage_store" && !planAllows(site, "store") && !site.info?.store?.length) continue;
       if (action === "store" && !site.info?.store?.some((item) => forSale(item))) continue; // nothing for sale
       if (action === "cart" && !cartCount(readCart(site.site_id))) continue;
       const copy = role === "parent" && seen.has(action) && PARENT_COPIES[action];
@@ -70,16 +71,16 @@ const GROUPS = [
   ["player", "Player"],
   ["coaching", "Coaching"],
   ["shared", "Family and team"],
-  ["website", "Website"],
+  ["settings", "Club Management"],
+  ["website", "Website Admin"],
+  ["money", "Transactions"],
   ["teams", "Players and Teams"],
-  ["money", "Registration/Billing"],
   ["communication", "Communications"],
-  ["settings", "Club settings"],
 ];
 const ACTION_GROUPS = {
   pages: "website", schedule: "website", sponsors: "website",
   teams: "teams", players: "teams", parents: "teams", seasons: "teams", scores: "teams",
-  registration: "money", billing: "money",
+  registration: "money", billing: "money", manage_store: "money",
   messages: "communication", signups: "communication", team_albums: "communication",
   info: "settings", staff: "settings", activity: "settings",
 };

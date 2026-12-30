@@ -1,21 +1,24 @@
 # Rendering
 
-One block model, two ports: `frontend/src/render/render.js` (preview) and
-`backend/functions/publish/renderer.py` (publishing).
-`backend/tests/test_renderer_parity.py` requires **byte-identical** output
-on shared fixtures. Both escape every user string, allow only
-`http(s)`/`mailto`/`tel`/relative URLs, and treat unexpected prop types as
-empty. Theme and prop values come from fixed lists or hex colors, never
-typed CSS.
+The [JavaScript renderer](../frontend/src/render/render.js) generates the
+preview. The [Python renderer](../backend/functions/publish/renderer.py)
+generates published pages. The [parity tests](../backend/tests/test_renderer_parity.py)
+require byte-identical HTML for shared fixtures.
 
-`site.css` sizes and corners use its `:root` scale (`--sb-fs-*`,
-`--sb-radius-*`; `npm run lint:css` enforces it, whole pixels only).
+Both renderers escape user text, restrict URL schemes and validate property
+types. Use predefined style choices or hex colors for theme settings.
+In `shared/site.css`, use the `:root` scales for font sizes (`--sb-fs-*`)
+and corner radii (`--sb-radius-*`). Use whole pixels for breakpoints.
 
-A block rendering new club data must also be added to the publish Lambda's
-`_club_data` and `_fingerprint`, or saves won't refresh live sites.
+## Adding a block
 
-**Adding a block type**: fields/defaults in `frontend/src/blockTypes.js`, a
-renderer in **both** ports, CSS in `shared/site.css`, a parity fixture.
+1. Define fields and defaults in [blockTypes.js](../frontend/src/blockTypes.js).
+2. Implement the block in both renderers and add styles to `shared/site.css`.
+3. If the block uses new club data, update `_club_data` and `_fingerprint`
+   in the [publish Lambda](../backend/functions/publish/handler.py) so that
+   saving that data refreshes published pages.
+4. Add a shared fixture. Follow the [verification policy](../CLAUDE.md#verification)
+   for parity tests.
 
 **Retired blocks** still render byte for byte and become their replacement
 on first edit (`hidden` + `becomes(props)` in blockTypes.js): `hero`,
@@ -188,7 +191,7 @@ default); classes only for non-default choices.
   to the sign-in link + `/give[/<purpose>]` (`sb-pay-online`); with it
   and no methods, only the button shows. No methods and no button:
   preview examples, published pages skip it.
-- **Store** (`store`): Club Info's `store` items with `on` and a valid
+- **Store** (`store`): items from Transactions › Store (`site.info.store`) with `on` and a valid
   12-hex `item_id`, as `cards`/`list` (`sb-store-items`, `sb-store-item`:
   https picture, name, price via `packagePrice`, description) with a
   **Buy** button (`buttonText`) to the sign-in link + `/store/<item_id>`;

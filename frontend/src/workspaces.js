@@ -47,6 +47,7 @@ export const ACTIONS = {
     label: "Billing",
     description: "Bill families, record payments and credits, and see who owes.",
   },
+  manage_store: { label: "Store", description: "Manage products, prices and sale dates." },
   store: { label: "Store", description: "Buy the club's uniforms and gear." },
   cart: { label: "Cart", description: "Registrations and store items to pay for, together." },
   signups: {
@@ -72,7 +73,7 @@ export const WORKSPACES = {
     slug: "admin",
     label: "Admin",
     description: "Everything in the club.",
-    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "team_albums", "billing", "activity", "profile"],
+    actions: ["tasks", "info", "pages", "schedule", "sponsors", "teams", "players", "parents", "registration", "messages", "staff", "signups", "team_albums", "billing", "manage_store", "activity", "profile"],
     describe: {
       messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
       signups: "Post sign-ups for any team: date, time, place, and how many volunteers for what; see who's signed up.",

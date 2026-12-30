@@ -1,12 +1,12 @@
 # Frontend (the editor)
 
-Loads under `frontend/`. React 19 + Vite, plain JS. `src/render/render.js`
-must match `renderer.py` byte for byte (docs/rendering.md). Lint:
-`npm run lint`, `npm run lint:css`.
+The editor uses React 19, Vite and plain JavaScript. The preview in
+`src/render/render.js` must match the HTML from `renderer.py` byte for
+byte. See [Rendering](../docs/rendering.md). Use `npm run lint` for ESLint
+and `npm run lint:css` for Stylelint. Follow the
+[verification policy](../CLAUDE.md#verification) for tests and Biome.
 
 ## Shared code and imports
-
-As `import common` does for the Lambdas:
 
 - **`src/common.js`**: one import for shared code (`api`, `formatDate`,
   `teamLabel`, `workspaceHref`...) and every constant.
@@ -17,10 +17,10 @@ As `import common` does for the Lambdas:
   screen uses stays in the screen; the website's stay in `render.js`.
 - **`src/format.js`**: how dates, times, games and money read.
 
-Screens import from `common.js` and `ui.js`; the files those two list import
-each other directly, never `common.js` or `ui.js` (that would load in a
-circle, and the `scripts/` tests load them in Node). Names must be unique
-across each: `export *` silently drops one that's in two files.
+Screens import from `common.js` and `ui.js`. To avoid circular imports,
+the modules they re-export must import one another directly. Keep exported
+names unique within each entry point. If two modules export the same name,
+`export *` omits the ambiguous export.
 
 ## Routes and workspaces
 
@@ -35,8 +35,8 @@ Registration block: Registration for parents, else `JoinClub`),
 buys a sponsorship; the mock checkout is Billing.jsx's
 `MockCheckout` with `give`). A family
 waiting for approval (`family_pending` / portal `pending`) gets only
-Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); admins
-Approve it in Parents.
+Registration, Billing and Cart (`PENDING_ACTIONS`, workspaces.js); Admins
+approve the family in Parents.
 
 **Home** (`Dashboard.jsx`; `TopBar.jsx`: club menu and account menu, also on
 every screen but Web Builder, with a Home button; `ClubHome.jsx`:
@@ -61,7 +61,7 @@ localStorage), combining all the person's roles, no role picker:
   their screen) and unread messages. Hidden when empty, except for roles
   with Tasks.
 - **Tools**, each once, grouped (`toolGroups`): Your family, Coaching,
-  Family and team, Website, Players and Teams, Registration/Billing,
+  Family and team, Website, Players and Teams, Transactions,
   Communications, Club settings; one group alone has no heading. A shared
   action opens through the first role in `clubRoles` order, except Players,
   Registration and Billing, which a parent also gets as "My players" / "My
@@ -195,8 +195,9 @@ keeps the table in its box by shortening `.clip` text and row names;
 
 - **Club Info** (`ClubInfo.jsx`): Overview, Web & social and Policies are one
   draft, saved from the bar at the bottom (`.settings-save`; a tab with changes
-  says Unsaved). Payments and Store are `RecordSection` tables, admins only,
-  each change saved at once (`saveList`) with the last saved info, never the draft.
+  says Unsaved). Payments and **Transactions › Store** (the separate
+  `manage_store` Admin action) use `RecordSection` and `saveClubList` to
+  save immediately. The Parent `store` action is for shopping.
   The band is only its tabs (`band.bare`: tip and Add button on the table's box).
   An address is saved as two lines of text and edited in parts (`AddressInputs`);
   "Same as mailing address" saves the same text in both. **Usage** (admins,

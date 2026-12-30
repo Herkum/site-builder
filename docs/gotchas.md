@@ -1,23 +1,24 @@
 # Gotchas
 
-Cross-cutting (renderers, infra, security). Frontend- and backend-only ones
-are in their CLAUDE.md files.
+These rules apply across the editor, backend and infrastructure. See the
+[frontend](../frontend/CLAUDE.md) and [backend](../backend/CLAUDE.md)
+guides for implementation details.
 
-- **Change both renderers together** and run the parity test. Pass only
+- **Change both renderers together** and keep parity fixtures current. Pass only
   strings in props: `String(true)` and `str(True)` differ, so both treat
   non-strings as empty.
-- **Only the Video block makes iframes, only YouTube's**, from the
-  extracted ID. Never put a user's URL in `src`; never allow `iframe` in
-  Custom HTML.
+- **Restrict embedded video to YouTube.** The Video block builds its
+  iframe URL from the extracted video ID. Never put a user-supplied URL
+  directly in `src` or allow `iframe` in Custom HTML.
 - **The Markdown parser and the HTML sanitizer are hand-written twice.**
   Keep them identical: ASCII-explicit classes (`[ \t\n\r\f]`, not `\s`; no
   Unicode case-folding), same index rules, no raw HTML through Markdown.
-  The sanitizer never gets `on*`, `style`, `class`, `iframe`, `svg`,
+  The sanitizer must reject `on*`, `style`, `class`, `iframe`, `svg`,
   `script`. Add a parity sample for any change.
 - **Never serve user content from the editor's origin** or add
   `allow-same-origin` to the preview iframe.
 - **CSS `url()` needs its own encoding**: the HTML parser decodes `&#39;`
-  before CSS runs, so `cssUrl()`/`_css_url()` percent-encode quotes, parens,
+  before CSS runs, so `cssUrl()`/`_css_url()` percent-encode quotes, parentheses,
   backslashes, and whitespace.
 - **API routes per real method, never `ANY`**, so HTTP API answers CORS
   preflight.

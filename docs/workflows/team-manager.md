@@ -2,13 +2,13 @@
 
 ![Team Manager workflow](team-manager.svg)
 
-**Who:** staff with the Team Manager role (built 2026-12-27), granted
-**only by an Admin**. **Manages only the teams an Admin assigns them**
-(`manager_emails`), handling **what coaches and parents can't**. A Team
-Manager **doesn't create teams** or set their name, season or division
-(Admins do), and never accepts, waitlists or declines registrations.
+Admins grant the Team Manager role and assign managers to specific
+teams (`manager_emails`). Team Managers can place accepted players and
+assign coaches, Team Parents and Scorekeepers. Admins create teams and
+set their names, seasons and divisions. Team Managers cannot decide
+registration outcomes.
 
-**Tiles:** Teams, Players, Messages.
+**Tools** include Teams, Players, Messages and Team Albums.
 
 ## Workflow
 
@@ -46,5 +46,8 @@ Manager **doesn't create teams** or set their name, season or division
   manage.
 - Add, replace or delete player files; edit a player's details.
 
-Related: access.md, messaging.md, architecture.md ("Clubs, staff, and
-roles").
+## Related guides
+
+- [Access and permissions](../access.md)
+- [Messaging permissions](../messaging.md)
+- [Architecture](../architecture.md)

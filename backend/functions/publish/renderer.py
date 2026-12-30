@@ -2795,7 +2795,7 @@ def _store(block, p, ctx):
     if not items:
         if not ctx.get("preview"):
             return ""
-        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No store items for sale. Add them in Club Info › Store."))
+        return _section(block, [], _block_heading(p) + _placeholder(ctx, "No store items for sale. Add them in Transactions › Store."))
     layout = p.get("layout") if p.get("layout") in STORE_LAYOUTS else "cards"
     sign_in = safe_url(ctx.get("sign_in_url"))
     label = _str(p.get("buttonText")) or "Buy"

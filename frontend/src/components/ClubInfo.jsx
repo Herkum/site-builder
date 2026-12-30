@@ -235,7 +235,10 @@ function status(item) {
   return item.start_date > today ? "Upcoming" : "Ended";
 }
 
-function StoreItems({ items: stored, onSave, ...shared }) {
+export function StoreAdmin({ site, onSaved }) {
+  const stored = site.info?.store || [];
+  const enabled = planAllows(site, "store");
+  const onSave = (list) => saveClubList(site, "store", list, onSaved);
   const items = stored.map((item, i) => ({ ...item, price: toDollars(item.price_cents), at: i,
     sizes: (item.sizes || []).filter((s) => SIZES.includes(s)),
     more_sizes: (item.sizes || []).filter((s) => !SIZES.includes(s)).join(", "),
@@ -249,11 +252,16 @@ function StoreItems({ items: stored, onSave, ...shared }) {
   }
   return (
     <RecordSection
-      {...shared}
+      title="Store"
+      band={{ site, note: enabled ? some(stored.length, "item") : "Your current plan does not include the Store. Items are read-only." }}
+      compact
+      intro="Parents can buy items from their Store screen. Add a Store block to sell on the website too. Sales appear in Billing. Online payments are in test mode until Stripe is connected."
       listTitle="Store items"
       addLabel="Item"
       rowOpens
-      canAdd={stored.length < MAX_STORE_ITEMS}
+      canAdd={enabled && stored.length < MAX_STORE_ITEMS}
+      canEdit={() => enabled}
+      canDelete={() => enabled}
       items={items}
       rowKey={(item) => item.item_id || item.at}
       rowClass={(item) => (["Hidden", "Ended"].includes(status(item)) ? "past" : "")}
@@ -683,11 +691,6 @@ async function saveClubList(site, key, list, onSaved) {
   }
 }
 
-const LOCKED = {
-  payments: "Only Admins change payment methods, since this is where families send money.",
-  store: "Only Admins change the store, since it sets prices.",
-};
-
 // Web & social: the website, social accounts and analytics.
 function LinksPanel({ values, editInfo }) {
   return (
@@ -742,7 +745,7 @@ function SaveBar({ changed, error, message, conflictBy, busy, save }) {
   return <section className="settings-save" aria-label="Unsaved changes">{body}</section>;
 }
 
-// In Home's look. Payments and Store save each change as it's made; the
+// In Home's look. Payments saves each change immediately; the
 // rest is one draft, saved from the bar that shows while it has changes.
 // Usage (Admins): the website's visits over 30 days and the album space,
 // totals and album by album (GET .../usage). Read when the tab opens.
@@ -849,9 +852,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     }
   }
 
-  const saveList = (key, list) => saveClubList(site, key, list, onSaved);
-
-  const { payments = [], store = [] } = site.info || {};
+  const { payments = [] } = site.info || {};
   const mark = (key, count) => (changes[key] ? "Unsaved" : count);
   const band = {
     site,
@@ -862,24 +863,19 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         ["links", "Web & social", "layout", mark("links", null)],
         ...(canEditPayments ? [["address", "Web address", "external", site.domain ? site.domain.name : null]] : []),
         ["payments", "Payments", "card", some(payments.length, "method")],
-        ...(planAllows(site, "store") || store.length ? [["store", "Store", "shirt", some(store.length, "item")]] : []),
         ["policies", "Policies", "clipboard", mark("policies", null)], ...(canEditPayments ? [["usage", "Usage", "chart", null]] : []),
       ]} />
     ),
   };
   const table = { title: "Club Info", band, compact: true };
-  const inTable = canEditPayments && (tab === "payments" || tab === "store");
+  const inTable = canEditPayments && tab === "payments";
   const panel = (key) => ({ role: "tabpanel", "aria-label": key, hidden: tab !== key });
 
   return (
     <div className="club-info" ref={top}>
       {tab === "payments" && canEditPayments && (
-        <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveList("payments", list)}
+        <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveClubList(site, "payments", list, onSaved)}
           intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Team Manager. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
-      )}
-      {tab === "store" && canEditPayments && (
-        <StoreItems {...table} items={store} onSave={(list) => saveList("store", list)}
-          intro="Parents buy these on their Store screen; add a Store block to a page to sell them on the website too. Buyers sign in, pay online and get a receipt; orders show in Billing as store sales. Online payments are in test mode until Stripe is connected." />
       )}
       <div className="home-look" hidden={inTable}>
         <SectionBand site={site}>{band.below}</SectionBand>
@@ -902,9 +898,9 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         </div>
         {canEditPayments ? <div {...panel("address")}><WebAddress site={site} onSaved={onSaved} /></div> : null}
         {canEditPayments && tab === "usage" ? <div {...panel("usage")}><ClubUsage site={site} /></div> : null}
-        {!canEditPayments && LOCKED[tab] ? (
+        {!canEditPayments && tab === "payments" ? (
           <section className="home-needs info-locked">
-            <p>{LOCKED[tab]}</p>
+            <p>Only Admins can change payment methods.</p>
           </section>
         ) : null}
         <div {...panel("policies")}>

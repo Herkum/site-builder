@@ -10,7 +10,7 @@ import { Icon } from "./ui.js";
 
 const TOOL_ICONS = {
   pages: "layout", schedule: "calendar", sponsors: "star", players: "shirt", parents: "users", family: "users", team: "users",
-  teams: "shield", registration: "clipboard", billing: "card", messages: "message", store: "tag", cart: "cart", signups: "hand", info: "info",
+  teams: "shield", registration: "clipboard", billing: "card", manage_store: "shirt", messages: "message", store: "tag", cart: "cart", signups: "hand", info: "info",
   staff: "lock", activity: "clock", me: "shirt",
 };
 
@@ -175,7 +175,7 @@ function Tools({ site, tools, coached }) {
   const manages = clubRoles(site).includes("admin");
   return (
     <section className={`home-tools ${single ? "single" : groups.length > 5 ? "many" : ""}`}>
-      <h2>{manages ? "Manage the club" : "Your club"}</h2>
+      <h2>{manages ? "Administration" : "Your club"}</h2>
       <div className="home-groups">
         {groups.map((group) => (
           <div key={group.key}>

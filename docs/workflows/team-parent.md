@@ -2,12 +2,9 @@
 
 ![Team Parent workflow](team-parent.svg)
 
-**Who:** a Parent with a child on the team, flagged by an Admin (today
-also a Club Manager) or the team's Team Manager, up to 6 per
-team. Everything a [Parent](parent.md) does, plus
-these. The flag works only while they're still a parent of the team.
-
-**Tiles:** Parent's + My Team.
+An Admin or Team Manager can designate up to six parents per team.
+The designation remains active while the parent has a child on that team.
+Team Parents have all [Parent](parent.md) tools plus **My Team**.
 
 ## Workflow
 
@@ -47,4 +44,7 @@ these. The flag works only while they're still a parent of the team.
 Built 2026-12-27: team albums (`team_albums.py`) and the team photo
 (`photo_pending`, approved in Tasks).
 
-Related: messaging.md; architecture.md, "Volunteer Sign-up".
+## Related guides
+
+- [Messaging permissions](../messaging.md)
+- [Architecture](../architecture.md)

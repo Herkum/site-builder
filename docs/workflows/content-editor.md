@@ -2,11 +2,11 @@
 
 ![Content Editor workflow](content-editor.svg)
 
-**Who:** staff with the Content Editor role. Keeps the site's content
-current; saves go live without Publish. Sponsors are the Admin's
-(since 2026-12-27).
+Content Editors manage news, schedules, locations and public albums.
+Saving changes refreshes the published site automatically. Admins manage
+sponsors and sponsorship levels.
 
-**Tiles:** Content.
+**Tools** include Content and Messages.
 
 ## Workflow
 
@@ -30,9 +30,11 @@ current; saves go live without Publish. Sponsors are the Admin's
 
 ## Can't
 
-- Pages, Website Style, Publish; teams, players, families; messages
-  beyond their own club announcements.
-- Set any sponsor information (sponsors, levels): the Admin's.
-  Linking an event to a sponsor stays.
+- Edit pages, Website Style, teams, players or families.
+- Publish the website or read private team messages.
+- Change sponsors or sponsorship levels. Content Editors can link
+  existing sponsors to events.
 
-Related: architecture.md, "News", "Schedule", "Sponsors".
+## Related guides
+
+- [Architecture](../architecture.md)

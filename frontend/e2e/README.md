@@ -1,26 +1,37 @@
 # Browser tests of the role workflows
 
-One spec per role page in `docs/workflows/` (`e2e/roles/<role>.spec.js`),
-in your installed Chrome against the **live editor at
-https://team-manager.us** (and its API). The local dev server (`npm run
-dev`, started for you) only signs the test people in.
-`E2E_BASE_URL=http://127.0.0.1:5173 npm run e2e` tests the local editor
-instead (same API). The Platform Admin spec checks the sign-in at
-`/admin/login` and that `www.` and the old CloudFront address redirect. Test names start with the step they cover;
-planned steps are listed as skipped (`fixme`, "planned: …").
+The [Playwright configuration](../playwright.config.js) runs the
+[role workflows](../../docs/workflows/README.md) in Chrome. By default,
+tests use the [live editor](https://team-manager.us) and its deployed API.
+**Using the local editor still changes data in the deployed environment.**
 
-## Running
+## Running the tests
 
-```
+Follow [Local dev](../CLAUDE.md#local-dev) to set up `public/config.js` and
+add your email to `DEV_IMPERSONATORS` in `frontend/.env.local`. Sign in
+to AWS with `aws sso login --profile basketball-website`.
+
+Start the development server in one terminal. The login helper needs it
+running before it opens Chrome.
+
+```sh
 cd frontend
-npm run e2e:login     # once an hour: sign in as yourself (DEV_IMPERSONATORS)
-npm run e2e           # starts npm run dev if it isn't running
+npm run dev
+```
+
+In another terminal, sign in with your own account. Repeat the login
+when the test session expires.
+
+```sh
+cd frontend
+npm run e2e:login
+npm run e2e
 npx playwright show-report
 ```
 
-Needs Local dev set up (frontend/CLAUDE.md): `public/config.js`, and
-`.env.local` with your email in `DEV_IMPERSONATORS` plus an AWS login
-(`aws sso login --profile basketball-website`).
+To test the local editor, use `E2E_BASE_URL=http://127.0.0.1:5173 npm run e2e`
+in place of `npm run e2e`. The Platform Admin tests also check sign-in
+at `/admin/login` and redirects from the previous editor addresses.
 
 ## How it signs in
 

@@ -19,21 +19,20 @@ sign in through the club website to use the portal.
 - [ ] **SMS provider**: SNS/End User Messaging or Twilio. US texting needs
       10DLC registration (days to weeks): start early.
 
-## Done (details in docs/)
+## Implemented features
 
-Teams, seasons, staff and roles, club template; family portal and Sign-in
-links; Club Info with `{{club.*}}` tags (listed in Web Builder's Help),
-Team Manager's privacy and cookie policies on every site, club terms, payment
-methods and the Payments block; Edit Access with disable/enable; player
-profiles, guardians, and player files with logs; News, Schedule (grid,
-locations, calendar), Schedule & News block; sponsors (levels, dates,
-Spotlight, beside Content); photo albums with MediaConvert video; staff
-profiles; Content, Image, Video, Custom HTML, Staff, Roster blocks;
-Markdown; Web Builder (outline, inline editing, undo, autosave with
-conflicts, publish review, templates); Website Style (colors, fonts, text
-styles, layout, header settings, footer, menus with drop-downs and
-dividers, external-link pages, table of contents); automatic and nightly
-republishing; dev impersonation.
+- **Club operations** include teams, seasons, schedules, staff roles,
+  player profiles, family access, private files and activity logs.
+- **Website publishing** includes templates, block editing, Markdown,
+  live previews, undo, autosave, conflict detection and publish review.
+  Website Style controls typography, layout, colors, headers and menus.
+- **Public content** includes news, calendars, staff, rosters, sponsor
+  listings, photo albums and video. Club Info provides reusable
+  `{{club.*}}` tags, payment methods and terms.
+- **Website addresses** include club subdomains and [custom domains](docs/aws-and-deploy.md#custom-domains).
+  Admins can connect or register a domain when the plan allows it.
+- **Development tools** include local account impersonation and
+  [browser tests](frontend/e2e/README.md).
 
 ## Members and portal
 
@@ -105,7 +104,7 @@ republishing; dev impersonation.
 - [x] Club time zone (Club Info `timezone`; the hourly refresh rolls
       date windows per zone).
 - [x] CSV import for a season's games (Schedule › Import CSV).
-- [x] Store (Club Info › Store, Store block; buyers sign in and pay
+- [x] Store (Transactions › Store, Store block; buyers sign in and pay
       online; mock provider until Stripe).
 - [x] Donations and support payments on the site (Payments block "Give
       online"; signed in, never anonymous; mock provider).
@@ -201,15 +200,14 @@ republishing; dev impersonation.
   - **Players + Coaches**: all the team's players and coaches, private to
     that group (no parents). Coaches attach PDFs and images up to 10 MB
     (plays, strategies). **Never a coach to a single player.** Off by
-    default; admins switch it on per team in Edit Teams (high-school
-    teams). Under-13 players join only once a parent approves their
-    sign-in (`sign_in_allowed`).
+    default. Admins can enable it for eligible teams. The group is
+    unavailable for divisions aged 13U and younger.
   - Admins read every group and conversation and can remove messages.
   - Unread counts on Home tiles.
   - Read-only after the team's season ends; messages and attachments
     deleted 90 days later.
   - Attachments in the private files bucket at
-    `files/<site_id>/teams/<team_id>/messages/<message_id>/<file_id>`,
+    `files/<site_id>/teams/<team_id>/messages/<attachment_id>`,
     a catalog row each, downloads logged, short-lived links for members
     and admins; deletion removes every version under the team's prefix.
 - [x] **Send email/text**, now or at a set time (2026-12-24): to the
@@ -250,4 +248,4 @@ Legal items (counsel, policies, agreements): docs/legal.md.
 - Production email and SMS delivery depend on provider setup and consent
   handling. See the [legal checklist](docs/legal.md).
 
-Social posting moved to docs/future-modules.md (2026-12-25).
+See [future modules](docs/future-modules.md) for social posting and other ideas.

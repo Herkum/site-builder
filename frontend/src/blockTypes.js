@@ -413,7 +413,7 @@ export const BLOCK_TYPES = {
   },
   store: {
     label: "Store",
-    description: "Things your club sells (from Club Info › Store), each with a Buy button: buyers sign in and pay online",
+    description: "Things your club sells (from Transactions › Store), each with a Buy button: buyers sign in and pay online",
     fields: [
       { name: "heading", label: "Heading", type: "text" },
       {

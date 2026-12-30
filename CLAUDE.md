@@ -20,23 +20,28 @@ and [the backend instructions](backend/CLAUDE.md) in `backend/`.
 ## Application URLs
 
 - [Editor](https://team-manager.us) and [Platform Admin sign-in](https://team-manager.us/admin/login)
-- Published sites use `https://d32521faw7s6yt.cloudfront.net/<slug>/`.
+- Clubs use `https://<slug>.team-manager.us/` or a [custom domain](docs/aws-and-deploy.md#custom-domains).
+  The original `https://d32521faw7s6yt.cloudfront.net/<slug>/` links redirect to the club subdomain.
 - The former editor URL, `https://d3p9xzwzg80ozy.cloudfront.net`, redirects to the editor.
 
 ## Verification
 
-Run Ruff or Biome only when the user explicitly requests that tool.
-This includes indirect calls through scripts. General requests to test,
-lint, build, or deploy do not count. Choose focused checks for the change.
+Run tests, Ruff and Biome only through the
+[$team-checks skill](.agents/skills/team-checks/SKILL.md) and only when
+the user explicitly requests the specific check in the current task.
+For a plain-language request, open the skill and follow it. A request for
+tests authorizes tests alone. Ruff and Biome must each be named.
+This includes indirect calls through scripts and all test types, including
+renderer parity and browser tests. Routine edits, reviews, verification,
+linting, builds and deployments do not authorize these checks.
 
 ## Quick start
 
-Run each command from the repository root. The development server uses
+Start the editor from the repository root. The development server uses
 the deployed API and Cognito pool. Set up `frontend/public/config.js` first
 as described in the [frontend instructions](frontend/CLAUDE.md).
 
 ```sh
-python3 -m unittest discover backend/tests   # Includes renderer parity tests
 (cd frontend && npm install && npm run dev)  # http://127.0.0.1:5173
 ```
 

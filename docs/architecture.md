@@ -1,16 +1,20 @@
 # Architecture
 
-Shared by frontend and backend (their own CLAUDE.md load in their folders).
+This guide covers the editor, the backend and the published sites. See also
+[frontend conventions](../frontend/CLAUDE.md) and [backend conventions](../backend/CLAUDE.md).
 
 ```
 Editor (React SPA) --> CloudFront "app" --> S3 app bucket
 Editor --> Cognito Hosted UI (email/password) --> id_token
 Editor --> Google, Microsoft or Amazon (optional) --> signin Lambda --> our own id_token
-Editor --> API Gateway (sign-in on every route) --> Lambda (Python) --> DynamoDB
+Editor --> API Gateway --> Lambda (Python) --> DynamoDB
 Editor --> uploads Lambda (presigned POST) --> browser uploads to S3 sites bucket
 Publish Lambda --> renders HTML --> S3 sites bucket
-Visitors --> CloudFront "sites" --> S3 sites bucket (/<slug>/...; <slug>.<sites_domain>/... once set)
+Visitors --> CloudFront (club subdomain or custom domain) --> S3 sites bucket
 ```
+
+Terraform provisions the shared distributions. The sites Lambda manages
+customer domains at runtime. See [Custom domains](aws-and-deploy.md#custom-domains).
 
 ## Two origins
 
@@ -22,53 +26,43 @@ merge them or loosen the sandbox.
 
 ## Signing in
 
-- **Email + password**: Cognito (`infra/cognito.tf`).
-- **Google, Microsoft, Amazon** (`infra/signin.tf`; keys in
-  aws-and-deploy.md): the app sends the person there (`auth.js`, PKCE and
-  `state`), and posts the code to `POST /signin`. The `signin` Lambda trades
-  it for who they are and answers with our own pass: a JWT signed with a
-  secret in SSM (`common/session.py`), 8 hours, like Cognito's.
-- **Who's calling**: with no provider on, API Gateway checks Cognito's token
-  by itself. With one on, every route asks the `authorizer` Lambda, which
-  takes either. Handlers read it with `common.caller_claims` /
-  `caller_email`, never from the event.
-- **Access is by verified email**, so someone has the same clubs however they
-  sign in; nothing is linked. An email the provider hasn't checked never gets
-  a pass: Google says so; a work or school Microsoft account needs `xms_edov`
-  (its organization owns the email's domain), since its administrators can
-  give an account anyone's email. Personal Microsoft accounts and Amazon don't
-  say: we rely on them making people prove an address.
+Cognito handles email and password sign-in. Google, Microsoft and Amazon
+are optional. See the [provider setup guide](aws-and-deploy.md#sign-in-with-google-microsoft-or-amazon).
+
+1. For social sign-in, `auth.js` redirects the user to the provider and
+   submits the returned code to `POST /signin`. The sign-in Lambda exchanges
+   the code and issues an eight-hour JWT using `backend/common/session.py`.
+2. When all social providers are disabled, API Gateway validates Cognito
+   tokens. When any provider is enabled, the `authorizer` Lambda accepts
+   either Cognito tokens or tokens issued by the sign-in Lambda.
+3. Handlers use `common.caller_claims` and `common.caller_email` to read the
+   authenticated identity. Three routes are public in `infra/api.tf`:
+   `POST /signin`, `POST /unsubscribe` and `GET /plans`.
+
+Club access follows the verified email address across sign-in methods.
+The app does not link provider accounts. It checks Google's `email_verified`
+claim and requires `xms_edov` for Microsoft work or school accounts. For
+personal Microsoft accounts and Amazon, the app relies on the provider
+to verify the address.
 
 ## Clubs, staff, and roles
 
-Who grants each role and what every role can do, in one place:
-`docs/access.md`.
+Each site represents one club. [Access and permissions](access.md) explains
+who can grant each role. Staff records use the club ID and verified email.
+`staff_roles()` accepts both the current `roles` list and the legacy `role`
+field. See `backend/common/constants.py` for the list of staff roles.
 
-One site = one club. **Staff** rows (club + **verified email**, `roles`)
-say who manages it. Every Lambda checks the caller's Staff row first
-(`caller_email()`: JWT `email` + `email_verified`); not staff = 404. Roles
-(`ROLES`/`staff_roles()` in common.py; old rows have one `role`, every
-reader accepts both):
-
-- **Admin** (`admin`): everything (see the permission table). The last
-  admin can't lose the role or be deleted.
-- **Club Manager** (`club_manager`; reduced 2026-12-27, decided
-  2026-12-26): **pays for the club** (My Clubs, Buying a club below) and
-  **adds and removes its Admins**, nothing else: in Edit Access a Club
-  Manager who isn't also an Admin may only add someone as Admin, give or
-  take the Admin role, or delete an Admin-only row (`_manager_change` in
-  the staff Lambda; no profiles, other roles or disabling). They don't run
-  the club (`RUNS_CLUB` in common.py is just `admin`). **Club Managers
-  belong to the entity** (decided and built 2026-12-28; Entities, below):
-  each is Club Manager and Admin of every club it has, now and later; a
-  club has no Club Manager of its own. The role comes only from **buying a
-  club**, from a **Platform Admin** or from another of the entity's **Club
-  Managers**; Edit Access never grants, removes or deletes it, a save
-  leaving it out keeps it, and a Club Manager's Admin role can't be taken
-  away there (`MANAGER_ADMIN_ERROR`). Only
-  Club Managers (and Platform Admins, and anyone given a free set-up)
-  create clubs. Admins still keep `PROTECTED_ROLES` (Admin, Accounting,
-  Team Manager) to themselves.
+- **Admin** (`admin`) manages the club, staff, programs and fees. Admins
+  can view Billing. Changing it requires Accounting. The last Admin must
+  retain the role.
+- **Club Manager** (`club_manager`) manages subscriptions, the organization's
+  Club Managers and each club's Admins. Each Club Manager also holds the
+  Admin role in every current and future club in the organization.
+  Edit Access preserves both roles. Manage the Club Manager role through
+  My Clubs › Organizations or Platform › Entities.
+  For a record with only `club_manager`, `_manager_change` restricts staff
+  changes to adding or removing Admin access or deleting an Admin-only
+  record. Only `admin` belongs to `RUNS_CLUB`.
 - **Web Builder** (`site_builder`): pages, Website Style, publishing. Club
   name/description/icon are Club Info (admins).
 - **Content Editor** (`content_editor`): news and every team's schedule,
@@ -100,11 +94,11 @@ reader accepts both):
   2026-12-26), so an Admin who handles the money gives themselves
   Accounting too. In Registration it
   **accepts, waitlists and declines** registrations and keeps notes
-  (`fees_only` in the registrations Lambda, `ACCOUNTING_FIELDS`;
+  (`_fees_only` in the registrations Lambda, `ACCOUNTING_FIELDS`;
   `canDecide` in RegistrationAdmin), and discount codes; it reads
   programs, seasons and families and changes no program. **Only Admins
   set fees** (program, division, monthly and registration fees;
-  `may_set_fees`, `canSetFees`; decided 2026-12-26). Admins write
+  `_may_set_fees`, `canSetFees`; decided 2026-12-26). Admins write
   everything else in Registration (programs, seasons, moves;
   `canManage`).
 - **Scorekeeper** isn't a staff role (since 2026-12-27): a tag on a team,
@@ -130,7 +124,7 @@ the **family** Lambda (`FamilyPortal.jsx`, workspaces with `family: true`).
   (admins' **Parents**, families Lambda) while its `sign_in` isn't `"off"`
   and `access_until` hasn't passed in the club's time zone, and it isn't
   waiting for approval (`family_open`, `caller_families`; a family that
-  joined online gets only Registration and Billing until approved). Sees the family record and each linked
+  joined online can use Registration, Billing and Cart while awaiting approval). Sees the family record and each linked
   child's profile and schedule; **files and the statement** go by who
   they are (`sees_files`, `sees_statement` in common.py; decided
   2026-12-26): the **original parent** gets the family's and children's
@@ -244,7 +238,7 @@ workspace; the coach workspace stays read-only.
 **Club Info** (admins): `name`, `description`, `logo` (header, favicon),
 `info`: `email`, `phone`, `street_address`, `mailing_address`, `website`,
 `timezone` (U.S. IANA; unset/unsupported = `America/Los_Angeles`), `sport`
-(`CLUB_SPORTS` in common.py = the one in `frontend/src/constants.js`: high-school sports, `multi`,
+(`CLUB_SPORTS` in constants.py = the one in `frontend/src/constants.js`: high-school sports, `multi`,
 `other`; "" = not set; stored only for now), social
 links (`instagram`, `x`, `facebook`, `tiktok`, `youtube`, `threads`; each
 checked against its domain), `terms` (Markdown, 30,000 chars; published
@@ -927,9 +921,11 @@ main.jsx). With one on sale:
     aws-and-deploy.md); `register` or `either` lets them have us register
     one (Get a new domain; never without a plan).
   - `integrations`: stored, not enforced yet.
-  The editor hides what the plan leaves out (`planAllows` in buying.js:
-  Home's Web Builder, Team Albums and Store tools; Content's Photos and
-  Club Info's Store tabs, unless there's something left to clean up).
+  Home groups Registration, Billing and the Admin Store editor under
+  **Transactions**. If the plan excludes Store, existing products remain
+  visible to Admins in read-only mode. The Parent Store requires an
+  enabled plan feature and at least one item on sale. Plan settings also
+  control Web Builder, Team Albums and the Photos tab in Content.
 - **Moving to a smaller plan waits for a clean-up** (decided and built
   2026-12-28; `_too_big` in purchases.py, `plan_usage`/`over_plan` in
   common.py): renewing on another plan is refused (409 with `over`) while
@@ -1368,7 +1364,7 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   Deleted with the club.
 - **People** - `site_id` + `person_id` (= the person's first row's
   `player_id`): one child across teams and seasons. `player_ids` and the
-  shared profile (`PERSON_FIELDS` in common.py: name, birth date, emails,
+  shared profile (`PERSON_FIELDS` in constants.py: name, birth date, emails,
   phone, photo, bio, grade, height, weight, sign-in approval,
   `hide_contact`); `number`/`position` stay per row. **Every write to a
   row copies these to the person's other rows** (with their sign-in
@@ -1476,14 +1472,15 @@ Events, Sponsors, Team Store, Donate, Register.
 
 ## API (`infra/api.tf`)
 
-Every route is JWT-protected except `POST /signin`, `POST /unsubscribe`
-and `GET /plans`; visitors read static files. `...` =
-`/sites/{site_id}`. No per-resource GETs: the club GET returns everything.
-The **media** Lambda has no routes (EventBridge).
+Protected routes require a JWT. The public routes are listed under
+[Signing in](#signing-in). Visitors read static files. In this table,
+`...` generally means `/sites/{site_id}`. The club endpoint returns shared
+data, and individual endpoints provide additional records based on access.
+EventBridge invokes the media Lambda directly.
 
 | Route | Lambda | Who |
 | --- | --- | --- |
-| `GET/POST /sites` | sites | any user (their clubs with `roles`/`family_roles`; create, up to 3) |
+| `GET/POST /sites` | sites | signed-in users can list their clubs with `roles` and `family_roles`. Creation depends on eligibility, plans and account limits |
 | `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
 | `GET /platform/clubs`, `GET/PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore, cancel or resume a subscription, entity; GET one: its purchases and codes) |
 | `POST /platform/entities`, `PUT/DELETE /platform/entities/{entity_id}` | sites | platform admins (who owns clubs) |

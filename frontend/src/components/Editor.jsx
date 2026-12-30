@@ -16,7 +16,7 @@ import Tasks from "./Tasks.jsx";
 import Activity from "./Activity.jsx";
 import { ParentsSection, ScheduleNewsSection, StaffSection, TeamsSection } from "./ClubSections.jsx";
 import { SponsorsSection } from "./Sponsors.jsx";
-import { ClubInfoSection } from "./ClubInfo.jsx";
+import { ClubInfoSection, StoreAdmin } from "./ClubInfo.jsx";
 import WebBuilder from "./builder/WebBuilder.jsx";
 
 // The club data the screens and the preview read (the club GET), as lists;
@@ -113,12 +113,9 @@ const SCREENS = {
     <StaffSection club={p.club} setClub={p.setClub} myEmail={p.myEmail} isAdmin={has(p, "admin")}
       managerOnly={has(p, "club_manager") && !has(p, "admin")} />
   ),
+  manage_store: (p) => <StoreAdmin site={p.site} onSaved={p.onInfoSaved} />,
   info: (p) => (
-    <ClubInfoSection site={p.site} canEditPayments={has(p, "admin")} canDelete={has(p, "admin")}
-      onSaved={(saved) => {
-        const { name, description, logo, info, info_updated_at } = saved;
-        p.setSite((s) => ({ ...s, name, description, logo, info, info_updated_at }));
-      }} />
+    <ClubInfoSection site={p.site} canEditPayments={has(p, "admin")} canDelete={has(p, "admin")} onSaved={p.onInfoSaved} />
   ),
 };
 
@@ -150,6 +147,9 @@ export default function Editor({ siteId, workspace, action }) {
     const next = update({ site, ...current });
     return Object.fromEntries(CLUB_KEYS.map((k) => [k, next[k]]));
   });
+  function onInfoSaved({ name, description, logo, info, info_updated_at }) {
+    setSite((s) => ({ ...s, name, description, logo, info, info_updated_at }));
+  }
   const builder = section === "pages";
   const screen = SCREENS[section];
   return (
@@ -157,7 +157,7 @@ export default function Editor({ siteId, workspace, action }) {
       {builder ? null : <ScreenBar site={site} name={ACTIONS[section]?.label || ""} role={role && WORKSPACES[role].label} />}
       {builder ? null : (
         <main className="club-section">
-          {screen ? screen({ club, setClub, ws, roles, role, myEmail, siteId, site, setSite, action }) : null}
+          {screen ? screen({ club, setClub, ws, roles, role, myEmail, siteId, site, setSite, onInfoSaved, action }) : null}
         </main>
       )}
       <WebBuilder

@@ -129,7 +129,7 @@ ROLES = {
                 ("Name, logo, contacts, time zone, sport", "Club Info › Overview"),
                 ("Social links, terms, analytics, file retention", "Club Info"),
                 ("Payment methods: Venmo, Zelle, PayPal, check...", "Club Info › Payments"),
-                ("Populate the Store: items, prices, pictures", "Club Info › Store"),
+                ("Populate the Store: items, prices, pictures", "Transactions › Store"),
             ]),
             ("People", [
                 ("Add staff and assign roles, other Admins too: invite emailed", "Edit Access"),
