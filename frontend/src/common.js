@@ -22,6 +22,7 @@ export * from "./sponsors.js";
 export * from "./familyAccess.js";
 export * from "./buying.js";
 export * from "./home.js";
+export * from "./manager.js";
 
 export function clubTimeZone(zone) {
   return CLUB_TIME_ZONES.some(([id]) => id === zone) ? zone : PACIFIC;

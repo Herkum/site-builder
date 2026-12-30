@@ -519,6 +519,24 @@ resource "aws_dynamodb_table" "club_plans" {
   }
 }
 
+# Add-ons clubs buy on top of their plan (Platform › Add-ons; sites/addons.py):
+# a yearly price and what each adds. A club keeps a copy. Turned off, never
+# deleted.
+resource "aws_dynamodb_table" "club_addons" {
+  name         = "${var.project_name}-ClubAddons"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "addon_id"
+
+  attribute {
+    name = "addon_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
 # Discount codes for buying a club (Platform › Codes; sites/codes.py): one
 # email, a date window, percent or amount off. Turned off, never deleted.
 resource "aws_dynamodb_table" "club_codes" {

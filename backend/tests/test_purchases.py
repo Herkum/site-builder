@@ -149,6 +149,9 @@ class PurchasesTest(unittest.TestCase):
         self.assertEqual(self.api("GET")[1]["clubs"], [])
         self.tables["Staff"].put_item(Item={"site_id": sid, "email": BOB, "roles": ["club_manager"]})  # from Site Builder
         self.assertEqual(self.api("GET", BOB)[1]["clubs"][0]["status"], "unpaid")
+        # A plan put on it by hand, with no year paid: "Not paid yet", and paying works.
+        self.tables["Sites"].items[(sid,)]["plan"] = {"plan_id": "standard0001", "name": "Standard", "limits": {}}
+        self.assertEqual(self.api("GET", BOB)[1]["clubs"][0]["status"], "no_year")
         self.buy(BOB, site_id=sid)
         _, checkout = self.start(BOB, name="B", slug="b")
         self.assertEqual(self.api("GET", CAROL, purchase_id=checkout["purchase_id"])[0], 404)  # someone else's
@@ -174,7 +177,23 @@ class PurchasesTest(unittest.TestCase):
             self.assertEqual(self.start(**body)[0], 400, body)
         with mock.patch.dict(os.environ, {"PLATFORM_ADMINS": BOB}):
             sid = self.buy()["site_id"]
-            self.assertEqual(self.tables["Sites"].items[(sid,)]["approval"], "pending")  # paid clubs are approved too
+            # Decided 2026-12-29: a card payment nobody approved still waits...
+            self.assertEqual(self.tables["Sites"].items[(sid,)]["approval"], "pending")
+            # ...a purchase a Platform Admin approved is the club's approval.
+            self.tables["ClubPlans"].items[("standard0001",)]["approval"] = True
+            status, asked = self.start(name="Checked", slug="checked")
+            self.assertEqual((status, asked.get("pending")), (201, True), asked)
+            e = event("PUT", user=BOB, body={"action": "approve", "email": ALICE}, purchase_id=asked["purchase_id"])
+            e["routeKey"] = "PUT /platform/purchases/{purchase_id}"
+            self.assertEqual(self.sites.handler(e, None)["statusCode"], 200)
+            self.assertEqual(self.pay(asked["purchase_id"])[0], 200)
+            site = self.tables["Sites"].items[(self.tables["Slugs"].items[("checked",)]["site_id"],)]
+            self.assertNotIn("approval", site)
+            self.assertTrue(site["approved_by"].startswith("purchase "))
+            # Someone not buying still waits (a Platform Admin's own club doesn't).
+            with mock.patch.object(self.sites.purchases, "selling", return_value=False):
+                self.assertEqual(call(self.sites, "POST", user=CAROL, body={"name": "Mine", "slug": "mine", "entity": {"name": "Org", "kind": "business"}})[0], 201)
+            self.assertEqual(self.tables["Sites"].items[(self.tables["Slugs"].items[("mine",)]["site_id"],)]["approval"], "pending")
             self.assertEqual(call(self.sites, "POST", user=BOB, body={"name": "Free", "slug": "free", "entity": {"name": "Org", "kind": "business"}})[0], 201)
 
 
@@ -289,7 +308,9 @@ class PlansTest(unittest.TestCase):
         self.assertEqual(self.pay(checkout["purchase_id"])[0], 200)
         site = self.tables["Sites"].items[(sid,)]
         self.assertEqual((site["plan"]["name"], "plan_cleanup" in site), ("Small", False))
-        self.assertIsNone(call(self.sites, "GET", site_id=sid)[1]["plan_check"])
+        # Nothing over; at its one team, Needs you says it's full.
+        check = call(self.sites, "GET", site_id=sid)[1]["plan_check"]
+        self.assertEqual((check["current"]["over"], [(n["what"], n["level"]) for n in check["current"]["near"]]), ([], [("teams", "full")]))
         # Staying on a plan is never refused, even past its limits.
         call(self.teams, "POST", body={"name": "D"}, site_id=sid)
         self.tables["Teams"].put_item(Item={"site_id": sid, "team_id": "extra", "name": "E"})
@@ -549,8 +570,19 @@ class PlansTest(unittest.TestCase):
         status, club = self.plat("PUT", "/platform/clubs/{site_id}", {"action": "entity", "entity_id": lincoln["entity_id"]}, site_id=north)
         self.assertEqual((status, club["entity_id"]), (200, lincoln["entity_id"]))
         self.assertEqual(self.tables["Sites"].items[(south,)]["entity_id"], lincoln["entity_id"])
+        # A Club Manager of an entity with no club yet still gets My Clubs.
+        status, empty = self.plat("POST", "/platform/entities", {"name": "Empty Org", "kind": "school"})
+        self.plat("POST", "/platform/entities/{entity_id}/managers", {"email": "new@example.com"}, entity_id=empty["entity_id"])
+        e = event("GET", user="new@example.com")
+        e["routeKey"], e["queryStringParameters"] = "GET /sites", {"me": "1"}
+        me = json.loads(self.sites.handler(e, None)["body"])
+        self.assertEqual((me["clubs"], me["club_manager"]), ([], True))
+        e = event("GET", user=CAROL)
+        e["routeKey"], e["queryStringParameters"] = "GET /sites", {"me": "1"}
+        self.assertFalse(json.loads(self.sites.handler(e, None)["body"])["club_manager"])
         listed = self.plat("GET", "/platform/clubs")[1]
-        self.assertEqual(([e["name"] for e in listed["entities"]], listed["entity_kinds"]["nonprofit"]),
+        self.assertEqual(listed["purchases_waiting"], 0)
+        self.assertEqual(([e["name"] for e in listed["entities"] if e["name"] != "Empty Org"], listed["entity_kinds"]["nonprofit"]),
                          (["Hoops Inc", "Lincoln High"], "Non-profit"))  # Hoops Inc: as the buyer named it
         # A new bundle club takes the bundle's entity.
         self.assertEqual(self.add_bundle_club(bought["purchase_id"], "East")[0], 201)
@@ -606,7 +638,7 @@ class PlansTest(unittest.TestCase):
         result = self.sites.handler(e, None)
         offer = json.loads(result["body"])
         self.assertEqual((result["statusCode"], [p["name"] for p in offer["plans"]], offer["from_cents"]), (200, ["Basic"], 30000))
-        self.assertEqual(set(offer["plans"][0]), {"plan_id", "name", "description", "price_cents", "limits"})
+        self.assertEqual(set(offer["plans"][0]), {"plan_id", "name", "description", "price_cents", "limits", "approval"})  # approval: the buy button says it waits
 
     def test_a_club_from_before_plans_has_no_limits(self):
         sid, _ = self.create_club()

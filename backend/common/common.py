@@ -244,12 +244,33 @@ def subscription_state(site, today=None):
     return ("grace" if days <= GRACE_DAYS else "stopped" if days < DELETE_DAYS else "delete"), days
 
 
+def live_addons(site):
+    """The club's add-ons (Sites `addons`, keyed by the purchase that bought
+    each; sites/addons.py) that cover its paid year: each ends with the year
+    it was bought for, unless the renewal took it along."""
+    found, through = (site or {}).get("addons"), str((site or {}).get("paid_through") or "")
+    if not isinstance(found, dict) or not through:
+        return []
+    return [a for a in found.values() if isinstance(a, dict) and str(a.get("through") or "") >= through]
+
+
+def with_addons(limits, site):
+    """`limits` (a plan's) plus what the club's live add-ons add. A count of
+    0 is already no limit, so nothing is added to it."""
+    out = dict(limits)
+    for addon in live_addons(site):
+        for what, n in (addon.get("adds") or {}).items():
+            if what in ADDON_ADDS and int(out.get(what) or 0):
+                out[what] = int(out[what]) + int(n) * int(addon.get("quantity") or 1)
+    return out
+
+
 def plan_limits(site):
-    """What the club's plan lets it have (PLAN_LIMITS keys). No plan: no
-    limits (clubs from before plans, free set-ups)."""
+    """What the club's plan lets it have (PLAN_LIMITS keys), with its
+    add-ons. No plan: no limits (clubs from before plans, free set-ups)."""
     stored = (site or {}).get("plan") or {}
     limits = stored.get("limits") if isinstance(stored, dict) else None
-    return {**PLAN_LIMITS, **{k: v for k, v in (limits or {}).items() if k in PLAN_LIMITS}}
+    return with_addons({**PLAN_LIMITS, **{k: v for k, v in (limits or {}).items() if k in PLAN_LIMITS}}, site)
 
 
 PLAN_FEATURES = {"site_builder": "a website (Web Builder)", "store": "the Store", "albums": "Photo Albums"}
@@ -336,6 +357,20 @@ def over_plan(limits, usage):
             continue  # no albums at all: nothing to fit
         if limit and what in usage and usage[what] > limit:
             out.append({"what": what, "label": OVER_LABELS[what], "used": usage[what], "limit": limit})
+    return out
+
+
+def usage_levels(limits, usage):
+    """Each counted limit and how much of it the club uses: [{what, label,
+    used, limit, level}], level "" (fine or no limit), "near" (USAGE_NEAR of
+    it or more) or "full" (all of it). My Clubs and Home's Needs you."""
+    out = []
+    for what in ("families", "teams", "storage_gb"):
+        if what not in usage or (what == "storage_gb" and not limits.get("albums", True)):
+            continue
+        limit, used = int(limits.get(what) or 0), usage[what]
+        level = "" if not limit else "full" if used >= limit else "near" if used >= limit * USAGE_NEAR else ""
+        out.append({"what": what, "label": OVER_LABELS[what], "used": used, "limit": limit, "level": level})
     return out
 
 
@@ -1191,6 +1226,24 @@ def publish_blocked(site):
     if site.get("approval") == "pending":
         return "Your club is waiting for approval. You can build it now and publish once it's approved."
     return ""
+
+
+def log_roles(site_id, email, before, after, actor, how="", access=""):
+    """One change to someone's roles in a club (or their access turned off
+    or on), for My Clubs' Admins history (sites/manager.py): an AuditLog row
+    in the club's ROLE_LOG partition, apart from Activity's. Best effort,
+    like the audit log; archived and deleted with the club."""
+    before, after = sorted(set(before or ())), sorted(set(after or ()))
+    if (before == after and not access) or not os.environ.get("AUDIT_TABLE_NAME"):
+        return
+    now = datetime.now(timezone.utc)
+    try:
+        db.audit.put_item(Item={
+            "site_id": site_id + ROLE_LOG, "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
+            "at": int(now.timestamp() * 1000), "actor": actor or "", "email": email, "before": before, "after": after,
+            "how": how, **({"access": access} if access else {})})
+    except Exception as e:  # noqa: BLE001 - never fails the change itself
+        print(f"role log failed for {site_id}: {e!r}")
 
 
 def club_staff_emails(site_id, roles):

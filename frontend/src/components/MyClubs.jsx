@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { CLUB_STATUS, ENTITY_KINDS, MY_CLUBS, api, byUrgency, clubsRange, dollars, formatDate, offerText, perClub, planPrice, planSummary, planTotal, priceLabel, publishedUrl } from "../common.js";
+import { CLUB_STATUS, ENTITY_KINDS, MY_CLUBS, api, byUrgency, clubsRange, dollars, formatDate, offerText, perClub, planPrice, planSummary, planTotal, priceLabel } from "../common.js";
 import { BandTabs, DateCell, IconButton, Modal, RecordSection, ScreenBar, rememberClub, some, usePages } from "./ui.js";
 import { ReceiptModal, TestCardForm } from "./Billing.jsx";
+import ManagedClub from "./ManagedClub.jsx";
 import { ClubForm } from "./Dashboard.jsx";
 import { EntityManagers, EntityPicker } from "./EntityManagers.jsx";
 import { entityBody, entityReady, firstEntity } from "./entities.js";
@@ -13,6 +14,7 @@ const KIND_TEXT = { club: "New club, first year", year: "Another year" };
 function kindText(p) {
   if (p.kind === "more") return `${p.add_clubs} more clubs, rest of the year`;
   if (p.kind === "change") return `Plan change${p.from_plan?.name ? ` from ${p.from_plan.name}` : ""}, rest of the year`;
+  if (p.kind === "addon") return `${p.quantity || 1} × ${p.addon?.name || "add-on"}, rest of the year`;
   return KIND_TEXT[p.kind] || "Another year";
 }
 const boughtText = (p) => `${kindText(p)}${
@@ -128,6 +130,7 @@ function RenewModal({ club, plans, onPay, onClose }) {
   const [clubs, setClubs] = useState(() => startCount(plan, club));
   const pick = (id) => { setPlanId(id); setClubs(startCount(plans.find((p) => p.plan_id === id), club)); };
   const ready = plan && countOk(plan, clubs, Number(club.set_up) || 0);
+  const addons = Number(club.addons_cents) || 0; // renewed with the year (purchases.py)
   async function pay() {
     setBusy(true);
     setError("");
@@ -139,15 +142,16 @@ function RenewModal({ club, plans, onPay, onClose }) {
     }
   }
   return (
-    <Modal title={club.status === "unpaid" ? `A plan for ${club.name}` : `Another year of ${club.name}`} onClose={onClose} busy={busy}
+    <Modal title={{ unpaid: `A plan for ${club.name}`, no_year: `A year of ${club.name}` }[club.status] || `Another year of ${club.name}`} onClose={onClose} busy={busy}
       footer={
         <>
           {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={pay}>{plan ? `Continue to pay ${priceLabel(planTotal(plan, clubs))}` : "Pick a plan"}</button>
+          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={pay}>{buyLabel(plan, planTotal(plan, clubs) + addons)}</button>
         </>
       }>
       {club.plan?.name && !sold ? <p className="muted">{club.plan.name} isn't sold any more: pick another plan.</p> : null}
+      {addons ? <p className="muted small">Includes {priceLabel(addons)} a year for the club's add-ons, renewed with it.</p> : null}
       <PlanChoice plans={plans} value={planId} onChange={pick} />
       <ClubCount plan={plan} value={clubs} onChange={setClubs} atLeast={Number(club.set_up) || 0} />
       <CodeInput value={code} onChange={setCode} />
@@ -161,6 +165,17 @@ function sale(data) {
   return { selling: plans.length > 0, plans, price: offerText(plans, data?.from_cents) };
 }
 
+// A plan that needs approval waits for a Platform Admin before anything is paid.
+function buyLabel(plan, cents) {
+  if (!plan) return "Pick a plan";
+  return plan.approval ? `Ask for approval (${priceLabel(cents)})` : `Continue to pay ${priceLabel(cents)}`;
+}
+function buyNote(plan, cents) {
+  if (!plan) return "You'll be its Club Manager and Admin.";
+  const wait = plan.approval ? " Site Builder approves this plan first: nothing is charged until then, and you pay once it's approved." : "";
+  return `${priceLabel(cents)} for a year.${wait} You'll be its Club Manager and Admin.`;
+}
+
 // A new club: its name and address, who it belongs to, and a plan when there are plans on sale.
 function BuyClub({ plans, kinds, mine, start }) {
   const [planId, setPlanId] = useState("");
@@ -172,8 +187,8 @@ function BuyClub({ plans, kinds, mine, start }) {
   const cents = planTotal(picked, count);
   const waiting = !picked;
   return (
-    <ClubForm title="Buy a club" submitLabel={waiting ? "Pick a plan" : `Continue to pay ${priceLabel(cents)}`} busyLabel="Opening checkout…"
-      note={waiting ? "You'll be its Club Manager and Admin." : `${priceLabel(cents)} for a year. You'll be its Club Manager and Admin.`}
+    <ClubForm title="Buy a club" submitLabel={buyLabel(picked, cents)} busyLabel={picked?.approval ? "Sending…" : "Opening checkout…"}
+      note={buyNote(picked, cents)}
       onSubmit={(body) => {
         if (waiting) throw new Error("Pick a plan.");
         if (!countOk(picked, count)) throw new Error(`Pick ${clubsRange(picked).join(" to ")} clubs.`);
@@ -284,7 +299,7 @@ function ChangePlan({ club, plans, onPay, onClose }) {
         <>
           {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !picked} onClick={pay}>{picked ? `Continue to pay ${priceLabel(picked.cents)}` : "Pick a plan"}</button>
+          <button type="button" className="btn btn-primary" disabled={busy || !picked} onClick={pay}>{buyLabel(picked?.plan, picked?.cents)}</button>
         </>
       }>
       <p className="muted">
@@ -307,37 +322,57 @@ function PaidBanner({ purchase, onOpen }) {
     <div className="billing-paid-banner" role="status">
       Payment received{purchase.online?.test_mode ? " (test mode: no money moved)" : ""}.{" "}
       {{ more: `${purchase.add_clubs} more clubs for ${purchase.club}'s bundle: set them up below`,
-        change: `${purchase.club} is on the ${purchase.plan?.name} plan` }[purchase.kind] || `${purchase.club} is yours`}
+        change: `${purchase.club} is on the ${purchase.plan?.name} plan`,
+        addon: `${purchase.addon?.name} is on ${purchase.club}` }[purchase.kind] || `${purchase.club} is yours`}
       {purchase.through ? ` through ${formatDate(purchase.through)}` : ""}.{" "}
       <button type="button" className="link-button" onClick={onOpen}>Open the club</button> <a href={MY_CLUBS}>Dismiss</a>
     </div>
   );
 }
 
-function clubsNote(clubs, selling, toPay, noPlan) {
+function clubsNote(clubs, selling, toPay, noPlan, notPaid) {
   if (!clubs.length) return "No clubs yet.";
   if (!selling) return `${some(clubs.length, "club")}.`;
   if (toPay) return `${some(toPay, "renewal")} to pay for.`;
+  if (notPaid) return `${some(notPaid, "club")} on a plan not paid for yet.`;
   return noPlan ? `${some(noPlan, "club")} without a plan yet.` : "Everything is paid.";
 }
 
 // A bundle's clubs renew together: each one's button says "Renew bundle",
 // so it works whichever page of the table it's on.
+// Clubs never paid for: the button's words.
+const PAID_TRIES = 5;
+const PAID_RETRY_MS = 1500;
+const NOT_BOUGHT = { unpaid: "Choose a plan", no_year: "Pay for a year" };
+
 const planText = (c) => `${c.plan?.name || "—"}${c.bundle_id && c.bundle_clubs > 1 ? ` · bundle of ${c.bundle_clubs}` : ""}`;
 
-function ClubsTable({ shared, rows, pager, selling, price, payLabel, busy, renew, change, open }) {
+// The address visitors use: a link once published (a plan without a website
+// has none), and whether it's sent elsewhere.
+function AddressCell({ c }) {
+  const text = (c.url || "").replace(HTTPS_PREFIX_RE, "").replace(TRAILING_SLASH_RE, "");
+  if (!c.published_at) return <span className="clip muted" title={c.url}>{c.plan?.limits?.site_builder === false ? "No website on this plan" : "Not published yet"}</span>;
+  return (
+    <span className="game-name">
+      <a className="clip" href={c.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{text}</a>
+      {c.offline ? <span className="pill pill-warn" title={c.offline === "redirect" ? "Visitors are sent to another website" : "Visitors see a maintenance page"}>{c.offline === "redirect" ? "Redirect" : "Maintenance"}</span> : null}
+    </span>
+  );
+}
+
+function ClubsTable({ shared, rows, pager, selling, price, payLabel, busy, renew, change, open, details }) {
   return (
     <RecordSection
       {...shared}
       listTitle="Clubs"
       items={rows}
       rowKey={(c) => c.site_id}
-      onOpen={(c) => open(c.site_id)}
+      onOpen={(c) => details(c.site_id)}
       emptyText={selling ? `Buy your first club: ${price}.` : "You aren't any club's Club Manager."}
       footer={pager}
       columns={[
         { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
-        { label: "Address", render: (c) => <span className="clip">{publishedUrl(c).replace(HTTPS_PREFIX_RE, "").replace(TRAILING_SLASH_RE, "")}</span> },
+        { label: "Address", render: (c) => <AddressCell c={c} /> },
         { label: "Plan", render: (c) => <span className="one-line">{planText(c)}</span> },
         { label: "Paid through", render: (c) => <span className="one-line">{c.paid_through ? formatDate(c.paid_through) : "—"}</span> },
         { label: "Status", render: (c) => <span className={`one-line ${CLUB_STATUS[c.status][1]}`}>{CLUB_STATUS[c.status][0]}</span> },
@@ -345,14 +380,15 @@ function ClubsTable({ shared, rows, pager, selling, price, payLabel, busy, renew
       rowActions={(c) => (
         <>
           {selling && c.payable ? (
-            <button type="button" className="btn btn-sm btn-primary" aria-label={c.status === "unpaid" ? `Choose a plan for ${c.name}` : c.set_up > 1 ? `Renew ${c.name}'s bundle: all ${c.set_up} clubs` : `Renew ${c.name}`}
+            <button type="button" className="btn btn-sm btn-primary" aria-label={NOT_BOUGHT[c.status] ? `${NOT_BOUGHT[c.status]} for ${c.name}` : c.set_up > 1 ? `Renew ${c.name}'s bundle: all ${c.set_up} clubs` : `Renew ${c.name}`}
               title={c.set_up > 1 ? `Renews all ${c.set_up} clubs of the bundle together` : undefined}
-              disabled={!!busy} onClick={() => renew(c)}>{c.status === "unpaid" ? "Choose a plan" : `${payLabel}${c.set_up > 1 ? " bundle" : ""}`}</button>
+              disabled={!!busy} onClick={() => renew(c)}>{NOT_BOUGHT[c.status] || `${payLabel}${c.set_up > 1 ? " bundle" : ""}`}</button>
           ) : null}
           {selling && c.changes?.length ? (
             <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => change(c)}
               title="Move to a bigger plan now, paying the difference for the rest of the year">Change plan</button>
           ) : null}
+          <IconButton icon="info" label={`${c.name}: plan, purchases, renewal and website`} onClick={() => details(c.site_id)} />
           <IconButton icon="open" label="Open the club" onClick={() => open(c.site_id)} />
         </>
       )}
@@ -409,12 +445,16 @@ function EntitiesTable({ shared, entities, kinds, clubs, open }) {
   );
 }
 
+// "New club, first year (E2E Test Plan)" -> "new club, …": plan names keep their case.
+const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
 function PurchaseReceipt({ receipt, email, onClose }) {
   const entry = {
     entry_id: receipt.purchase_id, kind: "payment", date: localDay(receipt.paid_at),
-    description: `${receipt.club}: ${boughtText(receipt).toLowerCase()}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`,
+    description: `${receipt.club}: ${lowerFirst(boughtText(receipt))}${receipt.through ? `, through ${formatDate(receipt.through)}` : ""}`,
     method: receipt.last4 ? "card" : receipt.method || "check",
-    reference: receipt.last4 ? `ends ${receipt.last4}` : receipt.reference || "", amount_cents: receipt.amount_cents,
+    // The mock provider: say so, as the payment email does.
+    reference: receipt.last4 ? `ends ${receipt.last4}${receipt.provider === "mock" ? " · Test mode: no money moved" : ""}` : receipt.reference || "", amount_cents: receipt.amount_cents,
   };
   return <ReceiptModal club="Site Builder" who={receipt.email || email} onClose={onClose} entry={entry} />;
 }
@@ -427,7 +467,8 @@ function MyClubsTab({ t }) {
     return <EntitiesTable shared={shared} entities={data.entities || []} kinds={data.entity_kinds || ENTITY_KINDS} clubs={data.clubs || []} open={setEntityOpen} />;
   }
   if (tab === "payments") return <PaymentsTable shared={shared} rows={paidRows} pager={paidPager} setReceipt={setReceipt} me={email} />;
-  return <ClubsTable shared={shared} rows={clubRows} pager={clubPager} selling={selling} price={price} payLabel={plans.length ? "Renew" : `Pay ${price}`} busy={busy} renew={renew} change={change} open={open} />;
+  return <ClubsTable shared={shared} rows={clubRows} pager={clubPager} selling={selling} price={price} payLabel={plans.length ? "Renew" : `Pay ${price}`} busy={busy} renew={renew} change={change} open={open}
+    details={(id) => go(`${MY_CLUBS}/club/${id}`)} />;
 }
 
 // Club Managers (sites/purchases.py): buy a club, pay for another year of the
@@ -453,9 +494,18 @@ export default function MyClubs({ step, purchaseId, email }) {
   const [paidRows, paidPager] = usePages(data?.purchases || [], "");
   const { selling, plans, price } = sale(data);
   // A bundle is one payment, however many clubs it has.
-  const toPay = new Set(clubs.filter((c) => c.status !== "paid" && c.status !== "unpaid").map((c) => c.bundle_id || c.site_id)).size;
+  const toPay = new Set(clubs.filter((c) => !["paid", "unpaid", "no_year"].includes(c.status)).map((c) => c.bundle_id || c.site_id)).size;
+  const notPaid = clubs.filter((c) => c.status === "no_year").length;
   const noPlan = clubs.filter((c) => c.status === "unpaid").length;
   const justPaid = step === "paid" && data?.purchases.find((p) => p.purchase_id === purchaseId);
+  // Paying finishes in the background, so the purchase can be a moment
+  // behind the return here: look again a few times.
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    const waiting = step === "paid" && data && !justPaid && tries < PAID_TRIES;
+    const timer = waiting ? setTimeout(() => { setTries((n) => n + 1); load(); }, PAID_RETRY_MS) : null;
+    return () => clearTimeout(timer);
+  }, [step, data, justPaid, tries, load]);
 
   async function start(body) {
     const started = await api.startPurchase(body);
@@ -497,7 +547,7 @@ export default function MyClubs({ step, purchaseId, email }) {
     intro: `The clubs you're Club Manager of, and what's been paid to Site Builder for them.${selling ? ` Club plans: ${price}. You can pay for the next year up to 60 days early.` : ""}`,
     band: {
       site: {},
-      note: clubsNote(clubs, selling, toPay, noPlan),
+      note: clubsNote(clubs, selling, toPay, noPlan, notPaid),
       actions: selling && <a className="home-band-button solid" href={`${MY_CLUBS}/buy`}>+ Buy a club</a>,
       below: (
         <BandTabs label="My Clubs" value={tab} onChange={setTab}
@@ -520,7 +570,12 @@ export default function MyClubs({ step, purchaseId, email }) {
       <ScreenBar name="My Clubs" role="Club Manager" />
       <main className="club-section">
         {step === "pay" ? <Checkout key={purchaseId} purchaseId={purchaseId} /> : null}
-        {step === "pay" ? null : <MyClubsTab t={{ data, error, tab, shared, clubRows, clubPager, selling, price, plans, busy, renew, change: setChanging, open, paidRows, paidPager, setReceipt, setEntityOpen, email }} />}
+        {step === "club" ? (
+          <ManagedClub key={purchaseId} siteId={purchaseId} club={clubs.find((c) => c.site_id === purchaseId)} selling={selling}
+            bundle={(data?.bundles || []).find((b) => b.purchase_id === clubs.find((c) => c.site_id === purchaseId)?.bundle_id)}
+            onRenew={renew} onChange={setChanging} onAdd={setAdding} onStart={start} onOpen={open} onReceipt={setReceipt} />
+        ) : null}
+        {step === "pay" || step === "club" ? null : <MyClubsTab t={{ data, error, tab, shared, clubRows, clubPager, selling, price, plans, busy, renew, change: setChanging, open, paidRows, paidPager, setReceipt, setEntityOpen, email }} />}
       </main>
       {step === "buy" && selling ? <BuyClub plans={plans} kinds={data?.entity_kinds || ENTITY_KINDS} mine={data?.entities} start={start} /> : null}
       {bundle ? (

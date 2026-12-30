@@ -1,7 +1,7 @@
 // Buying clubs (sites/purchases.py): on while a plan is on sale (Platform ›
 // Plans). The app reads what's for sale once, before it draws (main.jsx), from
 // GET /plans, which needs no sign-in; the Lambda sets what's charged.
-const MANAGER_ROUTE_RE = /^#\/manager(?:\/(buy|pay|paid)(?:\/([\w-]+))?)?$/;
+const MANAGER_ROUTE_RE = /^#\/manager(?:\/(buy|pay|paid|club)(?:\/([\w-]+))?)?$/;
 const OFFER_WAIT_MS = 4000;
 
 let offer = { plans: [], from_cents: 0 };
@@ -49,7 +49,7 @@ export function managerRoute(hash) {
 }
 
 // The ones to pay for first.
-const ORDER = ["stopped", "grace", "unpaid", "due", "paid"];
+const ORDER = ["stopped", "grace", "no_year", "unpaid", "due", "paid"];
 export const byUrgency = (clubs) => [...clubs].sort((a, b) =>
   ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || (a.paid_through || "").localeCompare(b.paid_through || "") || a.name.localeCompare(b.name));
 

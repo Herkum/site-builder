@@ -1,4 +1,5 @@
 import hashlib
+import html
 import json
 import os
 import re
@@ -81,7 +82,45 @@ def _club_data(site):
         "sponsor_levels": site.get("sponsor_levels"),
         # Registration blocks: open and closed programs, public fields only.
         "programs": common.public_programs(common.query_all(db.programs, site_id), common.query_all(db.seasons, site_id)),
+        # A Club Manager sent the address elsewhere, or put up a maintenance
+        # page (My Clubs; sites/manager.py): every page is that instead.
+        "offline": offline(site),
     }
+
+
+def offline(site):
+    """The club's `offline` setting while it applies (not taken down or
+    stopped: then nothing is served at all), else None."""
+    value = (site or {}).get("offline")
+    if not isinstance(value, dict) or site.get("takedown") or common.club_stopped(site):
+        return None
+    return {k: value.get(k, "") for k in ("mode", "url", "message")}
+
+
+OFFLINE_TITLE = "This website is currently unavailable"
+OFFLINE_TEXT = "It's down for maintenance and will be back soon."
+
+
+def offline_page(site, setting):
+    """The one page every address of the club shows while it's offline: a
+    redirect to another site (https, checked when it was set), or a
+    maintenance page. No script, nothing from blocks."""
+    name = html.escape(str(site.get("name") or "This club"))
+    logo = str(site.get("logo") or "")
+    logo_html = f'<img src="{html.escape(logo)}" alt="" width="96" height="96">' if logo.startswith("https://") else ""
+    head = ['<meta charset="utf-8">', '<meta name="viewport" content="width=device-width, initial-scale=1">', '<meta name="robots" content="noindex">',
+            f"<title>{name}</title>"]
+    if setting["mode"] == "redirect":
+        url = html.escape(setting["url"])
+        head += [f'<meta http-equiv="refresh" content="0; url={url}">', f'<link rel="canonical" href="{url}">']
+        body = f'<h1>{name}</h1><p>This website has moved.</p><p><a href="{url}">Continue to {html.escape(setting["url"])}</a></p>'
+    else:
+        message = html.escape(str(setting.get("message") or OFFLINE_TEXT)).replace("\n", "<br>")
+        body = f"<h1>{name}</h1><p><strong>{OFFLINE_TITLE}.</strong></p><p>{message}</p>"
+    style = ("body{margin:0;font-family:system-ui,-apple-system,sans-serif;color:#1f2937;background:#f8fafc}"
+             "main{max-width:560px;margin:12vh auto;padding:0 24px;text-align:center;line-height:1.5}img{border-radius:12px}a{color:#1d4ed8}")
+    return (f'<!DOCTYPE html><html lang="en"><head>{"".join(head)}<style>{style}</style></head>'
+            f"<body><main>{logo_html}{body}</main></body></html>")
 
 
 def _feed_order(schedule, news, today):
@@ -195,6 +234,8 @@ def _fingerprint(data, today):
         # Where the site lives (its own subdomain, or a folder): moving to
         # subdomains re-renders every live site on the next check.
         "address": "subdomain" if common.SITES_DOMAIN else "folder",
+        # Only when set, so other clubs' fingerprints stay as they were.
+        **({"offline": data["offline"]} if data.get("offline") else {}),
     }
     return hashlib.sha256(json.dumps(shown, sort_keys=True, cls=common.DecimalEncoder).encode()).hexdigest()
 
@@ -234,15 +275,17 @@ def _write_site(site, pages, data, now):
     )
     written = set()
     # Club pages, album pages (photos/<album_id>/), and legal pages
-    # (legal/<key>/). Link and divider pages write nothing.
+    # (legal/<key>/). Link and divider pages write nothing. Offline: each
+    # of those addresses shows the redirect or maintenance page instead.
     own = [p for p in pages if not renderer.external_link(p) and p.get("divider") is not True]
+    away = offline_page(site, data["offline"]) if data.get("offline") else None
     for page in own + renderer.album_pages(data.get("albums")) + renderer.legal_pages(data.get("info")):
         path = page.get("path") or ""
         key = f"{slug}/{path}/index.html" if path else f"{slug}/index.html"
         s3.put_object(
             Bucket=common.SITES_BUCKET,
             Key=key,
-            Body=renderer.render_page(site, pages, page, ctx).encode("utf-8"),
+            Body=(away or renderer.render_page(site, pages, page, ctx)).encode("utf-8"),
             ContentType="text/html; charset=utf-8",
             # Republishing overwrites the same keys, so viewers must
             # revalidate rather than keep a stale copy (cheap 304 via ETag).
@@ -306,19 +349,40 @@ def _commit(site, pages, slot, data, now):
     published_at = common.now_ms()
     db.sites.update_item(
         Key={"site_id": site_id},
-        UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp, snapshot_key = :slot, publish_recovery = :done",
+        UpdateExpression="SET published_at = :now, published_site = :site, published_fingerprint = :fp, snapshot_key = :slot, publish_recovery = :done "
+                         "REMOVE offline_written",
         ExpressionAttributeValues={
             ":now": published_at, ":slot": slot, ":done": "",
             ":site": {f: site[f] for f in SITE_SNAPSHOT_FIELDS if f in site},
             ":fp": _fingerprint(data, now.date().isoformat()),
         },
     )
-    return common.json_response(200, {"url": common.site_url(site["slug"], common.live_domain(site)), "published_at": published_at})
+    return common.json_response(200, {"url": common.site_url(site["slug"], common.live_domain(site)), "published_at": published_at,
+                                      # Published, but visitors see the redirect or maintenance page until it's back on.
+                                      **({"offline": data["offline"]["mode"]} if data.get("offline") else {})})
+
+
+def _offline_unpublished(site):
+    """A club never published (or unpublished) still answers at its address
+    while offline: just the home page. Back on, that page goes."""
+    key, setting = f"{site['slug']}/index.html", offline(site)
+    if setting:
+        s3.put_object(Bucket=common.SITES_BUCKET, Key=key, Body=offline_page(site, setting).encode("utf-8"),
+                      ContentType="text/html; charset=utf-8", CacheControl="no-cache")
+        db.sites.update_item(Key={"site_id": site["site_id"]}, UpdateExpression="SET offline_written = :t", ExpressionAttributeValues={":t": True})
+        return "offline"
+    if site.get("offline_written"):
+        _delete_keys(_existing_keys(f"{site['slug']}/"))
+        db.sites.update_item(Key={"site_id": site["site_id"]}, UpdateExpression="REMOVE offline_written")
+        return "online"
+    return "not published"
 
 
 def _refresh(site):
-    if not site or "published_at" not in site:
+    if not site:
         return "not published"
+    if "published_at" not in site:
+        return _offline_unpublished(site)
     pending = site.get("publish_recovery")
     if isinstance(pending, dict):
         pages = common.query_all(db.published_pages, pending["slot"], ConsistentRead=True)

@@ -160,11 +160,13 @@ def _grant(site_id, row, manager, actor):
     row.pop("role", None)
     row["name"] = row.get("name") or manager.get("name") or ""
     db.staff.put_item(Item=row)
+    common.log_roles(site_id, row["email"], roles, row["roles"], actor, "Organization's Club Managers")
     return True
 
 
-def _revoke(site_id, row):
+def _revoke(site_id, row, actor=""):
     """No longer Club Manager there, nor Admin; other roles stay."""
+    common.log_roles(site_id, row["email"], common.staff_roles(row), common.staff_roles(row) - GIVES, actor, "Organization's Club Managers")
     roles = common.staff_roles(row) - GIVES
     if roles:
         row["roles"] = sorted(roles, key=common.ROLES.index)
@@ -183,7 +185,7 @@ def sync_club(site_id, entity, actor=""):
         _grant(site_id, rows.get(email), manager, actor or entity.get("updated_by") or "")
     for email, row in rows.items():
         if email not in wanted and "club_manager" in common.staff_roles(row):
-            _revoke(site_id, row)
+            _revoke(site_id, row, actor)
 
 
 def place(site, entity, actor=""):
@@ -256,7 +258,7 @@ def remove_manager(entity_id, email, actor):
     for club in clubs_of(entity_id):
         row = db.staff.get_item(Key={"site_id": club["site_id"], "email": email}).get("Item")
         if row and "club_manager" in common.staff_roles(row):
-            _revoke(club["site_id"], row)
+            _revoke(club["site_id"], row, actor)
     return entity
 
 

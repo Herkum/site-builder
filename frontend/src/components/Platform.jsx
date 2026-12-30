@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ACTIONS, CLUB_STATUS, RETENTION_LABELS, WORKSPACES, api, formatDate, lastFirst, logout, perClub, planSummary, toCents, toDollars, todayIso } from "../common.js";
+import { ACTIONS, CLUB_STATUS, addsText, RETENTION_LABELS, WORKSPACES, api, formatDate, lastFirst, logout, perClub, planSummary, toCents, toDollars, todayIso } from "../common.js";
 import { BandTabs, IconButton, Modal, NoteIcon, RecordSection, ScreenBar, some, usePages } from "./ui.js";
 import { EntityManagers } from "./EntityManagers.jsx";
 
@@ -10,7 +10,7 @@ const day = (ms) => (ms ? new Date(Number(ms)).toLocaleDateString(undefined, { y
 // (it can't publish until then), take a site down (unpublished, publishing
 // refused; the club's admins get the reason), or restore it. Club Managers
 // belong to the entity (Platform › Entities): Club Manager and Admin of all its clubs.
-const TABS = { clubs: "home", entities: "shield", plans: "layout", codes: "tag", purchases: "card" };
+const TABS = { clubs: "home", entities: "shield", plans: "layout", addons: "plus", codes: "tag", purchases: "card" };
 const dollars = (cents) => `$${(Number(cents || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // A reason, then an action (a refund, canceling a subscription): the person
@@ -81,10 +81,12 @@ function MarkPaid({ purchase, busy, error, onSave, onClose }) {
 // /platform/grants): every club bought or renewed, newest first, with
 // refunds, and free set-ups ("grants": one club each, no payment).
 // "New club · 3 clubs · Team", "2 more clubs · Team"
-const purchaseWhat = (p) => `${p.kind === "more" ? `${p.add_clubs} more clubs` : p.kind === "change" ? `Plan change from ${p.from_plan?.name || "?"}` : PURCHASE_KIND[p.kind] || p.kind}${p.clubs > 1 ? ` · ${p.clubs} clubs` : ""}${
+const purchaseWhat = (p) => `${p.kind === "more" ? `${p.add_clubs} more clubs` : p.kind === "change" ? `Plan change from ${p.from_plan?.name || "?"}`
+  : p.kind === "addon" ? `${p.quantity || 1} × ${p.addon?.name || "add-on"}` : PURCHASE_KIND[p.kind] || p.kind}${p.clubs > 1 ? ` · ${p.clubs} clubs` : ""}${
   p.plan?.name ? ` · ${p.plan.name}` : ""}`;
 function refundText(r) {
   if (r.kind === "change") return `${r.club}'s move from the ${r.from_plan?.name} plan, by ${r.email}. It goes back to the ${r.from_plan?.name} plan; its paid year stays.`;
+  if (r.kind === "addon") return `${r.quantity || 1} × ${r.addon?.name} for ${r.club}, by ${r.email}. It comes off the club.`;
   if (r.kind === "more") return `${r.add_clubs} more clubs for ${r.club}'s bundle, by ${r.email}. The bundle loses those places (not clubs already set up).`;
   return `${r.club}'s ${r.kind === "year" ? "renewal" : "purchase"} by ${r.email}. The year it paid for is taken back if it's the club's latest.`;
 }
@@ -145,7 +147,8 @@ function Purchases({ shared, band, words, setError, error }) {
           { label: "Club", lead: true, render: (p) => <span className="game-name"><strong>{p.club || "—"}</strong></span> },
           { label: "Buyer", render: (p) => <span className="clip">{p.email}</span> },
           { label: "What", render: (p) => <span className="one-line">{purchaseWhat(p)}</span> },
-          { label: "Paid", render: (p) => <span className="one-line">{day(p.paid_at || p.created_at)}</span> },
+          { label: "Paid", render: (p) => (p.paid_at || p.kind === "grant" ? <span className="one-line">{day(p.paid_at || p.created_at)}</span>
+            : <span className="one-line muted" title={`Started ${day(p.created_at)}`}>Not yet</span>) },
           { label: "Year", render: (p) => <span className="one-line">{p.starts && p.through ? `${p.starts} – ${p.through}` : "—"}</span> },
           { label: "Amount", num: true, render: (p) => dollars(p.amount_cents) },
           { label: "Status", render: purchaseStatus },
@@ -272,10 +275,12 @@ function Plans({ shared, band, words, setError }) {
     api.getPlatformPlans().then(setData, (e) => setError(e.message));
   }, [setError]);
   const plans = (data?.plans || []).filter((p) => !words || [p.name, p.description].join(" ").toLowerCase().includes(words));
-  const onSale = (data?.plans || []).filter((p) => p.active).length;
+  const onSale = (data?.plans || []).filter((p) => p.on_sale).length;
   async function save(values, plan) {
     const saved = await api.savePlan(planBody(values), plan?.plan_id);
-    setData((d) => ({ ...d, plans: plan ? d.plans.map((p) => (p.plan_id === saved.plan_id ? saved : p)) : [...d.plans, saved] }));
+    setData((d) => ({ ...d, plans: plan ? d.plans.map((p) => (p.plan_id === saved.plan_id ? { ...p, ...saved } : p)) : [...d.plans, saved] }));
+    // The saved row has no on_sale or sold: the list works them out.
+    api.getPlatformPlans().then(setData, () => null);
   }
   // Dragging a row puts it where it was dropped: buyers see plans in this order.
   async function move(dragged, target) {
@@ -411,6 +416,69 @@ function Codes({ shared, band, words, setError }) {
         { label: "Works on", render: (c) => <span className="clip">{(APPLIES.find(([k]) => k === c.applies) || APPLIES[0])[1]}{c.plan_ids?.length ? ` · ${c.plan_ids.map(planName).join(", ")}` : ""}</span> },
         { label: "Used", num: true, render: (c) => (c.max_uses ? `${c.uses || 0} of ${c.max_uses}` : String(c.uses || 0)) },
         { label: "Status", render: (c) => <span className={live(c) ? "pill pill-live" : "pill"}>{live(c) ? "Usable" : c.active ? "Not today" : "Off"}</span> },
+      ]}
+    />
+  );
+}
+
+// Platform › Add-ons (sites/addons.py): extras a club buys on top of its
+// plan, for the rest of its year, renewed with it while still sold.
+function addonFields(adds) {
+  return [
+    { name: "name", label: "Name", type: "text", half: true, placeholder: "e.g. More album space" },
+    { name: "price", label: "Price ($ a year)", type: "text", half: true, placeholder: "50",
+      hint: "Bought during the year: this × the days left / 365. Renews with the club's year." },
+    ...Object.entries(adds).map(([key, label]) => ({ name: `add_${key}`, label: `Adds (${label})`, type: "number", half: true, min: 0, hint: "0: none." })),
+    { name: "active", label: "On sale", type: "select", half: true, options: [["on", "Yes"], ["", "No, turned off"]] },
+    { name: "approval", label: "Needs approval", type: "select", half: true, options: [["", "No"], ["on", "Yes: you approve each purchase"]] },
+    { name: "description", label: "Description (buyers see it)", type: "textarea" },
+  ];
+}
+
+function Addons({ shared, band, words, setError }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    api.getPlatformAddons().then(setData, (e) => setError(e.message));
+  }, [setError]);
+  const labels = data?.adds || {};
+  const shown = (data?.addons || []).filter((a) => !words || [a.name, a.description].join(" ").toLowerCase().includes(words));
+  async function save(values, addon) {
+    const body = {
+      name: values.name, description: values.description, price_cents: toCents(values.price, "Price"), active: values.active === "on",
+      approval: values.approval === "on", adds: Object.fromEntries(Object.keys(labels).map((k) => [k, Number(values[`add_${k}`] || 0)])),
+    };
+    const saved = await api.saveAddon(body, addon?.addon_id);
+    setData((d) => ({ ...d, addons: addon ? d.addons.map((a) => (a.addon_id === saved.addon_id ? saved : a)) : [...d.addons, saved] }));
+  }
+  return (
+    <RecordSection
+      {...shared}
+      canAdd={!!data}
+      canEdit={() => true}
+      title="Add-ons"
+      intro="Extras a club's Club Managers buy on top of its plan, such as more album space or families. Bought for the rest of the club's paid year, then renewed with it at the price then, while on sale. They add to the plan's limits (not to one with no limit). Turned off, never deleted."
+      band={band(data ? `${some((data.addons || []).filter((a) => a.active).length, "add-on")} on sale.` : "Loading…")}
+      listTitle="Add-ons"
+      addLabel="Add-on"
+      items={shown}
+      rowKey={(a) => a.addon_id}
+      rowClass={(a) => (a.active ? "" : "past")}
+      emptyText={!data ? "Loading…" : words ? "No add-ons match." : "No add-ons yet."}
+      fields={() => addonFields(labels)}
+      newRecord={{ name: "", price: "", active: "on", approval: "", description: "", ...Object.fromEntries(Object.keys(labels).map((k) => [`add_${k}`, ""])) }}
+      toForm={(a) => (a.addon_id ? { ...a, price: toDollars(a.price_cents), active: a.active ? "on" : "", approval: a.approval ? "on" : "",
+        ...Object.fromEntries(Object.keys(labels).map((k) => [`add_${k}`, String(a.adds?.[k] || "")])) } : a)}
+      onSave={save}
+      columns={[
+        { label: "Add-on", lead: true, render: (a) => <span className="game-name"><strong>{a.name}</strong>{a.description ? <NoteIcon text={a.description} /> : null}</span> },
+        { label: "Price", num: true, render: (a) => `${dollars(a.price_cents)}/yr` },
+        { label: "Adds", render: (a) => <span className="clip">{addsText(a.adds, labels)}</span> },
+        { label: "Status", render: (a) => (
+          <span className="game-name">
+            <span className={a.active ? "pill pill-live" : "pill"}>{a.active ? "On sale" : "Off"}</span>
+            {a.approval ? <span className="pill pill-warn" title="Purchases wait for your approval">Approval</span> : null}
+          </span>
+        ) },
       ]}
     />
   );
@@ -577,7 +645,7 @@ function PlaceClub({ club, entities, kinds, busy, error, onSave, onClose }) {
   );
 }
 
-const PURCHASE_KIND = { club: "New club", year: "Another year", more: "More clubs", change: "Plan change", grant: "Free set-up" };
+const PURCHASE_KIND = { club: "New club", year: "Another year", more: "More clubs", change: "Plan change", addon: "Add-on", grant: "Free set-up" };
 const CODE_STATE = { active: "pill pill-live", "used up": "pill", ended: "pill", "not started": "pill pill-warn", off: "pill", gone: "pill" };
 
 // One club: entity, plan or bundle, paid year, Club Managers, purchases, codes.
@@ -644,15 +712,21 @@ function ClubDetail({ club, entities, kinds, onClose }) {
   );
 }
 
+// What waits for a Platform Admin: new clubs here, purchases in Purchases.
+function clubsNote(waiting, buying) {
+  const clubs = waiting ? `${some(waiting, "club")} waiting for approval.` : "No club waiting for approval.";
+  return buying ? `${clubs} ${some(buying, "purchase")} waiting in Purchases.` : clubs;
+}
+
 // Platform › Clubs: grouped by entity; a click opens the club's details.
 function ClubsTab({ t }) {
-  const { shared, band, waiting, rows, pager, words, entities, kinds, paying, busy, act, setError, setCanceling, setTakingDown, setPlacing, setViewing } = t;
+  const { shared, band, waiting, buying, rows, pager, words, entities, kinds, paying, busy, act, setError, setCanceling, setTakingDown, setPlacing, setViewing } = t;
   return (
     <RecordSection
       {...shared}
       title="Clubs"
       intro="Clubs by the entity that owns them; click one for its plan, purchases and codes. Approve new clubs before they can publish. Take down a site that breaks the rules: the club's admins are emailed the reason, and its data stays."
-      band={band(waiting ? `${some(waiting, "club")} waiting for approval.` : "Nothing is waiting for approval.")}
+      band={band(clubsNote(waiting, buying))}
       listTitle="All clubs"
       items={rows}
       rowKey={(c) => c.site_id}
@@ -685,19 +759,20 @@ function NotPlatformAdmin({ email }) {
   );
 }
 
-function tabCount(a, clubs, entities) {
+function tabCount(a, clubs, entities, buying) {
   if (a === "clubs") return clubs.length;
+  if (a === "purchases") return buying || undefined; // waiting for approval
   return a === "entities" ? entities.length : undefined;
 }
 
 // The band over each tab: its note and the tabs.
-function platformBand({ note, hasManagers, tab, setTab, setFilter, clubs, entities, notice }) {
+function platformBand({ note, hasManagers, tab, setTab, setFilter, clubs, entities, buying, notice }) {
   return {
     site: {},
     note,
     below: hasManagers && (
       <BandTabs label="Platform" value={tab} onChange={(t) => { setTab(t); setFilter(""); }}
-        tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, TABS[a], tabCount(a, clubs, entities)])} />
+        tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, TABS[a], tabCount(a, clubs, entities, buying)])} />
     ),
     notice: notice ? <p className="error-text" role="alert">{notice}</p> : null,
   };
@@ -749,6 +824,7 @@ export default function Platform({ email }) {
   const [tab, setTab] = useState("clubs");
   const [canceling, setCanceling] = useState(null); // a club whose subscription to cancel
   const [entities, setEntities] = useState([]);
+  const [buying, setBuying] = useState(0); // purchases waiting for approval
   const [kinds, setKinds] = useState({});
   const [placing, setPlacing] = useState(null); // a club whose entity to set
   const [viewing, setViewing] = useState(null); // a club's details
@@ -758,6 +834,7 @@ export default function Platform({ email }) {
     setClubs(d.clubs);
     setEntities(d.entities || []);
     setKinds(d.entity_kinds || {});
+    setBuying(d.purchases_waiting || 0);
   }, (e) => (e.message === "not found" ? setDenied(true) : setError(e.message))), []);
   useEffect(() => {
     void loadClubs();
@@ -799,11 +876,11 @@ export default function Platform({ email }) {
     canDelete: () => false,
     toolbar: (
       <div className="list-filters">
-        <input type="search" value={filter} placeholder={{ clubs: "Club, entity, address or person", entities: "Entity", plans: "Plan", codes: "Code, email or note" }[tab] || "Name, email or club"} aria-label="Search" onChange={(e) => setFilter(e.target.value)} />
+        <input type="search" value={filter} placeholder={{ clubs: "Club, entity, address or person", entities: "Entity", plans: "Plan", addons: "Add-on", codes: "Code, email or note" }[tab] || "Name, email or club"} aria-label="Search" onChange={(e) => setFilter(e.target.value)} />
       </div>
     ),
   };
-  const band = (note) => platformBand({ note, hasManagers, tab, setTab, setFilter, clubs, entities, notice: error && !dialogOpen ? error : "" });
+  const band = (note) => platformBand({ note, hasManagers, tab, setTab, setFilter, clubs, entities, buying, notice: error && !dialogOpen ? error : "" });
 
   return (
     <div className="dashboard">
@@ -811,10 +888,11 @@ export default function Platform({ email }) {
       <main className="club-section">
         {clubs ? null : <p className={error ? "error-text" : "muted"} role={error ? "alert" : undefined}>{error || "Loading…"}</p>}
         {clubs && tab === "clubs" ? (
-          <ClubsTab t={{ shared, band, waiting, rows, pager, words, entities, kinds, paying, busy, act, setError, setCanceling, setTakingDown, setPlacing, setViewing }} />
+          <ClubsTab t={{ shared, band, waiting, buying, rows, pager, words, entities, kinds, paying, busy, act, setError, setCanceling, setTakingDown, setPlacing, setViewing }} />
         ) : null}
         {clubs && tab === "entities" ? <Entities shared={shared} band={band} words={words} entities={entities} kinds={kinds} clubs={clubs} setEntities={setEntities} setViewing={setEntityOpen} /> : null}
         {clubs && tab === "plans" ? <Plans shared={shared} band={band} words={words} setError={setError} /> : null}
+        {clubs && tab === "addons" ? <Addons shared={shared} band={band} words={words} setError={setError} /> : null}
         {clubs && tab === "codes" ? <Codes shared={shared} band={band} words={words} setError={setError} /> : null}
         {clubs && tab === "purchases" && <Purchases shared={shared} band={band} words={words} setError={setError} error={error} />}
       </main>

@@ -737,6 +737,11 @@ page; `Platform.jsx`; `GET
 - New clubs start `approval` "pending": they build freely, but Publish
   answers 403 (`publish_blocked`) until a platform admin **Approves**
   (`approved_at`/`_by`). Clubs from before have no `approval` (approved).
+  A **bought club whose purchase a Platform Admin approved** (its plan's
+  approval, or marked paid by check or cash) is approved with it (decided
+  2026-12-29; `_approved` in purchases.py, `paid` in `_new_club`,
+  `approved_by` "purchase <id>"), so it never waits twice. A card payment
+  no one approved still waits (a test card costs nothing).
 - **Take down** (a reason, emailed to the club's admins): sets `takedown`
   `{at, by, reason}`, unpublishes (async `{"unpublish": site_id}` to the
   publish Lambda) and refuses Publish until **Restore**. Data stays.
@@ -949,6 +954,54 @@ main.jsx). With one on sale:
   (`email` + `purchase_id`; index `by_site`, so **every Club Manager of a
   club sees its purchases, waiting ones and bundles** in My Clubs, with who
   paid: `_for_club`, decided 2026-12-29).
+- **One club in My Clubs** (decided and built 2026-12-29; `#/manager/club/<site_id>`,
+  `ManagedClub.jsx`; `GET /manager/clubs/{site_id}`, `sites/manager.py`, its
+  Club Managers from the Staff row and Platform Admins): the plan with what
+  it includes (its add-ons added), **how much of each limit it uses** (a bar;
+  "near" from `USAGE_NEAR`, 80%, and "full"), **every purchase for it** (a
+  bundle's clubs' too), **when it renews and why** (`renewalLines` in
+  manager.js words the `renewal` fields: renewing opens, grace, stopped,
+  deletion, canceled, plan off sale, bundle, clean-up, the price with
+  add-ons), what can be bought for it now (Change plan, Add clubs, add-ons),
+  its **web address** (the link, subdomain, own domain and its DNS record,
+  what the plan allows) and its **Admins and Club Managers with every change
+  to anyone's roles** (`common.log_roles`: AuditLog rows in the club's own
+  `<site_id>#roles` partition, written by Edit Access, entities' Club
+  Managers and buying; access turned off or on too; archived and deleted
+  with the club). My Clubs' Address column links to the live site.
+- **The website sent elsewhere, or a maintenance page** (decided and built
+  2026-12-29; `PUT /manager/clubs/{site_id}/website` `{offline: {mode
+  redirect + url | maintenance + message}}` or `{offline: null}`; Sites
+  `offline` `{mode, url, message, at, by}`): its Club Managers, for when the
+  built site has a problem or the club's site lives elsewhere. The publish
+  Lambda writes **one page at every address it would write** (`offline_page`:
+  a `<meta http-equiv="refresh">` to an https address that isn't the club's
+  own, or "This website is currently unavailable" with the message; no
+  script, noindex), on publish and refresh alike (`_club_data`'s `offline`,
+  in the fingerprint only when set). Publishing still works; turning it off
+  re-renders the club's pages. A club never published gets just its home
+  page (`offline_written`). Not while taken down or stopped. Admins and Web
+  Builders are emailed. Addresses S3 doesn't have still 404.
+- **Add-ons** (decided and built 2026-12-29; Platform › Add-ons,
+  `sites/addons.py`, the ClubAddons table): fixed extras on top of a plan, a
+  yearly price and what each adds (`ADDON_ADDS`: GB of album space,
+  families, teams; `approval` as for plans). A paid club's Club Managers buy
+  one (`POST /purchases` `{site_id, addon_id, quantity}`, kind `addon`, 1-20)
+  for the rest of the year (price × quantity × days left / 365, at least $1;
+  no codes; re-checked that the year hasn't moved when paid). The club keeps
+  it in Sites `addons` (keyed by the purchase: `{addon_id, name, adds,
+  quantity, through}`); `common.plan_limits` adds the live ones (`through`
+  covering `paid_through`) to the plan's limits, never to one with no limit
+  (`with_addons`; the too-big check too). **Renewing takes them along** at
+  today's price while still sold (the purchase's `addons` lines, extended
+  when paid); one not sold any more ends with its year. A refund takes it off.
+- **Near the plan's limits** (decided and built 2026-12-29): Home's Needs
+  you lists each limit at 80% or full (`plan_check.current.near`), and the
+  daily run (`manager.limits_daily`, in `subscriptions_daily`) emails the
+  Club Managers once at "near" and once at "full" (`limit_notices`
+  {what: level} on the site; dropping back lets it warn again). It lists
+  album space in S3 for each club with a storage limit, so it gets slower
+  with many clubs (a stored count would fix that).
 - **Only Platform Admins move a club to another organization** (Platform ›
   Clubs, `action` "entity"; decided 2026-12-29): never its Club Managers.
 - **When a year ends** (`subscription_state` in common.py; decided
@@ -1104,7 +1157,9 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo`, `info`
   (Club Info, also `nonprofit`, `ein`, `file_retention_days`),
   `send_lists`, `billing_settings`, `approval`/`approved_*`, `takedown`, `entity_id` (ClubEntities), `bundle` (its bundle purchase), `plan_cleanup`,
-  `paid_through` (a bought club's paid year), `subscription_canceled`
+  `paid_through` (a bought club's paid year), `addons` (add-ons bought,
+  by purchase), `offline` (redirect or maintenance page; `offline_written`),
+  `limit_notices`, `subscription_canceled`
   `{at, by, reason}`, `stopped_at`, `notices` (subscription emails sent),
   `created_*`/`updated_at`/`published_at`, `theme`: `primary`/
   `background`/`text`; optional `secondary`, `surface`, `on_primary`
@@ -1383,6 +1438,10 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   20: `{email, name, added_at, added_by}`; unset = from before, filled from
   its clubs on first read), created/updated at/by. Platform-wide; clubs name
   theirs (Sites `entity_id`). Losing Club Manager takes Admin with it.
+- **ClubAddons** - `addon_id` (12 hex). `name`, `description`, `price_cents`
+  (yearly), `active`, `approval`, `adds` (`ADDON_ADDS` keys), created/updated
+  at/by. Platform-wide; turned off, never deleted. Clubs keep a copy (Sites
+  `addons`).
 - **ClubCodes** - `code` (uppercase). `email`, `kind` percent/amount,
   `percent` or `amount_cents`, `starts`/`ends`, `applies`, `plan_ids` ([] =
   any), `max_uses`, `uses`, `active`, `note`, created/updated at/by.
@@ -1401,7 +1460,7 @@ The **media** Lambda has no routes (EventBridge).
 | Route | Lambda | Who |
 | --- | --- | --- |
 | `GET/POST /sites` | sites | any user (their clubs with `roles`/`family_roles`; create, up to 3) |
-| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs and a plan change: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
+| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
 | `GET /platform/clubs`, `GET/PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore, cancel or resume a subscription, entity; GET one: its purchases and codes) |
 | `POST /platform/entities`, `PUT/DELETE /platform/entities/{entity_id}` | sites | platform admins (who owns clubs) |
 | `POST /platform/entities/{entity_id}/managers`, `DELETE .../managers/{email}` | sites | platform admins (an entity's Club Managers: Club Manager and Admin of all its clubs) |
@@ -1410,6 +1469,8 @@ The **media** Lambda has no routes (EventBridge).
 | `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | sites | platform admins (the plans clubs buy, and their order) |
 | `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
+| `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | sites | platform admins (add-ons clubs buy on top of their plan) |
+| `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website` | sites | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
 | `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, site builder (look only); DELETE admin |
 | `PUT/DELETE .../domain`, `POST .../domain/check` | sites | admin (the website on a domain the club owns; domains.py) |
 | `POST .../domain/search`, `POST .../domain/register` | sites | admin (a domain we register for the club; domain_buy.py) |

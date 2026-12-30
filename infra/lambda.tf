@@ -138,6 +138,7 @@ locals {
         # Buying clubs (purchases.py).
         CLUB_PURCHASES_TABLE_NAME = aws_dynamodb_table.club_purchases.name
         CLUB_PLANS_TABLE_NAME     = aws_dynamodb_table.club_plans.name
+        CLUB_ADDONS_TABLE_NAME    = aws_dynamodb_table.club_addons.name
         CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
         CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
         PAYMENT_PROVIDER          = var.payment_provider
@@ -198,6 +199,12 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.club_plans.arn
+        },
+        # Add-ons clubs buy on top of their plan (Platform › Add-ons; addons.py). No DeleteItem.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
+          Resource = aws_dynamodb_table.club_addons.arn
         },
         # Discount codes for buying a club (Platform › Codes; codes.py). No DeleteItem.
         {

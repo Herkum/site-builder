@@ -238,6 +238,12 @@ export function planRows(check) {
     else rows.push({ key: "plan-ready", title: `The club fits the ${check.wanted.name} plan now`, detail: "Its Club Manager can renew on it in My Clubs" });
   }
   if (check.current) over(check.current, "No new ones until the club is under its plan");
+  // Near or at a limit (not over): before it stops new ones.
+  for (const n of check.current?.near || []) {
+    const used = n.what === "storage_gb" ? Number(n.used).toLocaleString(undefined, { maximumFractionDigits: 1 }) : n.used;
+    rows.push({ key: `plan-near-${n.what}`, title: `${used} of ${n.limit} ${n.label}${n.level === "full" ? ": full" : ""}`,
+      detail: n.level === "full" ? `Nothing new until there's room; its Club Manager can buy more in My Clubs` : `Near the ${check.current.name} plan's limit; its Club Manager can buy more in My Clubs` });
+  }
   return rows;
 }
 

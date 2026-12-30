@@ -70,6 +70,9 @@ export const CLUB_STATUS = {
   // Never bought (a club from before plans, or a free set-up): it works, with
   // no plan's limits; its Club Managers can put it on a plan.
   unpaid: ["No plan yet", "pill"],
+  // A plan put on it (a Platform Admin, not a purchase) with no year paid:
+  // it works with the plan's limits; paying gives it its first year.
+  no_year: ["Not paid yet", "pill pill-warn"],
 };
 
 // --- People and roles ---

@@ -54,6 +54,8 @@ def _set_access(site_id, email, disabled, caller):
             for field in ("disabled", "disabled_at", "disabled_by"):
                 member.pop(field, None)
         db.staff.put_item(Item=member)
+        roles = common.staff_roles(member)
+        common.log_roles(site_id, email, roles, roles, caller, "Edit Access", "disabled" if disabled else "enabled")
         common.refresh_site(site_id)  # disabled staff leave the Contact block
     return 200, {"email": email, "disabled": disabled, "staff": member}
 
@@ -223,6 +225,7 @@ def add(req):
         # Their access was disabled: adding them as staff doesn't undo that.
         member.update(disabled=True, disabled_at=block.get("disabled_at"), disabled_by=block.get("disabled_by"))
     db.staff.put_item(Item=member)
+    common.log_roles(req.site_id, email, [], roles, req.email, "Edit Access")
     common.refresh_site(req.site_id)
     if not block:
         _invite(req.site, member)
@@ -246,6 +249,7 @@ def update(req):
     body = _allowed_change(req, member)
     if member is None:
         raise common.NotFound()
+    before = common.staff_roles(member)
     if "roles" in body or "role" in body:
         had = member.get("roles") if isinstance(member.get("roles"), list) else [member.get("role")]
         roles, error = _parse_roles(body, adding="scorekeeper" not in had)
@@ -259,6 +263,7 @@ def update(req):
         member.pop("role", None)
     _apply_profile(member, body)
     db.staff.put_item(Item=member)
+    common.log_roles(req.site_id, member["email"], before, common.staff_roles(member), req.email, "Edit Access")
     _unassign_from_teams(req.site_id, member["email"], common.staff_roles(member))
     common.refresh_site(req.site_id)
     return 200, member
@@ -273,6 +278,7 @@ def remove(req):
     if "admin" in common.staff_roles(member) and _admin_count(req.site_id) <= 1:
         raise common.Bad("A club needs at least one admin.")
     db.staff.delete_item(Key={"site_id": req.site_id, "email": member["email"]})
+    common.log_roles(req.site_id, member["email"], common.staff_roles(member), [], req.email, "Edit Access")
     _unassign_from_teams(req.site_id, member["email"])
     common.refresh_site(req.site_id)
     return 204, {}

@@ -82,6 +82,15 @@ def stored(value):
     raise TypeError(f"Unsupported type {type(value)} for value {value!r}")
 
 
+# Some of DynamoDB's reserved words (the whole list is ~570): an
+# UpdateExpression naming one bare fails in AWS, so the fake fails too.
+RESERVED = {"OFFLINE", "STATUS", "NAME", "DATE", "TIME", "COUNT", "DATA", "VALUE", "VALUES", "KEY",
+            "SIZE", "ORDER", "COMMENT", "SOURCE", "USER", "LEVEL", "LIMIT", "ROLE", "ROLES", "TTL",
+            "ACTION", "TYPE", "YEAR", "MONTH", "DAY", "HOUR", "STATE", "TIMESTAMP", "URL", "OWNER",
+            "GROUP", "BY", "AT", "TO", "FROM", "TOTAL", "PERCENT",
+            "SECTION", "TEXT", "TITLE", "KIND", "REFERENCE", "METHOD", "PLAN", "LOCATION", "MODE"}
+
+
 class FakeTable:
     def __init__(self, name, keys):
         self.name, self.keys, self.items = name, keys, {}
@@ -110,8 +119,14 @@ class FakeTable:
             if " OR " in term:
                 return any(holds(t) for t in term.split(" OR "))
             if term.startswith(("attribute_exists(", "attribute_not_exists(")):
-                field = (names or {}).get(term[term.index("(") + 1:-1], term[term.index("(") + 1:-1])
-                return (field in item) == term.startswith("attribute_exists(")
+                here, found = item, True  # a path (addons.#k) too
+                for part in term[term.index("(") + 1:-1].split("."):
+                    part = (names or {}).get(part, part)
+                    if not isinstance(here, dict) or part not in here:
+                        found = False
+                        break
+                    here = here[part]
+                return found == term.startswith("attribute_exists(")
             if " < " in term:
                 field, placeholder = term.split(" < ")
                 return field in item and item[field] < values[placeholder]
@@ -138,6 +153,9 @@ class FakeTable:
     def update_item(self, Key, UpdateExpression, ExpressionAttributeValues=None, ExpressionAttributeNames=None,
                     ConditionExpression=None):
         # Handles "SET a = :x, b = :y" and "REMOVE a, b" (a may be a #name).
+        bare = set(re.findall(r"(?<![#:\w])([A-Za-z_]\w*)", re.sub(r"\w+\(", "(", UpdateExpression)))
+        if bad := {w for w in bare if w.upper() in RESERVED}:
+            raise AssertionError(f"DynamoDB reserved word in UpdateExpression: {sorted(bad)}")
         self._check(self.items.get(self._key(Key)), ConditionExpression, ExpressionAttributeNames, ExpressionAttributeValues)
         item = self.items[self._key(Key)]
         names = ExpressionAttributeNames or {}
@@ -152,13 +170,20 @@ class FakeTable:
                     for part in parents:  # a nested map path, which must exist
                         target = target[part]
                     append = re.fullmatch(r"list_append\(if_not_exists\((\w+), (:\w+)\), (:\w+)\)", placeholder)
+                    missing = re.fullmatch(r"if_not_exists\((\w+), (:\w+)\)", placeholder)
                     if append:
                         target[leaf] = item.get(append[1], values[append[2]]) + values[append[3]]
+                    elif missing:
+                        target[leaf] = item.get(missing[1], values[missing[2]])
                     else:
                         target[leaf] = values[placeholder]
             else:
                 for field in body.split(", "):
-                    item.pop(names.get(field, field), None)
+                    *parents, leaf = [names.get(part, part) for part in field.split(".")]
+                    target = item
+                    for part in parents:
+                        target = target.get(part, {})
+                    target.pop(leaf, None)
 
     def scan(self, **kwargs):
         # FilterExpression is ignored; callers re-check what they need.
@@ -341,6 +366,7 @@ TABLE_KEYS = {
     "Carts": ("site_id", "email"),
     "ClubPurchases": ("email", "purchase_id"),
     "ClubPlans": ("plan_id",),
+    "ClubAddons": ("addon_id",),
     "ClubCodes": ("code",),
     "ClubEntities": ("entity_id",),
     "Signups": ("site_id", "sheet_id"),
@@ -439,6 +465,7 @@ def install_fakes():
             "CARTS_TABLE_NAME": "Carts",
             "CLUB_PURCHASES_TABLE_NAME": "ClubPurchases",
             "CLUB_PLANS_TABLE_NAME": "ClubPlans",
+            "CLUB_ADDONS_TABLE_NAME": "ClubAddons",
             "CLUB_CODES_TABLE_NAME": "ClubCodes",
             "CLUB_ENTITIES_TABLE_NAME": "ClubEntities",
             "SIGNUPS_TABLE_NAME": "Signups",
@@ -732,11 +759,13 @@ class HandlerTest(unittest.TestCase):
         self.s3.put_object = put
         logged = len([k for k in self.tables["AuditLog"].items if k[0] == sid])
         self.assertGreater(logged, 5)
+        roles_logged = len([k for k in self.tables["AuditLog"].items if k[0] == sid + "#roles"])
+        self.assertGreater(roles_logged, 0)  # the club's creator, the staff added
         self.assertEqual(call(self.sites, "DELETE", site_id=sid)[0], 204)
         # The audit log is archived (gzipped JSON Lines) with who deleted the club.
         [key] = [k for k in self.s3.objects if k.startswith(f"archives/{sid}/audit-")]
         rows = [json.loads(line) for line in gzip.decompress(self.s3.objects.pop(key)).decode().splitlines()]
-        self.assertEqual(len(rows), logged + 1)
+        self.assertEqual(len(rows), logged + roles_logged + 1)
         self.assertEqual((rows[-1]["actor"], rows[-1]["club"]["slug"]), (ALICE, "my-club"))
         self.assertEqual(self.s3.objects, {})
         self.assertEqual(self.s3.versions, {})  # every version of every player file
@@ -1277,7 +1306,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(call(self.news, "POST", site_id=sid, body={"date": "2026-12-01"}), (400, {"error": "Give it a title."}))
         self.assertEqual(call(self.news, "POST", user=BOB, site_id=sid, body={})[0], 404)  # not on the staff
         self.assertEqual(self.news.handler({"monthly_fees": True}, None)["statusCode"], 400)  # no such job
-        logged = [r for r in self.tables["AuditLog"].items.values() if r["route"] == "POST /sites/{site_id}/news"]
+        logged = [r for r in self.tables["AuditLog"].items.values() if r.get("route") == "POST /sites/{site_id}/news"]
         self.assertEqual(len(logged), 1)
         self.assertEqual(logged[0]["fields"], ["date", "title"])
         with self.assertRaises(TypeError):  # who is required

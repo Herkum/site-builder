@@ -122,12 +122,14 @@ export default function Dashboard({ email, registering }) {
   const [error, setError] = useState("");
   const [siteId, setSiteId] = useState(lastClub);
   const [platform, setPlatform] = useState(false);
+  const [manager, setManager] = useState(false);
   useEffect(() => {
     // Platform admins get a link to approve clubs and take sites down.
     api.listSitesAndMe().then(
       (me) => {
         setSites(me.clubs);
         setPlatform(me.platform_admin === true);
+        setManager(me.club_manager === true);
       },
       (e) => setError(e.message)
     );
@@ -143,7 +145,7 @@ export default function Dashboard({ email, registering }) {
 
   return (
     <div className="dashboard">
-      <TopBar site={site} sites={sites} platform={platform} email={email} onChoose={choose} />
+      <TopBar site={site} sites={sites} platform={platform} manager={manager} email={email} onChoose={choose} />
 
       <main>
         {site ? <ClubHome key={site.site_id} site={site} email={email} /> : null}
@@ -152,7 +154,15 @@ export default function Dashboard({ email, registering }) {
           <div className="home-inner home-body">
             {error ? <p className="error-text" role="alert">{error}</p> : null}
             {!sites && !error && <p className="muted">Loading…</p>}
-            {sites && sites.length === 0 && (
+            {sites && sites.length === 0 && manager ? (
+              // A Club Manager whose organization has no club yet.
+              <div className="empty-state">
+                <h1>No clubs yet</h1>
+                <p>You're a Club Manager. Your organization's clubs show here once one is bought or set up.</p>
+                <a className="btn btn-primary" href={MY_CLUBS}>Open My Clubs</a>
+              </div>
+            ) : null}
+            {sites && sites.length === 0 && !manager && (
               <div className="empty-state">
                 <h1>No clubs linked yet</h1>
                 {platform ? <a className="btn btn-primary" href="#/platform">Open Platform</a> : null}

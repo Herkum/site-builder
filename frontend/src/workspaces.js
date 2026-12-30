@@ -15,6 +15,7 @@ export const ACTIONS = {
   clubs: { label: "Clubs", description: "Every club: approve new ones, take a site down or restore it (Platform Admins)." },
   entities: { label: "Entities", description: "Who owns clubs: businesses, schools and non-profits, each with its clubs and their Club Managers (Platform Admins)." },
   plans: { label: "Plans", description: "What clubs can buy: each plan's price and what it includes (Platform Admins)." },
+  addons: { label: "Add-ons", description: "Extras a club buys on top of its plan, such as more album space (Platform Admins)." },
   codes: { label: "Codes", description: "Discount codes for buying or renewing a club: one email each, between two dates (Platform Admins)." },
   purchases: { label: "Purchases", description: "Every club bought or renewed, refunds, and letting someone set up a club free (Platform Admins)." },
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
@@ -65,7 +66,7 @@ export const WORKSPACES = {
     slug: "platform",
     label: "Platform Admin",
     description: "Every club, its Club Managers, the plans clubs buy, and their purchases.",
-    actions: ["clubs", "entities", "plans", "codes", "purchases"],
+    actions: ["clubs", "entities", "plans", "addons", "codes", "purchases"],
   },
   admin: {
     slug: "admin",

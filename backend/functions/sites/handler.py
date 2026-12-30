@@ -10,10 +10,12 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+import addons
 import codes
 import domain_buy
 import domains
 import entities
+import manager
 import plans
 import purchases
 import common
@@ -488,7 +490,9 @@ def _list_clubs(email, me=False):
             clubs.append({**public, "roles": [], **access})
     clubs.sort(key=lambda s: s.get("updated_at") or 0, reverse=True)
     if me:
-        return common.json_response(200, {"clubs": clubs, "platform_admin": email in common.platform_admins()})
+        # `club_manager`: My Clubs, also for one whose entity has no club yet.
+        manager = any("club_manager" in (c.get("roles") or []) for c in clubs) or bool(entities.managed_by(email))
+        return common.json_response(200, {"clubs": clubs, "platform_admin": email in common.platform_admins(), "club_manager": manager})
     return common.json_response(200, clubs)
 
 
@@ -554,8 +558,9 @@ def _create_club(email, body):
     return common.json_response(201, made)
 
 
-def _new_club(site_id, email, name, slug, zone, theme=None, roles=("admin",)):
-    """Makes a club whose address is already held. Returns all of it."""
+def _new_club(site_id, email, name, slug, zone, theme=None, roles=("admin",), paid=None):
+    """Makes a club whose address is already held. Returns all of it.
+    `paid`: a purchase a Platform Admin approved (the club is approved with it)."""
     now, admins, roles = common.now_ms(), common.platform_admins(), list(roles)
     site = {
         "site_id": site_id,
@@ -571,12 +576,17 @@ def _new_club(site_id, email, name, slug, zone, theme=None, roles=("admin",)):
     }
     # With platform admins set, a new club builds freely but publishes only
     # once one approves it (publish_blocked).
-    if admins and email not in admins:
+    # A club whose purchase a Platform Admin approved is approved with it
+    # (decided 2026-12-29), so it never waits twice.
+    if paid:
+        site.update(approved_at=now, approved_by=f"purchase {paid}")
+    elif admins and email not in admins:
         site["approval"] = "pending"
     member = {"site_id": site_id, "email": email, "roles": roles, "name": "", "added_at": now, "added_by": email}
     pages = _club_template(site_id, name, slug)
     # The site last: without it there's no club yet (a purchase tries again).
     db.staff.put_item(Item=member)
+    common.log_roles(site_id, email, [], roles, email, "Bought the club" if "club_manager" in roles else "Created the club")
     with db.pages.batch_writer() as batch:
         for page in pages:
             batch.put_item(Item=page)
@@ -703,7 +713,8 @@ def _archive_audit(site, actor):
     the deletion doesn't remove it; kept until someone deletes it by hand)."""
     site_id = site["site_id"]
     now = datetime.now(timezone.utc)
-    rows = common.query_all(db.audit, site_id)
+    # Role changes (common.log_roles) too, in their own partition.
+    rows = common.query_all(db.audit, site_id) + common.query_all(db.audit, site_id + common.ROLE_LOG)
     rows.append({"site_id": site_id, "log_id": f"{now.isoformat(timespec='milliseconds')}#deleted", "at": int(now.timestamp() * 1000),
                  "actor": actor, "function": "sites", "route": "DELETE /sites/{site_id}", "method": "DELETE",
                  "targets": {}, "fields": [], "status": 204,
@@ -762,6 +773,10 @@ def _delete_club(site, actor=""):
         with table.batch_writer() as batch:
             for item in common.query_all(table, site_id):
                 batch.delete_item(Key={"site_id": site_id, sort_key: item[sort_key]})
+    roles_log = site_id + common.ROLE_LOG
+    with db.audit.batch_writer() as batch:
+        for item in common.query_all(db.audit, roles_log):
+            batch.delete_item(Key={"site_id": roles_log, "log_id": item["log_id"]})
     alternate = site_id + "#alternate"
     with db.published_pages.batch_writer() as batch:
         for page in common.query_all(db.published_pages, alternate, ConsistentRead=True):
@@ -811,8 +826,13 @@ def subscriptions_daily(event):
     """The daily subscription check (EventBridge), and own domains: delete
     released ones, re-check those waiting for DNS."""
     done = purchases.daily(_scan, _unpublish, _delete_club)
+    done = done if isinstance(done, dict) else {"subscriptions": done}
+    try:  # clubs near their plan's limits: their Club Managers are told
+        done["limits"] = manager.limits_daily(_scan)
+    except Exception as error:  # noqa: BLE001 - subscriptions are done
+        print(f"limits daily: {error}")
     try:
-        return {**(done if isinstance(done, dict) else {"subscriptions": done}), "domains": domains.daily(_scan)}
+        return {**done, "domains": domains.daily(_scan)}
     except Exception as error:  # subscriptions are done: report, don't fail them
         print(f"domains daily: {error}")
         return done
@@ -838,7 +858,9 @@ def platform_clubs(req):
             staff.setdefault(m["site_id"], []).append(m)
     clubs = [_platform_club(s, staff.get(s["site_id"], [])) for s in sites]
     clubs.sort(key=lambda s: (s.get("approval") != "pending", -(s.get("created_at") or 0)))
-    return 200, {"clubs": clubs, "entities": entities.all_entities(), "entity_kinds": common.ENTITY_KINDS}
+    # Purchases waiting for a Platform Admin (Purchases), so Clubs can say so.
+    waiting = sum(1 for p in _scan(db.club_purchases) if p.get("status") == "pending")
+    return 200, {"clubs": clubs, "entities": entities.all_entities(), "entity_kinds": common.ENTITY_KINDS, "purchases_waiting": waiting}
 
 
 @api.route("GET /platform/clubs/{site_id}", who=_platform_admin)
@@ -1014,6 +1036,21 @@ def order_plans(req):
     return 200, plans.reorder(req.body, req.email)
 
 
+@api.route("GET /platform/addons", who=_platform_admin)
+def platform_addons(req):
+    return 200, addons.overview()
+
+
+@api.route("POST /platform/addons", who=_platform_admin)
+def create_addon(req):
+    return 201, addons.create(req.body, req.email)
+
+
+@api.route("PUT /platform/addons/{addon_id}", who=_platform_admin)
+def update_addon(req):
+    return 200, addons.update(req.params["addon_id"], req.body, req.email)
+
+
 @api.route("POST /platform/grants", who=_platform_admin)
 def grant(req):
     """Lets someone set up a club free."""
@@ -1056,6 +1093,28 @@ def pay_purchase(req):
     return purchases.pay(req.email, req.params["purchase_id"], req.body, _new_club)
 
 
+# --- one club in My Clubs (manager.py) ---
+
+
+def _club_manager(req):
+    """`who`: the club's Club Managers, from the Staff row itself (so a
+    stopped club still opens), and Platform Admins."""
+    site = common.club_exists(req)
+    if not manager.may_manage(req.email, site):
+        raise common.NotFound()
+    return site
+
+
+@api.route("GET /manager/clubs/{site_id}", who=_club_manager)
+def managed_club(req):
+    return 200, manager.detail(req.site)
+
+
+@api.route("PUT /manager/clubs/{site_id}/website", who=_club_manager)
+def club_website(req):
+    return manager.set_offline(req.site, req.body, req.email)
+
+
 # --- clubs ---
 
 
@@ -1087,11 +1146,14 @@ def _plan_check(site):
     current, wanted = site.get("plan"), site.get("plan_cleanup")
     if not current and not wanted:
         return None
-    limits = {name: {**common.PLAN_LIMITS, **p.get("limits", {})} for name, p in (("current", current), ("wanted", wanted)) if p}
+    limits = {name: common.with_addons({**common.PLAN_LIMITS, **p.get("limits", {})}, site)
+              for name, p in (("current", current), ("wanted", wanted)) if p}
     usage = common.plan_usage(site, s3 if common.needs_storage(*limits.values()) else None)
     out = {name: {"plan_id": p.get("plan_id"), "name": p.get("name"), "over": common.over_plan(limits[name], usage)}
            for name, p in (("current", current), ("wanted", wanted)) if p}
-    if not wanted and not out["current"]["over"]:
+    if current:  # near or at a limit (not over): Needs you says so before it's full
+        out["current"]["near"] = [r for r in common.usage_levels(limits["current"], usage) if r["level"] and r["used"] <= r["limit"]]
+    if not wanted and not out["current"]["over"] and not out["current"]["near"]:
         return None
     return {**out, "usage": usage}
 

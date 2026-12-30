@@ -144,6 +144,12 @@ PLAN_LIMITS = {
     # recorded, not built yet.
     "own_domain": "",
 }
+# What an add-on can add to a club's plan (Platform › Add-ons; sites/addons.py).
+ADDON_ADDS = {"storage_gb": "GB of album space", "families": "families", "teams": "teams"}
+# My Clubs and Home warn when a club uses this much of a plan's limit.
+USAGE_NEAR = 0.8
+# Role changes' own AuditLog partition: "<site_id>#roles" (common.log_roles).
+ROLE_LOG = "#roles"
 # How a plan's club gets its own domain: one it already owns (a DNS record
 # at its registrar), one we register for it (the yearly fee in the plan's
 # price), or the buyer picks.

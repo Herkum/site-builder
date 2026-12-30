@@ -82,7 +82,7 @@ function WebsiteLink({ club }) {
 
 // `sites`: the person's clubs, null while they load. `task` (screens, not
 // Home): { name, role }, what's open, beside a Home button.
-export function TopBar({ site, sites, platform, email, onChoose, task }) {
+export function TopBar({ site, sites, platform, manager, email, onChoose, task }) {
   const mine = sites?.find((s) => s.site_id === site?.site_id);
   const staffRole = mine && rolesOf(mine)[0];
   return (
@@ -115,7 +115,7 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
           }
         >
           {staffRole ? <a href={workspaceHref(site.site_id, staffRole, "profile")}>My Staff Profile</a> : null}
-          {clubPriceCents() > 0 && sites?.some((s) => rolesOf(s).includes("club_manager")) && <a href={MY_CLUBS}>My Clubs</a>}
+          {clubPriceCents() > 0 && (manager || sites?.some((s) => rolesOf(s).includes("club_manager"))) && <a href={MY_CLUBS}>My Clubs</a>}
           {platform ? <a href="#/platform">Platform</a> : null}
           <button type="button" onClick={logout}>Sign out</button>
           </Menu>
@@ -131,15 +131,17 @@ export function TopBar({ site, sites, platform, email, onChoose, task }) {
 export function ScreenBar({ site, name, role }) {
   const [sites, setSites] = useState(null);
   const [platform, setPlatform] = useState(false);
+  const [manager, setManager] = useState(false);
   useEffect(() => {
     api.listSitesAndMe().then((me) => {
       setSites(me.clubs);
       setPlatform(me.platform_admin === true);
+      setManager(me.club_manager === true);
     }, () => {});
   }, []);
   function choose(id) {
     rememberClub(id);
     window.location.hash = "#/";
   }
-  return <TopBar site={site} sites={sites} platform={platform} email={currentEmail()} onChoose={choose} task={{ name, role }} />;
+  return <TopBar site={site} sites={sites} platform={platform} manager={manager} email={currentEmail()} onChoose={choose} task={{ name, role }} />;
 }

@@ -7,6 +7,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+import addons
 import codes
 import common
 import entities
@@ -34,7 +35,7 @@ APPROVED_MS = 14 * 24 * 3600 * 1000  # an approved purchase waits this long to b
 OFFLINE_METHODS = {"check": "Check", "cash": "Cash"}
 VIEW = ("purchase_id", "kind", "club", "slug", "site_id", "amount_cents", "status", "created_at", "paid_at", "last4", "starts", "through",
         "refund", "plan", "needs_approval", "approved_at", "decline", "method", "reference", "discount", "bundle_site_ids", "entity",
-        "clubs", "add_clubs", "email", "from_plan")
+        "clubs", "add_clubs", "email", "from_plan", "provider", "addon", "quantity", "addons")
 
 
 def on_sale():
@@ -69,7 +70,7 @@ def _plan_for(body, offered, site=None):
 
 
 def _public_plan(plan):
-    return {k: plan[k] for k in ("plan_id", "name", "description", "price_cents", "limits") if k in plan}
+    return {k: plan[k] for k in ("plan_id", "name", "description", "price_cents", "limits", "approval") if k in plan}
 
 
 def real_money():
@@ -92,10 +93,11 @@ def _days_left(site):
 
 
 def _status(site):
-    """unpaid, paid, due (renew soon), grace (ended, still works), stopped."""
+    """unpaid (no plan, never bought), no_year (a plan, never paid for),
+    paid, due (renew soon), grace (ended, still works), stopped."""
     state, days = common.subscription_state(site)
     if state is None:
-        return "unpaid"
+        return "no_year" if site.get("plan") else "unpaid"
     if state == "paid":
         return "due" if -days <= DUE_DAYS else "paid"
     return "grace" if state == "grace" else "stopped"
@@ -272,25 +274,34 @@ def _extend(site_id, row, site):
     return None
 
 
+def _approved(row):
+    """The purchase id when a Platform Admin approved it (or marked it paid by
+    check or cash): its club needs no approval of its own. A card payment
+    nobody looked at still waits (decided 2026-12-29: a test card costs
+    nothing)."""
+    return row["purchase_id"] if row.get("approved_at") or row.get("paid_by") else None
+
+
 def _finish(row, new_club):
     """Gives the club (every club of a bundle) what was paid for, once."""
     if row["status"] != "paid" or row.get("done"):
         return
-    if row["kind"] == "more":
-        _finish_more(row)
-        return
-    if row["kind"] == "change":
-        _finish_change(row)
+    during_year = {"more": _finish_more, "change": _finish_change, "addon": _finish_addon}.get(row["kind"])
+    if during_year:
+        during_year(row)
         return
     site_id, bought = row["site_id"], row["kind"] == "club"
     site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
     if bought and not site:
-        site = new_club(site_id, row["email"], row["club"], row["slug"], row["timezone"], roles=["admin", "club_manager"])["site"]
+        site = new_club(site_id, row["email"], row["club"], row["slug"], row["timezone"], roles=["admin", "club_manager"],
+                        paid=_approved(row))["site"]
     # `paid_purchase`: this purchase's year is already on the club. The plan
     # bought goes on the club with the year (its limits from then on).
     year = _extend(site_id, row, site)
     if year:
         _set(row, starts=year[0], through=year[1])
+    if row.get("addons") and row.get("through"):  # add-ons renewed with the year
+        addons.renew(row, row["through"])
     for other in row.get("bundle_site_ids") or []:  # the bundle's other clubs, renewed with it
         if other != site_id:
             _extend(other, row, db.sites.get_item(Key={"site_id": other}).get("Item"))
@@ -398,7 +409,7 @@ def add_club(email, purchase_id, body, check_new, new_club):
         if _conflict(e):
             return common.json_response(409, {"error": "The bundle just changed. Reload the page and try again."})
         raise
-    made = new_club(site_id, email, new["name"], new["slug"], new["timezone"], roles=["admin", "club_manager"])
+    made = new_club(site_id, email, new["name"], new["slug"], new["timezone"], roles=["admin", "club_manager"], paid=_approved(row))
     fields = {"paid_through": first["paid_through"], "bundle": {"email": row["email"], "purchase_id": row["purchase_id"]},
               **{k: first[k] for k in ("plan", "paid_purchase", "entity_id") if k in first}}
     db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in fields),
@@ -432,7 +443,13 @@ def overview(email, new_club):
         return found.get(ref, (None, []))
 
     prices = {}  # each plan's price today, read once
-    clubs = [{**{k: s.get(k) for k in ("site_id", "name", "slug", "paid_through", "plan", "entity_id") if k in s}, "status": _status(s), "payable": _payable(s),
+    sold = addons.offered()
+    clubs = [{**{k: s.get(k) for k in ("site_id", "name", "slug", "paid_through", "plan", "entity_id", "published_at") if k in s},
+              # The address visitors use (its own domain once live), and whether it's sent elsewhere.
+              "url": common.site_url(s["slug"], common.live_domain(s)), "offline": (s.get("offline") or {}).get("mode", ""),
+              "status": _status(s), "payable": _payable(s),
+              # What renewing adds for the clubs' add-ons (a bundle: all its clubs').
+              "addons_cents": sum(line["cents"] for line in addons.renewal_lines(bundle_of(s)[1] or [s], sold)),
               **_bundle_size(*bundle_of(s)), "changes": _change_options(s, *bundle_of(s), offered, prices)} for s in managed]
     # Their own purchases, and every one of the clubs they manage (another
     # Club Manager's of the same entity too).
@@ -498,13 +515,13 @@ def _renewal_checks(site, plan, what, email):
 
 def start(email, body, check_new):
     """Opens a checkout for a new club, or another year of one they manage."""
+    if body.get("addon_id"):  # also for a club whose plan isn't sold any more
+        return _start_addon(email, body)
     offered = on_sale()
     if not offered:
         return common.json_response(400, {"error": "Buying a club isn't turned on."})
-    if body.get("add_clubs") is not None:
-        return _start_more(email, body, offered)
-    if body.get("change_plan"):
-        return _start_change(email, body, offered)
+    if body.get("add_clubs") is not None or body.get("change_plan"):
+        return (_start_more if body.get("add_clubs") is not None else _start_change)(email, body, offered)
     if body.get("site_id"):
         site_id = str(body["site_id"])
         # The Staff row itself, not staff_member(): a stopped club lets no one
@@ -543,9 +560,12 @@ def start(email, body, check_new):
     off, why = codes.discount(body.get("code"), email, plan, what["kind"], price)
     if why:
         return common.json_response(400, {"error": why})
+    # Another year takes the clubs' add-ons along, at today's prices (no code on them).
+    lines = addons.renewal_lines([db.sites.get_item(Key={"site_id": i}).get("Item") or {} for i in what.get("bundle_site_ids") or [site["site_id"]]]
+                                 ) if site else []
     row = {"email": email, "purchase_id": str(uuid.uuid4()), "status": "open", "created_at": common.now_ms(),
-           "amount_cents": price - (off["cents"] if off else 0), "provider": provider().name, **what,
-           "plan": plans.snapshot(plan), **({"discount": off} if off else {})}
+           "amount_cents": price - (off["cents"] if off else 0) + sum(line["cents"] for line in lines), "provider": provider().name, **what,
+           "plan": plans.snapshot(plan), **({"discount": off} if off else {}), **({"addons": lines} if lines else {})}
     if plan.get("approval"):
         return _ask_approval(row)
     db.club_purchases.put_item(Item=row)
@@ -783,7 +803,63 @@ def _refund_took(row):
         return f"{row['club']} is back on the {row['from_plan']['name']} plan; its paid year stays."
     if row["kind"] == "more":
         return "The clubs it added were taken back (not those set up)."
+    if row["kind"] == "addon":
+        return f"{row['addon']['name']} was taken off {row['club']}."
     return "The year it paid for was taken back."
+
+
+# --- Add-ons (addons.py): bought for one club, for the rest of its year ---
+
+def _start_addon(email, body):
+    """An add-on for a paid club: its Club Managers, at its yearly price x
+    the days left / 365 (at least $1; no codes)."""
+    if not provider():
+        return common.json_response(400, {"error": "Buying isn't turned on."})
+    site = db.sites.get_item(Key={"site_id": str(body.get("site_id") or "")}).get("Item")
+    if not site or not _manages(email, site):
+        return common.json_response(404, {"error": "not found"})
+    addon = addons.get(body.get("addon_id"))
+    if not addon or not addon.get("active"):
+        return common.json_response(400, {"error": "That add-on isn't sold any more."})
+    if site.get("subscription_canceled"):
+        return common.json_response(409, {"error": f"Site Builder canceled {site['name']}'s subscription. Reply to its email to ask about it."})
+    if not site.get("plan") or common.subscription_state(site)[0] != "paid" or (_days_left(site) or 0) < 1:
+        return common.json_response(409, {"error": f"Add-ons go on a paid year: renew {site['name']} first."})
+    if not addons.useful(addon, site):
+        return common.json_response(409, {"error": f"{site['name']}'s plan has no limit on what {addon['name']} adds."})
+    sent = str(body.get("quantity") if body.get("quantity") is not None else "1").strip()
+    if not sent.isdigit() or not 1 <= int(sent) <= addons.MAX_QUANTITY:
+        return common.json_response(400, {"error": f"Buy 1 to {addons.MAX_QUANTITY}."})
+    quantity = int(sent)
+    row = {"email": email, "purchase_id": str(uuid.uuid4()), "status": "open", "created_at": common.now_ms(), "kind": "addon",
+           "club": site["name"], "slug": site["slug"], "site_id": site["site_id"], "through": site["paid_through"],
+           "addon": addons.snapshot(addon), "quantity": quantity, "plan": site["plan"],
+           "amount_cents": addons.rest_of_year(addon, quantity, _days_left(site)), "provider": provider().name}
+    if addon.get("approval"):
+        return _ask_approval(row)
+    db.club_purchases.put_item(Item=row)
+    return common.json_response(201, {"purchase_id": row["purchase_id"], "url": provider().club_checkout_url(row["purchase_id"])})
+
+
+def _addon_still_ok(row):
+    """Why an add-on can't be paid for now, else "": the club's year moved
+    since it was priced."""
+    site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
+    if not site:
+        return "This club was deleted."
+    if site.get("paid_through") != row["through"]:
+        return f"{row['club']}'s paid year changed since this was started. Start again."
+    return ""
+
+
+def _finish_addon(row):
+    addons.add_to_club(row)
+    _set(row, done=True)
+    how = f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+    test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
+    common.send_email([row["email"]], f"Receipt: {row['addon']['name']} for {row['club']}",
+                      f"${int(row['amount_cents']) / 100:,.2f} for {addons.what_text(row)} through {row['through']} ({how}). "
+                      f"It renews with the club's year.\n\nYour clubs: {common.app_link('#/manager')}{test}")
 
 
 def _ask_approval(row):
@@ -794,7 +870,8 @@ def _ask_approval(row):
         return common.json_response(409, {"error": f"The address '{row['slug']}' is already taken."})
     db.club_purchases.put_item(Item=row)
     what = {"club": f"a new club, {row['club']} (/{row['slug']}/)", "more": f"{row.get('add_clubs')} more clubs for {row['club']}'s bundle",
-            "change": f"to move {row['club']} from the {(row.get('from_plan') or {}).get('name', 'its')} plan for the rest of its year"
+            "change": f"to move {row['club']} from the {(row.get('from_plan') or {}).get('name', 'its')} plan for the rest of its year",
+            "addon": f"{addons.what_text(row) if row.get('addon') else 'an add-on'} for {row['club']} for the rest of its year"
             }.get(row["kind"], f"another year of {row['club']}")
     common.send_email(sorted(common.platform_admins()), f"Club purchase to approve: {row['club']}",
                f"{row['email']} wants {what} on the {row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}.\n\n"
@@ -827,6 +904,9 @@ def _pay(row, card, new_club):
                 why = why and why + " You weren't charged."
             elif row["kind"] == "change":
                 why = _change_still_ok(row)
+                why = why and why + " You weren't charged."
+            elif row["kind"] == "addon":
+                why = _addon_still_ok(row)
                 why = why and why + " You weren't charged."
             elif not _take_address(row):
                 why = f"Someone just took the address '{row['slug']}'. You weren't charged: start again with another one."
@@ -961,6 +1041,11 @@ def _waiting(email, purchase_id):
 
 
 def _year_still_payable(row):
+    if row["kind"] == "addon":
+        why = _addon_still_ok(row)
+        if why:
+            raise common.Conflict(why)
+        return
     if row["kind"] == "change":
         why = _change_still_ok(row)
         if why:
@@ -981,7 +1066,7 @@ def _too_big(site, plan):
     if the plan's limits shrank: no new families or teams past them."""
     if plan["plan_id"] == (site.get("plan") or {}).get("plan_id"):
         return []
-    limits = {**common.PLAN_LIMITS, **plan.get("limits", {})}
+    limits = common.with_addons({**common.PLAN_LIMITS, **plan.get("limits", {})}, site)
     s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"]) if common.needs_storage(limits) else None
     return common.over_plan(limits, common.plan_usage(site, s3))
 
@@ -1083,6 +1168,8 @@ def refund(email, purchase_id, body, actor):
     _set(row, refund={"at": common.now_ms(), "by": actor, "reason": reason, "amount_cents": int(row["amount_cents"])})
     if row["kind"] == "change":  # back on the plan it left; the year stays
         _undo_change(row)
+    if row["kind"] == "addon":
+        addons.remove_from_club(row)
     if row["kind"] == "more":  # the places it added go, not those already set up
         bundle = _get(row["bundle_of"]["email"], row["bundle_of"]["purchase_id"])
         if bundle:

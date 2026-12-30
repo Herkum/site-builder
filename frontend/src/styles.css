@@ -7132,6 +7132,89 @@ th[aria-sort="descending"] .th-sort-arrow {
   margin: 0;
 }
 
+/* My Clubs › one club (ManagedClub.jsx): sections, each a heading with its buttons. */
+.managed-club {
+  max-width: 980px;
+  margin: 0 auto;
+}
+.managed-section {
+  margin: 0 0 16px;
+  padding: 16px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.managed-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 8px;
+}
+.managed-section-head :is(h2, h3, h4) {
+  margin: 0;
+}
+.managed-section h4 {
+  margin: 16px 0 8px;
+  font-size: var(--fs-base);
+}
+.managed-actions,
+.option-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.managed-lines,
+.managed-buy {
+  margin: 0;
+  padding-left: 18px;
+}
+.managed-buy {
+  list-style: none;
+  padding: 0;
+}
+.managed-lines li,
+.managed-buy li {
+  margin: 0 0 6px;
+}
+.managed-offline .field {
+  margin-top: 12px;
+}
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+/* How much of a plan's limit a club uses. */
+.usage-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.usage-bar {
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  background: var(--subtle);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.usage-near > span {
+  background: var(--warn);
+}
+.usage-full > span {
+  background: var(--danger);
+}
+
 /* Buy a club: organization (one of theirs, or a new one and its type), side by side. */
 .plan-entity {
   display: grid;

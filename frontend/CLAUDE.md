@@ -219,7 +219,13 @@ keeps the table in its box by shortening `.clip` text and row names;
   organization is Platform › Clubs only). Every Club Manager of a club sees
   its bundles and payments (Paid by names another's); each of a bundle's
   clubs says "Renew bundle"; a club never bought says "No plan yet" and
-  "Choose a plan"; only who started a checkout sees Pay now. Buy a club and Register a
+  "Choose a plan" (one given a plan by hand with no paid year, `no_year`:
+  "Not paid yet" and "Pay for a year"); only who started a checkout sees Pay now.
+  A row opens the club's own page (`ManagedClub.jsx`, `#/manager/club/<id>`;
+  words in `manager.js`): plan and usage bars, renewal and why, buying for it
+  (add-ons: `BuyAddon`), purchases, web address with the redirect or
+  maintenance page (`Offline`), and its Admins history. The Address column
+  links to the live site. Buy a club and Register a
   new club pick one of theirs or name a new one (`EntityPicker`); off while no plan is on sale (`clubPriceCents`/
   `plansOnSale` in `buying.js`, from `GET /plans` before the app draws). A stopped
   club (the club list's `stopped`) shows only a notice on Home (`StoppedClub`).
@@ -235,7 +241,7 @@ keeps the table in its box by shortening `.clip` text and row names;
   `planTotal`, `planPrice`; My Clubs' `ClubCount` picks how many, `AddClubs`
   adds some during the year, `ChangePlan` moves to a pricier plan for the
   rest of the year from the club's `changes`),
-  Codes (discount codes), Purchases (approve, decline, paid by check or
+  Add-ons (`Addons`: what each adds, its yearly price), Codes (discount codes), Purchases (approve, decline, paid by check or
   cash, refund, Free set-up). My Clubs' buy form and Renew pick a plan
   (`PlanChoice`) and take a code (`CodeInput`); `waiting` purchases show
   in a notice.

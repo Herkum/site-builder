@@ -210,6 +210,14 @@ export const api = {
   orderPlans: (planIds) => apiFetch("/platform/plan-order", { method: "PUT", body: { plan_ids: planIds } }),
   // The plan's album space a club uses (uploads Lambda): {used_bytes, limit_bytes}.
   getStorage: (siteId) => apiFetch(`/sites/${siteId}/storage`),
+  // Add-ons clubs buy on top of their plan (sites/addons.py): {addons, adds}.
+  getPlatformAddons: () => apiFetch("/platform/addons"),
+  saveAddon: (body, addonId) => apiFetch(addonId ? `/platform/addons/${encodeURIComponent(addonId)}` : "/platform/addons",
+    { method: addonId ? "PUT" : "POST", body }),
+  // One club in My Clubs (sites/manager.py), and its website sent elsewhere
+  // or on a maintenance page ({offline: {mode, url, message}} or {offline: null}).
+  getManagedClub: (siteId) => apiFetch(`/manager/clubs/${encodeURIComponent(siteId)}`),
+  setClubWebsite: (siteId, offline) => apiFetch(`/manager/clubs/${encodeURIComponent(siteId)}/website`, { method: "PUT", body: { offline } }),
   // Discount codes for buying a club (sites/codes.py).
   getPlatformCodes: () => apiFetch("/platform/codes"),
   saveCode: (body, code) => apiFetch(code ? `/platform/codes/${encodeURIComponent(code)}` : "/platform/codes",
