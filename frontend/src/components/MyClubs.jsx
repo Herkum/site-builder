@@ -37,7 +37,7 @@ function Checkout({ purchaseId }) {
   if (purchase.status === "pending" || purchase.status === "declined") {
     return (
       <div className="empty-state">
-        <p>{purchase.status === "pending" ? `${purchase.club} is waiting for Site Builder's approval. You'll be emailed when you can pay.` : `Site Builder didn't approve ${purchase.club}: ${purchase.decline?.reason || ""}`}</p>
+        <p>{purchase.status === "pending" ? `${purchase.club} is waiting for Team Manager's approval. You'll be emailed when you can pay.` : `Team Manager didn't approve ${purchase.club}: ${purchase.decline?.reason || ""}`}</p>
         <a className="btn" href={MY_CLUBS}>Back to My Clubs</a>
       </div>
     );
@@ -45,7 +45,7 @@ function Checkout({ purchaseId }) {
   return (
     <div className="record-section billing-checkout">
       {purchase.online?.test_mode ? <p className="billing-test-banner"><strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.</p> : null}
-      <h1>Pay Site Builder</h1>
+      <h1>Pay Team Manager</h1>
       <p className="muted">{purchase.club} (/{purchase.slug}/) · {boughtText(purchase)}</p>
       <p className="billing-checkout-amount">{dollars(purchase.amount_cents)}</p>
       {purchase.discount ? <p className="muted small">{dollars(purchase.discount.list_cents)} less {dollars(purchase.discount.cents)} (code {purchase.discount.code})</p> : null}
@@ -107,7 +107,7 @@ const countOk = (plan, clubs, atLeast = 0) => {
   return !perClub(plan) || (Number.isInteger(n) && n >= Math.max(fewest, atLeast) && n <= most);
 };
 
-// A discount code from Site Builder (Platform › Codes), typed at checkout.
+// A discount code from Team Manager (Platform › Codes), typed at checkout.
 function CodeInput({ value, onChange }) {
   return (
     <label className="field">
@@ -172,7 +172,7 @@ function buyLabel(plan, cents) {
 }
 function buyNote(plan, cents) {
   if (!plan) return "You'll be its Club Manager and Admin.";
-  const wait = plan.approval ? " Site Builder approves this plan first: nothing is charged until then, and you pay once it's approved." : "";
+  const wait = plan.approval ? " Team Manager approves this plan first: nothing is charged until then, and you pay once it's approved." : "";
   return `${priceLabel(cents)} for a year.${wait} You'll be its Club Manager and Admin.`;
 }
 
@@ -213,7 +213,7 @@ function WaitingNotice({ waiting, me }) {
       {waiting.map((w) => (
         <p key={w.purchase_id}>
           <strong>{w.club}</strong> ({w.plan?.name} plan, {dollars(w.amount_cents)}):{" "}
-          {w.status === "pending" ? "waiting for Site Builder's approval. Nothing is charged until then; you may be asked to pay by check or cash." : (
+          {w.status === "pending" ? "waiting for Team Manager's approval. Nothing is charged until then; you may be asked to pay by check or cash." : (
             w.email && w.email !== me ? `approved, waiting for ${w.email} to pay.` : <>approved. <a href={`${MY_CLUBS}/pay/${w.purchase_id}`}>Pay now</a></>
           )}
         </p>
@@ -456,7 +456,7 @@ function PurchaseReceipt({ receipt, email, onClose }) {
     // The mock provider: say so, as the payment email does.
     reference: receipt.last4 ? `ends ${receipt.last4}${receipt.provider === "mock" ? " · Test mode: no money moved" : ""}` : receipt.reference || "", amount_cents: receipt.amount_cents,
   };
-  return <ReceiptModal club="Site Builder" who={receipt.email || email} onClose={onClose} entry={entry} />;
+  return <ReceiptModal club="Team Manager" who={receipt.email || email} onClose={onClose} entry={entry} />;
 }
 
 // The open tab: clubs, organizations or payments.
@@ -544,7 +544,7 @@ export default function MyClubs({ step, purchaseId, email }) {
     canEdit: () => false,
     canDelete: () => false,
     title: "My Clubs",
-    intro: `The clubs you're Club Manager of, and what's been paid to Site Builder for them.${selling ? ` Club plans: ${price}. You can pay for the next year up to 60 days early.` : ""}`,
+    intro: `The clubs you're Club Manager of, and what's been paid to Team Manager for them.${selling ? ` Club plans: ${price}. You can pay for the next year up to 60 days early.` : ""}`,
     band: {
       site: {},
       note: clubsNote(clubs, selling, toPay, noPlan, notPaid),

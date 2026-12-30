@@ -96,6 +96,14 @@ resource "aws_cloudfront_distribution" "sites" {
   enabled = true
   comment = "${var.project_name} published sites"
 
+  # Access logs, counted into each club's visits (s3_logs.tf). Clubs' own
+  # domains (club_domains.tf, a multi-tenant distribution) aren't logged.
+  logging_config {
+    bucket          = aws_s3_bucket.logs.bucket_domain_name
+    prefix          = "sites/"
+    include_cookies = false
+  }
+
   origin {
     domain_name              = aws_s3_bucket.sites.bucket_regional_domain_name
     origin_id                = "s3-sites"

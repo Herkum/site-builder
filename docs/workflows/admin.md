@@ -24,8 +24,8 @@ Billing (read-only: changing it is Accounting's), Edit Access.
    Publish waits for a Platform Admin.
 4. **Club Info › Overview**: name, description, logo, email, phone,
    addresses, website, time zone, sport, non-profit and EIN.
-5. **Club Info**: social links, terms (the privacy and cookie policies are
-   Site Builder's), analytics IDs, how long deleted files are kept.
+5. **Club Info**: social links, terms (the privacy and cookie policies are from
+   team-manager.us), analytics IDs, how long deleted files are kept.
 6. **Payment methods** (Club Info › Payments): Venmo, PayPal, Zelle, Cash
    App, check, link, with QR codes. Admin-only.
 7. **Populate the Store** (Club Info › Store): up to 30 items with name,

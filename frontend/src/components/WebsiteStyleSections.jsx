@@ -1242,7 +1242,7 @@ export function HeaderFooter({ site, theme, setTheme, show = ["header", "menu", 
         "The footer's words and links. Default picks one that reads on the fill.",
       )}
       <div className="field">
-        <TipLabel hint="From Club Info. The footer always shows the © line and the Privacy policy and Cookie policy links (Site Builder's), and the Terms link when Club Info has terms.">Shows</TipLabel>
+        <TipLabel hint="From Club Info. The footer always shows the © line and the Privacy policy and Cookie policy links (Team Manager's), and the Terms link when Club Info has terms.">Shows</TipLabel>
         {switchField("footer_contact", "Contact email and phone")}
         {switchField("footer_socials", "Social links")}
       </div>

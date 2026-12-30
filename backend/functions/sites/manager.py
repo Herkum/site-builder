@@ -11,6 +11,7 @@ import domains
 import entities
 import plans
 import purchases
+import visits
 from common import db
 
 # One club in My Clubs (#/manager/club/<site_id>; decided and built
@@ -68,7 +69,7 @@ def _history(site, bundle):
                                                          or (r.get("status") == "open" and r.get("approved_at")))
 
     rows = sorted((r for r in found.values() if covers(r)), key=lambda r: -(r.get("paid_at") or r.get("created_at") or 0))
-    return [{**purchases._view(r), **({"approved_by": "Site Builder"} if r.get("approved_at") else {})} for r in rows]
+    return [{**purchases._view(r), **({"approved_by": "Team Manager"} if r.get("approved_at") else {})} for r in rows]
 
 
 def _renewal(site, bundle, clubs, offered):
@@ -135,8 +136,16 @@ def detail(site):
                  "entity": (entity or {}).get("name", ""), "created_at": site.get("created_at")},
         "plan": _plan(site), "usage": _usage(site), "history": _history(site, bundle),
         "renewal": _renewal(site, bundle, clubs, offered), "website": _website(site), "admins": _admins(site),
-        "buy": _buy(site, bundle, clubs, offered), "addon_adds": common.ADDON_ADDS,
+        "buy": _buy(site, bundle, clubs, offered), "addon_adds": common.ADDON_ADDS, "albums": _albums(site),
+        "visits": visits.report(site["site_id"]),
     }
+
+
+def _albums(site):
+    """Album space album by album, while the plan has albums (common.album_catalog)."""
+    if not common.plan_limits(site).get("albums", True):
+        return None
+    return common.album_catalog(site["site_id"], boto3.client("s3", region_name=os.environ["AWS_REGION"]))
 
 
 # --- The website sent elsewhere, or a maintenance page ---
@@ -173,7 +182,7 @@ def set_offline(site, body, actor):
     or maintenance + message}, or null to put the website back. The publish
     Lambda writes it on every page (a refresh); Admins are told."""
     if site.get("takedown"):
-        raise common.Conflict("Site Builder took this website down: there's nothing to redirect.")
+        raise common.Conflict("Team Manager took this website down: there's nothing to redirect.")
     if common.club_stopped(site):
         raise common.Conflict(f"{site['name']} is stopped: renew it first.")
     value, sid, name = body.get("offline"), site["site_id"], site.get("name") or "The club"
@@ -243,4 +252,4 @@ def limits_daily(scan):
 
 
 def _amount(row):
-    return f"{row['used']:,.1f}" if row["what"] == "storage_gb" else f"{int(row['used']):,}"
+    return common.space_text(row["bytes"]) if "bytes" in row else f"{int(row['used']):,}"

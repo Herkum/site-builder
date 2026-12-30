@@ -47,7 +47,7 @@ variable "amazon_client_id" {
 }
 
 variable "platform_admins" {
-  description = "Emails of Site Builder operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
+  description = "Emails of Team Manager operators: they approve new clubs (which can't publish until approved) and take sites down, at #/platform. Set in terraform.tfvars (gitignored). Empty = new clubs need no approval."
   type        = list(string)
   default     = []
 }

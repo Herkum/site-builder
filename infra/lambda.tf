@@ -42,6 +42,7 @@ locals {
     # Club websites at https://<slug>.<sites_domain>/ (sites_dns.tf); "" = off.
     SITES_DOMAIN               = var.sites_domain
     SITES_TABLE_NAME           = aws_dynamodb_table.sites.name
+    SITE_VISITS_TABLE_NAME     = aws_dynamodb_table.site_visits.name
     PAGES_TABLE_NAME           = aws_dynamodb_table.pages.name
     STAFF_TABLE_NAME           = aws_dynamodb_table.staff.name
     SEASONS_TABLE_NAME         = aws_dynamodb_table.seasons.name
@@ -144,6 +145,9 @@ locals {
         PAYMENT_PROVIDER          = var.payment_provider
         # Clubs' own domains (domains.py, club_domains.tf).
         CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
+        # Club website visits (visits.py): the sites distribution's logs.
+        LOGS_BUCKET           = aws_s3_bucket.logs.id
+        SITES_DISTRIBUTION_ID = aws_cloudfront_distribution.sites.id
       })
       statements = [
         # Clubs' own domains (domains.py): a tenant per domain on the
@@ -199,6 +203,24 @@ locals {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
           Resource = aws_dynamodb_table.club_plans.arn
+        },
+        # Club website visits (visits.py): read the sites distribution's
+        # logs, write a row a club a day.
+        {
+          Effect    = "Allow"
+          Action    = ["s3:ListBucket"]
+          Resource  = aws_s3_bucket.logs.arn
+          Condition = { StringLike = { "s3:prefix" = ["sites/*"] } }
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["s3:GetObject"]
+          Resource = "${aws_s3_bucket.logs.arn}/sites/*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:PutItem", "dynamodb:Query"]
+          Resource = aws_dynamodb_table.site_visits.arn
         },
         # Add-ons clubs buy on top of their plan (Platform › Add-ons; addons.py). No DeleteItem.
         {
@@ -1152,6 +1174,13 @@ locals {
         },
         local.access_blocks_read_statement,
         local.families_read_statement,
+        # Album space album by album (common.album_catalog): album titles,
+        # team names, team albums' titles.
+        {
+          Effect   = "Allow"
+          Action   = ["dynamodb:Query"]
+          Resource = [aws_dynamodb_table.albums.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.messages.arn]
+        },
         {
           Effect   = "Allow"
           Action   = ["s3:PutObject"]
@@ -1346,6 +1375,28 @@ resource "aws_lambda_permission" "files_purge" {
   function_name = aws_lambda_function.function["files"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.files_purge.arn
+}
+
+# Daily: count yesterday's club website visits from the sites distribution's
+# logs (sites Lambda, visits.py). CloudFront delivers logs within the hour;
+# the day before is counted again to catch late ones.
+resource "aws_cloudwatch_event_rule" "visits_daily" {
+  name                = "${var.project_name}-visits-daily"
+  schedule_expression = "cron(30 2 * * ? *)"
+}
+
+resource "aws_cloudwatch_event_target" "visits_daily" {
+  rule  = aws_cloudwatch_event_rule.visits_daily.name
+  arn   = aws_lambda_function.function["sites"].arn
+  input = jsonencode({ visits_daily = true })
+}
+
+resource "aws_lambda_permission" "visits_daily" {
+  statement_id  = "AllowVisitsDaily"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.function["sites"].function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.visits_daily.arn
 }
 
 # Daily: remind volunteers of tomorrow's sign-ups (signups Lambda).

@@ -99,7 +99,7 @@ PROTECTED_ERROR = "Only Admins grant or remove the Admin, Accounting and Team Ma
 
 MANAGER_ERROR = "A Club Manager adds and removes the club's Admins, nothing else."
 CLUB_MANAGER_ERROR = ("Club Managers belong to the club's organization: they come from buying a club, from its other Club Managers "
-                      "(My Clubs) or from Site Builder, not from Edit Access.")
+                      "(My Clubs) or from Team Manager, not from Edit Access.")
 MANAGER_ADMIN_ERROR = "Club Managers are Admins of every club of their organization: remove them as Club Manager in My Clubs instead."
 
 

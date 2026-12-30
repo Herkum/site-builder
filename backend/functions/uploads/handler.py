@@ -116,8 +116,11 @@ def upload(req):
 
 @api.route("GET /sites/{site_id}/storage", who=common.staff("content_editor"))
 def storage(req):
-    """How much of the plan's album space the club uses (Content › Photos)."""
-    return 200, common.album_space(req.site, s3)
+    """How much of the plan's album space the club uses, and each album's
+    (Content › Photos)."""
+    catalog = common.album_catalog(req.site_id, s3)
+    limit = int(common.plan_limits(req.site)["storage_gb"] or 0) * common.GB
+    return 200, {"used_bytes": catalog["total"], "limit_bytes": limit, "albums": catalog["albums"], "loose": catalog["loose"]}
 
 
 def _preview_for(site_id, email, url):

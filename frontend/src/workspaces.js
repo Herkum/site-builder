@@ -60,7 +60,7 @@ export const ACTIONS = {
 };
 
 export const WORKSPACES = {
-  // Not a club role (so not in ROLE_ORDER): runs Site Builder itself, with a
+  // Not a club role (so not in ROLE_ORDER): runs Team Manager itself, with a
   // sign-in and screen of its own, #/platform (Platform.jsx).
   platform_admin: {
     slug: "platform",
@@ -95,7 +95,7 @@ export const WORKSPACES = {
   site_builder: {
     slug: "site-builder",
     // Named for the screen it opens (Web Builder), so the screen and role
-    // share one name; the app itself is "Site Builder".
+    // share one name; the app itself is "Team Manager".
     label: "Web Builder",
     description: "The website's pages and look.",
     actions: ["pages", "messages", "profile"],

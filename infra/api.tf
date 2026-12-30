@@ -88,6 +88,7 @@ locals {
     "POST /platform/addons"                                  = "sites"
     "PUT /platform/addons/{addon_id}"                        = "sites"
     "GET /manager/clubs/{site_id}"                           = "sites"
+    "GET /sites/{site_id}/usage"                             = "sites"
     "PUT /manager/clubs/{site_id}/website"                   = "sites"
     "GET /purchases"                                         = "sites"
     "POST /purchases"                                        = "sites"

@@ -20,8 +20,8 @@ docs/architecture.md. None of this is legal advice: have counsel review.
       COPPA wording, the controller/processor split with clubs, and
       retention claims; update both copies together (the parity test
       checks them).
-- [ ] **Platform terms of service** (between Site Builder and the clubs).
-      Clubs' own terms pages exist (Club Info), as do Site Builder's
+- [ ] **Platform terms of service** (between Team Manager and the clubs).
+      Clubs' own terms pages exist (Club Info), as do Team Manager's
       privacy and cookie policies.
 - [ ] **Photo consent for minors**: player photos are public on published
       sites; no record of a parent's consent. Decide on a consent checkbox

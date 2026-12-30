@@ -163,7 +163,7 @@ def _point_dns(name, target):
     changes = [{"Action": "UPSERT", "ResourceRecordSet": {"Name": name, "Type": kind, "AliasTarget": alias}} for kind in ("A", "AAAA")]
     changes.append({"Action": "UPSERT", "ResourceRecordSet": {"Name": f"www.{name}", "Type": "CNAME", "TTL": 300,
                                                               "ResourceRecords": [{"Value": target}]}})
-    _route53().change_resource_record_sets(HostedZoneId=zone["Id"], ChangeBatch={"Comment": "Site Builder club website", "Changes": changes})
+    _route53().change_resource_record_sets(HostedZoneId=zone["Id"], ChangeBatch={"Comment": "Team Manager club website", "Changes": changes})
 
 
 def advance(site, domain):

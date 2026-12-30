@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ACTIONS, CLUB_STATUS, addsText, RETENTION_LABELS, WORKSPACES, api, formatDate, lastFirst, logout, perClub, planSummary, toCents, toDollars, todayIso } from "../common.js";
 import { BandTabs, IconButton, Modal, NoteIcon, RecordSection, ScreenBar, some, usePages } from "./ui.js";
 import { EntityManagers } from "./EntityManagers.jsx";
+import { WebsiteVisits } from "./UsagePanels.jsx";
 
 const day = (ms) => (ms ? new Date(Number(ms)).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "—");
 
@@ -515,6 +516,12 @@ function clubColumns(paying) {
       render: (c) => <PaidThrough c={c} />,
     }] : []),
     {
+      label: "Visits",
+      named: true,
+      hint: "Page views on the club's website in the last 30 days (UTC days, counted each morning). A club's own domain isn't counted yet.",
+      render: (c) => (c.visits ? <span className="one-line" title={`${c.visits.visitors.toLocaleString()} visits, through ${formatDate(c.visits.through)}`}>{c.visits.views.toLocaleString()}</span> : <span className="muted">—</span>),
+    },
+    {
       label: "Status",
       render: (c) => {
         const [label, cls] = state(c);
@@ -706,6 +713,8 @@ function ClubDetail({ club, entities, kinds, onClose }) {
               </tbody>
             </table>
           ) : <p className="muted">No codes used on this club's purchases.</p>}
+          <h3>Website visits</h3>
+          <WebsiteVisits visits={detail.visits} />
         </>
       ) : null}
     </Modal>

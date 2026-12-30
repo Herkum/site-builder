@@ -3223,23 +3223,6 @@ th[aria-sort="descending"] .th-sort-arrow {
   gap: 12px;
 }
 
-/* A non-profit's tax ID joins the last row: Non-profit, EIN, Keep deleted files. */
-.info-club .field-grid:has(> :nth-child(8)) {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-
-.info-club .field-grid:has(> :nth-child(8)) > .field {
-  grid-column: span 6;
-}
-
-.info-club .field-grid:has(> :nth-child(8)) > .field.half {
-  grid-column: span 3;
-}
-
-.info-club .field-grid:has(> :nth-child(8)) > .field.half:nth-child(n + 6) {
-  grid-column: span 2;
-}
-
 /* Three to a row. */
 .info-thirds .field-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -7242,4 +7225,37 @@ th[aria-sort="descending"] .th-sort-arrow {
   .entity-manager-add {
     grid-template-columns: 1fr;
   }
+}
+
+/* Website visits (UsagePanels.jsx): the 30-day total, a bar a day, top pages. */
+.visits {
+  display: grid;
+  gap: 10px;
+}
+.visits-summary {
+  margin: 0 0 8px;
+}
+.visits-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 64px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.visits-bar {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  height: 100%;
+}
+.visits-bar > span {
+  display: block;
+  width: 100%;
+  min-height: 1px;
+  background: var(--accent);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+.visits-bar:hover > span {
+  background: var(--accent-hover);
 }

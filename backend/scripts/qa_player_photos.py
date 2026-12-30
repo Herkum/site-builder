@@ -79,7 +79,7 @@ def main():
         if e.response["Error"]["Code"] != "ResourceNotFoundException":
             raise
         sys.exit(f"No table {table.name} in account {account} ({args.region}): "
-                 "is this the account Site Builder is deployed to? Try --profile.")
+                 "is this the account Team Manager is deployed to? Try --profile.")
     url = f"{sites_origin(args)}/{S3_KEY}"
 
     changes = []

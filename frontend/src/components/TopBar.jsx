@@ -69,7 +69,7 @@ function ClubSwitcher({ sites, site, onChoose }) {
 function WebsiteLink({ club }) {
   if (!clubRoles(club).some((r) => WORKSPACES[r]?.actions.includes("pages"))) return null;
   if (club.takedown) return <span className="home-site-status muted small" title={club.takedown.reason || ""}>Website taken down</span>;
-  if (club.approval === "pending") return <span className="home-site-status muted small" title="You can build the website now and publish it once Site Builder approves the club.">Waiting for approval</span>;
+  if (club.approval === "pending") return <span className="home-site-status muted small" title="You can build the website now and publish it once Team Manager approves the club.">Waiting for approval</span>;
   if (!club.published_at) return <span className="home-site-status muted small">Website not published yet</span>;
   const when = new Date(Number(club.published_at)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
@@ -89,8 +89,8 @@ export function TopBar({ site, sites, platform, manager, email, onChoose, task }
     <header className="home-topbar">
       <div className="home-inner">
         <div className="home-topbar-club">
-          <div className="logo-mark small" role="img" aria-label="Site Builder" />
-          {mine ? <ClubSwitcher sites={sites} site={mine} onChoose={onChoose} /> : <strong className="home-club-name">{site?.name || "Site Builder"}</strong>}
+          <div className="logo-mark small" role="img" aria-label="Team Manager" />
+          {mine ? <ClubSwitcher sites={sites} site={mine} onChoose={onChoose} /> : <strong className="home-club-name">{site?.name || "Team Manager"}</strong>}
           {task ? <>
               <a className="btn home-button" href="#/" aria-label="Home">
                 <Icon name="home" />

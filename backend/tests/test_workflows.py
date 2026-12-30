@@ -1113,8 +1113,11 @@ class TeamParentWorkflow(WorkflowTest):
         self.s3.upload_version(f"files/{self.sid}/teams/{self.tid}/messages/big.pdf", size=gb)  # message files don't count
         site_photo = f"uploads/{self.sid}/albums/{'1' * 8}-1111-1111-1111-{'1' * 12}.jpg"
         self.s3.objects[site_photo], self.s3.sizes = b"", {site_photo: gb // 2}
-        self.assertEqual(self.route("uploads", "GET", "/sites/{site_id}/storage", site_id=self.sid),
-                         (200, {"used_bytes": gb, "limit_bytes": gb}))
+        status, space = self.route("uploads", "GET", "/sites/{site_id}/storage", site_id=self.sid)
+        self.assertEqual((status, space["used_bytes"], space["limit_bytes"]), (200, gb, gb))
+        # Album by album: the team album; the website photo is in no album.
+        self.assertEqual([(a["kind"], a["title"], a["bytes"]) for a in space["albums"]], [("team", "Tournament", gb // 2)])
+        self.assertEqual(space["loose"], {"files": 1, "bytes": gb // 2})
         status, body = self.team_albums("POST", ERIN, album["album_id"], suffix="/uploads", body={"content_type": "image/jpeg"})
         self.assertEqual(status, 403)
         self.assertIn("1 GB for photo albums", body["error"])

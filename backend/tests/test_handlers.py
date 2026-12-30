@@ -54,6 +54,8 @@ class Cond(tuple):
             return isinstance(value, str) and value.startswith(self.values[0])
         if self.op == "between":
             return value is not None and self.values[0] <= value <= self.values[1]
+        if self.op == "gte":
+            return value is not None and value >= self.values[0]
         return self.attr in item
 
 
@@ -69,6 +71,9 @@ class Key:
 
     def between(self, low, high):
         return Cond("between", self.name, low, high)
+
+    def gte(self, value):
+        return Cond("gte", self.name, value)
 
     def exists(self):
         return ("exists", self.name)
@@ -289,6 +294,9 @@ class FakeS3:
     def put_object(self, Bucket, Key, Body, **kwargs):
         self.objects[Key] = Body
 
+    def get_object(self, Bucket, Key, **kwargs):
+        return {"Body": types.SimpleNamespace(read=lambda: self.objects[Key])}
+
     def upload_version(self, Key, size=100, content_type="application/pdf"):
         """What a browser's presigned POST to the files bucket does."""
         versions = self.versions.setdefault(Key, [])
@@ -367,6 +375,7 @@ TABLE_KEYS = {
     "ClubPurchases": ("email", "purchase_id"),
     "ClubPlans": ("plan_id",),
     "ClubAddons": ("addon_id",),
+    "SiteVisits": ("site_id", "day"),
     "ClubCodes": ("code",),
     "ClubEntities": ("entity_id",),
     "Signups": ("site_id", "sheet_id"),
@@ -466,6 +475,7 @@ def install_fakes():
             "CLUB_PURCHASES_TABLE_NAME": "ClubPurchases",
             "CLUB_PLANS_TABLE_NAME": "ClubPlans",
             "CLUB_ADDONS_TABLE_NAME": "ClubAddons",
+            "SITE_VISITS_TABLE_NAME": "SiteVisits",
             "CLUB_CODES_TABLE_NAME": "ClubCodes",
             "CLUB_ENTITIES_TABLE_NAME": "ClubEntities",
             "SIGNUPS_TABLE_NAME": "Signups",
@@ -594,7 +604,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
 
     def add_staff(self, sid, email, role):
-        if role == "club_manager":  # granted by buying a club or by Site Builder, not Edit Access
+        if role == "club_manager":  # granted by buying a club or by Team Manager, not Edit Access
             self.tables["Staff"].put_item(Item={"site_id": sid, "email": email, "roles": ["club_manager"], "name": ""})
             return
         status, body = call(self.staff, "POST", body={"email": email, "role": role}, site_id=sid)
@@ -1073,7 +1083,7 @@ class HandlerTest(unittest.TestCase):
     def test_club_info_legal_pages(self):
         sid, _ = self.create_club()
         put = lambda info: call(self.sites, "PUT", body={"info": info}, site_id=sid)
-        # A club's own privacy text isn't kept: every site gets Site Builder's.
+        # A club's own privacy text isn't kept: every site gets Team Manager's.
         status, site = put({"privacy": "# Ours", "terms": "x" * 40000, "email": "hello@club.org", "mailing_address": " PO Box 1 \n\n Town, ST "})
         self.assertEqual((status, "privacy" in site["info"], len(site["info"]["terms"])), (200, False, 30000))
         call(self.publish, "POST", site_id=sid)
@@ -3767,26 +3777,40 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(list(seen), [DAN.lower()])
         self.assertEqual(call(self.sites, "GET", user=BOB, site_id=sid)[1]["seen"], {})  # coaches don't get it
 
-    def test_deleted_files_erased_after_the_clubs_retention(self):
+    def test_deleted_files_and_old_versions_erased_after_a_month(self):
         sid, _team, _other, sam = self.family_club()
         pid = sam["player_id"]
+        month = 31 * 86400 * 1000
         fid = self.add_file(sid, pid)["file_id"]
         key = f"files/{sid}/{pid}/{fid}"
         self.assertEqual(call(self.files, "DELETE", site_id=sid, player_id=pid, file_id=fid)[0], 204)
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # keep forever by default
-        site = self.tables["Sites"].items[(sid,)]
-        site.setdefault("info", {})["file_retention_days"] = "30"
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # not 30 days yet
-        self.tables["PlayerFiles"].items[(sid, fid)]["deleted_at"] -= 31 * 86400 * 1000
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 1})
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 0})  # not a month yet
+        self.tables["PlayerFiles"].items[(sid, fid)]["deleted_at"] -= month
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 1, "old_versions": 0})
         self.assertNotIn(key, self.s3.versions)
         row = self.tables["PlayerFiles"].items[(sid, fid)]
         self.assertTrue(row["purged_at"])
-        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0})  # once
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 0})  # once
         self.assertIn("purged", [r["action"] for r in self.tables["FileLog"].items.values()])
         self.assertEqual(call(self.players, "DELETE", site_id=sid, player_id=pid)[0], 204)  # no live files left
-        # Club Info accepts only the listed choices.
-        self.assertEqual(call(self.sites, "PUT", body={"info": {"file_retention_days": "12"}}, site_id=sid)[0], 400)
+        # A file replaced twice: the first version goes a month after the second replaced it.
+        pid2 = next(p["player_id"] for p in self.tables["Players"].items.values() if p["site_id"] == sid and p.get("first_name") == "Jo")
+        fid2 = self.add_file(sid, pid2)["file_id"]
+        key2 = f"files/{sid}/{pid2}/{fid2}"
+        for _ in range(2):
+            self.add_file(sid, pid2, file_id=fid2)
+        row = self.tables["PlayerFiles"].items[(sid, fid2)]
+        self.assertEqual(len(row["versions"]), 3)
+        row["versions"][1]["at"] -= month  # the second replaced the first a month ago
+        self.assertEqual(self.files.handler({"purge_files": True}, None), {"purged": 0, "old_versions": 1})
+        row = self.tables["PlayerFiles"].items[(sid, fid2)]
+        self.assertEqual([v["version_id"] for v in row["versions"]], ["v2", "v3"])
+        self.assertEqual([v["VersionId"] for v in self.s3.versions[key2]], ["v2", "v3"])
+        self.assertIn("old version purged", [r["action"] for r in self.tables["FileLog"].items.values()])
+        # Club Info no longer keeps a choice: an old one is dropped on save.
+        status, saved = call(self.sites, "PUT", body={"info": {"file_retention_days": "365"}}, site_id=sid)
+        self.assertEqual(status, 200, saved)
+        self.assertNotIn("file_retention_days", self.tables["Sites"].items[(sid,)].get("info", {}))
 
     def test_platform_approval_limit_and_takedown(self):
         def platform(method, user=BOB, site_id=None, body=None):

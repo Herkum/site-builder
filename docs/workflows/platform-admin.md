@@ -2,7 +2,7 @@
 
 ![Platform Admin workflow](platform-admin.svg)
 
-**Who:** people running Site Builder itself, not a club. Listed in
+**Who:** people running Team Manager itself, not a club. Listed in
 Terraform's `platform_admins` (terraform.tfvars). **Off today**: with the
 list empty, new clubs publish without approval.
 

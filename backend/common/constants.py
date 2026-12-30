@@ -80,9 +80,11 @@ PLAYERS_GROUP_MIN_AGE = 14
 # reached, and whether they're an emergency contact.
 PREFERS = ("email", "call", "text")
 
-# Club Info `file_retention_days`: how long deleted player and family files
-# are kept before a daily run erases them for good ("" = keep forever).
-FILE_RETENTION_DAYS = ("30", "90", "365", "1095", "2555")
+# How long the private files bucket keeps a deleted player or family file,
+# and an old version of one, before the daily purge erases it (decided
+# 2026-12-29: one month for every club; it was Club Info `file_retention_days`).
+# The bucket's lifecycle rule expires anything left a day later (s3_files.tf).
+FILE_KEEP_DAYS = 30
 
 ROSTER_FIELDS = ("number", "position", "grade", "height", "weight")
 
@@ -100,7 +102,7 @@ PERSON_FIELDS = ("first_name", "last_name", "birth_date", "birth_date_public", "
 PLATFORM = "*"
 
 SMS_CONSENT_TEXT = ("I agree to receive text messages from {club} about my family's teams, schedules and registrations "
-                    "through Site Builder. Message frequency varies. Message and data rates may apply. "
+                    "through Team Manager. Message frequency varies. Message and data rates may apply. "
                     "Reply STOP to opt out, HELP for help.")
 
 SMS_HOURS = (8, 21)  # outside 8:00-20:59 club time, senders get a warning

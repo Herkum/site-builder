@@ -128,7 +128,7 @@ const SIGN_IN = {
   },
   join: { heading: "Club member sign-in", text: "Sign in, or create an account if you're new to the club, to register your children." },
   give: { heading: "Sign in to continue", text: "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email." },
-  platform: { heading: "Platform Admin sign-in", text: "For the people who run Site Builder. Use your Platform Admin email.", button: "Sign in" },
+  platform: { heading: "Platform Admin sign-in", text: "For the people who run team-manager.us. Use your Platform Admin email.", button: "Sign in" },
   manager: { heading: "Club Manager sign-in", button: "Sign in" },
   member: { heading: "Club member sign-in", text: "Use the email your club has on file for you as a player, parent, coach or staff member." },
 };

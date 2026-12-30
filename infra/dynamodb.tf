@@ -522,6 +522,31 @@ resource "aws_dynamodb_table" "club_plans" {
 # Add-ons clubs buy on top of their plan (Platform › Add-ons; sites/addons.py):
 # a yearly price and what each adds. A club keeps a copy. Turned off, never
 # deleted.
+# Club website visits, one row a club a day (UTC), counted from the sites
+# distribution's logs (sites/visits.py): views, visitors, top pages. Rows
+# expire after about 13 months (`expires`).
+resource "aws_dynamodb_table" "site_visits" {
+  name         = "${var.project_name}-SiteVisits"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "site_id"
+  range_key    = "day"
+
+  attribute {
+    name = "site_id"
+    type = "S"
+  }
+
+  attribute {
+    name = "day"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expires"
+    enabled        = true
+  }
+}
+
 resource "aws_dynamodb_table" "club_addons" {
   name         = "${var.project_name}-ClubAddons"
   billing_mode = "PAY_PER_REQUEST"
@@ -571,7 +596,7 @@ resource "aws_dynamodb_table" "club_entities" {
   }
 }
 
-# Clubs paying Site Builder (sites/purchases.py): a buyer's purchases, each a
+# Clubs paying Team Manager (sites/purchases.py): a buyer's purchases, each a
 # new club or another year of one. Kept when the club is deleted.
 resource "aws_dynamodb_table" "club_purchases" {
   name         = "${var.project_name}-ClubPurchases"

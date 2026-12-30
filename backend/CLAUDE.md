@@ -62,7 +62,8 @@ carry `player_id` or `family_id` (indexes `by_player`, `by_family`).
 - Admins add, replace, rename, delete: presigned POST, then
   `PUT ... {"confirm": true}` records the S3 version (`head_object`).
   Replace = new version; delete = delete marker. Only admins get old
-  versions or deleted files.
+  versions or deleted files, for a month (`FILE_KEEP_DAYS`; the daily
+  `purge_files` erases them, and a lifecycle rule backs it up).
 - Admins and families linking the player (a family's
   own files: that family) download the current version via a 5-minute
   presigned GET (`Content-Disposition: attachment`). Families count only

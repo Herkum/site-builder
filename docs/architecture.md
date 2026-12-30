@@ -255,7 +255,7 @@ price_cents, description, image, sizes, colors, start_date, end_date, on}`; an
 order's line needs a `size`/`color` from those lists; sold and shown only while
 `on` and between its dates, both included, in the club's time zone
 (`store_for_sale`; the hourly check republishes when one starts or ends); admin-only like payment methods).
-Every site gets Site Builder's **Privacy policy** (`PRIVACY_POLICY` +
+Every site gets Team Manager's **Privacy policy** (`PRIVACY_POLICY` +
 `privacy_policy`/`privacyPolicy`: the club's email and mailing, else
 street, address appended; `legal/privacy/`) and **Cookie policy**
 (`COOKIE_POLICY`, `legal/cookies/`), both always in the footer. Clubs have
@@ -797,7 +797,7 @@ page; `Platform.jsx`; `GET
 
 ### Buying a club
 
-Clubs paying Site Builder (`sites/purchases.py`, `MyClubs.jsx`,
+Clubs paying Team Manager (`sites/purchases.py`, `MyClubs.jsx`,
 `buying.js`), not the clubs' own money. **On while a plan is on sale**
 (Platform › Plans, below; prices live in the ClubPlans table, not
 Terraform, since 2026-12-28) and there's a payment provider. The editor
@@ -958,7 +958,10 @@ main.jsx). With one on sale:
   `ManagedClub.jsx`; `GET /manager/clubs/{site_id}`, `sites/manager.py`, its
   Club Managers from the Staff row and Platform Admins): the plan with what
   it includes (its add-ons added), **how much of each limit it uses** (a bar;
-  "near" from `USAGE_NEAR`, 80%, and "full"), **every purchase for it** (a
+  "near" from `USAGE_NEAR`, 80%, and "full"; space in MB under 1 GB,
+  `space_text`/`spaceText`), **album space album by album**
+  (`common.album_catalog`: website albums by their photos' upload uuids,
+  team albums by folder, plus files no album names), **every purchase for it** (a
   bundle's clubs' too), **when it renews and why** (`renewalLines` in
   manager.js words the `renewal` fields: renewing opens, grace, stopped,
   deletion, canceled, plan off sale, bundle, clean-up, the price with
@@ -995,6 +998,20 @@ main.jsx). With one on sale:
   (`with_addons`; the too-big check too). **Renewing takes them along** at
   today's price while still sold (the purchase's `addons` lines, extended
   when paid); one not sold any more ends with its year. A refund takes it off.
+- **Website visits** (decided and built 2026-12-29; `sites/visits.py`): the
+  sites distribution's access logs (CloudFront standard logging to the private
+  logs bucket, `infra/s3_logs.tf`, deleted after 30 days: they hold visitors'
+  IP addresses) are counted each morning (`{"visits_daily": true}`, 02:30
+  UTC; yesterday and the day before, overwriting) into **SiteVisits**, a row
+  a club a UTC day: `views` (pages served 200/304, GET, no crawlers, no
+  CSS or photos), `visitors` (devices: IP and browser hashed in memory, never
+  stored) and the top 10 `pages`. The club's Sites row keeps its 30-day
+  totals (`visits` {views, visitors, through}). Shown to **Platform Admins**
+  (Platform › Clubs' Visits column and a club's detail), the club's **Club
+  Managers** (its page in My Clubs) and its **Admins** (Club Info › Usage,
+  `GET .../usage`, with the album space: totals and album by album). Clubs'
+  own domains (the club-domains distribution) aren't counted yet. The privacy
+  policy says so (December 29, 2026).
 - **Near the plan's limits** (decided and built 2026-12-29): Home's Needs
   you lists each limit at 80% or full (`plan_check.current.near`), and the
   daily run (`manager.limits_daily`, in `subscriptions_daily`) emails the
@@ -1092,11 +1109,15 @@ signed in …" or "Never signed in: check the email" (a filter too).
 Private versioned bucket, read only by the files Lambda (backend/CLAUDE.md).
 Parents add files for their family and linked players and confirm only
 their own pending uploads; only admins replace, rename, delete. Every
-change and download goes to FileLog. **Retention** (Club Info
-`file_retention_days`: "" forever, 30, 90, 365, 1095, 2555): a daily run
-(`{"purge_files": true}`, files Lambda `_purge`) erases every version of
-files deleted longer ago (row kept with `purged_at`, FileLog "purged");
-a player or family whose files are all deleted can be deleted.
+change and download goes to FileLog. **Kept one month** (`FILE_KEEP_DAYS`,
+30, every club; decided 2026-12-29, replacing Club Info's
+`file_retention_days`, which a save now drops): a daily run (`{"purge_files":
+true}`, files Lambda `purge`) erases every version of files deleted longer
+ago (row kept with `purged_at`, FileLog "purged") and old versions replaced
+longer ago (taken off the row, FileLog "old version purged"). The bucket's
+lifecycle rule expires any old version left after 31 days (team album and
+message files too) and empty delete markers. A player or family whose files
+are all deleted can be deleted.
 
 ## File storage (S3)
 
@@ -1146,8 +1167,8 @@ photos and videos (+ preview, converted MP4 and still).
   copies them to their clubs' category folders (by where each is used)
   and rewrites the URLs.
 - **Private files are catalogued** (PlayerFiles row + FileLog per change
-  and download). Old versions and delete markers are kept (only
-  incomplete multipart uploads expire); deleting a club removes every
+  and download). Old versions and deleted files are kept a month
+  (`FILE_KEEP_DAYS`; the lifecycle rule a day later); deleting a club removes every
   version under `files/<site_id>/` and its `<slug>/` pages.
 
 ## Data (DynamoDB, `infra/dynamodb.tf`)
@@ -1155,11 +1176,11 @@ photos and videos (+ preview, converted MP4 and still).
 Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 
 - **Sites** - `site_id`. `name`, `slug`, `description`, `logo`, `info`
-  (Club Info, also `nonprofit`, `ein`, `file_retention_days`),
+  (Club Info, also `nonprofit`, `ein`),
   `send_lists`, `billing_settings`, `approval`/`approved_*`, `takedown`, `entity_id` (ClubEntities), `bundle` (its bundle purchase), `plan_cleanup`,
   `paid_through` (a bought club's paid year), `addons` (add-ons bought,
   by purchase), `offline` (redirect or maintenance page; `offline_written`),
-  `limit_notices`, `subscription_canceled`
+  `limit_notices`, `visits` (30-day website visits), `subscription_canceled`
   `{at, by, reason}`, `stopped_at`, `notices` (subscription emails sent),
   `created_*`/`updated_at`/`published_at`, `theme`: `primary`/
   `background`/`text`; optional `secondary`, `surface`, `on_primary`
@@ -1438,6 +1459,9 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   20: `{email, name, added_at, added_by}`; unset = from before, filled from
   its clubs on first read), created/updated at/by. Platform-wide; clubs name
   theirs (Sites `entity_id`). Losing Club Manager takes Admin with it.
+- **SiteVisits** - `site_id` + `day` (UTC `YYYY-MM-DD`). `views`, `visitors`,
+  `pages` {path: views} (top 10), `expires` (TTL, about 13 months). Written
+  by the daily `visits_daily`.
 - **ClubAddons** - `addon_id` (12 hex). `name`, `description`, `price_cents`
   (yearly), `active`, `approval`, `adds` (`ADDON_ADDS` keys), created/updated
   at/by. Platform-wide; turned off, never deleted. Clubs keep a copy (Sites
@@ -1470,12 +1494,13 @@ The **media** Lambda has no routes (EventBridge).
 | `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
 | `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | sites | platform admins (add-ons clubs buy on top of their plan) |
+| `GET .../usage` | sites | admin (Club Info › Usage: the website's visits, the album space by album) |
 | `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website` | sites | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
-| `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, site builder (look only); DELETE admin |
+| `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, Team Manager (look only); DELETE admin |
 | `PUT/DELETE .../domain`, `POST .../domain/check` | sites | admin (the website on a domain the club owns; domains.py) |
 | `POST .../domain/search`, `POST .../domain/register` | sites | admin (a domain we register for the club; domain_buy.py) |
-| `POST .../pages`, `PUT/DELETE .../pages/{id}` | pages | admin, site builder |
-| `GET/POST/DELETE .../publish` | publish | admin, site builder (GET: changes since Publish) |
+| `POST .../pages`, `PUT/DELETE .../pages/{id}` | pages | admin, Team Manager |
+| `GET/POST/DELETE .../publish` | publish | admin, Team Manager (GET: changes since Publish) |
 | `POST .../staff`, `PUT/DELETE .../staff/{email}`, `PUT .../access/{email}` | staff | admin; club manager (Admins only: add, give or take the role, delete an Admin); any staff PUT their own profile (not roles: My Staff Profile) |
 | `POST .../seasons`, `PUT/DELETE .../seasons/{id}` | seasons | admin |
 | `POST .../teams`, `PUT/DELETE .../teams/{id}` | teams | admin (also `photo_review`); coaches PUT theirs (description, photo); Team Managers PUT theirs (coaches, Team Parents, Scorekeepers); Team Parents PUT `photo` (held for approval) |
@@ -1507,7 +1532,7 @@ The **media** Lambda has no routes (EventBridge).
 | `GET/POST .../outbox`, `PUT/DELETE .../outbox/{outbox_id}` | messages | admin (club or any team); a team's coaches and Team Parent (that team) |
 | `PUT .../outbox-lists` | messages | admin (saved send lists) |
 | `GET/POST .../signups`, `PUT/DELETE .../signups/{sheet_id}`, `POST/DELETE .../signups/{sheet_id}/slots/{slot_id}` | signups | admins and Team Parents manage; the team's parents take or give up a spot (managers remove one with `?person=`); its coaches read; `POST .../signups/{sheet_id}/message`: managers email its volunteers |
-| `GET .../storage` | uploads | admin, content editor (album space used and the plan's limit) |
+| `GET .../storage` | uploads | admin, content editor (album space used, the plan's limit, each album's) |
 | `POST /uploads` | uploads | the club's staff and families (`site_id`; images 10 MB; `video: true` 30 MB; `preview: true` adds a JPEG) |
 | `GET .../audit` | audit | admin |
 | `GET/PUT .../family/preferences` | contacts | parents (their families' people), staff (their own) |

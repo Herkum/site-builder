@@ -38,7 +38,7 @@ Club Manager is the Admin of each of their clubs, they run it as its Admin.
    on the new plan. A cheaper plan waits for the renewal.
    Every Club Manager of the organization can set up a bundle's clubs,
    add clubs and renew it, and sees what's been paid and by whom. Only
-   Site Builder's Platform Admins move a club to another organization.
+   Team Manager's Platform Admins move a club to another organization.
 4. **Pay for each club every year**: My Clubs shows what each is paid
    through, and **Pay** from 60 days before; receipts are under Payments.
    It doesn't renew by itself. Not renewed: a **30-day grace period**

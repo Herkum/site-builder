@@ -147,7 +147,7 @@ class PurchasesTest(unittest.TestCase):
         th.sell_clubs(self)
         self.assertEqual(self.start(site_id=sid)[0], 404)
         self.assertEqual(self.api("GET")[1]["clubs"], [])
-        self.tables["Staff"].put_item(Item={"site_id": sid, "email": BOB, "roles": ["club_manager"]})  # from Site Builder
+        self.tables["Staff"].put_item(Item={"site_id": sid, "email": BOB, "roles": ["club_manager"]})  # from Team Manager
         self.assertEqual(self.api("GET", BOB)[1]["clubs"][0]["status"], "unpaid")
         # A plan put on it by hand, with no year paid: "Not paid yet", and paying works.
         self.tables["Sites"].items[(sid,)]["plan"] = {"plan_id": "standard0001", "name": "Standard", "limits": {}}

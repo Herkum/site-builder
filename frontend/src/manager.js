@@ -5,7 +5,21 @@ import { priceLabel } from "./buying.js";
 import { WORKSPACES } from "./workspaces.js";
 
 const SPACE_DIGITS = { maximumFractionDigits: 1 };
-export const usageAmount = (u) => (u.what === "storage_gb" ? Number(u.used).toLocaleString(undefined, SPACE_DIGITS) : Number(u.used).toLocaleString());
+const GB = 1024 ** 3;
+// Bytes as people read them: MB under 1 GB, else GB ("7.3 MB", "1.2 GB").
+export const spaceText = (bytes) => {
+  const n = Number(bytes) || 0;
+  return n >= GB ? `${(n / GB).toLocaleString(undefined, SPACE_DIGITS)} GB` : `${(n / 1024 ** 2).toLocaleString(undefined, SPACE_DIGITS)} MB`;
+};
+const isSpace = (u) => u.what === "storage_gb";
+export const usageAmount = (u) => {
+  if (!isSpace(u)) return Number(u.used).toLocaleString();
+  return spaceText(u.bytes ?? Number(u.used) * GB);
+};
+// The limit's column: album space says GB, counts are plain numbers.
+export const usageLimit = (u) => (Number(u.limit) ? `${Number(u.limit).toLocaleString()}${isSpace(u) ? " GB" : ""}` : "No limit");
+// The row's name: album space is in MB or GB, so not "GB of …".
+export const usageLabel = (u) => (isSpace(u) ? "Album photos and videos" : u.label[0].toUpperCase() + u.label.slice(1));
 // 0-100, for the bar (no limit: none).
 export const usagePercent = (u) => (Number(u.limit) ? Math.min(100, Math.round((Number(u.used) / Number(u.limit)) * 100)) : 0);
 export const USAGE_LEVEL = { near: ["Near the limit", "pill pill-warn"], full: ["Full", "pill pill-danger"] };
@@ -16,7 +30,7 @@ export function renewalLines(r) {
   const lines = [];
   const through = formatDate(r.paid_through);
   if (r.canceled !== null && r.canceled !== undefined) {
-    lines.push(`Site Builder canceled the subscription${r.canceled ? ` (${r.canceled})` : ""}, so it can't be renewed. It runs until ${through}, then stops.`);
+    lines.push(`Team Manager canceled the subscription${r.canceled ? ` (${r.canceled})` : ""}, so it can't be renewed. It runs until ${through}, then stops.`);
   }
   if (r.status === "unpaid") lines.push("No plan yet: choose one to start the club's first year.");
   else if (r.status === "no_year") lines.push(`On the ${r.plan} plan, never paid for: pay for a year to start it.`);

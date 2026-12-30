@@ -199,7 +199,11 @@ keeps the table in its box by shortening `.clip` text and row names;
   each change saved at once (`saveList`) with the last saved info, never the draft.
   The band is only its tabs (`band.bare`: tip and Add button on the table's box).
   An address is saved as two lines of text and edited in parts (`AddressInputs`);
-  "Same as mailing address" saves the same text in both. **Web address**
+  "Same as mailing address" saves the same text in both. **Usage** (admins,
+  `ClubUsage`, `GET .../usage`): website visits and album space, totals and
+  album by album (`WebsiteVisits`, `AlbumSpace` in `UsagePanels.jsx`, shared
+  with the club page in My Clubs and Platform). Content › Photos has each
+  album's Space (`GET .../storage`). **Web address**
   (admins, `WebAddress`): the usual address and the club's own domain
   (connect, the CNAME to add, Check now, Remove; or Get a new domain:
   search, then the owner form, `RegisterOwner`), each saved at once.

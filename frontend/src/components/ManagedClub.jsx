@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { MY_CLUBS, USAGE_LEVEL, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, roleChange, touchesAdmin, usageAmount, usagePercent } from "../common.js";
+import { MY_CLUBS, USAGE_LEVEL, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, roleChange, touchesAdmin, usageAmount, usageLabel, usageLimit, usagePercent } from "../common.js";
 import { IconButton, Modal } from "./ui.js";
+import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 
 // One club in My Clubs (#/manager/club/<site_id>; the sites Lambda's
 // manager.py): what was bought and what it includes, how much of each limit
@@ -43,9 +44,9 @@ function Usage({ usage }) {
       <tbody>
         {usage.map((u) => (
           <tr key={u.what}>
-            <td>{u.label[0].toUpperCase() + u.label.slice(1)}</td>
+            <td>{usageLabel(u)}</td>
             <td className="num">{usageAmount(u)}</td>
-            <td className="num">{Number(u.limit) ? Number(u.limit).toLocaleString() : "No limit"}</td>
+            <td className="num">{usageLimit(u)}</td>
             <td>
               {Number(u.limit) ? (
                 <span className="usage-cell">
@@ -95,7 +96,7 @@ function BuyAddon({ addon, club, labels, onPay, onClose }) {
         <small>
           {ok ? `${addsText(addon.adds, labels, n)}. ` : ""}{priceLabel(addon.each_cents)} each for the rest of the year, through {formatDate(club.paid_through)},
           then it renews with the club at {priceLabel(addon.price_cents)} each a year, while it's sold.
-          {addon.approval ? " Site Builder approves it before anything is charged." : ""}
+          {addon.approval ? " Team Manager approves it before anything is charged." : ""}
         </small>
       </label>
     </Modal>
@@ -238,7 +239,7 @@ function Admins({ admins }) {
 }
 
 function History({ history, onReceipt }) {
-  if (!history.length) return <p className="muted small">No purchases: made before clubs were sold, given free, or set up by Site Builder.</p>;
+  if (!history.length) return <p className="muted small">No purchases: made before clubs were sold, given free, or set up by Team Manager.</p>;
   return (
     <table className="home-table home-table-compact">
       <thead><tr><th>Date</th><th>What</th><th>Covers</th><th>By</th><th className="num">Amount</th><th>Status</th><th aria-label="Receipt" /></tr></thead>
@@ -314,6 +315,7 @@ export default function ManagedClub({ siteId, club, bundle, selling, onRenew, on
         </dl>
         <h4>How much it uses</h4>
         <Usage usage={detail.usage} />
+        {detail.albums ? <><h4>Album space by album</h4><AlbumSpace catalog={detail.albums} /></> : null}
       </Section>
 
       <Section title="Renewal" actions={selling && club?.payable ? <button type="button" className="btn btn-sm btn-primary" onClick={() => onRenew(club)}>{RENEW_WORDS[club.status] || "Renew"}</button> : null}>
@@ -325,6 +327,8 @@ export default function ManagedClub({ siteId, club, bundle, selling, onRenew, on
       <Section title="Purchases"><History history={detail.history} onReceipt={onReceipt} /></Section>
 
       <Section title="Web address"><WebAddress website={website} siteId={siteId} onSaved={(w) => setDetail((d) => ({ ...d, website: w }))} /></Section>
+
+      <Section title="Website visits"><WebsiteVisits visits={detail.visits} /></Section>
 
       <Section title="Admins and Club Managers"><Admins admins={detail.admins} /></Section>
 

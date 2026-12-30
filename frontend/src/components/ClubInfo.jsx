@@ -1,11 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CLUB_SPORTS, CLUB_TIME_ZONES, STATES, api, planAllows, clubTimeZone, forSale, formatDate, joinAddress, splitAddress,
-  toCents, toDollars, todayIso,
+  spaceText, toCents, toDollars, todayIso,
 } from "../common.js";
 import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { CONTACT_FIELDS, LEGAL_FIELDS, SOCIAL_FIELDS, WEBSITE_FIELDS } from "./clubInfoFields.js";
+import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 
 const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
 const SOCIAL_PREFIX_RE = /^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i;
@@ -309,14 +310,6 @@ const ORGANIZATION_FIELDS = [
     hint: "Registered non-profits, e.g. 501(c)(3). Lets programs ask families for an optional donation when they pay at registration.",
   },
   { name: "ein", label: "EIN (tax ID)", type: "text", half: true, placeholder: "12-3456789", showIf: (v) => v.nonprofit === "on", hint: "Optional. For donation receipts." },
-  {
-    name: "file_retention_days",
-    label: "Keep deleted files",
-    type: "select",
-    half: true,
-    options: [["", "Forever"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"], ["1095", "3 years"], ["2555", "7 years"]],
-    hint: "Player and family files you delete stay restorable this long, then are erased for good. The file log stays.",
-  },
 ];
 // Visitor analytics on the published site only (never the preview). The
 // cookie policy lists whichever are on.
@@ -326,7 +319,7 @@ const ANALYTICS_FIELDS = [
   { name: "analytics_pixel", label: "Meta Pixel ID", type: "text", half: true, placeholder: "123456789012345",
     hint: "From Meta Events Manager. Blank = off." },
 ];
-const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "sport", "nonprofit", "ein", "file_retention_days", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
+const BLANK_INFO = Object.fromEntries([...CLUB_INFO_KEYS, "sport", "nonprofit", "ein", "analytics_ga", "analytics_pixel"].map((k) => [k, ""]));
 const IDENTITY_KEYS = ["name", "description", "logo"];
 
 function clubIdentity(site) {
@@ -481,7 +474,7 @@ function WebAddress({ site, onSaved }) {
   const usual = usualAddress(site);
   return (
     <>
-      <Box title="Website address" tip="Where the published website is. Every club has its own address on Site Builder.">
+      <Box title="Website address" tip="Where the published website is. Every club has its own address on Team Manager.">
         <dl className="detail-list">
           <dt>Usual address</dt><dd><a href={usual} target="_blank" rel="noreferrer">{usual}</a></dd>
           {domain ? <><dt>Own domain</dt><dd><strong>{domain.name}</strong> · <DomainPill domain={domain} /></dd></> : null}
@@ -751,6 +744,32 @@ function SaveBar({ changed, error, message, conflictBy, busy, save }) {
 
 // In Home's look. Payments and Store save each change as it's made; the
 // rest is one draft, saved from the bar that shows while it has changes.
+// Usage (Admins): the website's visits over 30 days and the album space,
+// totals and album by album (GET .../usage). Read when the tab opens.
+function ClubUsage({ site }) {
+  const [usage, setUsage] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void api.getUsage(site.site_id).then(setUsage, (e) => setError(e.message));
+  }, [site.site_id]);
+  if (error) return <p className="error-text" role="alert">{error}</p>;
+  if (!usage) return <p className="muted">Loading…</p>;
+  const { space } = usage;
+  return (
+    <div className="info-columns">
+      <Box title="Website visits" tip="Pages people opened on the club's website, from the hosting service's records (kept 30 days, then deleted). Crawlers and search engines aren't counted.">
+        <WebsiteVisits visits={usage.visits} />
+      </Box>
+      <Box title="Photo album space" tip="Website albums and team albums share the plan's album space. Each album's size is also in Content › Photos.">
+        <p className="visits-summary">
+          <strong>{spaceText(space.used_bytes)}</strong> used{space.limit_bytes ? ` of ${spaceText(space.limit_bytes)}` : " (no limit on this plan)"}
+        </p>
+        <AlbumSpace catalog={space} limitBytes={space.limit_bytes} />
+      </Box>
+    </div>
+  );
+}
+
 // canEditPayments: admins only (where families send money).
 export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = true }) {
   const top = useRef(null);
@@ -844,7 +863,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         ...(canEditPayments ? [["address", "Web address", "external", site.domain ? site.domain.name : null]] : []),
         ["payments", "Payments", "card", some(payments.length, "method")],
         ...(planAllows(site, "store") || store.length ? [["store", "Store", "shirt", some(store.length, "item")]] : []),
-        ["policies", "Policies", "clipboard", mark("policies", null)],
+        ["policies", "Policies", "clipboard", mark("policies", null)], ...(canEditPayments ? [["usage", "Usage", "chart", null]] : []),
       ]} />
     ),
   };
@@ -856,7 +875,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
     <div className="club-info" ref={top}>
       {tab === "payments" && canEditPayments && (
         <PaymentMethods {...table} methods={payments} mailingAddress={site.info?.mailing_address} onSave={(list) => saveList("payments", list)}
-          intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Site Builder. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
+          intro="Ways families and supporters pay the club directly, on the website and in Billing. No money goes through Team Manager. Cards here use a payment link from the club's own provider; paying a bill by card inside Billing comes with Stripe. Drag to set the website's order." />
       )}
       {tab === "store" && canEditPayments && (
         <StoreItems {...table} items={store} onSave={(list) => saveList("store", list)}
@@ -882,6 +901,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
           <LinksPanel values={values} editInfo={editInfo} />
         </div>
         {canEditPayments ? <div {...panel("address")}><WebAddress site={site} onSaved={onSaved} /></div> : null}
+        {canEditPayments && tab === "usage" ? <div {...panel("usage")}><ClubUsage site={site} /></div> : null}
         {!canEditPayments && LOCKED[tab] ? (
           <section className="home-needs info-locked">
             <p>{LOCKED[tab]}</p>
@@ -889,7 +909,7 @@ export function ClubInfoSection({ site, onSaved, canEditPayments, canDelete = tr
         ) : null}
         <div {...panel("policies")}>
           <Box title="Club terms"
-            tip="Every page's footer also links to Site Builder's privacy and cookie policies, which Site Builder writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
+            tip="Every page's footer also links to Team Manager's privacy and cookie policies, which Team Manager writes and keeps up to date (the privacy policy lists the club's contact email and mailing address from Overview). Add your club's own terms here if you have any.">
             <FieldList fields={LEGAL_FIELDS} values={values} onChange={editInfo} />
           </Box>
         </div>

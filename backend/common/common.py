@@ -309,6 +309,56 @@ def album_bytes(site_id, s3):
                        for o in page.get("Contents", []) if "/albums/" in o["Key"])
 
 
+def space_text(size):
+    """Bytes as people read them: MB under 1 GB, else GB ("7.3 MB", "1.2 GB")."""
+    return f"{size / GB:,.1f} GB" if size >= GB else f"{size / 1024 ** 2:,.1f} MB"
+
+
+UUID_LEN = 36  # an upload's name starts with its uuid: <uuid>.<ext>, .preview.jpg, -web.mp4, -still.<n>.jpg
+
+
+def _listed(s3, bucket, prefix):
+    pages = s3.get_paginator("list_objects_v2")
+    return [o for page in pages.paginate(Bucket=bucket, Prefix=prefix) for o in page.get("Contents", [])]
+
+
+def album_catalog(site_id, s3):
+    """The club's album space, album by album: [{kind website|team,
+    album_id, title, team, files, bytes}] (biggest first), plus `loose`
+    (files under albums/ no album names: removed photos, uploads never
+    saved) and `total`. A website album's files are its photos' originals,
+    previews, converted videos and stills, matched by the upload's uuid; a
+    file in two albums counts in the first. Team albums' are in their own
+    folder."""
+    albums, owner = {}, {}
+    for album in query_all(db.albums, site_id):
+        row = albums[("website", album["album_id"])] = {"kind": "website", "album_id": album["album_id"], "title": album.get("title", ""),
+                                                        "team": "", "files": 0, "bytes": 0}
+        for photo in album.get("photos") or []:
+            for url in (photo.get("src"), photo.get("preview")) if isinstance(photo, dict) else ():
+                if isinstance(url, str) and f"/uploads/{site_id}/albums/" in url:
+                    owner.setdefault(url.rsplit("/", 1)[-1][:UUID_LEN], row)
+    loose = {"files": 0, "bytes": 0}
+    for o in _listed(s3, SITES_BUCKET, f"uploads/{site_id}/albums/"):
+        row = owner.get(o["Key"].rsplit("/", 1)[-1][:UUID_LEN], loose)
+        row["files"] += 1
+        row["bytes"] += o.get("Size", 0)
+    teams = {t["team_id"]: t.get("name", "") for t in query_all(db.teams, site_id)}
+    titles = {r["msg_key"]: r.get("title", "") for r in db.messages.query(
+        KeyConditionExpression=Key("site_id").eq(site_id) & Key("msg_key").begins_with("g#")).get("Items", [])}
+    for o in _listed(s3, FILES_BUCKET, f"files/{site_id}/teams/"):
+        parts = o["Key"].split("/")  # files/<site>/teams/<team>/albums/<album>/<item>
+        if len(parts) < 7 or parts[4] != "albums":
+            continue
+        team_id, album_id = parts[3], parts[5]
+        row = albums.setdefault(("team", album_id), {"kind": "team", "album_id": album_id, "team": teams.get(team_id, "A removed team"),
+                                                     "title": titles.get(f"g#{team_id}#{album_id}", "A removed album"), "files": 0, "bytes": 0})
+        row["files"] += 1
+        row["bytes"] += o.get("Size", 0)
+    rows = sorted(albums.values(), key=lambda r: (-r["bytes"], r["title"].lower()))
+    return {"albums": rows, "loose": loose, "total": sum(r["bytes"] for r in rows) + loose["bytes"]}
+
+
 def album_space(site, s3):
     """{used_bytes, limit_bytes (0 = no limit)} for the club's albums."""
     limit = int(plan_limits(site)["storage_gb"] or 0) * GB
@@ -342,7 +392,8 @@ def plan_usage(site, s3=None):
     sid = site["site_id"]
     usage = {"families": len(query_all(db.families, sid)), "teams": len(active_teams(sid, club_today(site)))}
     if s3 is not None:
-        usage["storage_gb"] = round(album_bytes(sid, s3) / GB, 2)
+        usage["storage_bytes"] = album_bytes(sid, s3)
+        usage["storage_gb"] = round(usage["storage_bytes"] / GB, 2)
     return usage
 
 
@@ -370,7 +421,10 @@ def usage_levels(limits, usage):
             continue
         limit, used = int(limits.get(what) or 0), usage[what]
         level = "" if not limit else "full" if used >= limit else "near" if used >= limit * USAGE_NEAR else ""
-        out.append({"what": what, "label": OVER_LABELS[what], "used": used, "limit": limit, "level": level})
+        row = {"what": what, "label": OVER_LABELS[what], "used": used, "limit": limit, "level": level}
+        if what == "storage_gb" and "storage_bytes" in usage:
+            row["bytes"] = usage["storage_bytes"]  # under 1 GB the page says MB
+        out.append(row)
     return out
 
 
@@ -1103,7 +1157,7 @@ def _footer(site):
         return ""
     info = site.get("info") or {}
     address = str(info.get("mailing_address") or info.get("street_address") or "").strip()
-    lines = [f"Sent by {site.get('name') or 'your club'} through Site Builder."]
+    lines = [f"Sent by {site.get('name') or 'your club'} through Team Manager."]
     if address:
         lines.append(" ".join(address.split()))
     return "\n\n--\n" + "\n".join(lines)
@@ -1138,7 +1192,7 @@ def send_email(to, subject, body, *, site=None, optional=False, kind="updates"):
     if not recipients:
         return 0
     # SNS subjects: printable ASCII, no newlines, up to 100 characters.
-    clean = re.sub(r"[^\x20-\x7e]", "", " ".join(str(subject).split()))[:100] or "Site Builder"
+    clean = re.sub(r"[^\x20-\x7e]", "", " ".join(str(subject).split()))[:100] or "Team Manager"
     text = body.strip() + _footer(site)
     if not optional:
         _publish(clean, f"[Test mode] Meant for: {', '.join(recipients)}\n\n{text}\n")
@@ -1222,7 +1276,7 @@ def publish_blocked(site):
     """Why a club can't publish now, or "": waiting for platform approval
     or taken down."""
     if site.get("takedown"):
-        return "This site was taken down by Site Builder. Contact support."
+        return "This site was taken down by Team Manager. Contact support."
     if site.get("approval") == "pending":
         return "Your club is waiting for approval. You can build it now and publish once it's approved."
     return ""

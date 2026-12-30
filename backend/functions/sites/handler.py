@@ -18,6 +18,7 @@ import entities
 import manager
 import plans
 import purchases
+import visits
 import common
 from common import db
 
@@ -260,10 +261,9 @@ def _clean_settings(body, info):
     if sport not in common.CLUB_SPORTS:
         return "Pick the club's sport from the list."
     info["sport"] = sport
-    retention = str(body.get("file_retention_days") or "")
-    if retention and retention not in common.FILE_RETENTION_DAYS:
-        return "Pick how long deleted files are kept."
-    info["file_retention_days"] = retention
+    # Deleted files are kept FILE_KEEP_DAYS for every club now: the old
+    # setting is dropped on the next save.
+    info.pop("file_retention_days", None)
     return None
 
 
@@ -536,7 +536,7 @@ def _create_club(email, body):
             return common.json_response(403, {"error": "Buy a club to set one up."})
         rows = db.staff.query(IndexName="by_email", KeyConditionExpression=Key("email").eq(email)).get("Items", [])
         if rows and not any("club_manager" in common.staff_roles(m) for m in rows):
-            return common.json_response(403, {"error": "Only Club Managers set up clubs. Ask Site Builder, or buy one."})
+            return common.json_response(403, {"error": "Only Club Managers set up clubs. Ask Team Manager, or buy one."})
     new, error = _check_new_club(email, body)
     if error:
         return error
@@ -792,7 +792,8 @@ def _delete_club(site, actor=""):
 
 
 PLATFORM_FIELDS = ("site_id", "name", "slug", "created_by", "created_at", "updated_at", "published_at", "approval", "approved_at",
-                   "approved_by", "takedown", "paid_through", "subscription_canceled", "stopped_at", "plan", "entity_id", "bundle")
+                   "approved_by", "takedown", "paid_through", "subscription_canceled", "stopped_at", "plan", "entity_id", "bundle",
+                   "visits")
 
 
 def _scan(table):
@@ -838,6 +839,22 @@ def subscriptions_daily(event):
         return done
 
 
+@api.job("visits_daily")
+def visits_daily(event):
+    """Daily (EventBridge): club website visits from the sites distribution's logs."""
+    return visits.daily(_scan)
+
+
+@api.route("GET /sites/{site_id}/usage", who=common.staff(error="Only Admins see the website's visits and space."))
+def club_usage(req):
+    """Club Info › Usage: the website's visits and the album space, totals
+    and album by album (Content › Photos shows each album's)."""
+    s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])
+    catalog = common.album_catalog(req.site_id, s3)
+    limit = int(common.plan_limits(req.site)["storage_gb"] or 0) * common.GB
+    return 200, {"visits": visits.report(req.site_id), "space": {**catalog, "used_bytes": catalog["total"], "limit_bytes": limit}}
+
+
 # --- platform admins ---
 
 
@@ -867,7 +884,8 @@ def platform_clubs(req):
 def platform_club(req):
     """One club: its plan or bundle, Club Managers, purchases and codes."""
     site = common.club_exists(req)
-    return 200, {"club": _platform_club(site, common.query_all(db.staff, req.site_id)), **purchases.club_history(site, _scan)}
+    return 200, {"club": _platform_club(site, common.query_all(db.staff, req.site_id)), **purchases.club_history(site, _scan),
+                 "visits": visits.report(site["site_id"])}
 
 
 @api.route("POST /platform/entities", who=_platform_admin)
@@ -946,7 +964,7 @@ def platform_change(req):
                                 ExpressionAttributeValues={":d": {"at": now, "by": email, "reason": reason}})
         boto3.client("lambda").invoke(FunctionName=os.environ["PUBLISH_FUNCTION_NAME"], InvocationType="Event",
                                       Payload=json.dumps({"unpublish": site_id}))
-        common.send_email(admins, f"{name}'s website was taken down", f"Site Builder took down your club's website.\n\nReason: {reason}\n\n"
+        common.send_email(admins, f"{name}'s website was taken down", f"Team Manager took down your club's website.\n\nReason: {reason}\n\n"
                    "Reply to this email to ask about it.", site=site)
     elif action == "restore":
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE takedown")
@@ -959,7 +977,7 @@ def platform_change(req):
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET subscription_canceled = :c",
                                 ExpressionAttributeValues={":c": {"at": now, "by": email, "reason": reason}})
         common.send_email(common.club_staff_emails(site_id, {"club_manager"}), f"{name}'s subscription was canceled",
-                   f"Site Builder canceled {name}'s yearly subscription, so it can't be renewed. Reason: {reason}\n\n"
+                   f"Team Manager canceled {name}'s yearly subscription, so it can't be renewed. Reason: {reason}\n\n"
                    f"It works until {site.get('paid_through') or 'its paid year ends'}. Reply to this email to ask about it.", site=site)
     elif action == "resume_subscription":
         db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE subscription_canceled")
@@ -1218,7 +1236,7 @@ def read(req):
 @api.route("PUT /sites/{site_id}", who=_staff_member)
 def update(req):
     """Club settings (name, description, icon, theme) are design: admins and
-    site builders. Club Info (identity and contacts) is admins' and Club
+    Team Managers. Club Info (identity and contacts) is admins' and Club
     Managers'. Payment methods (where families send money) stay admin-only."""
     site, body, roles = req.site, req.body, set(req.roles)
     if not {"admin", "site_builder"} & roles:

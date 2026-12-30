@@ -210,6 +210,8 @@ export const api = {
   orderPlans: (planIds) => apiFetch("/platform/plan-order", { method: "PUT", body: { plan_ids: planIds } }),
   // The plan's album space a club uses (uploads Lambda): {used_bytes, limit_bytes}.
   getStorage: (siteId) => apiFetch(`/sites/${siteId}/storage`),
+  // Club Info › Usage (sites Lambda, Admins): the website's visits and album space.
+  getUsage: (siteId) => apiFetch(`/sites/${siteId}/usage`),
   // Add-ons clubs buy on top of their plan (sites/addons.py): {addons, adds}.
   getPlatformAddons: () => apiFetch("/platform/addons"),
   saveAddon: (body, addonId) => apiFetch(addonId ? `/platform/addons/${encodeURIComponent(addonId)}` : "/platform/addons",

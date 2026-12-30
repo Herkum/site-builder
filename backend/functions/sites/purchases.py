@@ -15,7 +15,7 @@ import plans
 from common import db
 from payments import provider
 
-# Clubs paying Site Builder: buying a club, and each club's yearly
+# Clubs paying Team Manager: buying a club, and each club's yearly
 # subscription (docs/architecture.md, "Buying a club"). On while a plan is on
 # sale (Platform › Plans, plans.py) and there's a payment provider: a mock
 # until Stripe, so no money moves. Not the clubs' own money (the billing Lambda).
@@ -105,7 +105,7 @@ def _status(site):
 
 def _payable(site):
     """Renewable now: from RENEW_DAYS before the year ends, and not canceled
-    by Site Builder (Platform › Clubs)."""
+    by Team Manager (Platform › Clubs)."""
     left = _days_left(site)
     return not site.get("subscription_canceled") and (left is None or left <= RENEW_DAYS)
 
@@ -473,7 +473,7 @@ def overview(email, new_club):
         "bundles": [_bundle_view(r, offered, found.get(r["purchase_id"], (None, None))[1]) for r in bundles.values()],
         # Entities they're Club Manager of: their clubs and Club Managers.
         "entities": entities.mine(email, managed),
-        # Waiting for Site Builder, or approved and not paid yet.
+        # Waiting for Team Manager, or approved and not paid yet.
         "waiting": sorted((v for v in (_view(r) for r in rows if r["status"] in ("pending", "open") and (r["status"] == "pending" or r.get("approved_at")))
                            if v["status"] != "expired"), key=lambda r: -r["created_at"]),
     })
@@ -532,7 +532,7 @@ def start(email, body, check_new):
         if not site:
             return common.json_response(404, {"error": "not found"})
         if site.get("subscription_canceled"):
-            return common.json_response(409, {"error": f"Site Builder canceled {site['name']}'s subscription. Reply to its email to ask about it."})
+            return common.json_response(409, {"error": f"Team Manager canceled {site['name']}'s subscription. Reply to its email to ask about it."})
         if not _payable(site):
             return common.json_response(409, {"error": f"{site['name']} is already paid through {site['paid_through']}."})
         what = {"kind": "year", "club": site["name"], "slug": site["slug"], "site_id": site_id}
@@ -709,7 +709,7 @@ def _start_change(email, body, offered):
     if not site or not _manages(email, site):
         return common.json_response(404, {"error": "not found"})
     if site.get("subscription_canceled"):
-        return common.json_response(409, {"error": f"Site Builder canceled {site['name']}'s subscription. Reply to its email to ask about it."})
+        return common.json_response(409, {"error": f"Team Manager canceled {site['name']}'s subscription. Reply to its email to ask about it."})
     new = next((p for p in offered if p["plan_id"] == str(body["change_plan"])), None)
     if not new:
         return common.json_response(400, {"error": "That plan isn't sold any more. Pick another."})
@@ -822,7 +822,7 @@ def _start_addon(email, body):
     if not addon or not addon.get("active"):
         return common.json_response(400, {"error": "That add-on isn't sold any more."})
     if site.get("subscription_canceled"):
-        return common.json_response(409, {"error": f"Site Builder canceled {site['name']}'s subscription. Reply to its email to ask about it."})
+        return common.json_response(409, {"error": f"Team Manager canceled {site['name']}'s subscription. Reply to its email to ask about it."})
     if not site.get("plan") or common.subscription_state(site)[0] != "paid" or (_days_left(site) or 0) < 1:
         return common.json_response(409, {"error": f"Add-ons go on a paid year: renew {site['name']} first."})
     if not addons.useful(addon, site):
@@ -877,14 +877,14 @@ def _ask_approval(row):
                f"{row['email']} wants {what} on the {row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}.\n\n"
                f"Approve it (they then pay by card), mark it paid by check or cash, or decline it:\n{common.app_link('#/platform')}")
     common.send_email([row["email"]], f"Waiting for approval: {row['club']}",
-               f"Site Builder reviews {row['plan']['name']} plan purchases before anything is charged. We'll email you when it's approved, "
+               f"Team Manager reviews {row['plan']['name']} plan purchases before anything is charged. We'll email you when it's approved, "
                f"or ask you to pay by check or cash.\n\nYour clubs: {common.app_link('#/manager')}")
     return common.json_response(201, {"purchase_id": row["purchase_id"], "pending": True})
 
 
 def _pay(row, card, new_club):
     if row["status"] in ("pending", "declined"):
-        return common.json_response(409, {"error": "Site Builder hasn't approved this yet." if row["status"] == "pending" else "Site Builder declined this purchase."})
+        return common.json_response(409, {"error": "Team Manager hasn't approved this yet." if row["status"] == "pending" else "Team Manager declined this purchase."})
     if row["status"] != "paid":
         status = _view(row)["status"]
         if status == "expired" or not provider():
@@ -1108,7 +1108,7 @@ def approve(email, purchase_id, actor):
     _year_still_payable(row)
     _set(row, status="open", approved_at=common.now_ms(), approved_by=actor)
     common.send_email([row["email"]], f"Approved: {row['club']}",
-               f"Site Builder approved your purchase of {row['club']} ({row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}). "
+               f"Team Manager approved your purchase of {row['club']} ({row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}). "
                f"Pay within {APPROVED_MS // (24 * 3600 * 1000)} days:\n{common.app_link(provider().club_checkout_url(row['purchase_id']))}")
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
@@ -1119,7 +1119,7 @@ def decline(email, purchase_id, body, actor):
     reason = _reason(body, "the buyer")
     _set(row, status="declined", decline={"at": common.now_ms(), "by": actor, "reason": reason})
     _free_address(row)
-    common.send_email([row["email"]], f"Not approved: {row['club']}", f"Site Builder didn't approve your purchase of {row['club']}. "
+    common.send_email([row["email"]], f"Not approved: {row['club']}", f"Team Manager didn't approve your purchase of {row['club']}. "
                f"Reason: {reason}\n\nNothing was charged. Reply to this email to ask about it.")
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
@@ -1182,7 +1182,7 @@ def refund(email, purchase_id, body, actor):
             db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET paid_through = :b", ExpressionAttributeValues={":b": back})
     paid = f"${int(row['amount_cents']) / 100:,.2f}"
     test = "\n\nTest mode: no money moved." if provider() and provider().test_mode else ""
-    common.send_email([row["email"]], f"Refund: {row['club']}", f"Site Builder refunded {paid} for {row['club']}. Reason: {reason}\n\n"
+    common.send_email([row["email"]], f"Refund: {row['club']}", f"Team Manager refunded {paid} for {row['club']}. Reason: {reason}\n\n"
                f"{_refund_took(row)}{test}\n\nYour clubs: {common.app_link('#/manager')}")
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
@@ -1195,7 +1195,7 @@ def grant(email, actor):
     row = {"email": email, "purchase_id": f"grant-{uuid.uuid4()}", "kind": "grant", "status": "granted",
            "created_at": common.now_ms(), "granted_by": actor, "amount_cents": 0, "club": ""}
     db.club_purchases.put_item(Item=row)
-    common.send_email([email], "Set up your club on Site Builder", "Site Builder lets you set up a club without paying. Sign in (or create "
+    common.send_email([email], "Set up your club on Team Manager", "Team Manager lets you set up a club without paying. Sign in (or create "
                f"an account) with this email address, then New club:\n{common.app_link('#/')}")
     return common.json_response(201, {k: row[k] for k in PLATFORM_VIEW if k in row})
 

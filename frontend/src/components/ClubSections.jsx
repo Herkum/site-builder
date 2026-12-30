@@ -4,7 +4,7 @@ import {
   dateRange, divisionOptions, eventUsage, familyFiles, familyGuardians, familyPlayers, formatDate,
   gameMatchup, gameResult, guardianExtraFields, joinAddress, lastFirst, levelLabel, levelOf, offsetIso,
   playersGroupAllowed, relationshipField, replaceIn, rolesOf, teamLabel, timeRange, todayIso, workspaceHref,
-  clubRow, localDate, localRow,
+  clubRow, localDate, localRow, spaceText,
 } from "../common.js";
 import {
   BandTabs, ConfirmModal, DateCell, FieldList, Icon, IconButton, IconLabel, IconTile, Modal, NoteIcon,
@@ -1346,7 +1346,7 @@ export function StaffSection({ club, setClub, myEmail, isAdmin = true, managerOn
 
   // Everyone but yourself can be disabled, and re-enabled.
   const protectedRow = (r) => !isAdmin && !managerOnly && rolesOf(r.member || {}).some((role) => PROTECTED.has(role));
-  // Club Manager comes from buying a club or Site Builder, never from here.
+  // Club Manager comes from buying a club or Team Manager, never from here.
   const givable = managerOnly ? ["admin"] : ROLE_ORDER.filter((r) => r !== "club_manager" && (isAdmin || !PROTECTED.has(r)));
   const accessButton = (r) => {
     if (managerOnly || r.email === myEmail || protectedRow(r)) return null;
@@ -2151,17 +2151,18 @@ function LocationsList({ club, setClub, tabs }) {
   );
 }
 
-// The plan's album space, shared with team albums (GET .../storage): "1.2 of 5 GB used".
+// The album space (GET .../storage), shared with team albums: the note
+// ("1.2 GB of 5 GB used", when the plan has a limit) and each website album's size.
 function useAlbumSpace(site, albums) {
   const [space, setSpace] = useState(null);
   const limited = Number(site?.plan?.limits?.storage_gb) > 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: albums: re-read after an album changes
   useEffect(() => {
-    if (limited) void api.getStorage(site.site_id).then(setSpace, () => setSpace(null));
-  }, [limited, site?.site_id, albums]);
-  if (!limited || !space) return "";
-  const gb = (bytes) => (bytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 });
-  return ` ${gb(space.used_bytes)} of ${gb(space.limit_bytes)} GB used (website and team albums).`;
+    void api.getStorage(site.site_id).then(setSpace, () => setSpace(null));
+  }, [site?.site_id, albums]);
+  const sizes = Object.fromEntries((space?.albums || []).filter((a) => a.kind === "website").map((a) => [a.album_id, a.bytes]));
+  const note = limited && space ? ` ${spaceText(space.used_bytes)} of ${spaceText(space.limit_bytes)} used (website and team albums).` : "";
+  return { note, size: (id) => (space ? spaceText(sizes[id] || 0) : "…") };
 }
 
 function AlbumsList({ club, setClub, tabs }) {
@@ -2173,7 +2174,7 @@ function AlbumsList({ club, setClub, tabs }) {
     <RecordSection
       title="Photos"
       intro="Photo and video albums. Each album gets its own page on the site, a Photo albums block lists them, and news stories, games, and events can link to one. The live site updates automatically."
-      band={{ site, note: `${some(albums.length, "album")}, ${some(albums.reduce((n, a) => n + (a.photos?.length || 0), 0), "photo or video", "photos and videos")}.${space}`, below: tabs }}
+      band={{ site, note: `${some(albums.length, "album")}, ${some(albums.reduce((n, a) => n + (a.photos?.length || 0), 0), "photo or video", "photos and videos")}.${space.note}`, below: tabs }}
       listTitle="Albums"
       items={sorted}
       rowKey={(a) => a.album_id}
@@ -2196,6 +2197,7 @@ function AlbumsList({ club, setClub, tabs }) {
         },
         LABELS_COLUMN,
         { label: "Photos", named: true, render: (a) => a.photos?.length || 0 },
+        { label: "Space", named: true, hint: "Its photos and videos, with their previews and converted copies.", render: (a) => space.size(a.album_id) },
         { label: "Linked from", named: true, hint: "How many stories, games and events link to the album.", render: (a) => links(a.album_id) },
       ]}
       fields={() => [
