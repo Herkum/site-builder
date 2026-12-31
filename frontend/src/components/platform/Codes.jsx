@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CUSTOM_PLAN, api, dateRange, toCents, toDollars } from "../../common.js";
 import { NoteIcon, RecordSection, some, usePages } from "../ui.js";
 import { SaleSwitch } from "./Shared.jsx";
-import { codeOff } from "./platform.js";
+import { codeOff, codeState, pacificToday } from "./platform.js";
 
 // Platform › Discount codes (sites/codes.py): typed at checkout, for one
 // customer or anyone, between two dates and for so many uses, on bundles,
@@ -58,14 +58,8 @@ export default function Codes({ shared, band, words, setError }) {
   const shown = (codes || []).filter((c) => !words || [c.code, c.email || "anyone", c.note].join(" ").toLowerCase().includes(words));
   const [rows, pager] = usePages(shown, words, 25);
   const names = Object.fromEntries([[CUSTOM_PLAN, "Pick and choose"], ...plans.map((p) => [p.plan_id, p.name]), ...addons.map((a) => [a.addon_id, a.name])]);
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-  const usedUp = (c) => c.max_uses > 0 && c.uses >= c.max_uses;
-  function state(c) {
-    if (!c.active) return "Disabled";
-    if (usedUp(c)) return "Used up";
-    if (today < c.starts) return "Not started";
-    return today > c.ends ? "Ended" : "Usable";
-  }
+  const today = pacificToday();
+  const state = (c) => codeState(c, today);
   const live = (c) => state(c) === "Usable";
   const keep = (saved) => setCodes((all) => (all.some((c) => c.code === saved.code) ? all.map((c) => (c.code === saved.code ? saved : c)) : [saved, ...all]));
   const worksOn = (c) => [(APPLIES.find(([k]) => k === c.applies) || APPLIES[1])[1], [...(c.plan_ids || []), ...(c.addon_ids || [])].map((id) => names[id] || "one no longer listed").join(", ")].filter(Boolean).join(" · ");

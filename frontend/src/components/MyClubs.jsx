@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CLUB_STATUS, CUSTOM_PLAN, ENTITY_KINDS, MY_CLUBS, addsText, api, byUrgency, clubsRange, customPlan, customPrice, dollars, formatDate, offerText, perClub, planTotal, priceLabel, renewalAddons, soldOut, startCustom } from "../common.js";
+import { CLUB_STATUS, CUSTOM_PLAN, ENTITY_KINDS, MY_CLUBS, addonBought, addsText, api, byUrgency, clubsRange, customPlan, customPrice, dollars, formatDate, offerText, perClub, planTotal, priceLabel, renewalAddons, soldOut, startCustom } from "../common.js";
 import { BandTabs, DateCell, IconButton, Modal, RecordSection, ScreenBar, rememberClub, some, usePages } from "./ui.js";
 import { ReceiptModal, TestCardForm } from "./Billing.jsx";
 import { BundleCards, CheckoutCode, OptionPicker, WayTabs } from "./BuyParts.jsx";
@@ -16,7 +16,7 @@ const KIND_TEXT = { club: "New club, first year", year: "Another year" };
 function kindText(p) {
   if (p.kind === "more") return `${p.add_clubs} more clubs, rest of the year`;
   if (p.kind === "change") return `Plan change${p.from_plan?.name ? ` from ${p.from_plan.name}` : ""}, rest of the year`;
-  if (p.kind === "addon") return `${p.quantity || 1} × ${p.addon?.name || "add-on"}, rest of the year`;
+  if (p.kind === "addon") return `${addonBought(p)}, rest of the year`;
   return KIND_TEXT[p.kind] || "Another year";
 }
 const boughtText = (p) => `${kindText(p)}${
@@ -53,33 +53,59 @@ function FreeCheckout({ onFinish }) {
 function Checkout({ purchaseId }) {
   const [purchase, setPurchase] = useState(null);
   const [error, setError] = useState("");
-  useEffect(() => {
-    api.getPurchase(purchaseId).then(setPurchase, (e) => setError(e.message === "not found" ? "This checkout isn't yours, or doesn't exist." : e.message));
+  const [checking, setChecking] = useState(false);
+  const check = useCallback(async () => {
+    setChecking(true);
+    setError("");
+    try {
+      setPurchase(await api.getPurchase(purchaseId));
+    } catch (e) {
+      setError(e.message === "not found" ? "This checkout isn't yours, or doesn't exist." : e.message);
+    } finally {
+      setChecking(false);
+    }
   }, [purchaseId]);
+  useEffect(() => { void check(); }, [check]);
+  useEffect(() => {
+    if (purchase?.status !== "pending" || checking) return;
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [check, checking, purchase?.status]);
   const paid = purchase?.status === "paid";
   useEffect(() => {
     if (paid) window.location.replace(`${MY_CLUBS}/paid/${purchaseId}`);
   }, [paid, purchaseId]);
   if (error) return <div className="empty-state"><p>{error}</p><a className="btn" href={MY_CLUBS}>My Clubs</a></div>;
   if (!purchase || paid) return <p className="muted">Loading…</p>;
-  if (purchase.status === "pending" || purchase.status === "declined") {
+  if (purchase.status === "declined") {
     return (
       <div className="empty-state">
-        <p>{purchase.status === "pending" ? `${purchase.club} is waiting for Team Manager's approval. You'll be emailed when you can pay.` : `Team Manager didn't approve ${purchase.club}: ${purchase.decline?.reason || ""}`}</p>
+        <p>Team Manager didn't approve {purchase.club}. {purchase.decline?.reason}</p>
         <a className="btn" href={MY_CLUBS}>Back to My Clubs</a>
       </div>
     );
   }
+  const pending = purchase.status === "pending";
   const free = !Number(purchase.amount_cents);
   return (
     <div className="record-section billing-checkout">
       {purchase.online?.test_mode && !free ? <p className="billing-test-banner"><strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.</p> : null}
-      <h1>Pay Team Manager</h1>
+      <h1>{pending ? "Awaiting approval" : "Pay Team Manager"}</h1>
       <p className="muted">{purchase.club} (/{purchase.slug}/) · {boughtText(purchase)}</p>
-      <p className="billing-checkout-amount">{dollars(purchase.amount_cents)}</p>
+      {purchase.kind !== "addon" && purchase.plan?.limits ? <PlanTags limits={purchase.plan.limits} /> : null}
+      <p className="billing-checkout-amount">{pending ? "Requested total " : ""}{dollars(purchase.amount_cents)}</p>
       {purchase.status === "open" && purchase.code_on ? <CheckoutCode purchase={purchase} onApplied={setPurchase} />
         : purchase.discount ? <p className="muted small">{dollars(purchase.discount.list_cents)} less {dollars(purchase.discount.cents)} (code {purchase.discount.code})</p> : null}
-      {purchase.status === "open" && free ? <FreeCheckout onFinish={async () => setPurchase(await api.payPurchase(purchaseId, ""))} /> : purchase.status === "open" ? (
+      {pending ? (
+        <>
+          <p>Your request is with a Platform Admin. Nothing has been charged.</p>
+          <p>After approval, select <strong>Check status</strong> here to continue or <strong>Pay now</strong> in My Clubs.</p>
+          <div className="billing-checkout-actions">
+            <a className="btn" href={MY_CLUBS}>My Clubs</a>
+            <button type="button" className="btn btn-primary" disabled={checking} onClick={check}>{checking ? "Checking…" : "Check status"}</button>
+          </div>
+        </>
+      ) : purchase.status === "open" && free ? <FreeCheckout onFinish={async () => setPurchase(await api.payPurchase(purchaseId, ""))} /> : purchase.status === "open" ? (
         <TestCardForm amount={purchase.amount_cents} online={purchase.online} backHash={MY_CLUBS}
           onPay={async (card) => setPurchase(await api.payPurchase(purchaseId, card))} />
       ) : (
@@ -143,7 +169,7 @@ function RenewModal({ club, plans, custom, onPay, onClose }) {
     setBusy(true);
     setError("");
     try {
-      await onPay({ site_id: club.site_id, plan_id: planId, ...(perClub(plan) ? { clubs: Number(clubs) } : {}), ...(picking ? { custom: options } : {}) });
+      await onPay({ site_id: club.site_id, plan_id: planId, ...(perClub(plan) ? { clubs: Number(clubs) } : {}), ...(picking ? { custom: plan.limits } : {}) });
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -169,7 +195,7 @@ function RenewModal({ club, plans, custom, onPay, onClose }) {
   );
 }
 
-// What's sold: preset bundles, and pick and choose while it's on (`custom`).
+// What's sold: preset bundles, and pick and choose (`custom`).
 function sale(data) {
   const plans = data?.plans || [];
   const custom = data?.custom || null;
@@ -183,7 +209,7 @@ function buyLabel(plan, cents) {
 }
 function buyNote(plan, cents) {
   if (!plan) return "You'll be its Club Manager and Admin.";
-  const wait = plan.approval ? " Team Manager approves this bundle first: nothing is charged until then, and you pay once it's approved." : "";
+  const wait = plan.approval ? " A Platform Admin reviews your request first. After approval, choose Pay now in My Clubs." : "";
   return `${priceLabel(cents)} for a year.${wait} You'll be its Club Manager and Admin.`;
 }
 
@@ -214,25 +240,25 @@ function BuyPage({ data, sold, start, addTo }) {
         <>
           {shown === "custom" ? <OptionPicker prices={custom.prices} value={options} onChange={setOptions} /> : <BundleCards plans={plans} value={planId} onChange={setPlanId} />}
           <div className="step-actions">
-            <span className="muted small">{problem || "Next: the club's name and address. You pay after that."}</span>
+            <span className="muted small">{problem || "Next, enter the club's name and address."}</span>
             <button type="button" className="btn btn-primary btn-lg" disabled={Boolean(problem)} onClick={() => setNaming(true)}>Continue</button>
           </div>
         </>
       )}
-      {naming && plan ? <NewClub plan={plan} options={shown === "custom" ? options : null} kinds={data?.entity_kinds || ENTITY_KINDS} mine={data?.entities} start={start} onClose={() => setNaming(false)} /> : null}
+      {naming && plan ? <NewClub plan={plan} kinds={data?.entity_kinds || ENTITY_KINDS} mine={data?.entities} start={start} onClose={() => setNaming(false)} /> : null}
     </div>
   );
 }
 
 // The new club: its name and address, who it belongs to, how many (a bundle
 // priced per club). A discount code goes on the checkout page.
-function NewClub({ plan, options, kinds, mine, start, onClose }) {
+function NewClub({ plan, kinds, mine, start, onClose }) {
   const [entity, setEntity] = useState(() => firstEntity(mine));
   const [clubs, setClubs] = useState(String(clubsRange(plan)[0]));
   const cents = planTotal(plan, clubs);
   return (
     <ClubForm title={`New club: ${plan.name}`} submitLabel={buyLabel(plan, cents)} busyLabel={plan.approval ? "Sending…" : "Opening checkout…"} note={buyNote(plan, cents)}
-      onSubmit={(body) => start({ ...body, plan_id: plan.plan_id, entity: entityBody(entity), ...(options ? { custom: options } : {}), ...(perClub(plan) ? { clubs: Number(clubs) } : {}) })}
+      onSubmit={(body) => start({ ...body, plan_id: plan.plan_id, entity: entityBody(entity), ...(plan.plan_id === CUSTOM_PLAN ? { custom: plan.limits } : {}), ...(perClub(plan) ? { clubs: Number(clubs) } : {}) })}
       onClose={onClose} ready={entityReady(entity) && countOk(plan, clubs)}>
       <EntityPicker mine={mine} value={entity} onChange={setEntity} kinds={kinds} />
       <ClubCount plan={plan} value={clubs} onChange={setClubs} />
@@ -296,7 +322,11 @@ function WaitingNotice({ waiting, me }) {
       {waiting.map((w) => (
         <p key={w.purchase_id}>
           <strong>{w.club}</strong> ({w.plan?.name}, {dollars(w.amount_cents)}):{" "}
-          {w.status === "pending" ? "waiting for Team Manager's approval. Nothing is charged until then; you may be asked to pay by check or cash." : (
+          {w.status === "pending" ? (
+            <>Awaiting Platform Admin approval. Nothing has been charged.{" "}
+              {w.email && w.email !== me ? `${w.email} can pay after approval.` : <a href={`${MY_CLUBS}/pay/${w.purchase_id}`}>View request</a>}
+            </>
+          ) : (
             w.email && w.email !== me ? `approved, waiting for ${w.email} to pay.` : <>approved. <a href={`${MY_CLUBS}/pay/${w.purchase_id}`}>Pay now</a></>
           )}
         </p>
@@ -406,7 +436,7 @@ function PaidBanner({ purchase, onOpen }) {
       {Number(purchase.amount_cents) ? "Payment received" : "Done, with nothing to pay"}{purchase.online?.test_mode && Number(purchase.amount_cents) ? " (test mode: no money moved)" : ""}.{" "}
       {{ more: `${purchase.add_clubs} more clubs for ${purchase.club}'s bundle: set them up below`,
         change: `${purchase.club} is on ${purchase.plan?.name}`,
-        addon: `${purchase.addon?.name} is on ${purchase.club}` }[purchase.kind] || `${purchase.club} is yours`}
+        addon: `${addonBought(purchase)} added to ${purchase.club}` }[purchase.kind] || `${purchase.club} is yours`}
       {purchase.through ? ` through ${formatDate(purchase.through)}` : ""}.{" "}
       <button type="button" className="link-button" onClick={onOpen}>Open the club</button> <a href={MY_CLUBS}>Dismiss</a>
     </div>
@@ -456,7 +486,8 @@ function ClubsTable({ shared, rows, pager, selling, price, payLabel, busy, renew
       columns={[
         { label: "Club", lead: true, render: (c) => <span className="game-name"><strong>{c.name}</strong></span> },
         { label: "Address", render: (c) => <AddressCell c={c} /> },
-        { label: "Includes", render: (c) => (c.plan?.limits ? <PlanTags limits={c.plan.limits} /> : <span className="one-line muted">{planText(c)}</span>) },
+        // With its add-ons (`limits`; an older backend: the plan's own).
+        { label: "Includes", render: (c) => (c.plan?.limits ? <PlanTags limits={c.limits || c.plan.limits} /> : <span className="one-line muted">{planText(c)}</span>) },
         { label: "Paid through", render: (c) => <span className="one-line">{c.paid_through ? formatDate(c.paid_through) : "—"}</span> },
         { label: "Status", render: (c) => <span className={`one-line ${CLUB_STATUS[c.status][1]}`}>{CLUB_STATUS[c.status][0]}</span> },
       ]}
@@ -574,6 +605,13 @@ export default function MyClubs({ step, purchaseId, email }) {
     if (step !== "pay") load();
   }, [load, step]);
 
+  useEffect(() => {
+    if (step === "pay" || !data?.waiting?.length) return;
+    const refresh = () => { void load(); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [data?.waiting?.length, load, step]);
+
   const clubs = byUrgency(data?.clubs || []);
   const [clubRows, clubPager] = usePages(clubs, "");
   const [paidRows, paidPager] = usePages(data?.purchases || [], "");
@@ -593,17 +631,16 @@ export default function MyClubs({ step, purchaseId, email }) {
     return () => clearTimeout(timer);
   }, [step, data, justPaid, tries, load]);
 
+  // Starts a checkout and opens it. Every buying window closes first: they're
+  // My Clubs' own state, so they'd stay over the checkout page (it looked
+  // like "Continue to pay" hung, 2026-12-31).
   async function start(body) {
     const started = await api.startPurchase(body);
-    if (started.pending) {
-      setRenewing(null);
-      setAdding(null);
-      setChanging(null);
-      go(MY_CLUBS);
-      await load();
-      return;
-    }
-    go(started.url);
+    setRenewing(null);
+    setAdding(null);
+    setChanging(null);
+    setAddOnsFor("");
+    go(started.pending ? `${MY_CLUBS}/pay/${started.purchase_id}` : started.url);
   }
   async function renew(club) {
     if (selling) {

@@ -157,6 +157,11 @@ ROLE_LOG = "#roles"
 # What Platform Admins did to a club (common.log_platform), values and
 # reasons included: "<site_id>#platform". Only Platform Admins read it.
 PLATFORM_LOG = "#platform"
+# Platform › Log (common.log_platform_wide): everything Platform Admins did
+# and every email the platform (the sites Lambda) sent, across clubs, in one
+# AuditLog partition. Not under a club, so deleting one keeps its lines.
+PLATFORM_ALL = "*#platform"
+PLATFORM_LOG_PAGE = 100
 # How a plan's club gets its own domain: one it already owns (a DNS record
 # at its registrar), one we register for it (the yearly fee in the plan's
 # price), or the buyer picks.

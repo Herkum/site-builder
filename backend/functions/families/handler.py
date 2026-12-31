@@ -300,9 +300,6 @@ MANAGERS = common.staff(error="Only Club Managers can manage families.")
 
 @api.route("POST /sites/{site_id}/families", who=MANAGERS)
 def create(req):
-    full = common.family_limit_error(req.site, len(common.query_all(db.families, req.site_id)))
-    if full:
-        raise common.Forbidden(full)
     family = {
         "site_id": req.site_id,
         "family_id": str(uuid.uuid4()),

@@ -33,14 +33,13 @@ DOMAIN_WAYS = {"own_domain": ("connect", "either"), "register_domain": ("registe
 
 
 def empty():
-    """Nothing priced, pick and choose off."""
+    """No default prices configured."""
     return {
         "base": None, **{k: None for k in FEATURES},
         **{k: {"per": per, "cents": None, "unlimited": None} for k, per in COUNTS.items()},
         "own_domain": None,
         "register_domain": None,
         "integrations": {k: None for k in common.INTEGRATIONS},
-        "custom": {"active": False, "approval": False},
     }
 
 
@@ -59,7 +58,9 @@ def load():
             out[key] = saved
     for key, per in COUNTS.items():  # a fixed amount, never unlimited, whatever was saved before
         out[key] = {**out[key], "per": per, "unlimited": None}
-    return {**out, "updated_at": row.get("updated_at"), "updated_by": row.get("updated_by", "")}
+    # Older admin screens read these fields. They are never saved or configurable.
+    return {**out, "custom": {"active": True, "approval": True},
+            "updated_at": row.get("updated_at"), "updated_by": row.get("updated_by", "")}
 
 
 def _cents(value, what):
@@ -84,10 +85,6 @@ def save(body, actor):
     for key in ("integrations",):
         sent = _part(body, key)
         clean[key] = {k: _cents(sent.get(k), LABELS.get(key) or "Integrations") for k in blank[key]}
-    custom = _part(body, "custom")
-    clean["custom"] = {"active": custom.get("active") is True, "approval": custom.get("approval") is True}
-    if clean["custom"]["active"] and not any(_sold(clean)):
-        raise common.Bad("Price at least one option before turning on pick and choose.")
     db.club_plans.put_item(Item={"plan_id": ROW, **clean, "updated_at": common.now_ms(), "updated_by": actor})
     return load()
 
@@ -97,6 +94,11 @@ def _sold(p):
     yield from (p[k] for k in (*FEATURES, *DOMAINS) if p[k])
     for key in COUNTS:
         yield from (p[key][k] for k in ("cents", "unlimited") if p[key][k])
+
+
+def has_prices(p):
+    """Can a club be sold without any preset bundles?"""
+    return bool(p["base"]) or any(_sold(p))
 
 
 def lowest(p):

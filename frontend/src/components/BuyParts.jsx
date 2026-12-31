@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FEATURES, api, countPriced, customPrice, domainWith, perClub, planSummary, priceLabel, soldOut } from "../common.js";
+import { PRICED_FEATURES, api, countPriced, customPrice, domainWith, perClub, planSummary, priceLabel, soldOut } from "../common.js";
 
 // What My Clubs sells, as choices (MyClubs.jsx, ManagedClub.jsx): preset
 // bundles, a bundle put together from options, and the checkout's discount code.
@@ -29,24 +29,26 @@ export function BundleCards({ plans, value, onChange, current = "" }) {
 
 // "25", "50", … "Unlimited": amounts to pick from, in steps of what's priced.
 const STEPS = [1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 40];
-function amounts(price, now) {
-  const set = price.cents !== null && price.cents !== undefined ? STEPS.map((n) => n * Number(price.per)) : [];
+const STORAGE_STEPS = Array.from({ length: 40 }, (_, i) => i + 1);
+function amounts(price, now, steps) {
+  const set = price.cents !== null && price.cents !== undefined ? steps.map((n) => n * Number(price.per)) : [];
   if (Number(now) && set.length && !set.includes(Number(now))) set.push(Number(now));
   return set.sort((a, b) => a - b);
 }
 const isSet = (cents) => cents !== null && cents !== undefined;
 const plus = (cents) => (Number(cents) ? `+${priceLabel(Number(cents))}` : "Included");
 
-function CountRow({ label, unit, price, value, onChange }) {
+function CountRow({ label, unit, price, value, onChange, storage = false }) {
   const cost = (n) => (n ? Math.ceil(n / Number(price.per)) * Number(price.cents) : Number(price.unlimited));
   return (
     <label className="option-row">
       <span>{label}</span>
       <select value={String(Number(value) || 0)} onChange={(e) => onChange(Number(e.target.value))}>
-        {amounts(price, value).map((n) => <option key={n} value={n}>Up to {n.toLocaleString()} {unit}</option>)}
-        {isSet(price.unlimited) ? <option value="0">Unlimited</option> : null}
+        {storage ? <option value="0">0 GB</option> : null}
+        {amounts(price, value, storage ? STORAGE_STEPS : STEPS).map((n) => <option key={n} value={n}>Up to {n.toLocaleString()} {unit}</option>)}
+        {!storage && isSet(price.unlimited) ? <option value="0">Unlimited</option> : null}
       </select>
-      <span className="option-price">{plus(cost(Number(value) || 0))}</span>
+      <span className="option-price">{storage && !Number(value) ? priceLabel(0) : plus(cost(Number(value) || 0))}</span>
     </label>
   );
 }
@@ -60,13 +62,13 @@ export function OptionPicker({ prices, value, onChange }) {
       <div className="option-row fixed"><span>Teams, registration, billing and messages</span><span className="option-price">{plus(prices.base)}</span></div>
       {countPriced(prices.families) ? <CountRow label="Families" unit="families" price={prices.families} value={value.families} onChange={set("families")} />
         : <div className="option-row fixed"><span>Unlimited families</span><span className="option-price">Included</span></div>}
-      {FEATURES.filter(([key]) => isSet(prices[key]) || (key === "albums" && countPriced(prices.storage_gb))).map(([key, label]) => (
+      {PRICED_FEATURES.filter(([key]) => isSet(prices[key])).map(([key, label]) => (
         <label key={key} className="option-row">
           <span className="checkbox"><input type="checkbox" checked={value[key] === true} onChange={(e) => set(key)(e.target.checked)} /> {label}</span>
           <span className="option-price">{plus(prices[key])}</span>
         </label>
       ))}
-      {value.albums && countPriced(prices.storage_gb) ? <CountRow label="Photo albums space" unit="GB" price={prices.storage_gb} value={value.storage_gb} onChange={set("storage_gb")} /> : null}
+      {isSet(prices.storage_gb?.cents) ? <CountRow storage label="Photo album storage" unit="GB" price={prices.storage_gb} value={value.storage_gb} onChange={set("storage_gb")} /> : null}
       {[["own_domain", "Migrate domain name (one the club owns)"], ["register_domain", "Purchase domain name (we register one)"]].filter(([key]) => typeof prices[key] === "number").map(([key, label]) => {
         const on = domainWith(value.own_domain, { [key]: true }) === domainWith(value.own_domain);
         const without = key === "own_domain" ? domainWith(value.own_domain === "either" ? "register" : "") : domainWith(value.own_domain === "either" ? "connect" : "");

@@ -778,6 +778,18 @@ page; `Platform.jsx`; `GET
   new values, in AuditLog partition `<site_id>#platform`. Printed to
   CloudWatch first and not best effort. The club's Admins don't see it;
   archived and deleted with the club.
+- **Platform › Log** (built 2026-12-31; `common.log_platform_wide`, `GET
+  /platform/log`, `platform/Log.jsx`): one AuditLog partition,
+  `PLATFORM_ALL` ("*#platform"), kept when a club is deleted. Every
+  `log_platform` line goes there too (with the club's name), and so do
+  decisions on purchases (`purchase_approve`, `_decline`, `_paid`,
+  `_refund`, with buyer, amount, bundle and reason; `_log` in purchases.py,
+  also in the club's History), organizations, their Club Managers,
+  bundles, default prices and discount codes. **Every email the sites
+  Lambda sends** is a line too (`common.Api(..., platform_emails=True)`:
+  `send_email` records subject, recipients (up to 50 and a count), the
+  club or purchase it's about, and who sent it: the caller, or the daily
+  job). Best effort for emails (sending never fails); not for actions.
 - **Refunds need the club's name typed out** as well as a reason
   (`confirm`, checked by the Lambda; since 2026-12-30), and are in the
   purchase's own window, not on its row.
@@ -804,7 +816,10 @@ page; `Platform.jsx`; `GET
   so the club can't be renewed and runs out (grace, stopped, deleted);
   `resume_subscription` allows renewing again.
 - **Purchases** (`GET /platform/purchases`): every club bought or renewed
-  (open checkouts left out) and the free set-ups. **Refund** (`PUT
+  (open checkouts left out) and the free set-ups. Platform › Management
+  shows them (no Purchases tab since 2026-12-31): Pending tasks, a new
+  club's unpaid purchase as a Pending row under its organization, and each
+  organization's and club's purchases. **Refund** (`PUT
   /platform/purchases/{purchase_id}` `{action: "refund", email, reason}`):
   recorded on the purchase (`refund`; with the mock provider no money
   moves), the buyer emailed, and the year it bought taken back when it's
@@ -923,13 +938,16 @@ main.jsx). With one on sale:
   price; 0 = free. **Baseline**: Bundles shows each bundle's price against
   the sum (`baseline` in buying.js; × its clubs unless it's priced per
   club; options with no price are named, not counted).
-- **Pick and choose** (decided and built 2026-12-30; off; its switch was
-  taken off Default prices 2026-12-30, so it stays as saved): the buyer picks options with a default price, for one
+- **Pick and choose** is always offered when clubs are sold. A Platform
+  Admin must approve each custom purchase or renewal before card payment
+  or recording a check or cash payment. Saved switches are ignored.
+  The buyer picks options with a default price for one
   club (`POST /purchases` `{plan_id: "custom", custom: {options}}`). The
   Lambda adds it up (`plans.custom_plan`, `prices.parts`; `priceParts` in
   buying.js shows the same sum). The club's `plan` is `{plan_id: "custom",
   name: "Custom", limits}`; renewing keeps its options at the prices then.
-  A count with neither price has no limit. While it's on clubs are sold,
+  Album storage starts at 0 GB. Selecting storage enables albums and
+  charges for each 100 GB block. Unpriced families have no limit. Paid options allow sales
   even with no preset bundle on sale.
 - **Limited bundles** (`max_sold`, 0 = no limit): each club, or group of
   clubs bought together, takes one, once (`plans._taken`); renewing takes
@@ -957,16 +975,18 @@ main.jsx). With one on sale:
   list_cents}`; a use counts when it's paid (`codes.used`, in `_finish`),
   and a card isn't charged if another purchase used it up meanwhile.
   Someone else's code reads as unknown. A refund doesn't give the use back.
-- **Limits are enforced** (built 2026-12-28; `plan_has`, `family_limit_error` in common.py; `test_plan_limits.py`). Each refusal is a
+- **Limits are enforced** (built 2026-12-28; `plan_has`, `_family_capacity` in common.py; `test_plan_limits.py`). Each refusal is a
   403 naming the plan and "its Club Manager can move it to another plan in
   My Clubs":
   - `site_builder` off: no page creates or edits (pages Lambda), no
     Publish, no Website Style save (sites PUT `theme`). Club Info still
     saves.
   - All plans allow unlimited teams. Older team limits are ignored.
-  - `families`: families POST and the **online join** stop at the limit;
-    a refused join emails the club's admins (each time; joins are already
-    throttled to 50 a club a day).
+  - `families` counts each approved family with current sign-in access and
+    at least one existing child once, across all teams. Pending online joins
+    are allowed at capacity. Approval, restoring access and adding a first
+    child use the same per-club lock and limit check as creating an active
+    family. Disabling access or removing the last child frees a place.
   - `store` off: `store_for_sale` is empty (nothing to buy in checkout, the
     cart or Give), published pages get no items (`_club_data`), and Club
     Info's store can't change.
@@ -1578,7 +1598,7 @@ EventBridge invokes the media Lambda directly.
 | `GET /platform/purchases`, `PUT /platform/purchases/{purchase_id}`, `POST /platform/grants` | sites | platform admins (every purchase, refunds, free set-ups) |
 | `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | sites | platform admins (the plans clubs buy, and their order) |
 | `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
-| `PUT /platform/prices` | sites | platform admins (default prices, pick and choose) |
+| `PUT /platform/prices` | sites | platform admins (default prices) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
 | `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | sites | platform admins (add-ons clubs buy on top of their plan) |
 | `GET .../usage` | sites | admin (Club Info › Usage: the website's visits, the album space by album) |

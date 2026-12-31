@@ -226,8 +226,6 @@ def custom_plan(sent, on=None):
     """The plan a buyer put together from options with a default price
     (`sent`: PLAN_LIMITS keys), for one club, at today's prices; or Bad."""
     p = on or prices.load()
-    if not p["custom"]["active"]:
-        raise common.Bad("Pick-and-choose bundles aren't sold any more. Pick another bundle.")
     limits = {**_limits({"limits": {**(sent if isinstance(sent, dict) else {}), "integrations": []}}), "clubs": 1, "clubs_min": 0}
     for key in prices.COUNTS:
         if not prices.priced(p, key):
@@ -246,7 +244,7 @@ def custom_plan(sent, on=None):
         raise common.Bad("Pick something: the smallest bundle is $1.")
     if cents > common.MAX_CENTS:
         raise common.Bad("That's over $100,000 a year. Contact Team Manager.")
-    return {"plan_id": CUSTOM, "name": CUSTOM_NAME, "description": "", "price_cents": cents, "approval": p["custom"]["approval"], "limits": limits}
+    return {"plan_id": CUSTOM, "name": CUSTOM_NAME, "description": "", "price_cents": cents, "approval": True, "limits": limits}
 
 
 def custom_now(limits):
@@ -287,7 +285,9 @@ def overview():
         full = bool(most) and n >= most
         return {**p, "sold": sold.get(p["plan_id"], 0), "taken": n, "sold_out": full, "on_sale": on_sale(p, today) and not full}
 
-    return {"plans": [shown(p) for p in _all()], "prices": prices.load(), "custom_sold": taken.get(CUSTOM, 0), "integrations": common.INTEGRATIONS, "own_domain_choices": common.OWN_DOMAIN,
+    defaults = prices.load()
+    return {"plans": [shown(p) for p in _all()], "prices": defaults, "has_prices": prices.has_prices(defaults),
+            "custom_sold": taken.get(CUSTOM, 0), "integrations": common.INTEGRATIONS, "own_domain_choices": common.OWN_DOMAIN,
             "defaults": common.PLAN_LIMITS}
 
 

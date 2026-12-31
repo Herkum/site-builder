@@ -20,6 +20,18 @@ locals {
     Resource = aws_dynamodb_table.sites.arn
   }
 
+  # Serialize family activations across Parents, My Family and Registration.
+  family_limit_lock_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:UpdateItem"]
+    Resource = aws_dynamodb_table.sites.arn
+    Condition = {
+      "ForAllValues:StringEquals" = {
+        "dynamodb:Attributes" = ["site_id", "family_limit_lock", "family_limit_lock_owner"]
+      }
+    }
+  }
+
   # Built from the name: referencing aws_lambda_function.function["publish"]
   # from the same for_each would be a cycle.
   publish_function_name = "${var.project_name}-publish"
@@ -604,6 +616,7 @@ locals {
     family = {
       env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
+        local.family_limit_lock_statement,
         local.family_seen_statement,
         local.record_activity_statement,
         local.people_write_statement,
@@ -640,6 +653,7 @@ locals {
     families = {
       env = local.club_tables_env
       statements = [
+        local.family_limit_lock_statement,
         local.record_activity_statement,
         local.people_write_statement,
         local.access_blocks_read_statement,
@@ -684,6 +698,7 @@ locals {
       # PAYMENT_PROVIDER: whether parents are offered Pay now.
       env = merge(local.club_tables_env, { PAYMENT_PROVIDER = var.payment_provider })
       statements = [
+        local.family_limit_lock_statement,
         local.record_activity_statement,
         local.access_blocks_read_statement,
         local.families_read_statement,
@@ -692,7 +707,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:Query"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
         },
         # The daily monthly-fee run goes through every club.
         {

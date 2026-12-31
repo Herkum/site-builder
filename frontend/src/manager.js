@@ -1,7 +1,7 @@
 // One club in My Clubs (#/manager/club/<site_id>; the sites Lambda's
 // manager.py): the words for its renewal, usage and Admins history.
 import { formatDate } from "./format.js";
-import { priceLabel } from "./buying.js";
+import { priceLabel, space } from "./buying.js";
 import { ADDON_FEATURES } from "./constants.js";
 import { WORKSPACES } from "./workspaces.js";
 
@@ -70,6 +70,14 @@ export function roleChange(row) {
 }
 export const touchesAdmin = (row) => [...(row.before || []), ...(row.after || [])].some((r) => r === "admin" || r === "club_manager");
 
+// All an add-on purchase added: "100 more families", "300 GB more album space", "Store".
+export function addonBought(p) {
+  const adds = p.addon?.adds || {};
+  const q = Number(p.quantity) || 1;
+  if (Number(adds.families)) return `${(Number(adds.families) * q).toLocaleString()} more families`;
+  if (Number(adds.storage_gb)) return `${space(Number(adds.storage_gb) * q)} more album space`;
+  return q > 1 ? `${q} × ${p.addon?.name || "add-on"}` : p.addon?.name || "The add-on";
+}
 // "Store, +25 families, +10 GB of album space"
 export const addsText = (adds, labels, quantity = 1) =>
   Object.entries(adds || {}).map(([k, n]) => ADDON_FEATURES[k] || `+${(Number(n) * quantity).toLocaleString()} ${labels?.[k] || k}`).join(", ");

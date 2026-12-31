@@ -7699,6 +7699,141 @@ th[aria-sort="descending"] .th-sort-arrow {
   margin: 12px 20px 0;
 }
 
+/* Platform › Management: pending tasks and a summary (a third), then the
+   organizations and their clubs (two thirds). RecordSection's `aside`. */
+.home-split {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+  margin-top: 28px;
+}
+
+@media (min-width: 960px) {
+  .home-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+}
+
+.platform-side {
+  display: grid;
+  gap: 20px;
+}
+
+.platform-side .home-needs > header {
+  min-height: 0;
+}
+
+.platform-side .home-needs li {
+  align-items: flex-start;
+  padding: 12px 16px;
+}
+
+.platform-side .home-needs .btn {
+  min-width: 0;
+}
+
+.platform-summary .detail-list {
+  margin: 0;
+  padding: 0 20px 16px;
+}
+
+/* A purchase for Platform Admins: what's asked, tabs about who, then the bill of sale. */
+.purchase-ask {
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+}
+
+.purchase-tab {
+  min-height: 132px;
+  margin-bottom: 16px;
+}
+
+.purchase-part {
+  margin: 0;
+}
+
+.bill-of-sale {
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.bill-of-sale > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+.bill-of-sale h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+.bill-date {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bill-of-sale .bill-head td {
+  font-weight: 600;
+}
+
+.bill-of-sale .bill-item td {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.bill-of-sale .bill-item td:first-child {
+  padding-left: 20px;
+}
+
+.bill-of-sale .bill-sub td {
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.bill-of-sale table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bill-of-sale th,
+.bill-of-sale td {
+  padding: 8px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.bill-of-sale thead th {
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.bill-of-sale tbody td {
+  border-bottom: 1px solid var(--subtle);
+}
+
+.bill-of-sale .num {
+  padding-left: 16px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bill-of-sale tfoot th,
+.bill-of-sale tfoot td {
+  border-top: 2px solid var(--border);
+  font-size: var(--fs-lg);
+}
+
+.bill-history {
+  margin: 0 0 12px;
+}
+
 /* Management: an organization over its clubs. */
 /* Management: an organization's row stands out from its clubs. */
 .platform .home-table .home-table-group th {

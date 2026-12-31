@@ -12,11 +12,11 @@ import { FAMILY_ROLES, ROLE_ORDER } from "./constants.js";
 // What each action is called and does. A role can describe an action
 // differently (a coach's Content is just their teams' schedule).
 export const ACTIONS = {
-  clubs: { label: "Management", description: "Every organization and its clubs: approve, take down or restore a club, change its settings, and who its Club Managers are (Platform Admins)." },
+  clubs: { label: "Management", description: "What needs a Platform Admin, then every organization and its clubs: approve purchases and clubs, refund, take down or restore a club, change its settings, and who its Club Managers are (Platform Admins)." },
   plans: { label: "Bundles", description: "What clubs can buy: each preset bundle's price and what it includes (Platform Admins)." },
   prices: { label: "Default prices", description: "What each option costs on its own: the baseline for bundles, and pick-and-choose prices (Platform Admins)." },
   codes: { label: "Discount codes", description: "Discounts on bundles and extra items, for one customer or anyone (Platform Admins)." },
-  purchases: { label: "Purchases", description: "Everything bought or renewed, refunds, and letting someone set up a club free (Platform Admins)." },
+  platform_log: { label: "Log", description: "What Platform Admins did, with reasons, and every email the platform sent (Platform Admins)." },
   activity: { label: "Activity", description: "Who changed what and when, across the club (the audit log)." },
   tasks: { label: "Tasks", description: "What needs action: families to approve, registrations to review, payments." },
   pages: { label: "Web Builder", description: "Pages, blocks, the club's look, and publishing." },
@@ -66,7 +66,7 @@ export const WORKSPACES = {
     slug: "platform",
     label: "Platform Admin",
     description: "Every club, its Club Managers, the bundles clubs buy, and their purchases.",
-    actions: ["clubs", "purchases", "plans", "prices", "codes"],
+    actions: ["clubs", "plans", "prices", "codes", "platform_log"],
   },
   admin: {
     slug: "admin",

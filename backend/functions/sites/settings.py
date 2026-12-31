@@ -117,14 +117,14 @@ def change(site, body, actor):
     together = [c for c in (purchases._bundle_clubs(bundle) if bundle else []) if c["site_id"] != site["site_id"]]
     lines = _changes(now, want)
     _save(site, want, actor)
-    common.log_platform(site["site_id"], actor, "settings", reason, lines)
+    common.log_platform(site["site_id"], actor, "settings", reason, lines, club=now["name"])
     shared = {k: want[k] for k in ("plan", "paid_through") if k in want}
     told = [(site, lines)]
     for club in together if shared else []:
         before = current(club)
         _save(club, shared, actor)
         club_lines = _changes(before, shared)
-        common.log_platform(club["site_id"], actor, "settings", f"{reason} (changed with {now['name']}: one bundle)", club_lines)
+        common.log_platform(club["site_id"], actor, "settings", f"{reason} (changed with {now['name']}: one bundle)", club_lines, club=club.get("name", ""))
         told.append((club, club_lines))
     if bundle and "plan" in shared:  # what adding clubs prices from
         purchases._set(bundle, plan=shared["plan"])

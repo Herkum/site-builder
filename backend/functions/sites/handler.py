@@ -24,7 +24,7 @@ import visits
 import common
 from common import db
 
-api = common.Api(__name__)
+api = common.Api(__name__, platform_emails=True)  # every email it sends is in Platform › Log
 
 # Players' contact details and birth dates (see the players Lambda), and
 # `guardians`, their families' people (made from Families on every GET).
@@ -901,29 +901,41 @@ def platform_club(req):
 
 @api.route("POST /platform/entities", who=_platform_admin)
 def create_entity(req):
-    return 201, entities.create(req.body, req.email)
+    row = entities.create(req.body, req.email)
+    common.log_platform_wide("entity_create", req.email, entity=row["name"])
+    return 201, row
 
 
 @api.route("PUT /platform/entities/{entity_id}", who=_platform_admin)
 def update_entity(req):
-    return 200, entities.update(req.params["entity_id"], req.body, req.email)
+    row = entities.update(req.params["entity_id"], req.body, req.email)
+    common.log_platform_wide("entity_update", req.email, entity=row["name"])
+    return 200, row
 
 
 @api.route("DELETE /platform/entities/{entity_id}", who=_platform_admin)
 def delete_entity(req):
+    name = (entities.get(req.params["entity_id"]) or {}).get("name", "")
     entities.delete(req.params["entity_id"], list(_scan(db.sites)))
+    common.log_platform_wide("entity_delete", req.email, entity=name)
     return 204, {}
 
 
 @api.route("POST /platform/entities/{entity_id}/managers", who=_platform_admin)
 def add_entity_manager(req):
     """Club Manager (and Admin) of every club of the entity."""
-    return 200, entities.add_manager(req.params["entity_id"], req.body, req.email)
+    out = entities.add_manager(req.params["entity_id"], req.body, req.email)
+    common.log_platform_wide("manager_add", req.email, entity=(entities.get(req.params["entity_id"]) or {}).get("name", ""),
+                             person=common.lower(req.body.get("email")))
+    return 200, out
 
 
 @api.route("DELETE /platform/entities/{entity_id}/managers/{email}", who=_platform_admin)
 def remove_entity_manager(req):
-    return 200, entities.remove_manager(req.params["entity_id"], unquote(req.params["email"]), req.email)
+    who = unquote(req.params["email"])
+    out = entities.remove_manager(req.params["entity_id"], who, req.email)
+    common.log_platform_wide("manager_remove", req.email, entity=(entities.get(req.params["entity_id"]) or {}).get("name", ""), person=common.lower(who))
+    return 200, out
 
 
 def _entity_manager(req):
@@ -1002,7 +1014,7 @@ def platform_change(req):
     if action != "settings":
         moved = [{"what": "Organization", "before": (entities.get(site_entity) or {}).get("name", "None"),
                   "after": (entities.get(body.get("entity_id")) or {}).get("name", "")}] if action == "entity" else []
-        common.log_platform(site_id, email, action, " ".join(str(body.get("reason") or "").split())[:500], moved)
+        common.log_platform(site_id, email, action, " ".join(str(body.get("reason") or "").split())[:500], moved, club=site.get("name", ""))
     site = db.sites.get_item(Key={"site_id": site_id}).get("Item")
     return 200, _platform_club(site, common.query_all(db.staff, site_id))
 
@@ -1015,17 +1027,28 @@ def platform_codes(req):
 
 @api.route("POST /platform/codes", who=_platform_admin)
 def create_code(req):
-    return 201, codes.create(req.body, req.email, plans.ids(), addons.ids())
+    row = codes.create(req.body, req.email, plans.ids(), addons.ids())
+    common.log_platform_wide("code_create", req.email, code=req.body.get("code") or "")
+    return 201, row
 
 
 @api.route("PUT /platform/codes/{code}", who=_platform_admin)
 def update_code(req):
-    return 200, codes.update(req.params["code"], req.body, req.email, plans.ids(), addons.ids())
+    row = codes.update(req.params["code"], req.body, req.email, plans.ids(), addons.ids())
+    common.log_platform_wide("code_update", req.email, code=req.params["code"], fields=sorted(req.body))
+    return 200, row
+
+
+@api.route("GET /platform/log", who=_platform_admin)
+def platform_log(req):
+    """Platform › Log: what Platform Admins did and every email the platform
+    sent, newest first, a page at a time (`?before=` the last log_id)."""
+    return 200, common.platform_log(req.query.get("before", ""))
 
 
 @api.route("GET /platform/purchases", who=_platform_admin)
 def platform_purchases(req):
-    """Platform › Purchases: every purchase and free set-up."""
+    """Platform › Management: every purchase and free set-up."""
     return 200, purchases.platform_overview(_scan)
 
 
@@ -1053,17 +1076,22 @@ def platform_plans(req):
 
 @api.route("POST /platform/plans", who=_platform_admin)
 def create_plan(req):
-    return 201, plans.create(req.body, req.email)
+    row = plans.create(req.body, req.email)
+    common.log_platform_wide("plan_create", req.email, plan=row.get("name", ""))
+    return 201, row
 
 
 @api.route("PUT /platform/plans/{plan_id}", who=_platform_admin)
 def update_plan(req):
-    return 200, plans.update(req.params["plan_id"], req.body, req.email)
+    row = plans.update(req.params["plan_id"], req.body, req.email)
+    common.log_platform_wide("plan_update", req.email, plan=row.get("name", "") if isinstance(row, dict) else "", fields=sorted(req.body))
+    return 200, row
 
 
 @api.route("DELETE /platform/plans/{plan_id}", who=_platform_admin)
 def delete_plan(req):
     plans.delete(req.params["plan_id"])
+    common.log_platform_wide("plan_delete", req.email, plan=req.params["plan_id"])
     return 204, {}
 
 
@@ -1075,7 +1103,9 @@ def order_plans(req):
 @api.route("PUT /platform/prices", who=_platform_admin)
 def save_prices(req):
     """Platform › Default prices (GET /platform/plans has them)."""
-    return 200, prices.save(req.body, req.email)
+    out = prices.save(req.body, req.email)
+    common.log_platform_wide("prices", req.email, fields=sorted(req.body))
+    return 200, out
 
 
 @api.route("GET /platform/addons", who=_platform_admin)

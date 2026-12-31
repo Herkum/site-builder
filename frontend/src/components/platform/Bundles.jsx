@@ -32,7 +32,7 @@ function bundleFields(meta) {
     { tab: "includes", name: "albums", label: "Photo albums", type: "checkbox", half: true, text: "Website and team albums" },
     { tab: "includes", name: "storage_gb", label: "Album space (GB)", type: "number", half: true, min: 0, placeholder: "No limit",
       hint: "Website and team albums together. Empty: no limit.", showIf: (v) => v.albums },
-    { tab: "includes", name: "families", label: "Families", type: "number", half: true, min: 0, placeholder: "No limit", hint: "The most families (accounts) the club can have, online joins included. Empty: no limit." },
+    { tab: "includes", name: "families", label: "Families", type: "number", half: true, min: 0, placeholder: "No limit", hint: "Only approved families with sign-in access and at least one child count. Leave blank for no limit." },
     { tab: "includes", name: "own_domain", label: "Own domain", type: "select", half: true, options: Object.entries(meta?.own_domain_choices || { "": "No" }),
       hint: "The website on the club's own domain instead of <address>.team-manager.us: one it owns, one we register (the yearly fee is in the price), or the buyer picks." },
     ...(Object.keys(meta?.integrations || {}).length ? [{ tab: "includes", name: "integrations", label: "Integrations (coming soon)", type: "checklist",
@@ -93,7 +93,6 @@ export default function Bundles({ shared, band, words, setError, goPrices }) {
   const all = data?.plans || [];
   const plans = all.filter((p) => !words || [p.name, p.description].join(" ").toLowerCase().includes(words));
   const onSale = all.filter((p) => p.on_sale).length;
-  const custom = data?.prices?.custom?.active;
   async function save(values, plan) {
     const saved = await api.savePlan(bundleBody(values), plan?.plan_id);
     setData((d) => ({ ...d, plans: plan ? d.plans.map((p) => (p.plan_id === saved.plan_id ? { ...p, ...saved } : p)) : [...d.plans, saved] }));
@@ -116,9 +115,9 @@ export default function Bundles({ shared, band, words, setError, goPrices }) {
     }
   }
   const defaults = data?.defaults || {};
-  const note = !data ? "Loading…" : `${onSale ? `${some(onSale, "preset bundle")} on sale` : "No preset bundle on sale"}, pick and choose ${custom ? "on" : "off"}.${
-    onSale || custom ? "" : " Nothing is sold, so anyone can set up a club free."}`;
-  const lastOne = (p) => p.on_sale && onSale === 1 && !custom;
+  const note = !data ? "Loading…" : `${onSale ? `${some(onSale, "preset bundle")} on sale` : "No preset bundle on sale"}.${
+    onSale || data.has_prices ? "" : " Nothing is sold, so anyone can set up a club free."}`;
+  const lastOne = (p) => p.on_sale && onSale === 1 && !data.has_prices;
   return (
     <RecordSection
       {...shared}
@@ -145,7 +144,7 @@ export default function Bundles({ shared, band, words, setError, goPrices }) {
       onSave={save}
       footer={data ? (
         <p className="muted small platform-foot">
-          Pick and choose is {custom ? `on${data.custom_sold ? ` (sold ${data.custom_sold})` : ""}: buyers can also put their own bundle together` : "off: buyers can only pick a preset bundle"}.{" "}
+          Pick and choose{data.custom_sold ? ` (sold ${data.custom_sold})` : ""} always requires approval before payment.{" "}
           <button type="button" className="link-button" onClick={goPrices}>Default prices</button>
         </p>
       ) : null}

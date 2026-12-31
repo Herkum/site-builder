@@ -3,16 +3,18 @@ import { ACTIONS, WORKSPACES, api, logout } from "../common.js";
 import { BandTabs, ScreenBar } from "./ui.js";
 import Bundles from "./platform/Bundles.jsx";
 import Codes from "./platform/Codes.jsx";
+import Log from "./platform/Log.jsx";
 import Management from "./platform/Management.jsx";
 import Prices from "./platform/Prices.jsx";
-import Purchases from "./platform/Purchases.jsx";
 
 // Platform admins (Terraform `platform_admins`; the sites Lambda's
-// /platform routes): organizations and their clubs (Management), what clubs
-// bought (Purchases), and what they can buy (Bundles, Default prices, which
-// also price the extra items clubs add, Discount codes). A file each in platform/.
-const ICONS = { clubs: "home", purchases: "card", plans: "layout", prices: "sliders", codes: "tag" };
-const SEARCH = { clubs: "Club, organization, address or person", purchases: "Club, buyer or bundle", plans: "Bundle", codes: "Code, email or note" };
+// /platform routes): pending tasks, organizations and their clubs, and what
+// they bought (Management), and what clubs can buy (Bundles, Default prices,
+// which also price the extra items clubs add, Discount codes). A file each in
+// platform/. No Purchases tab (since 2026-12-31): Management opens purchases.
+// Log: what Platform Admins did and every email the platform sent.
+const ICONS = { clubs: "home", plans: "layout", prices: "sliders", codes: "tag", platform_log: "clock" };
+const SEARCH = { clubs: "Club, organization, address or person", plans: "Bundle", codes: "Code, email or note", platform_log: "Club, person, subject or reason" };
 
 function NotPlatformAdmin({ email }) {
   return (
@@ -31,13 +33,12 @@ export default function Platform({ email }) {
   const [clubs, setClubs] = useState(null);
   const [entities, setEntities] = useState([]);
   const [kinds, setKinds] = useState({});
-  const [buying, setBuying] = useState(0); // purchases waiting for approval
+  const [buying, setBuying] = useState(0); // purchases waiting for approval: Management's badge
   const [error, setError] = useState("");
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(""); // the club being changed
   const [filter, setFilter] = useState("");
   const [tab, setTab] = useState("clubs");
-  const [org, setOrg] = useState(null); // Purchases for one organization: {name, sites, emails}
 
   const reload = useCallback(() => api.getPlatformClubs().then((d) => {
     setClubs(d.clubs);
@@ -47,6 +48,9 @@ export default function Platform({ email }) {
   }, (e) => (e.message === "not found" ? setDenied(true) : setError(e.message))), []);
   useEffect(() => {
     void reload();
+    const refresh = () => { void reload(); };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [reload]);
 
   // One change to a club; true once it's saved.
@@ -64,9 +68,8 @@ export default function Platform({ email }) {
       setBusy("");
     }
   }
-  const go = (next, forOrg = null) => {
+  const go = (next) => {
     setTab(next);
-    setOrg(forOrg);
     setFilter("");
     setError("");
   };
@@ -81,14 +84,13 @@ export default function Platform({ email }) {
     canDelete: () => false,
     toolbar: <div className="list-filters">{search}</div>,
   };
-  // The band over each tab: its note and the tabs. Purchases opens from a
-  // button in Management, so it isn't a tab; Management stays lit there.
+  // New purchases can predate both the club and its organization.
   const band = (note) => ({
     site: {},
     note,
     below: (
-      <BandTabs label="Platform" value={tab === "purchases" ? "clubs" : tab} onChange={go}
-        tabs={WORKSPACES.platform_admin.actions.filter((a) => a !== "purchases").map((a) => [a, ACTIONS[a].label, ICONS[a]])} />
+      <BandTabs label="Platform" value={tab} onChange={go}
+        tabs={WORKSPACES.platform_admin.actions.map((a) => [a, ACTIONS[a].label, ICONS[a], a === "clubs" && buying ? buying : null])} />
     ),
     notice: error ? <p className="error-text" role="alert">{error}</p> : null,
   });
@@ -99,13 +101,12 @@ export default function Platform({ email }) {
       <main className="club-section platform">
         {clubs ? null : <p className={error ? "error-text" : "muted"} role={error ? "alert" : undefined}>{error || "Loading…"}</p>}
         {clubs && tab === "clubs" ? (
-          <Management {...common} me={email} clubs={clubs} entities={entities} kinds={kinds} buying={buying} setEntities={setEntities} act={act} busy={busy} error={error}
-            reload={reload} goPurchases={(forOrg) => go("purchases", forOrg?.name ? forOrg : null)} />
+          <Management {...common} me={email} clubs={clubs} entities={entities} kinds={kinds} setEntities={setEntities} act={act} busy={busy} error={error} reload={reload} />
         ) : null}
-        {clubs && tab === "purchases" ? <Purchases {...common} org={org} clearOrg={() => setOrg(null)} onChanged={reload} /> : null}
         {clubs && tab === "plans" ? <Bundles {...common} goPrices={() => go("prices")} /> : null}
         {clubs && tab === "prices" ? <Prices {...common} error={error} /> : null}
         {clubs && tab === "codes" ? <Codes {...common} /> : null}
+        {clubs && tab === "platform_log" ? <Log {...common} /> : null}
       </main>
     </div>
   );

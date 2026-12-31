@@ -5,7 +5,7 @@ import json
 import unittest
 
 import test_handlers as th
-from test_handlers import SNS, call, event
+from test_handlers import call, event
 
 NEW = "new.parent@example.com"
 KIDS = [{"first_name": "Ava", "last_name": "New", "birth_date": "2015-04-02"}]
@@ -41,20 +41,51 @@ class PlanLimitsTest(unittest.TestCase):
             self.assertNotIn("teams", self.sites.common.plan_limits(site))
             self.assertNotIn("teams", self.sites.common.plan_usage(site))
 
-    def test_families_full_refuses_joins_and_tells_the_admins(self):
+    def test_only_approved_families_with_access_and_children_count(self):
         sid, _ = self.create_club()
         self.on_plan(sid, families=1)
-        self.assertEqual(call(self.families, "POST", body={"parent": {"name": "First"}}, site_id=sid)[0], 201)
-        status, body = call(self.families, "POST", body={"parent": {"name": "Second"}}, site_id=sid)
-        self.assertEqual(status, 403)
-        self.assertIn("plan allows 1 families", body["error"])
-        SNS.sent.clear()
-        status, body = self.join(sid)
-        self.assertEqual(status, 403)
-        self.assertIn("Contact the club", body["error"])
-        self.assertTrue(any("couldn't join" in m["subject"] and NEW in m["message"] for m in SNS.sent))
-        self.on_plan(sid, families=2)
-        self.assertEqual(self.join(sid)[0], 201)
+        site = self.tables["Sites"].items[(sid,)]
+
+        def used():
+            return self.sites.common.plan_usage(site)["families"]
+
+        def create(name, **fields):
+            return call(self.families, "POST", body={"parent": {"name": name}, **fields}, site_id=sid)
+
+        def edit(row, **fields):
+            return call(self.families, "PUT", body=fields, site_id=sid, family_id=row["family_id"])[0]
+
+        status, first = create("First", children=KIDS)
+        self.assertEqual(status, 201)
+        self.assertEqual(used(), 1)
+        self.assertEqual(create("Over", children=KIDS)[0], 403)
+        status, pending = self.join(sid)
+        self.assertEqual(status, 201)
+        status, empty = create("Empty")
+        self.assertEqual(status, 201)
+        status, disabled = create("Disabled", sign_in="off", children=KIDS)
+        self.assertEqual(status, 201)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(pending, approval="approved"), 403)
+        self.assertEqual(edit(empty, children=KIDS), 403)
+        self.assertEqual(edit(disabled, sign_in="on"), 403)
+        self.assertEqual(edit(first, children=[*KIDS, {"first_name": "Sam"}]), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(first, sign_in="off"), 200)
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(pending, approval="approved"), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(pending, children=[]), 200)
+        self.assertEqual(edit(disabled, sign_in="on"), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(disabled, access_until="2000-01-01"), 200)
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(empty, children=KIDS), 200)
+        self.assertEqual(edit(disabled, access_until=""), 403)
+        linked = self.tables["Families"].items[(sid, empty["family_id"])]["player_ids"]
+        del self.tables["Players"].items[(sid, linked[0])]
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(disabled, access_until=""), 200)
 
     def test_no_albums(self):
         sid, _ = self.create_club()

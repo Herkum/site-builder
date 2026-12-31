@@ -12,13 +12,15 @@ to daily club operations.
 1. Visit [Team Manager](https://team-manager.us) and select **Set up your club**.
    Sign in or create an account, choose an organization and enter the club
    details. When plans are available, select a plan and pay for a year.
+   When approval is required, review the requested total and select
+   **Check status** after approval or return to **My Clubs → Pay now**.
    Checkout uses test cards until Stripe is connected. To manage existing
    clubs, use the [shared login](https://team-manager.us/login) and open
    **My Clubs** from the account menu.
 2. Or a **Platform Admin** (Platform › Management) or one of the
    organization's Club Managers (My Clubs › **Organizations**) adds you as
-   its Club Manager, or a Platform Admin lets you set up a
-   club without paying (Platform › Purchases › Free set-up). Only Club
+   its Club Manager, or you use a free set-up a Platform Admin gave
+   before 2026-12-30. Only Club
    Managers create clubs: with a price set, by buying one; without, someone
    already on a club's staff must be a Club Manager somewhere.
 3. **Become the Admin** of each club you buy or a Platform Admin assigns

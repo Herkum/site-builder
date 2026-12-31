@@ -12,6 +12,11 @@ from test_handlers import ALICE, BOB, CAROL, SNS, call, event
 GOOD, DECLINED = "4242 4242 4242 4242", "4000 0000 0000 0002"
 
 
+def add_active_family(tables, sid, name):
+    tables["Players"].put_item(Item={"site_id": sid, "player_id": name})
+    tables["Families"].put_item(Item={"site_id": sid, "family_id": name, "player_ids": [name]})
+
+
 class PurchasesTest(unittest.TestCase):
     create_club = th.HandlerTest.create_club
     add_staff = th.HandlerTest.add_staff
@@ -282,7 +287,7 @@ class PlansTest(unittest.TestCase):
         sid = self.buy(name="Hoops", slug="hoops", plan_id=pro["plan_id"])["site_id"]
         families = self.tables["Families"]
         for name in ("A", "B"):
-            families.put_item(Item={"site_id": sid, "family_id": name})
+            add_active_family(self.tables, sid, name)
         photo = f"uploads/{sid}/albums/{'2' * 8}-2222-2222-2222-{'2' * 12}.jpg"
         self.s3.objects[photo], self.s3.sizes = b"", {photo: 2 * 1024 ** 3}
         self.ends(sid, 10)
@@ -303,7 +308,7 @@ class PlansTest(unittest.TestCase):
         status, checkout = self.start(site_id=sid, plan_id=small["plan_id"])
         self.assertEqual(status, 201, checkout)
         # It grew again before paying: not charged.
-        families.put_item(Item={"site_id": sid, "family_id": "C"})
+        add_active_family(self.tables, sid, "C")
         status, body = self.pay(checkout["purchase_id"])
         self.assertEqual((status, "weren't charged" in body["error"]), (400, True), body)
         del families.items[(sid, "C")]
@@ -314,7 +319,7 @@ class PlansTest(unittest.TestCase):
         check = call(self.sites, "GET", site_id=sid)[1]["plan_check"]
         self.assertEqual((check["current"]["over"], [(n["what"], n["level"]) for n in check["current"]["near"]]), ([], [("families", "full")]))
         # Staying on a plan is never refused, even past its limits.
-        families.put_item(Item={"site_id": sid, "family_id": "extra"})
+        add_active_family(self.tables, sid, "extra")
         self.ends(sid, 10)
         self.assertEqual(self.start(site_id=sid)[0], 201)
         self.assertEqual(call(self.sites, "GET", site_id=sid)[1]["plan_check"]["current"]["over"][0]["what"], "families")
@@ -642,6 +647,7 @@ class PlansTest(unittest.TestCase):
         result = self.sites.handler(e, None)
         offer = json.loads(result["body"])
         self.assertEqual((result["statusCode"], [p["name"] for p in offer["plans"]], offer["from_cents"]), (200, ["Basic"], 30000))
+        self.assertTrue(offer["custom"]["approval"])
         self.assertEqual(set(offer["plans"][0]), {"plan_id", "name", "description", "price_cents", "limits", "approval"})  # approval: the buy button says it waits
 
     def test_a_club_from_before_plans_has_no_limits(self):
@@ -883,7 +889,7 @@ class OptionsTest(unittest.TestCase):
         for bad in ({"base": -1}, {"store": "75"}, {"families": {"cents": -1}}, {"own_domain": {"connect": 5000}}):
             self.assertEqual(self.plat("PUT", "/platform/prices", {**self.PRICES, **bad})[0], 400, bad)
         nothing = {"families": {"per": 25}, "storage_gb": {"per": 10}, "custom": {"active": True}}
-        self.assertEqual(self.plat("PUT", "/platform/prices", nothing)[0], 400)  # on, with nothing to pick
+        self.assertEqual(self.plat("PUT", "/platform/prices", nothing)[0], 200)  # legacy switches are ignored
         self.price(store=0)
         _, listed = self.platform("GET")
         self.assertEqual((listed["plans"], listed["prices"]["store"], listed["prices"]["storage_gb"]["unlimited"]), ([], 0, None))  # never a plan
@@ -911,14 +917,21 @@ class OptionsTest(unittest.TestCase):
     def test_pick_and_choose(self):
         pick = {"site_builder": True, "families": 50}
         self.refuses("turned on", plan_id="custom", custom=pick)
-        self.price()
+        self.price(custom={"active": False, "approval": False})
+        self.tables["ClubPlans"].items[("_prices",)]["custom"] = {"active": False, "approval": False}
         _, mine = self.api("GET")
+        self.assertTrue(mine["custom"]["approval"])
         self.assertEqual((mine["plans"], mine["from_cents"]), ([], 11000))  # sold, so clubs aren't free
         self.assertNotIn("updated_by", mine["custom"]["prices"])
         self.assertEqual(call(self.sites, "POST", user=CAROL, body={"name": "F", "slug": "f", "entity": {"name": "O", "kind": "school"}})[0], 403)
         self.refuses("isn't sold without a limit", plan_id="custom", custom={**pick, "albums": True, "storage_gb": 0})
         self.refuses("isn't sold on its own", plan_id="custom", custom={**pick, "own_domain": "register"})
-        bought = self.buy(name="Hoops", slug="hoops", plan_id="custom", custom={**pick, "price_cents": 1, "clubs": 9})
+        row = ApprovalTest.ask(self, name="Hoops", slug="hoops", plan_id="custom", custom={**pick, "price_cents": 1, "clubs": 9})
+        self.assertEqual(self.pay(row["purchase_id"])[0], 409)
+        self.assertEqual(ApprovalTest.review(self, row, "paid", method="cash")[0], 409)
+        self.assertEqual(ApprovalTest.review(self, row, "approve")[0], 200)
+        status, bought = self.pay(row["purchase_id"])
+        self.assertEqual(status, 200, bought)
         self.assertEqual(bought["amount_cents"], 10000 + 2000 + 5000)  # the server's sum, not the browser's
         sid = bought["site_id"]
         limits = self.sites.common.plan_limits(self.site(sid))
@@ -928,15 +941,22 @@ class OptionsTest(unittest.TestCase):
         self.ends(sid, 10)
         status, again = self.start(site_id=sid)
         self.assertEqual(status, 201, again)
+        self.assertTrue(again["pending"])
         self.assertEqual(self.tables["ClubPurchases"].items[(ALICE, again["purchase_id"])]["amount_cents"], 18000)
         # Fewer options than it uses: a clean-up first, though it's still "custom".
         for n in range(30):
-            self.tables["Families"].put_item(Item={"site_id": sid, "family_id": str(n)})
+            add_active_family(self.tables, sid, str(n))
         self.assertEqual(self.start(site_id=sid, plan_id="custom", custom={**pick, "families": 25})[0], 409)
-        self.price(custom={"active": False})
-        self.assertEqual(self.start(site_id=sid)[0], 400)  # nothing sold at all now
         self.add()
-        self.assertIn("aren't sold any more", self.start(site_id=sid)[1]["error"])
+        self.assertTrue(self.api("GET")[1]["custom"]["approval"])
+
+    def test_old_unapproved_custom_checkout_cannot_charge(self):
+        self.price()
+        row = ApprovalTest.ask(self, name="Hoops", slug="hoops", plan_id="custom", custom={"families": 25})
+        row.update(status="open", needs_approval=False)
+        with mock.patch("payments.MockProvider.charge") as charge:
+            self.assertEqual(self.pay(row["purchase_id"])[0], 409)
+            charge.assert_not_called()
 
     def test_a_limited_bundle_sells_out(self):
         few = self.add(name="Founders", max_sold=1)

@@ -14,6 +14,8 @@ export const OLD_BACKEND = "The deployed backend doesn't have this yet. Run terr
 
 // --- Purchases ---
 export const METHODS = { check: "Check", cash: "Cash" };
+export const newest = (a, b) => Number(b.paid_at || b.created_at || 0) - Number(a.paid_at || a.created_at || 0);
+export const samePurchase = (a, b) => a.purchase_id === b.purchase_id && a.email === b.email;
 export const waitingFor = (p) => p.status === "pending" || (p.status === "open" && Boolean(p.approved_at));
 const KIND = { club: "New club", year: "Another year", more: "More clubs", change: "Bundle change", addon: "Add-on", grant: "Free set-up" };
 // "New club · 3 clubs · Team", "2 more clubs · Team"
@@ -38,7 +40,29 @@ export function clubState(c) {
 }
 export const entityLabel = (entity, kinds) => (entity ? `${entity.name} · ${kinds?.[entity.kind] || entity.kind}` : "No organization");
 
+// --- Log (Platform › Log, a club's History) ---
+export const LOG_ACTIONS = {
+  approve: "Club approved", takedown: "Website taken down", restore: "Website restored", cancel_subscription: "Subscription canceled",
+  resume_subscription: "Renewing allowed again", entity: "Moved to another organization", settings: "Settings changed",
+  purchase_approve: "Purchase approved", purchase_decline: "Purchase declined", purchase_paid: "Marked paid (check or cash)",
+  purchase_refund: "Purchase refunded", entity_create: "Organization added", entity_update: "Organization edited",
+  entity_delete: "Organization deleted", manager_add: "Club Manager added", manager_remove: "Club Manager removed",
+  code_create: "Discount code added", code_update: "Discount code changed", plan_create: "Bundle added", plan_update: "Bundle changed",
+  plan_delete: "Bundle deleted", prices: "Default prices changed", email: "Email sent",
+};
+// The daily jobs that send emails (the sites Lambda's api.job names).
+export const LOG_JOBS = { subscriptions_daily: "Daily subscriptions run" };
+
 // --- Discounts ---
+// A discount code today (Pacific, as codes.py): Disabled, Used up, Not
+// started, Ended or Usable. Discount codes and Management's Summary.
+export const pacificToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+export function codeState(c, today = pacificToday()) {
+  if (!c.active) return "Disabled";
+  if (c.max_uses > 0 && c.uses >= c.max_uses) return "Used up";
+  if (today < c.starts) return "Not started";
+  return today > c.ends ? "Ended" : "Usable";
+}
 export const codeOff = (c) => (c.kind === "percent" ? `${c.percent}% off` : `${dollars(c.amount_cents)} off`);
 
 // --- Prices typed in forms: empty is "no price", 0 is free ---

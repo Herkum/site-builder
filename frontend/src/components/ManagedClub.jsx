@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ADDON_FEATURES, MY_CLUBS, USAGE_LEVEL, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, roleChange, splitAddress, touchesAdmin, usageAmount, usageLabel, usageLimit, usagePercent } from "../common.js";
+import { ADDON_FEATURES, MY_CLUBS, USAGE_LEVEL, addonBought, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, space, roleChange, splitAddress, touchesAdmin, usageAmount, usageLabel, usageLimit, usagePercent } from "../common.js";
 import { FieldList, IconButton, Modal } from "./ui.js";
 import { OWNER_FIELDS } from "./clubInfoFields.js";
 import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
@@ -16,7 +16,7 @@ const KIND = { club: "New club, first year", year: "Another year", more: "More c
 function purchaseText(p) {
   if (p.kind === "more") return `${p.add_clubs} more clubs, rest of the year`;
   if (p.kind === "change") return `Moved from ${p.from_plan?.name || "?"}, rest of the year`;
-  if (p.kind === "addon") return `${p.quantity || 1} × ${p.addon?.name || "add-on"}, rest of the year`;
+  if (p.kind === "addon") return `${addonBought(p)}, rest of the year`;
   return `${KIND[p.kind] || p.kind}${p.addons?.length ? ` with ${p.addons.length} add-on${p.addons.length > 1 ? "s" : ""}` : ""}`;
 }
 function purchaseState(p) {
@@ -156,6 +156,11 @@ export function BuyAddon({ addon, club, labels, onPay, onClose }) {
   const missing = pick && (!info.email || !info.phone);
   const [agree, setAgree] = useState(false);
   const one = Object.keys(addon.adds).every((k) => ADDON_FEATURES[k]); // a feature: a second adds nothing
+  // A count (25 families, 100 GB) is bought in blocks of that size: picked as
+  // the amount it adds, sent as how many blocks (`quantity`, 1-20).
+  const [unitKey, per] = Object.entries(addon.adds).find(([k]) => !ADDON_FEATURES[k]) || ["", 0];
+  const amount = (k) => (unitKey === "storage_gb" ? space(k * per) : `${(k * per).toLocaleString()} ${unitKey === "families" ? "families" : labels?.[unitKey] || unitKey}`);
+  const block = unitKey === "storage_gb" ? `${space(per)} block` : `block of ${per.toLocaleString()}`;
   const n = Number(count);
   const ok = Number.isInteger(n) && n >= 1 && n <= 20 && (!pick || (agree && !missing));
   const total = addon.each_cents * n + (pick ? pick.price_cents : 0);
@@ -196,13 +201,15 @@ export function BuyAddon({ addon, club, labels, onPay, onClose }) {
       ) : null}
       {one || pick ? null : (
         <label className="field">
-          <span>How many (1–20)</span>
-          <input type="number" min={1} max={20} value={count} onChange={(e) => setCount(e.target.value)} />
+          <span>{unitKey === "families" ? "Families to add" : unitKey === "storage_gb" ? "Album space to add" : "How much to add"} (in {unitKey === "storage_gb" ? `${space(per)} blocks` : `blocks of ${per.toLocaleString()}`})</span>
+          <select value={count} onChange={(e) => setCount(e.target.value)}>
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((k) => <option key={k} value={String(k)}>{amount(k)}</option>)}
+          </select>
         </label>
       )}
       {pick ? null : <p className="small">
-          {ok ? `${addsText(addon.adds, labels, n)}. ` : ""}{priceLabel(addon.each_cents)}{one ? "" : " each"} for the rest of the year, through {formatDate(club.paid_through)},
-          then it renews with the club at {priceLabel(addon.price_cents)}{one ? "" : " each"} a year, while it's sold.
+          {ok ? `${addsText(addon.adds, labels, n)}. ` : ""}{priceLabel(addon.each_cents)}{one ? "" : ` a ${block}`} for the rest of the year, through {formatDate(club.paid_through)},
+          then it renews with the club at {priceLabel(addon.price_cents)}{one ? "" : ` a ${block}`} a year, while it's sold.
           {addon.approval ? " Team Manager approves it before anything is charged." : ""}
       </p>}
     </Modal>

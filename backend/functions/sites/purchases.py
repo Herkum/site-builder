@@ -46,10 +46,12 @@ def on_sale():
     return plans.offered() if provider() else []
 
 
-def custom_offer():
-    """Pick and choose, while it's on: {approval, prices}, else None."""
-    p = prices.load() if provider() else None
-    return {"approval": p["custom"]["approval"], "prices": p} if p and p["custom"]["active"] else None
+def custom_offer(offered=()):
+    """Always include Pick and choose when selling clubs. An empty catalog stays free."""
+    if not provider():
+        return None
+    p = prices.load()
+    return {"approval": True, "prices": p} if offered or prices.has_prices(p) else None
 
 
 def selling():
@@ -62,12 +64,14 @@ def cheapest(offered, custom=None):
     one's price (0 would say clubs are free). 0: nothing is sold."""
     def least(found):
         return min((plans.price_for(p, plans.clubs_range(p)[0]) for p in found), default=0)
-    return least([p for p in offered if not plans.sold_out(p)]) or (prices.lowest(custom["prices"]) if custom else 0) or least(offered)
+    custom_price = prices.lowest(custom["prices"]) if custom and prices.has_prices(custom["prices"]) else 0
+    return least([p for p in offered if not plans.sold_out(p)]) or custom_price or least(offered)
 
 
 def public_offer():
     """GET /plans (no sign-in): what the sign-in page and My Clubs offer."""
-    offered, custom = on_sale(), custom_offer()
+    offered = on_sale()
+    custom = custom_offer(offered)
     if custom:  # who set the prices, and when, isn't the buyer's
         custom = {**custom, "prices": {k: v for k, v in custom["prices"].items() if k not in ("updated_at", "updated_by", "custom")}}
     return {"plans": [_public_plan(p) for p in offered], "custom": custom, "from_cents": cheapest(offered, custom), "entity_kinds": common.ENTITY_KINDS}
@@ -363,7 +367,7 @@ def _finish(row, new_club):
     common.send_email([row["email"]], f"Receipt: {row['club']}",
                f"{paid} for a year of {row['club']}{' on the ' + row['plan']['name'] + ' plan' if row.get('plan') else ''}{bundle}"
                f"{', through ' + row['through'] if row.get('through') else ''} "
-               f"({how}).\n\nYour clubs and payments: {common.app_link('#/manager')}")
+               f"({how}).\n\nYour clubs and payments: {common.app_link('#/manager')}", about=_about(row))
 
 
 def _how(row):
@@ -501,6 +505,9 @@ def overview(email, new_club):
               # The address visitors use (its own domain once live), and whether it's sent elsewhere.
               "url": common.site_url(s["slug"], common.live_domain(s)), "offline": (s.get("offline") or {}).get("mode", ""),
               "status": _status(s), "payable": _payable(s),
+              # What it may have now: the plan's limits with its live add-ons
+              # (`plan` stays the plan as bought, for renewing).
+              **({"limits": common.plan_limits(s)} if s.get("plan") else {}),
               # What renewing adds for the clubs' add-ons (a bundle: all its clubs').
               **_addon_renewal(addons.renewal_lines(bundle_of(s)[1] or [s], sold)),
               **_bundle_size(*bundle_of(s)), "changes": _change_options(s, *bundle_of(s), offered, read)} for s in managed]
@@ -717,7 +724,7 @@ def _finish_more(row):
     test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Receipt: {row['add_clubs']} more clubs for {row['club']}'s bundle",
                       f"${int(row['amount_cents']) / 100:,.2f} for {row['add_clubs']} more clubs through {row['through']} ({how}). "
-                      f"Set them up in My Clubs:\n{common.app_link('#/manager')}{test}")
+                      f"Set them up in My Clubs:\n{common.app_link('#/manager')}{test}", about=_about(row))
 
 
 # --- Changing plan during the year (decided 2026-12-29) ---
@@ -844,7 +851,7 @@ def _finish_change(row):
     common.send_email([row["email"]], f"Receipt: {row['club']} is on the {row['plan']['name']} plan",
                       f"${int(row['amount_cents']) / 100:,.2f} to move {row['club']} from the {row['from_plan']['name']} plan to the "
                       f"{row['plan']['name']} plan through {row['through']} ({how}). It renews on the {row['plan']['name']} plan."
-                      f"\n\nYour clubs: {common.app_link('#/manager')}{test}")
+                      f"\n\nYour clubs: {common.app_link('#/manager')}{test}", about=_about(row))
 
 
 def _undo_change(row):
@@ -948,7 +955,7 @@ def _register_bought(row):
         _set(row, domain_error=str(error))
         common.send_email(sorted(common.platform_admins()), f"Couldn't register {row['domain']['name']} for {row['club']}",
                           f"{row['email']} paid for it (purchase {row['purchase_id']}), but registering failed: {error}. "
-                          f"Refund it in Platform › Purchases, or register another name for the club.")
+                          f"Refund it in Platform › Management (the club's Purchases), or register another name for the club.", about=_about(row))
 
 
 def _domain_warning(site):
@@ -988,7 +995,11 @@ def _finish_addon(row):
     test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Receipt: {row['addon']['name']} for {row['club']}",
                       f"${int(row['amount_cents']) / 100:,.2f}{_code_text(row)} for {addons.what_text(row)}{_domain_text(row)}"
-                      f" through {row['through']} ({how}). It renews with the club's year.\n\nYour clubs: {common.app_link('#/manager')}{test}")
+                      f" through {row['through']} ({how}). It renews with the club's year.\n\nYour clubs: {common.app_link('#/manager')}{test}", about=_about(row))
+
+
+def _custom_purchase(row):
+    return row["kind"] in ("club", "year", "change") and (row.get("plan") or {}).get("plan_id") == plans.CUSTOM
 
 
 def _ask_approval(row):
@@ -1002,12 +1013,14 @@ def _ask_approval(row):
             "change": f"to move {row['club']} from the {(row.get('from_plan') or {}).get('name', 'its')} plan for the rest of its year",
             "addon": f"{addons.what_text(row) if row.get('addon') else 'an add-on'} for {row['club']} for the rest of its year"
             }.get(row["kind"], f"another year of {row['club']}")
+    instructions = ("Approve it before taking payment, or decline it" if _custom_purchase(row)
+                    else "Approve it, mark it paid by check or cash, or decline it")
     common.send_email(sorted(common.platform_admins()), f"Club purchase to approve: {row['club']}",
                f"{row['email']} wants {what} on the {row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}.\n\n"
-               f"Approve it (they then pay by card), mark it paid by check or cash, or decline it:\n{common.app_link('#/platform')}")
+               f"{instructions}:\n{common.app_link('#/platform')}", about=_about(row))
     common.send_email([row["email"]], f"Waiting for approval: {row['club']}",
                f"Team Manager reviews {row['plan']['name']} plan purchases before anything is charged. We'll email you when it's approved, "
-               f"or ask you to pay by check or cash.\n\nYour clubs: {common.app_link('#/manager')}")
+               f"or ask you to pay by check or cash.\n\nYour clubs: {common.app_link('#/manager')}", about=_about(row))
     return common.json_response(201, {"purchase_id": row["purchase_id"], "pending": True})
 
 
@@ -1015,6 +1028,9 @@ def _pay(row, card, new_club):
     if row["status"] in ("pending", "declined"):
         return common.json_response(409, {"error": "Team Manager hasn't approved this yet." if row["status"] == "pending" else "Team Manager declined this purchase."})
     if row["status"] != "paid":
+        # Older custom checkouts could open without review.
+        if _custom_purchase(row) and not row.get("approved_at"):
+            return common.json_response(409, {"error": "Start a new Pick and choose request for approval before paying."})
         status = _view(row)["status"]
         if status == "expired" or not provider():
             return common.json_response(409, {"error": "This checkout expired. Start again."})
@@ -1164,7 +1180,7 @@ def daily(scan, unpublish, delete_club):
     return counts
 
 
-# --- Platform › Purchases (platform admins) ----------------------------------
+# --- Purchases for platform admins (Platform › Management) -------------------
 
 PLATFORM_VIEW = (*VIEW, "email", "refund", "granted_by", "used_site_id", "approved_by", "paid_by")
 
@@ -1177,9 +1193,10 @@ def platform_overview(scan):
     """Every purchase and free set-up (open checkouts left out, unless
     approved: those wait to be paid)."""
     rows = [r for r in _scan_purchases(scan) if r.get("status") != "open" or r.get("approved_at")]
+    offered = on_sale()
     return {"purchases": [{k: r[k] for k in PLATFORM_VIEW if k in r} for r in rows if r.get("kind") != "grant"],
             "grants": [{k: r[k] for k in PLATFORM_VIEW if k in r} for r in rows if r.get("kind") == "grant"],
-            "plans_on_sale": len(on_sale()) + bool(custom_offer())}
+            "plans_on_sale": len(offered) + bool(custom_offer(offered))}
 
 
 def _reason(body, who):
@@ -1259,6 +1276,22 @@ def _wants_smaller(site, plan, email):
                       f"Home shows what to clean up:\n{common.app_link('#/')}", site=site)
 
 
+def _about(row):
+    """What a purchase's email is about, for Platform › Log."""
+    return {"site_id": row.get("site_id", ""), "club": row.get("club", ""), "purchase_id": row.get("purchase_id", "")}
+
+
+def _log(row, actor, action, reason=""):
+    """A Platform Admin's decision on a purchase: Platform › Log, and the
+    club's History (the club a new club's purchase would make, too)."""
+    about = {"purchase_id": row["purchase_id"], "buyer": row["email"], "kind": row.get("kind", ""), "amount_cents": int(row.get("amount_cents") or 0),
+             "plan": (row.get("plan") or {}).get("name", "")}
+    if row.get("site_id"):
+        common.log_platform(row["site_id"], actor, f"purchase_{action}", reason, club=row.get("club", ""), **about)
+    else:
+        common.log_platform_wide(f"purchase_{action}", actor, reason, club=row.get("club", ""), **about)
+
+
 def _drop_cleanup(site_id):
     db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="REMOVE plan_cleanup")
 
@@ -1270,9 +1303,10 @@ def approve(email, purchase_id, actor):
         raise common.Conflict("Already approved.")
     _year_still_payable(row)
     _set(row, status="open", approved_at=common.now_ms(), approved_by=actor)
+    _log(row, actor, "approve")
     common.send_email([row["email"]], f"Approved: {row['club']}",
                f"Team Manager approved your purchase of {row['club']} ({row['plan']['name']} plan, ${int(row['amount_cents']) / 100:,.2f}). "
-               f"Pay within {APPROVED_MS // (24 * 3600 * 1000)} days:\n{common.app_link(provider().club_checkout_url(row['purchase_id']))}")
+               f"Pay within {APPROVED_MS // (24 * 3600 * 1000)} days:\n{common.app_link(provider().club_checkout_url(row['purchase_id']))}", about=_about(row))
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
 
@@ -1282,8 +1316,9 @@ def decline(email, purchase_id, body, actor):
     reason = _reason(body, "the buyer")
     _set(row, status="declined", decline={"at": common.now_ms(), "by": actor, "reason": reason})
     _free_address(row)
+    _log(row, actor, "decline", reason)
     common.send_email([row["email"]], f"Not approved: {row['club']}", f"Team Manager didn't approve your purchase of {row['club']}. "
-               f"Reason: {reason}\n\nNothing was charged. Reply to this email to ask about it.")
+               f"Reason: {reason}\n\nNothing was charged. Reply to this email to ask about it.", about=_about(row))
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
 
@@ -1291,6 +1326,8 @@ def paid_offline(email, purchase_id, body, actor, new_club):
     """Paid by check or cash: recorded, then the club gets what was bought
     (a new club is made now, never before)."""
     row = _waiting(email, purchase_id)
+    if _custom_purchase(row) and not row.get("approved_at"):
+        raise common.Conflict("Approve this purchase before recording payment.")
     method = str(body.get("method") or "")
     if method not in OFFLINE_METHODS:
         raise common.Bad("Pick check or cash.")
@@ -1316,6 +1353,7 @@ def paid_offline(email, purchase_id, body, actor, new_club):
         raise
     row.update(status="paid", paid_at=now, method=method, reference=reference, paid_by=actor)
     print(json.dumps({"club_purchase": row["purchase_id"], "kind": row["kind"], "site_id": row["site_id"], "method": method}))
+    _log(row, actor, "paid", f"{OFFLINE_METHODS[method]}{f' ({reference})' if reference else ''}")
     _finish(row, new_club)
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
@@ -1336,6 +1374,7 @@ def refund(email, purchase_id, body, actor):
     if not common.same_name(body.get("confirm"), row.get("club")):
         return common.json_response(400, {"error": f"Type the club's name, {row.get('club')}, to confirm the refund."})
     _set(row, refund={"at": common.now_ms(), "by": actor, "reason": reason, "amount_cents": int(row["amount_cents"])})
+    _log(row, actor, "refund", reason)
     if row["kind"] == "change":  # back on the plan it left; the year stays
         _undo_change(row)
     if row["kind"] == "addon":
@@ -1353,7 +1392,7 @@ def refund(email, purchase_id, body, actor):
     paid = f"${int(row['amount_cents']) / 100:,.2f}"
     test = "\n\nTest mode: no money moved." if provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Refund: {row['club']}", f"Team Manager refunded {paid} for {row['club']}. Reason: {reason}\n\n"
-               f"{_refund_took(row)}{test}\n\nYour clubs: {common.app_link('#/manager')}")
+               f"{_refund_took(row)}{test}\n\nYour clubs: {common.app_link('#/manager')}", about=_about(row))
     return common.json_response(200, {k: row[k] for k in PLATFORM_VIEW if k in row})
 
 

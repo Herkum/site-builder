@@ -1,7 +1,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { FAMILY_ROLES, RELATIONSHIPS, ROLE_ORDER } from "../src/constants.js";
-import { addonHelps, againstBaseline, baseline, byUrgency, clubPriceCents, customPrice, managerRoute, offerText, planSummary, priceLabel, setOffer, startCustom } from "../src/buying.js";
+import { addonHelps, againstBaseline, baseline, byUrgency, clubPriceCents, customPlan, customPrice, managerRoute, offerText, planSummary, priceLabel, setOffer, startCustom } from "../src/buying.js";
 import { homeTools, mySchedule, scheduleSources, toolGroups } from "../src/home.js";
 import { relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
 import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
@@ -36,8 +36,8 @@ describe("Platform Admin (platform-admin.md)", () => {
     assert.ok(!WORKSPACES.platform_admin.actions.includes("club_managers"));
   });
 
-  test("09-10 Platform › Purchases", () => {
-    assert.ok(WORKSPACES.platform_admin.actions.includes("purchases"));
+  test("09-10 Purchases are reviewed in Platform › Management (no Purchases tab)", () => {
+    assert.ok(!WORKSPACES.platform_admin.actions.includes("purchases"));
   });
 });
 
@@ -68,7 +68,17 @@ describe("Club Manager (club-manager.md)", () => {
     const start = startCustom(PRICES);
     assert.equal(customPrice(start, PRICES).cents, 2500); // 25 families
     assert.equal(customPrice({ ...start, families: 26, store: true }, PRICES).cents, 12500);
-    assert.match(customPrice({ ...start, albums: true }, PRICES).problem, /photo albums/);
+    const prices = { ...PRICES, storage_gb: { per: 100, cents: 1000, unlimited: null } };
+    const empty = customPlan(startCustom(prices), { prices });
+    assert.equal(empty.limits.storage_gb, 0);
+    assert.equal(empty.limits.albums, false);
+    assert.equal(empty.price_cents, 2500);
+    const selected = customPlan({ ...start, storage_gb: 200 }, { prices });
+    assert.equal(selected.limits.albums, true);
+    assert.equal(selected.price_cents, 4500);
+    const renewal = startCustom(prices, selected.limits);
+    assert.equal(renewal.storage_gb, 200);
+    assert.equal(customPlan({ ...renewal, storage_gb: 0 }, { prices }).limits.albums, false);
     setOffer({ plans: [], custom: { prices: PRICES }, from_cents: 2000 });
     assert.equal(offerText(), "from $20 a year");
     setOffer({});

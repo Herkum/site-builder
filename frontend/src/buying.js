@@ -1,5 +1,5 @@
 // Buying clubs (sites/purchases.py): on while a plan is on sale (Platform ›
-// Bundles) or pick and choose is on. The app reads what's for sale once, before it draws (main.jsx), from
+// Bundles) or default prices are set. The app reads what's for sale once, before it draws (main.jsx), from
 // GET /plans, which needs no sign-in; the Lambda sets what's charged.
 const MANAGER_ROUTE_RE = /^#\/manager(?:\/(buy|pay|paid|club)(?:\/([\w-]+))?)?$/;
 const OFFER_WAIT_MS = 4000;
@@ -99,25 +99,29 @@ export function againstBaseline(price, base) {
   return `${priceLabel(Math.abs(diff))} (${Math.round((Math.abs(diff) / base) * 100)}%) ${diff > 0 ? "less" : "more"} than default prices`;
 }
 
-// What a pick-and-choose bundle starts with: the least of everything sold by
-// amount, nothing extra. `from`: a club's own options, to renew or change.
+// The picker stores only the amount. The plan API also needs the album access flag.
 export function startCustom(prices, from) {
-  const least = (key) => (isSet(prices[key]?.cents) ? Number(prices[key].per) : 0);
-  const start = { site_builder: false, store: false, albums: false, families: least("families"), storage_gb: least("storage_gb"), own_domain: "" };
-  if (!from) return start;
-  return Object.fromEntries(Object.entries(start).map(([k, v]) => [k, from[k] === undefined || (k === "storage_gb" && !from.albums) ? v : from[k]]));
+  return {
+    site_builder: from?.site_builder ?? false,
+    store: from?.store ?? false,
+    families: from?.families ?? (isSet(prices.families?.cents) ? Number(prices.families.per) : 0),
+    storage_gb: from?.albums && isSet(prices.storage_gb?.cents) ? Number(from.storage_gb) || 0 : 0,
+    own_domain: from?.own_domain ?? "",
+  };
+}
+function customLimits(options) {
+  return { ...options, albums: Number(options.storage_gb) > 0, clubs: 1 };
 }
 // A pick-and-choose bundle's year, or why it can't be bought yet (plans.custom_plan).
 const MIN_CENTS = 100;
 export function customPrice(limits, prices) {
-  const sold = Object.fromEntries(["families", "storage_gb"].filter((k) => !countPriced(prices[k])).map((k) => [k, 0]));
-  const parts = priceParts({ ...limits, ...sold }, prices);
-  const missing = parts.missing.filter((m) => !(m.key in sold));
+  const parts = priceParts(customLimits(limits), prices);
+  const missing = parts.missing.filter((m) => m.key !== "families" || countPriced(prices.families));
   const problem = missing.length ? `Not sold on its own now: ${missing.map((m) => m.label.toLowerCase()).join(", ")}.` : parts.cents < MIN_CENTS ? "Pick something to buy." : "";
   return { ...parts, problem };
 }
 // The plan a pick-and-choose bundle is, for the screens that take a plan.
-export const customPlan = (limits, custom) => ({ plan_id: CUSTOM_PLAN, name: "Pick and choose", price_cents: customPrice(limits, custom.prices).cents, approval: custom.approval, limits: { ...limits, clubs: 1 } });
+export const customPlan = (limits, custom) => ({ plan_id: CUSTOM_PLAN, name: "Pick and choose", price_cents: customPrice(limits, custom.prices).cents, approval: true, limits: customLimits(limits) });
 
 // Whether an add-on gives a club on `limits` anything (addons.helps): Renew
 // leaves out the ones the plan picked already covers. `given`: what the

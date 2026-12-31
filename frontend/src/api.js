@@ -197,6 +197,8 @@ export const api = {
   removeEntityManager: (entityId, email, platform) =>
     apiFetch(`${platform ? "/platform" : ""}/entities/${encodeURIComponent(entityId)}/managers/${encodeURIComponent(email)}`, { method: "DELETE" }),
   getPlatformPurchases: () => apiFetch("/platform/purchases"),
+  // Platform › Log: Platform Admins' actions and every platform email, a page at a time.
+  getPlatformLog: (before) => apiFetch(`/platform/log${before ? `?before=${encodeURIComponent(before)}` : ""}`),
   // `confirm`: the club's name, typed out.
   refundPurchase: (purchase, reason, confirm) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
     { method: "PUT", body: { action: "refund", email: purchase.email, reason, confirm } }),

@@ -67,6 +67,7 @@ locals {
     "GET /platform/clubs"                                    = "sites"
     "PUT /platform/clubs/{site_id}"                          = "sites"
     "GET /platform/purchases"                                = "sites"
+    "GET /platform/log"                                      = "sites"
     "PUT /platform/purchases/{purchase_id}"                  = "sites"
     "POST /platform/grants"                                  = "sites"
     "GET /platform/plans"                                    = "sites"

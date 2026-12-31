@@ -265,7 +265,7 @@ class ManagerTest(unittest.TestCase):
         self.add_staff(sid, BOB, "admin")
         call(self.staff, "PUT", site_id=sid, email=BOB, body={"roles": ["site_builder"]})
         for name in "ABCD":
-            self.tables["Families"].put_item(Item={"site_id": sid, "family_id": name})
+            tp.add_active_family(self.tables, sid, name)
         status, body = self.detail(sid)
         self.assertEqual(status, 200, body)
         self.assertEqual((body["club"]["name"], body["plan"]["name"], len(body["history"])), ("Hoops", "Pro", 1))
@@ -294,15 +294,15 @@ class ManagerTest(unittest.TestCase):
         plan = self.add(limits={**PRO["limits"], "families": 5})
         sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
         for name in "ABC":
-            self.tables["Families"].put_item(Item={"site_id": sid, "family_id": name})
+            tp.add_active_family(self.tables, sid, name)
         scan = self.sites._scan
         self.assertEqual(self.sites.manager.limits_daily(scan), 0)  # 3 of 5
-        self.tables["Families"].put_item(Item={"site_id": sid, "family_id": "D"})
+        tp.add_active_family(self.tables, sid, "D")
         SNS.sent.clear()
         self.assertEqual(self.sites.manager.limits_daily(scan), 1)
         self.assertIn("near its plan's limits", SNS.sent[0]["subject"])
         self.assertEqual(self.sites.manager.limits_daily(scan), 0)  # once
-        self.tables["Families"].put_item(Item={"site_id": sid, "family_id": "E"})
+        tp.add_active_family(self.tables, sid, "E")
         self.assertEqual(self.sites.manager.limits_daily(scan), 1)  # full now
         self.assertEqual(self.tables["Sites"].items[(sid,)]["limit_notices"], {"families": "full"})
 

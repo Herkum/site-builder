@@ -30,7 +30,6 @@ function toDraft(p) {
     register_domain: centsText(p.register_domain !== undefined ? p.register_domain : domainCents(p.own_domain, "register")), ...Object.fromEntries(FEATURES.map(([k]) => [k, centsText(p[k])])),
     ...Object.fromEntries(COUNTS.map(([k]) => [k, centsText(p[k].cents)])),
     ...Object.fromEntries(LISTS.map((k) => [k, textMap(p[k])])),
-    custom: { active: p.custom.active === true, approval: p.custom.approval === true },
   };
 }
 const cents = (text, what) => (String(text ?? "").trim() === "" ? null : toCents(text, what));
@@ -39,7 +38,6 @@ function toBody(d) {
     base: cents(d.base, "Club communications"), ...Object.fromEntries(DOMAINS.map(([k, label]) => [k, cents(d[k], label)])), ...Object.fromEntries(FEATURES.map(([k, label]) => [k, cents(d[k], label)])),
     ...Object.fromEntries(COUNTS.map(([k, label]) => [k, { cents: cents(d[k], label) }])),
     ...Object.fromEntries(LISTS.map((k) => [k, Object.fromEntries(Object.entries(d[k]).map(([key, text]) => [key, cents(text, "Price")]))])),
-    custom: d.custom,
   };
 }
 
@@ -111,7 +109,7 @@ export default function Prices({ band, error, setError }) {
       {view.notice}
       {draft ? (
         <>
-          <Group title="Features">
+          <Group title="Features" note="These prices apply to Pick and choose. A Platform Admin must approve each purchase before payment.">
             <Row label="Club communications" hint="What every club has whatever it buys: teams, registration, billing and messages. Added to every bundle's default price."><PriceInput label="Club communications" value={draft.base} onChange={(v) => set("base", v)} /></Row>
             {FEATURES.map(([key, label]) => <Row key={key} label={label}><PriceInput label={label} value={draft[key]} onChange={(v) => set(key, v)} /></Row>)}
             {COUNTS.map(([key, label, hint]) => (

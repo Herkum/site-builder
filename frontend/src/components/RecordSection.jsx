@@ -233,6 +233,8 @@ function RecordForm({ form }) {
 //   club-color band, then a box named `listTitle` with the table. `bare`:
 //   the band is only its tabs; the tip and Add button go on the box.
 //   `hidden`: no band, only the box (a second table under another).
+//   `aside`: a column beside the box, a third of the width (960px and
+//   wider; above it on narrower screens): Platform › Management's tasks.
 //   A column of amounts is `num` (right aligned).
 //   `groupBy(record)` heads each run of its rows with the same answer, or
 //   with `groupHead(record)`; `placeholder(record)`: words instead of a row
@@ -273,6 +275,7 @@ export default function RecordSection({
   band,
   listTitle,
   listAction, // beside the list's title, such as an icon button that adds
+  aside,
   groupBy,
   groupHead,
   placeholder,
@@ -322,6 +325,18 @@ export default function RecordSection({
   const form = { editing, setEditing, busy, error, run, fields, formTabs, formNote, addLabel, addAnother, adjustValues, onSave, fromForm };
   const addButton = (className, text) => (canAdd ? <button type="button" className={className} onClick={() => open(null)}>{text}</button> : null);
 
+  const homeList = band ? (
+    <section className="home-needs home-list">
+      <header>
+        <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
+        {listAction || null}
+        {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
+        {band.bare ? addButton("btn btn-primary", `+ ${addLabel}`) : null}
+      </header>
+      {items.length === 0 ? <p className="muted">{emptyText}</p> : <HomeTable t={t} />}
+    </section>
+  ) : null;
+
   return (
     <div className={band ? "home-look" : "record-section"}>
       {band ? (
@@ -341,15 +356,7 @@ export default function RecordSection({
             {band.below}
           </SectionBand>}
           {band.notice}
-          <section className="home-needs home-list">
-            <header>
-              <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
-              {listAction || null}
-              {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
-              {band.bare ? addButton("btn btn-primary", `+ ${addLabel}`) : null}
-            </header>
-            {items.length === 0 ? <p className="muted">{emptyText}</p> : <HomeTable t={t} />}
-          </section>
+          {aside ? <div className="home-split">{aside}{homeList}</div> : homeList}
         </>
       ) : (
         <>

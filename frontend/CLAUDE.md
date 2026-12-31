@@ -242,15 +242,34 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Club Manager** workspace: Edit Access with `managerOnly` (the Admin role
   only) and My Staff Profile; Club Manager is never offered in Edit Access.
 - **Platform** (`Platform.jsx`, `#/platform`; a file per tab in `platform/`,
-  shared words in `platform/platform.js`): **Management** (organizations
-  with their clubs under them; a club opens to Overview, Purchases, Settings
-  and History; what takes something away is folded in there, never on the
-  list), **Purchases** (a row opens it: approve, paid by check or cash,
-  decline, refund with the club's name typed out; Free set-up), **Bundles**
+  shared words in `platform/platform.js`): **Management** (a third of the
+  width is **Pending tasks** and a **Summary**, `platform/Tasks.jsx`:
+  purchases and clubs to approve, approved purchases not paid, domains not
+  registered, organizations with no Club Manager, renewals due, take-downs;
+  the Summary also counts active discount codes and codes used, `codeState`
+  in platform.js; RecordSection's `aside`; the rest is organizations with their clubs under
+  them, and each new club bought and not yet paid as a **Pending** row under
+  its organization, or under a Pending one the buyer named; a club opens to
+  Overview, Purchases, Settings and History; what takes something away is
+  folded in there, never on the list). **No Purchases tab** (since
+  2026-12-31): a purchase opens from Tasks, a Pending row, an organization's
+  purchases or a club's (`PurchaseReview` in `platform/Purchases.jsx`:
+  what's asked in a sentence and what happens next, then Organization,
+  Buyer and Club tabs, then an itemized Bill of sale (its date at the right;
+  what it covers, approved/paid/declined/refunded; the bundle, a line for
+  each thing it includes, add-ons, subtotal and discount, the total last; a
+  pick-and-choose bundle's lines priced from today's default prices only
+  while they add up to what was charged, else Included), from Management's
+  data;
+  no status or purchase id; approve, paid by check or cash, decline, refund
+  with the club's name typed out). **Bundles**
   (plans: price against default prices, how many to sell, Disable;
   `planSummary`, `baseline` in buying.js; a range of clubs is priced per
   club: `perClub`, `clubsRange`, `planTotal`, `planPrice`), **Default prices**
-  (which also price the extra items clubs add: addons.py), **Discount codes**.
+  (which also price the extra items clubs add: addons.py), **Discount codes**,
+  **Log** (`platform/Log.jsx`, `GET /platform/log`: Platform Admins' actions
+  with reasons and every platform email, newest first, a row opens it;
+  labels in `LOG_ACTIONS`, platform.js, shared with a club's History).
   `ClubSettings.jsx` changes a club by hand: edit, review with a reason and
   the name typed out, save.
 - **Buying in My Clubs** (`BuyPage`, `#/manager/buy`, or `/buy/<site_id>`
