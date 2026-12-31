@@ -254,14 +254,41 @@ def live_addons(site):
     return [a for a in found.values() if isinstance(a, dict) and str(a.get("through") or "") >= through]
 
 
+def current_limits(limits):
+    """Keep only supported fields from older plan snapshots."""
+    return {k: v for k, v in limits.items() if k in PLAN_LIMITS}
+
+
+def domain_with(current, adds):
+    """A plan's own_domain with an add-on's: Migrate domain name (own_domain)
+    lets it connect one, Purchase domain name (register_domain) register one;
+    both make "either"."""
+    current = current or ""
+    connect = current in ("connect", "either") or bool(adds.get("own_domain"))
+    register = current in ("register", "either") or bool(adds.get("register_domain"))
+    return "either" if connect and register else "connect" if connect else "register" if register else ""
+
+
 def with_addons(limits, site):
-    """`limits` (a plan's) plus what the club's live add-ons add. A count of
-    0 is already no limit, so nothing is added to it."""
-    out = dict(limits)
-    for addon in live_addons(site):
+    """`limits` (a plan's) plus what the club's live add-ons add: features the
+    plan leaves out (ADDON_FEATURES), then counts. A count of 0 is already no
+    limit, so nothing is added to it, except album space that starts from
+    none because an add-on brought the albums."""
+    out, live = current_limits(limits), live_addons(site)
+    from_none = set()
+    for addon in live:
+        adds = addon.get("adds") or {}
+        for what in ("site_builder", "store", "albums"):
+            if adds.get(what) and not out.get(what, True):
+                out[what] = True
+                if what == "albums":
+                    out["storage_gb"] = 0
+                    from_none.add("storage_gb")
+        out["own_domain"] = domain_with(out.get("own_domain"), adds)
+    for addon in live:
         for what, n in (addon.get("adds") or {}).items():
-            if what in ADDON_ADDS and int(out.get(what) or 0):
-                out[what] = int(out[what]) + int(n) * int(addon.get("quantity") or 1)
+            if what in ADDON_ADDS and (int(out.get(what) or 0) or what in from_none):
+                out[what] = int(out.get(what) or 0) + int(n) * int(addon.get("quantity") or 1)
     return out
 
 
@@ -270,11 +297,17 @@ def plan_limits(site):
     add-ons. No plan: no limits (clubs from before plans, free set-ups)."""
     stored = (site or {}).get("plan") or {}
     limits = stored.get("limits") if isinstance(stored, dict) else None
-    return with_addons({**PLAN_LIMITS, **{k: v for k, v in (limits or {}).items() if k in PLAN_LIMITS}}, site)
+    return with_addons({**PLAN_LIMITS, **(limits or {})}, site)
+
+
+def shown_plan(site):
+    """The club's plan as its screens read it: the limits with its add-ons
+    (planAllows in buying.js). None: no plan."""
+    plan = (site or {}).get("plan")
+    return {**plan, "limits": plan_limits(site)} if isinstance(plan, dict) else plan
 
 
 PLAN_FEATURES = {"site_builder": "a website (Web Builder)", "store": "the Store", "albums": "Photo Albums"}
-PLAN_COUNTS = {"teams": "teams", "families": "families"}
 CHANGE_PLAN = "Its Club Manager can move it to another plan in My Clubs."
 
 
@@ -285,12 +318,11 @@ def plan_has(site, feature):
         raise Forbidden(f"{site.get('name') or 'This club'}'s plan doesn't include {PLAN_FEATURES[feature]}. {CHANGE_PLAN}")
 
 
-def plan_full(site, what, count):
-    """The error when the club already has as many `what` (PLAN_COUNTS) as
-    its plan allows, else "". 0 = no limit."""
-    limit = int(plan_limits(site)[what] or 0)
+def family_limit_error(site, count):
+    """Return an error when the club has reached its family limit."""
+    limit = int(plan_limits(site)["families"] or 0)
     if limit and count >= limit:
-        return f"{site.get('name') or 'This club'}'s plan allows {limit:,} {PLAN_COUNTS[what]}, and it has {count:,}. {CHANGE_PLAN}"
+        return f"{site.get('name') or 'This club'}'s plan allows {limit:,} families, and it has {count:,}. {CHANGE_PLAN}"
     return ""
 
 
@@ -378,7 +410,7 @@ def album_space_full(site, s3):
             "to move it to a bigger plan in My Clubs.")
 
 
-OVER_LABELS = {"families": "families", "teams": "teams (seasons not over yet)", "storage_gb": "GB of album photos and videos"}
+OVER_LABELS = {"families": "families", "storage_gb": "GB of album photos and videos"}
 
 
 def needs_storage(*limits):
@@ -387,10 +419,9 @@ def needs_storage(*limits):
 
 
 def plan_usage(site, s3=None):
-    """What the club uses of what plans count: families, teams whose season
-    isn't over, and (with `s3`) album space in GB."""
+    """Family count and, when requested, album storage usage."""
     sid = site["site_id"]
-    usage = {"families": len(query_all(db.families, sid)), "teams": len(active_teams(sid, club_today(site)))}
+    usage = {"families": len(query_all(db.families, sid))}
     if s3 is not None:
         usage["storage_bytes"] = album_bytes(sid, s3)
         usage["storage_gb"] = round(usage["storage_bytes"] / GB, 2)
@@ -402,7 +433,7 @@ def over_plan(limits, usage):
     limit}]. Only counts block a smaller plan; a feature it leaves out just
     stops (deleting still works)."""
     out = []
-    for what in ("families", "teams", "storage_gb"):
+    for what in OVER_LABELS:
         limit = int(limits.get(what) or 0)
         if what == "storage_gb" and not limits.get("albums", True):
             continue  # no albums at all: nothing to fit
@@ -416,7 +447,7 @@ def usage_levels(limits, usage):
     used, limit, level}], level "" (fine or no limit), "near" (USAGE_NEAR of
     it or more) or "full" (all of it). My Clubs and Home's Needs you."""
     out = []
-    for what in ("families", "teams", "storage_gb"):
+    for what in OVER_LABELS:
         if what not in usage or (what == "storage_gb" and not limits.get("albums", True)):
             continue
         limit, used = int(limits.get(what) or 0), usage[what]
@@ -432,13 +463,6 @@ def over_text(name, over):
     """"Too big for Basic: 40 families (it allows 25), …"."""
     parts = [f"{o['used']:,} {o['label']} (it allows {o['limit']:,})" for o in over]
     return f"The club has more than the {name} plan allows: {'; '.join(parts)}."
-
-
-def active_teams(site_id, today):
-    """Teams counted against the plan: those whose season hasn't ended
-    (or that have no season)."""
-    ended = {s["season_id"] for s in query_all(db.seasons, site_id) if valid_date(s.get("end_date") or "") and s["end_date"] < today}
-    return [t for t in query_all(db.teams, site_id) if t.get("season_id") not in ended]
 
 
 def club_stopped(site):
@@ -1298,6 +1322,25 @@ def log_roles(site_id, email, before, after, actor, how="", access=""):
             "how": how, **({"access": access} if access else {})})
     except Exception as e:  # noqa: BLE001 - never fails the change itself
         print(f"role log failed for {site_id}: {e!r}")
+
+
+def same_name(typed, name):
+    """A name typed to confirm something: spaces and capitals don't matter."""
+    said = " ".join(str(typed or "").split()).lower()
+    return bool(said) and said == " ".join(str(name or "").split()).lower()
+
+
+def log_platform(site_id, actor, action, reason="", changes=()):
+    """What a Platform Admin did to a club: an AuditLog row in its
+    PLATFORM_LOG partition, with `changes` [{what, before, after}]. Unlike the
+    other logs it isn't best effort: printed first, so CloudWatch has it even
+    if the row can't be written, and a failed write is raised."""
+    now = datetime.now(timezone.utc)
+    row = {"site_id": site_id + PLATFORM_LOG, "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
+           "at": int(now.timestamp() * 1000), "actor": actor or "", "action": action, "reason": reason, "changes": list(changes)}
+    print(json.dumps({"platform_log": row}, default=str))
+    if os.environ.get("AUDIT_TABLE_NAME"):
+        db.audit.put_item(Item=row)
 
 
 def club_staff_emails(site_id, roles):

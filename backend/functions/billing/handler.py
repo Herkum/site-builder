@@ -331,7 +331,7 @@ def _bill_code(site, email, families, body):
         return common.json_response(400, {"error": "Your family has nothing to pay right now."})
     if body.get("check") is True:
         return common.json_response(200, {"code": code, "off_cents": off})
-    row = {"site_id": site["site_id"], "entry_id": str(uuid.uuid4()), "family_id": family["family_id"], "kind": "credit",
+    row = {"site_id": site["site_id"], "entry_id": _adjust_id(own, family["family_id"]), "family_id": family["family_id"], "kind": "credit",
            "amount_cents": off, "date": today, "description": f"Discount code {code}", "note": "", "discount_code": code,
            "created_at": common.now_ms(), "created_by": email}
     uses = int(discount.get("uses", 0))
@@ -345,7 +345,7 @@ def _bill_code(site, email, families, body):
     except ClientError as exc:
         if exc.response["Error"]["Code"] not in ("TransactionCanceledException", "ConditionalCheckFailedException"):
             raise
-        return common.json_response(409, {"error": "Someone just used this code. Try again."})
+        return common.json_response(409, {"error": "Someone just used this code, or the balance changed. Try again."})
     return common.json_response(201, {k: v for k, v in row.items() if k != "site_id"})
 
 
@@ -401,6 +401,16 @@ def _create(site, email, body):
         targets, skipped, error = _family_entry(site, entry, body)
     if error:
         raise common.Bad(error)
+    if entry.get("entry_id"):  # a credit or refund: one family, written only if new (ADJUSTS)
+        [(family, _player)] = targets
+        row = {**entry, "site_id": site_id, "family_id": family["family_id"]}
+        try:
+            db.ledger.put_item(Item=row, ConditionExpression="attribute_not_exists(entry_id)")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return common.json_response(409, {"error": "The family's balance just changed. Check it and try again."})
+        return common.json_response(201, {"entries": [{k: v for k, v in row.items() if k != "site_id"}], "skipped": skipped})
     batch = uuid.uuid4().hex if len(targets) > 1 else ""
     made = []
     with db.ledger.batch_writer() as writer:
@@ -436,14 +446,22 @@ def _family_entry(site, entry, body):
         if method not in METHODS:
             raise common.Bad("Choose how it was paid." if kind != "refund" else "Choose how it was refunded.")
         entry.update(method=method, reference=str(body.get("reference") or "").strip()[:100])
+    family_id = str(body.get("family_id") or "")
+    if kind in ADJUSTS:
+        own = _own(site, family_id)
+        balance = common.statement(own, common.club_today(site))["balance_cents"]
+        entry["entry_id"] = _adjust_id(own, family_id)
     if kind == "refund":
         if body.get("registration_id"):
             entry["registration_id"] = str(body["registration_id"])[:64]
-        credit = -_balance(site, str(body.get("family_id") or ""))
-        if entry["amount_cents"] > credit:
-            raise common.Bad(f"Refund at most the family's credit ({_dollars(max(credit, 0))}).")
-    elif kind == "credit" and not entry["description"]:
-        raise common.Bad("Say what the credit is for, like \"Sibling discount\".")
+        most = min(-balance, _paid_in(own))
+        if entry["amount_cents"] > most:
+            raise common.Bad(f"Refund at most what the family paid and has as credit ({_dollars(max(most, 0))}).")
+    elif kind == "credit":
+        if not entry["description"]:
+            raise common.Bad("Say what the credit is for, like \"Sibling discount\".")
+        if entry["amount_cents"] > balance:
+            raise common.Bad(f"A credit can be at most what the family owes ({_dollars(max(balance, 0))}).")
     if body.get("team_id") or body.get("all") is True:
         raise common.Bad("Payments, credits, donations and refunds go to one family.")
     return _targets(site["site_id"], {"family_id": body.get("family_id")})
@@ -515,9 +533,31 @@ def _online():
     return prov.public() if prov else None
 
 
+def _own(site, family_id):
+    return [e for e in common.query_all(db.ledger, site["site_id"]) if e.get("family_id") == family_id]
+
+
 def _balance(site, family_id):
-    entries = [e for e in common.query_all(db.ledger, site["site_id"]) if e.get("family_id") == family_id]
-    return common.statement(entries, common.club_today(site))["balance_cents"]
+    return common.statement(_own(site, family_id), common.club_today(site))["balance_cents"]
+
+
+# Credits and refunds never give money away (decided 2026-12-30): a credit,
+# by staff or a discount code, is at most what the family owes, so it never
+# leaves a negative balance; a refund is at most the family's credit and
+# what it actually paid in (payments less refunds), never money a credit
+# gave. Each one's entry_id is the family's next adjustment number, written
+# only if new, so two at once can't both use the same balance.
+ADJUSTS = ("credit", "refund")
+
+
+def _adjust_id(own, family_id):
+    return f"adj-{family_id}-{1 + sum(1 for e in own if e.get('kind') in ADJUSTS)}"
+
+
+def _paid_in(own):
+    live = [e for e in own if not e.get("voided_at")]
+    return sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") == "payment") \
+        - sum(int(e.get("amount_cents", 0)) for e in live if e.get("kind") == "refund")
 
 
 def _part_lines(part):

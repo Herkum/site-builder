@@ -1214,6 +1214,16 @@ textarea {
   cursor: pointer;
 }
 
+/* An icon button drawn like the .btn-sm beside it (My Clubs' row actions). */
+.icon-button.as-button {
+  width: 32px;
+  height: 30px;
+  border-color: var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
 .icon-button:hover:not(:disabled) {
   background: var(--bg);
   color: var(--text);
@@ -1367,15 +1377,6 @@ textarea {
   color: var(--danger);
 }
 
-/* Buying a club: the plans on sale, one radio each (MyClubs.jsx). */
-.plan-choices legend {
-  padding: 0;
-  margin-bottom: 5px;
-  font-weight: 600;
-  font-size: var(--fs-md);
-  color: var(--text);
-}
-
 .plan-entity-note {
   grid-column: 1 / -1;
   margin: 0;
@@ -1384,22 +1385,6 @@ textarea {
 /* Picking one of theirs, with no new one to name: the list takes the row. */
 .plan-entity > .field:only-of-type {
   grid-column: 1 / -1;
-}
-
-.plan-choices {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.plan-choice {
-  align-items: flex-start;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .checklist {
@@ -1604,6 +1589,20 @@ textarea {
   gap: 18px;
 }
 
+/* A band with tabs needs no title: the selected tab says where you are.
+   Its actions stay; with none, the whole head goes. */
+.home-band:has(.band-tabs) .home-title {
+  display: none;
+}
+
+.home-band:has(.band-tabs) .home-band-head:not(:has(.home-band-actions)) {
+  display: none;
+}
+
+.home-band:has(.band-tabs) .home-band-actions {
+  margin-left: auto;
+}
+
 .home-logo {
   flex: none;
   width: 68px;
@@ -1654,6 +1653,10 @@ textarea {
 
 .home-band-button:hover {
   background: var(--band-cell);
+}
+
+.home-band-button:has(svg) {
+  gap: 6px;
 }
 
 .home-band-button.solid {
@@ -7100,7 +7103,7 @@ th[aria-sort="descending"] .th-sort-arrow {
   border-color: var(--accent);
 }
 
-/* Platform › Clubs: one club's facts, label beside value. */
+/* Platform › Management: one club's facts, label beside value. */
 .detail-list {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -7258,4 +7261,829 @@ th[aria-sort="descending"] .th-sort-arrow {
 }
 .visits-bar:hover > span {
   background: var(--accent-hover);
+}
+
+/* Public homepage and the shared sign-in brand */
+.tm-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-heading);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.tm-public {
+  --tm-ink: #102345;
+  --tm-blue: #214de1;
+  --tm-radius: 24px;
+  --tm-display: clamp(3.5rem, 6vw, 5.5rem);
+  background: var(--surface);
+  color: var(--tm-ink);
+  min-height: 100%;
+  padding: 0 max(5vw, (100% - 1180px) / 2);
+}
+
+.tm-public header,
+.tm-public nav,
+.tm-public footer,
+.tm-club,
+.tm-preview li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.tm-public header,
+.tm-public footer {
+  justify-content: space-between;
+  padding: 24px 0;
+}
+
+.tm-public header {
+  border-bottom: 1px solid var(--border);
+}
+
+.tm-public nav {
+  gap: 32px;
+}
+
+.tm-public a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tm-public .tm-brand {
+  font-weight: 700;
+}
+
+.tm-public a:hover {
+  text-decoration: underline;
+}
+
+.tm-login,
+.tm-start {
+  padding: 11px 21px;
+  border-radius: var(--radius);
+}
+
+.tm-login {
+  border: 1px solid var(--border-hover);
+}
+
+.tm-login:hover {
+  background: var(--accent-faint);
+}
+
+.tm-hero {
+  display: grid;
+  grid-template-columns: 0.94fr 1.06fr;
+  align-items: center;
+  gap: 5%;
+  padding: clamp(44px, 6vw, 88px) 0;
+}
+
+.tm-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  color: var(--tm-blue);
+  font-size: var(--fs-sm);
+}
+
+.tm-kicker::before {
+  content: "";
+  width: 27px;
+  height: 3px;
+  background: currentColor;
+}
+
+.tm-hero h1 {
+  margin: 22px 0;
+  letter-spacing: -0.067em;
+  line-height: 1.01;
+  font-size: var(--tm-display);
+}
+
+.tm-hero em {
+  color: var(--tm-blue);
+}
+
+.tm-public p {
+  line-height: 1.65;
+  color: var(--text-soft);
+  font-size: var(--fs-lg);
+}
+
+.tm-hero p {
+  font-size: var(--fs-xl);
+  max-width: 440px;
+  margin: 0 0 30px;
+}
+
+.tm-public .tm-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+  padding: 15px 24px;
+  background: var(--tm-blue);
+  color: white;
+  font-size: var(--fs-lg);
+}
+
+.tm-start span {
+  font-size: var(--fs-title-sm);
+  line-height: 1;
+}
+
+.tm-public .tm-start:hover {
+  background: var(--accent-hover);
+  text-decoration: none;
+}
+
+/* Field markings behind the sample club. */
+.tm-field {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border-radius: var(--tm-radius);
+  padding: 64px 8%;
+  background: linear-gradient(135deg, #1236aa, #315ef2 55%, #5985ff);
+}
+
+.tm-field::before,
+.tm-field::after {
+  position: absolute;
+  content: "";
+  inset: -40% 9%;
+  transform: rotate(28deg);
+  border: 3px solid #ffffff40;
+  background: linear-gradient(transparent calc(50% - 1px), #ffffff40 50%, transparent calc(50% + 2px));
+  z-index: -1;
+}
+
+.tm-field::after {
+  inset: 50% auto auto 8%;
+  width: 60%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: none;
+}
+
+.tm-preview {
+  width: 100%;
+  max-width: 415px;
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 20px 48px #081b764d;
+  font-weight: 600;
+}
+
+.tm-club {
+  font-size: var(--fs-xl);
+  letter-spacing: -0.025em;
+}
+
+.tm-club > span,
+.tm-preview li > span {
+  display: grid;
+  place-content: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--tm-blue);
+  text-align: center;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+
+.tm-club > span {
+  color: #bdf9ba;
+  background: var(--tm-ink);
+}
+
+.tm-preview small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-md);
+  color: var(--text-soft);
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.tm-preview li > span small {
+  font-size: var(--fs-xs);
+  color: inherit;
+  margin: 0;
+  font-weight: 700;
+}
+
+.tm-switch {
+  display: flex;
+  padding: 4px;
+  margin-top: 24px;
+  border-radius: var(--radius);
+  background: var(--subtle);
+}
+
+.tm-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1;
+  padding: 10px 4px;
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--text-soft);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.tm-switch button:hover {
+  color: var(--tm-blue);
+}
+
+.tm-switch button[aria-pressed="true"] {
+  background: white;
+  color: var(--tm-blue);
+  box-shadow: var(--shadow-sm);
+}
+
+.tm-preview ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 -12px;
+}
+
+.tm-preview li {
+  padding: 16px 0;
+}
+
+.tm-preview li + li {
+  border-top: 1px solid var(--border);
+}
+
+.tm-features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5%;
+  padding: 48px 0;
+  border-block: 1px solid var(--border);
+}
+
+.tm-features svg {
+  color: var(--tm-blue);
+}
+
+.tm-features h2 {
+  margin-top: 16px;
+  font-size: var(--fs-heading);
+  letter-spacing: -0.03em;
+}
+
+.tm-features p {
+  margin: 10px 0 0;
+}
+
+.tm-public footer {
+  color: var(--text-soft);
+}
+
+@media (max-width: 1000px) {
+  .tm-switch svg {
+    display: none;
+  }
+
+  .tm-field {
+    padding: 44px 5%;
+  }
+}
+
+@media (max-width: 800px) {
+  .tm-hero,
+  .tm-features {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+
+  .tm-hero h1 {
+    font-size: clamp(3rem, 10vw, 4rem);
+  }
+
+  .tm-hero p {
+    max-width: 540px;
+  }
+
+  .tm-public nav {
+    gap: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .tm-public nav a:first-child {
+    display: none;
+  }
+
+  .tm-field {
+    padding: 28px 12px;
+  }
+
+  .tm-preview {
+    padding: 14px;
+  }
+
+  .tm-preview li,
+  .tm-club {
+    gap: 10px;
+  }
+
+  .tm-club {
+    font-size: var(--fs-lg);
+  }
+
+  .tm-switch button {
+    font-size: var(--fs-sm);
+  }
+}
+
+/* Platform (Platform.jsx, platform/): what can't be undone stays folded, in words. */
+.danger-zone {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.danger-zone summary {
+  color: var(--text-soft);
+  font-weight: 600;
+  cursor: pointer;
+}
+.danger-zone[open] summary {
+  margin-bottom: 10px;
+}
+.danger-zone p {
+  margin-bottom: 10px;
+}
+.danger-zone ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.danger-zone li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.danger-note {
+  padding: 10px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.type-name {
+  user-select: none;
+}
+.approve-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.detail-row {
+  display: contents;
+}
+.change-table :is(th, td):first-child {
+  padding-left: 0;
+}
+.change-table td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  vertical-align: top;
+}
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.step-actions > span {
+  flex: 1;
+  min-width: 180px;
+}
+.band-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.platform-foot {
+  margin: 12px 20px 0;
+}
+
+/* Management: an organization over its clubs. */
+/* Management: an organization's row stands out from its clubs. */
+.platform .home-table .home-table-group th {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  background: var(--subtle);
+}
+
+.entity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  white-space: normal;
+}
+.entity-head .muted {
+  font-weight: 400;
+}
+.entity-head .home-list-actions {
+  flex: none;
+}
+
+/* Default prices, and a bundle's price against them. */
+.price-rows {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 40px;
+  padding: 0 20px 12px;
+}
+.price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  min-height: 52px;
+  padding: 6px 0;
+  border-top: 1px solid var(--subtle);
+}
+/* The label holds its ⓘ's tooltip, which opens under it. */
+.price-row > :first-child {
+  position: relative;
+}
+.price-row .info-tip-text {
+  right: auto;
+  width: 320px;
+  max-width: calc(100vw - 48px);
+}
+.price-row-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.price-row-inputs select {
+  width: 150px;
+}
+.price-input {
+  width: 150px;
+}
+.price-input input {
+  min-width: 0;
+  text-align: right;
+}
+.price-per {
+  width: 80px;
+}
+.price-compare {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.price-compare h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-base);
+}
+.price-compare dl {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.price-compare dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.price-compare dd {
+  margin: 0;
+}
+.price-compare-total {
+  font-weight: 600;
+}
+.price-compare-total:not(.price-compare-total + .price-compare-total) {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-strong);
+}
+/* An add button right after a list's title; the filters stay at the right. */
+.home-needs > header:has(.list-add) {
+  justify-content: flex-start;
+}
+
+.home-needs > header .list-add {
+  margin-right: auto;
+}
+
+/* Purchase domain name: who owns it, from the organization and Club Info. */
+.domain-owner {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 12px;
+}
+
+.domain-owner dt {
+  color: var(--muted);
+}
+
+.domain-owner dd {
+  margin: 0;
+}
+
+/* My Clubs' checkout: a discount code, once, off the final bill. */
+.checkout-code {
+  margin: 8px 0 16px;
+}
+
+.checkout-code-row {
+  display: flex;
+  gap: 8px;
+}
+
+.checkout-code-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* My Clubs' Add-Ons: Purchase domain name's search and its results. */
+.addon-item.addon-domain > div {
+  flex: 1;
+}
+
+.domain-search {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.domain-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.domain-results {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.domain-results li.domain-results-head {
+  display: block;
+  padding-top: 12px;
+}
+
+.domain-results li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+/* A small link icon beside a name (Management: the club's live website). */
+.icon-link {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.icon-link:hover,
+.icon-link:focus-visible {
+  color: var(--accent);
+}
+
+/* Bundles: the name over its Approval tag; what it includes as tags. */
+.plan-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.plan-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.plan-tags .pill {
+  padding: 1px 7px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.price-less {
+  color: var(--ok-text);
+}
+
+/* My Clubs › Buy (BuyParts.jsx): the ways to buy, bundles as cards, options. */
+.buy-page {
+  display: grid;
+  gap: 20px;
+  max-width: 980px;
+  margin: 0 auto;
+}
+.buy-page > :not(dialog) {
+  margin: 0;
+}
+.buy-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.buy-ways button {
+  display: grid;
+  gap: 2px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.buy-ways button span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.buy-ways [aria-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.buy-ways button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bundle-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.bundle-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+.bundle-card input {
+  position: absolute;
+  opacity: 0;
+}
+.bundle-card.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.bundle-card:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bundle-card.gone {
+  opacity: 0.6;
+  cursor: default;
+}
+.bundle-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bundle-price strong {
+  font-size: var(--fs-title-sm);
+}
+.bundle-includes {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--subtle);
+  font-size: var(--fs-md);
+}
+.option-picker,
+.addon-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--subtle);
+}
+.option-row > span:first-child {
+  flex: 1;
+}
+.option-row select {
+  width: 190px;
+}
+.option-row.fixed {
+  color: var(--text-soft);
+}
+.option-price {
+  width: 80px;
+  text-align: right;
+  white-space: nowrap;
+}
+.option-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+.option-total strong {
+  font-size: var(--fs-title-sm);
+}
+.buy-club {
+  max-width: 420px;
+}
+.addon-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+}
+.addon-item + .addon-item {
+  border-top: 1px solid var(--subtle);
+}
+.addon-item > :first-child {
+  flex: 1;
+}
+.addon-price {
+  text-align: right;
+}
+
+@media (max-width: 719px) {
+  /* Six tabs: two rows rather than off the edge. */
+  .platform .band-tabs {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .platform .band-tabs button {
+    white-space: normal;
+  }
+  .platform .list-filters {
+    flex-wrap: wrap;
+  }
+  .platform .list-filters > * {
+    width: 100%;
+  }
+  .entity-head,
+  .option-row:has(select),
+  .addon-item,
+  .price-rows {
+    grid-template-columns: 1fr;
+  }
+  .price-row-inputs {
+    flex-wrap: wrap;
+  }
+  .option-row:has(select) > span:first-child,
+  .addon-item > :first-child {
+    flex-basis: 100%;
+  }
+  .option-row select {
+    flex: 1;
+  }
+  .price-row-inputs .price-per {
+    width: 64px;
+  }
 }

@@ -68,5 +68,5 @@ resource "aws_route53_record" "app" {
 
 output "platform_admin_login_url" {
   description = "The Platform Admin sign-in (lands in Platform)."
-  value       = "${local.app_origin}/admin/login"
+  value       = "${local.app_origin}/admin"
 }

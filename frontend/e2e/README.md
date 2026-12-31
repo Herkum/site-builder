@@ -31,7 +31,7 @@ npx playwright show-report
 
 To test the local editor, use `E2E_BASE_URL=http://127.0.0.1:5173 npm run e2e`
 in place of `npm run e2e`. The Platform Admin tests also check sign-in
-at `/admin/login` and redirects from the previous editor addresses.
+at `/admin` and redirects from the previous editor addresses.
 
 ## How it signs in
 

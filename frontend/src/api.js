@@ -60,6 +60,8 @@ export const api = {
   connectDomain: (siteId, domain) => apiFetch(`/sites/${siteId}/domain`, { method: "PUT", body: { domain } }),
   checkDomain: (siteId) => apiFetch(`/sites/${siteId}/domain/check`, { method: "POST" }),
   // A new domain we register for the club (sites/domain_buy.py).
+  // My Clubs' Add-Ons › Purchase domain name (Club Managers, before the club can register one).
+  searchClubDomain: (siteId, name) => apiFetch(`/manager/clubs/${siteId}/domain/search`, { method: "POST", body: { name } }),
   searchDomain: (siteId, name) => apiFetch(`/sites/${siteId}/domain/search`, { method: "POST", body: { name } }),
   registerDomain: (siteId, body) => apiFetch(`/sites/${siteId}/domain/register`, { method: "POST", body }),
   removeDomain: (siteId) => apiFetch(`/sites/${siteId}/domain`, { method: "DELETE" }),
@@ -195,14 +197,14 @@ export const api = {
   removeEntityManager: (entityId, email, platform) =>
     apiFetch(`${platform ? "/platform" : ""}/entities/${encodeURIComponent(entityId)}/managers/${encodeURIComponent(email)}`, { method: "DELETE" }),
   getPlatformPurchases: () => apiFetch("/platform/purchases"),
-  refundPurchase: (purchase, reason) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
-    { method: "PUT", body: { action: "refund", email: purchase.email, reason } }),
+  // `confirm`: the club's name, typed out.
+  refundPurchase: (purchase, reason, confirm) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
+    { method: "PUT", body: { action: "refund", email: purchase.email, reason, confirm } }),
   // A purchase waiting for approval: {action: "approve"}, {action: "decline", reason},
   // or {action: "paid", method: "check"|"cash", reference}.
   reviewPurchase: (purchase, body) => apiFetch(`/platform/purchases/${encodeURIComponent(purchase.purchase_id)}`,
     { method: "PUT", body: { email: purchase.email, ...body } }),
-  grantFreeClub: (email) => apiFetch("/platform/grants", { method: "POST", body: { email } }),
-  // Plans clubs are bought on (sites/plans.py): {plans, integrations, retention_choices, defaults}.
+  // Plans clubs are bought on (sites/plans.py): {plans, integrations, defaults}.
   getPlatformPlans: () => apiFetch("/platform/plans"),
   // Another club of a bundle the person bought (My Clubs).
   addBundleClub: (purchaseId, club) => apiFetch(`/purchases/${encodeURIComponent(purchaseId)}/clubs`, { method: "POST", body: club }),
@@ -212,10 +214,10 @@ export const api = {
   getStorage: (siteId) => apiFetch(`/sites/${siteId}/storage`),
   // Club Info › Usage (sites Lambda, Admins): the website's visits and album space.
   getUsage: (siteId) => apiFetch(`/sites/${siteId}/usage`),
-  // Add-ons clubs buy on top of their plan (sites/addons.py): {addons, adds}.
+  // What each option costs on its own (sites/prices.py); GET /platform/plans has them (`prices`).
+  savePrices: (prices) => apiFetch("/platform/prices", { method: "PUT", body: prices }),
+  // The extra items clubs buy, priced from Default prices (sites/addons.py): {addons, adds, features}.
   getPlatformAddons: () => apiFetch("/platform/addons"),
-  saveAddon: (body, addonId) => apiFetch(addonId ? `/platform/addons/${encodeURIComponent(addonId)}` : "/platform/addons",
-    { method: addonId ? "PUT" : "POST", body }),
   // One club in My Clubs (sites/manager.py), and its website sent elsewhere
   // or on a maintenance page ({offline: {mode, url, message}} or {offline: null}).
   getManagedClub: (siteId) => apiFetch(`/manager/clubs/${encodeURIComponent(siteId)}`),
@@ -231,6 +233,8 @@ export const api = {
   getPurchases: () => apiFetch("/purchases"),
   startPurchase: (body) => apiFetch("/purchases", { method: "POST", body }),
   getPurchase: (id) => apiFetch(`/purchases/${id}`),
+  // A discount code on the checkout page ("" takes it off); answers the purchase.
+  applyPurchaseCode: (id, code) => apiFetch(`/purchases/${id}/code`, { method: "POST", body: { code } }),
   payPurchase: (id, cardNumber) => apiFetch(`/purchases/${id}/pay`, { method: "POST", body: { card_number: cardNumber } }),
   getOutbox: (siteId) => apiFetch(`/sites/${siteId}/outbox`),
   sendOutbox: (siteId, body) => apiFetch(`/sites/${siteId}/outbox`, { method: "POST", body }),

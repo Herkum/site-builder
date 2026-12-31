@@ -962,7 +962,7 @@ function Field({ field, value, onChange, visual }) {
     case "images":
       return <ImagesField field={field} value={value} onChange={onChange} />;
     case "date":
-      return <input type="date" aria-label={field.label} value={value || ""} min={field.min} onChange={(e) => onChange(e.target.value)} />;
+      return <input type="date" aria-label={field.label} value={value || ""} min={field.min} max={field.max} onChange={(e) => onChange(e.target.value)} />;
     case "color":
       // Just the picker: typing a color name is only on Website Style's Colors tab.
       return <ColorInput value={value} fallback={CUSTOM_START} label={field.label} typed={false} onChange={onChange} />;

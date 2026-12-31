@@ -9,13 +9,13 @@ to daily club operations.
 
 ## Workflow
 
-1. **Buy a club** (off until a plan is on sale, Platform › Plans): on the sign-in
-   page, create an account (verify the email), pick the club's name and
-   address, and pay for a **year**. That makes you its Club Manager and
-   Admin. **Club Manager sign-in** opens **My Clubs**, where you buy more
-   the same way. Test cards only until Stripe.
-   Choose an existing organization or name a new one at checkout.
-2. Or a **Platform Admin** (Platform › Entities) or one of the
+1. Visit [Team Manager](https://team-manager.us) and select **Set up your club**.
+   Sign in or create an account, choose an organization and enter the club
+   details. When plans are available, select a plan and pay for a year.
+   Checkout uses test cards until Stripe is connected. To manage existing
+   clubs, use the [shared login](https://team-manager.us/login) and open
+   **My Clubs** from the account menu.
+2. Or a **Platform Admin** (Platform › Management) or one of the
    organization's Club Managers (My Clubs › **Organizations**) adds you as
    its Club Manager, or a Platform Admin lets you set up a
    club without paying (Platform › Purchases › Free set-up). Only Club

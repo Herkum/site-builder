@@ -124,18 +124,16 @@ MAX_BODY = 2000
 MAX_SUBJECT = 120
 MAX_CENTS = 10_000_000  # $100,000 per entry
 
-# Plans a club is bought on (Platform › Plans; sites/plans.py). A club keeps
+# Plans a club is bought on (Platform › Bundles; sites/plans.py). A club keeps
 # a copy of its plan's limits on its Sites row (`plan`); common.plan_limits
 # reads it. A club with no plan (made before plans, or free) has these: no
 # limits, as before. Counts and sizes: 0 = no limit.
 PLAN_LIMITS = {
     "site_builder": True,  # Web Builder and Publish
     "families": 0,  # families the club can have
-    "teams": 0,
     "store": True,
     "albums": True,  # Photo Albums
     "storage_gb": 0,  # album disk space
-    "retention_days": 90,  # albums and messages, after the season ends
     "integrations": [],  # INTEGRATIONS keys
     "clubs": 1,  # clubs one purchase covers (a bundle; sites/purchases.py)
     # Fewest clubs, when the bundle is a range (clubs_min to clubs; 0 = a
@@ -146,22 +144,29 @@ PLAN_LIMITS = {
     # recorded, not built yet.
     "own_domain": "",
 }
-# What an add-on can add to a club's plan (Platform › Add-ons; sites/addons.py).
-ADDON_ADDS = {"storage_gb": "GB of album space", "families": "families", "teams": "teams"}
+# What an extra item can add to a club's plan (sites/addons.py, priced from
+# Default prices).
+ADDON_ADDS = {"storage_gb": "GB of album space", "families": "families"}
+# ...or turn on, when the plan leaves it out (since 2026-12-30).
+ADDON_FEATURES = {"site_builder": "Website", "store": "Store", "albums": "Photo albums", "own_domain": "Migrate domain name",
+                  "register_domain": "Purchase domain name"}
 # My Clubs and Home warn when a club uses this much of a plan's limit.
 USAGE_NEAR = 0.8
 # Role changes' own AuditLog partition: "<site_id>#roles" (common.log_roles).
 ROLE_LOG = "#roles"
+# What Platform Admins did to a club (common.log_platform), values and
+# reasons included: "<site_id>#platform". Only Platform Admins read it.
+PLATFORM_LOG = "#platform"
 # How a plan's club gets its own domain: one it already owns (a DNS record
 # at its registrar), one we register for it (the yearly fee in the plan's
 # price), or the buyer picks.
-OWN_DOMAIN = {"": "No", "connect": "Connect one the club owns", "register": "We register one for the club", "either": "Either"}
+OWN_DOMAIN = {"": "No", "connect": "Migrate domain name", "register": "Purchase domain name", "either": "Both"}
 MAX_BUNDLE_CLUBS = 50
-# Who owns clubs (Platform › Clubs; sites/entities.py).
+# Who owns clubs (Platform › Management; sites/entities.py).
 ENTITY_KINDS = {"business": "Business", "school": "School", "nonprofit": "Non-profit"}
-# Add-ons a plan can include; none built yet (the UI says "coming soon").
-INTEGRATIONS = {"instagram": "Instagram"}
-RETENTION_CHOICES = (30, 90, 180, 365, 730, 1095)
+# Add-ons a plan can include; none built yet. Instagram was listed and taken
+# off (2026-12-30) until it's built: bundles that recorded it keep nothing.
+INTEGRATIONS = {}
 MAX_PLANS = 30
 
 

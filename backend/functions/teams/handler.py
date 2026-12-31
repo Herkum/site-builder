@@ -190,10 +190,6 @@ def _team(req):
 
 @api.route("POST /sites/{site_id}/teams", who=common.staff(error="Only Club Managers can add teams."))
 def create(req):
-    # The plan's team limit counts teams whose season hasn't ended.
-    full = common.plan_full(req.site, "teams", len(common.active_teams(req.site_id, common.club_today(req.site))))
-    if full:
-        raise common.Forbidden(full)
     team = {
         "site_id": req.site_id,
         "team_id": str(uuid.uuid4()),

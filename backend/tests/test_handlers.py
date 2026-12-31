@@ -3114,6 +3114,38 @@ class HandlerTest(unittest.TestCase):
         result = self.billing.handler(e, None)
         return result["statusCode"], json.loads(result["body"])
 
+    def test_credits_and_refunds_never_give_money_away(self):
+        sid, _team, _other, _sam = self.family_club()
+        self.accountant(sid)
+        fid = next(f for f in self.tables["Families"].items.values() if f["parent"]["email"] == "Dan@Example.com")["family_id"]
+
+        def post(**body):
+            return self.bill("POST", ALICE, sid, body=body)
+
+        def balance():
+            return next(f for f in self.bill("GET", ALICE, sid)[1]["families"] if f["family_id"] == fid)["balance_cents"]
+
+        status, made = post(kind="charge", family_id=fid, amount_cents=5000, description="Dues")
+        self.assertEqual(status, 201, made)
+        # A credit is at most what the family owes: never a negative balance.
+        self.assertEqual(post(kind="credit", family_id=fid, amount_cents=5001, description="Scholarship")[0], 400)
+        self.assertEqual(post(kind="credit", family_id=fid, amount_cents=5000, description="Scholarship")[0], 201)
+        self.assertEqual(post(kind="credit", family_id=fid, amount_cents=1, description="More")[0], 400)  # nothing owed
+        # The charge voided leaves the credit, but a refund only returns money paid in.
+        charge = made["entries"][0]["entry_id"]
+        self.assertEqual(self.bill("PUT", ALICE, sid, entry_id=charge, body={"void": True, "reason": "Billed twice"})[0], 200)
+        self.assertEqual(balance(), -5000)
+        self.assertEqual(post(kind="refund", family_id=fid, amount_cents=1000, method="check")[0], 400)
+        self.assertEqual(post(kind="payment", family_id=fid, amount_cents=3000, method="check")[0], 201)
+        self.assertEqual(post(kind="refund", family_id=fid, amount_cents=3001, method="check")[0], 400)
+        self.assertEqual(post(kind="refund", family_id=fid, amount_cents=3000, method="check")[0], 201)
+        self.assertEqual(post(kind="refund", family_id=fid, amount_cents=1, method="check")[0], 400)
+        # Two at once on the same balance: the second is refused, not written.
+        self.tables["Ledger"].put_item(Item={"site_id": sid, "entry_id": f"adj-{fid}-3", "family_id": fid, "kind": "charge",
+                                             "amount_cents": 6000, "date": "2026-12-01", "description": "Camp"})
+        self.assertEqual(post(kind="credit", family_id=fid, amount_cents=500, description="Sibling discount")[0], 409)
+        self.assertEqual(balance(), 1000)
+
     def test_refunds_recurring_bills_reminders_and_bill_codes(self):
         sid, team, _other, _sam = self.family_club()
         self.accountant(sid)
@@ -3401,11 +3433,20 @@ class HandlerTest(unittest.TestCase):
         self.assertNotIn((sid, f"a#{tid}#{stale['attachment_id']}"), self.tables["Messages"].items)
         self.assertIn(fresh["upload"]["fields"]["key"], self.s3.versions)
         self.assertIn(attached["upload"]["fields"]["key"], self.s3.versions)
-        # Past the season's retention: every file of the team goes.
+        # A team album: kept after the season, until the club deletes it or the team is gone.
+        album_key = f"files/{sid}/teams/{tid}/albums/al1/it1"
+        self.s3.upload_version(album_key, content_type="image/jpeg")
+        self.tables["Messages"].put_item(Item={"site_id": sid, "msg_key": f"g#{tid}#al1", "team_id": tid, "title": "Tournament"})
+        # Past the season's retention: the messages and their files go, the album stays.
         today = dt.now(tz.utc).date()
         self.tables["Seasons"].put_item(Item={"site_id": sid, "season_id": "s1", "name": "Old", "start_date": "2020-01-01",
                                               "end_date": (today - timedelta(days=200)).isoformat()})
         self.tables["Teams"].items[(sid, tid)]["season_id"] = "s1"
+        self.messages.handler({"cleanup": True}, None)
+        self.assertEqual([k for k in self.s3.versions if k.startswith(f"files/{sid}/teams/")], [album_key])
+        self.assertEqual([k[1] for k in self.tables["Messages"].items if k[0] == sid], [f"g#{tid}#al1"])
+        # The team deleted: its album goes too.
+        del self.tables["Teams"].items[(sid, tid)]
         self.messages.handler({"cleanup": True}, None)
         self.assertFalse(any(k.startswith(f"files/{sid}/teams/") for k in self.s3.versions))
         self.assertFalse(any(k[0] == sid for k in self.tables["Messages"].items))

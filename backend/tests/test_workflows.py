@@ -17,6 +17,7 @@ import json
 from datetime import date, timedelta
 import os
 import unittest
+from unittest import mock
 
 import test_handlers as th
 import test_registrations as tr
@@ -287,6 +288,10 @@ class PlatformAdminWorkflow(WorkflowTest):
         self.tables["Sites"].items[(sid,)]["paid_through"] = bought["through"]
         refund = {"action": "refund", "email": STRANGER}
         self.assertEqual(self.plat("PUT", "/platform/purchases/{purchase_id}", body=refund, purchase_id=pid)[0], 400)  # a reason
+        # Not by a click alone: the club's name typed out.
+        for typed in (None, "", "Another club"):
+            self.assertEqual(self.plat("PUT", "/platform/purchases/{purchase_id}", body={**refund, "reason": "Duplicate", "confirm": typed}, purchase_id=pid)[0], 400, typed)
+        refund["confirm"] = " bought "
         SNS.sent.clear()
         status, row = self.plat("PUT", "/platform/purchases/{purchase_id}", body={**refund, "reason": "Duplicate"}, purchase_id=pid)
         self.assertEqual((status, row["refund"]["reason"]), (200, "Duplicate"), row)
@@ -355,10 +360,18 @@ class ClubManagerWorkflow(WorkflowTest):
         self.assertEqual(self.daily()["grace"], 0)
         self.assertTrue(any("Renew Bought" in m["subject"] for m in SNS.sent))
         self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[0], 200)
-        # Past the grace: stopped, unpublished, nobody in, nothing sent.
+        # Past the grace: stopped, unpublished, nobody in, nothing sent; the
+        # domain we registered for it stops renewing too.
+        self.tables["Sites"].items[(sid,)]["domain"] = {"name": "bought.org", "status": "live", "registered": {"at": 1}}
+        renewing = []
+        domain_buy = self.sites.purchases.domain_buy
+        stub = mock.patch.object(domain_buy, "set_renewing", lambda site, on: renewing.append((domain_buy.registered_names(site), on)))
+        stub.start()
+        self.addCleanup(stub.stop)
         self.year_ends(sid, -31)
         self.lambda_client.invocations.clear()
         self.assertEqual(self.daily()["stopped"], 1)
+        self.assertEqual(renewing, [(["bought.org"], False)])
         self.assertIn({"unpublish": sid}, [i[2] for i in self.lambda_client.invocations])
         self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[0], 404)
         self.assertEqual(call(self.sites, "GET", user=STRANGER, site_id=sid)[0], 404)
@@ -375,6 +388,8 @@ class ClubManagerWorkflow(WorkflowTest):
                    purchase_id=checkout["purchase_id"])
         self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[0], 200)
         self.assertNotIn("stopped_at", self.tables["Sites"].items[(sid,)])
+        self.assertEqual(renewing[-1], (["bought.org"], True))  # renewed: so is the domain
+        del self.tables["Sites"].items[(sid,)]["domain"]
         # A year without renewal: deleted. If the audit archive fails, nothing
         # is, and nobody is told it was (the next run tries again).
         self.year_ends(sid, -365)

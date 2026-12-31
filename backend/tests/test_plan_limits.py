@@ -31,19 +31,15 @@ class PlanLimitsTest(unittest.TestCase):
             self.assertEqual(call(self.teams, "POST", body={"name": f"T{n}"}, site_id=sid)[0], 201)
         self.assertEqual(call(self.albums, "POST", body={"title": "Day"}, site_id=sid)[0], 201)
 
-    def test_teams_up_to_the_limit_counting_seasons_not_over(self):
-        sid, _ = self.create_club()
-        self.on_plan(sid, teams=2)
-        old = call(self.teams, "POST", body={"name": "Old"}, site_id=sid)[1]
-        self.assertEqual(call(self.teams, "POST", body={"name": "B"}, site_id=sid)[0], 201)
-        status, body = call(self.teams, "POST", body={"name": "C"}, site_id=sid)
-        self.assertEqual(status, 403)
-        self.assertIn("plan allows 2 teams", body["error"])
-        # A team whose season is over doesn't count.
-        self.tables["Seasons"].put_item(Item={"site_id": sid, "season_id": "s-old", "name": "2020", "start_date": "2020-01-01",
-                                              "end_date": "2020-06-01"})
-        self.tables["Teams"].items[(sid, old["team_id"])]["season_id"] = "s-old"
-        self.assertEqual(call(self.teams, "POST", body={"name": "C"}, site_id=sid)[0], 201)
+    def test_old_team_limits_are_ignored(self):
+        for clubs in (1, 4):
+            sid, _ = self.create_club(slug=f"club-{clubs}")
+            self.on_plan(sid, clubs=clubs, teams=1, families=10)
+            for name in ("A", "B"):
+                self.assertEqual(call(self.teams, "POST", body={"name": name}, site_id=sid)[0], 201)
+            site = self.tables["Sites"].items[(sid,)]
+            self.assertNotIn("teams", self.sites.common.plan_limits(site))
+            self.assertNotIn("teams", self.sites.common.plan_usage(site))
 
     def test_families_full_refuses_joins_and_tells_the_admins(self):
         sid, _ = self.create_club()
@@ -90,15 +86,14 @@ class PlanLimitsTest(unittest.TestCase):
         self.assertEqual(self.publish._club_data(site)["info"]["store"], [])
         self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"store": [{**item, "name": "Hat"}]}})[0], 403)
 
-    def test_retention_from_the_plan(self):
+    def test_retention_is_the_same_for_every_club(self):
         sid, _ = self.create_club()
         site = self.tables["Sites"].items[(sid,)]
         state = self.messages._season_state
         seasons = {"s": {"end_date": "2026-01-01"}}
-        self.assertEqual(self.messages._keep_days(site), 90)
         self.assertEqual(state({"season_id": "s"}, seasons, "2026-03-01", self.messages._keep_days(site))[0], "closed")
-        self.on_plan(sid, retention_days=30)
-        self.assertEqual(state({"season_id": "s"}, seasons, "2026-03-01", self.messages._keep_days(site))[0], "expired")
+        self.on_plan(sid, retention_days=30)  # an older plan's setting counts for nothing
+        self.assertEqual(self.messages._keep_days(self.tables["Sites"].items[(sid,)]), 90)
 
 
 if __name__ == "__main__":

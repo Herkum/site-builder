@@ -11,7 +11,7 @@ import { APP, AUTH_FILE } from "./support.js";
 
 const profile = process.env.E2E_CHROME_PROFILE || "Profile 1";
 const started = Date.now();
-execFileSync("open", ["-na", "Google Chrome", "--args", `--profile-directory=${profile}`, `${APP}/__dev/e2e-auth`, `${APP}/`]);
+execFileSync("open", ["-na", "Google Chrome", "--args", `--profile-directory=${profile}`, `${APP}/__dev/e2e-auth`, `${APP}/login`]);
 console.log(`Opened the editor in Chrome (${profile}). Sign in there; waiting up to 10 minutes...`);
 
 while (Date.now() - started < 10 * 60_000) {

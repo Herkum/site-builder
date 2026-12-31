@@ -222,7 +222,7 @@ const APPROVALS_SHOWN = 3;
 // Where the club is over a plan (the club GET's `plan_check`, admins): over
 // the smaller plan its Club Manager picked (renewing on it waits for this
 // clean-up), or over its own plan (its limits shrank). Rows for Needs you.
-const CLEAN_UP = { families: "parents", teams: "teams", storage_gb: "schedule" };
+const CLEAN_UP = { families: "parents", storage_gb: "schedule" };
 
 export function planRows(check) {
   if (!check) return [];

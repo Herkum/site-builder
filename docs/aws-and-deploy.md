@@ -11,7 +11,7 @@
   address (test mode, `infra/email.tf`); AWS emails it a confirmation link
   on the first apply, and nothing arrives until it's clicked.
 
-- Club prices are **plans** in Platform › Plans (the ClubPlans table), not
+- Club prices are **plans** in Platform › Bundles (the ClubPlans table), not
   Terraform (`club_yearly_price` was removed 2026-12-28; delete it from
   terraform.tfvars if it's there). With a plan on sale, new clubs are
   bought and Club Managers pay each year; none = free to create. While
@@ -73,8 +73,9 @@ and `www.` (validated by DNS records there), and points both at the app
 distribution. Its viewer-request function (`app_paths`, s3_app.tf) answers
 301 from `www.` and the old `*.cloudfront.net` address to the domain (the
 browser keeps `#/...`, so old bookmarks and emailed links work) and serves
-the app at **`/admin/login`**, the Platform Admin sign-in (output
-`platform_admin_login_url`). Everything that used the app's address
+the marketing homepage at `/`, the shared login at `/login` and Platform
+Admin sign-in at `/admin` (output `platform_admin_login_url`). The previous
+`/admin/login` path still opens the Platform Admin screen. Everything that used the app's address
 follows `local.app_origin`: Cognito callbacks, API and upload CORS,
 `APP_ORIGIN` in emails and site "Sign in" links, `config.js`.
 
@@ -127,8 +128,9 @@ but cannot register a new one.
 
 **Registering a new domain**
 
-1. The Admin selects **Get a new domain**, chooses an available name and
-   provides the club's contact details. [domain_buy.py](../backend/functions/sites/domain_buy.py)
+1. The Admin selects **Get a new domain** and chooses an available name. The
+   club's organization owns it, with Club Info's email (the registrar's
+   confirmation goes there), phone and address, and the Admin as contact person. [domain_buy.py](../backend/functions/sites/domain_buy.py)
    supports `.com`, `.org` and `.net`. At purchase, both registration and
    renewal prices must be at most $30 per year.
 2. Route 53 Domains registers the name for one year with automatic renewal.

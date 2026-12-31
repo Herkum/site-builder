@@ -4,7 +4,7 @@ import { ConfirmModal, IconButton, Modal } from "./ui.js";
 
 // Club Managers belong to the entity (sites/entities.py; decided
 // 2026-12-28): each is Club Manager and Admin of every club it has, now and
-// later. Platform Admins (Platform › Entities) and the entity's own Club
+// later. Platform Admins (Platform › Management) and the entity's own Club
 // Managers (My Clubs › Organizations) add and remove them; the last one stays.
 
 const nameOf = (m) => (m.name ? lastFirst(m) : "—");

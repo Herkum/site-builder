@@ -396,7 +396,7 @@ def _join(site, email, body):
         return common.json_response(403, {"error": "Ask the club about your access."})
     since = common.now_ms() - DAY_MS
     families = common.query_all(db.families, site_id)
-    if common.plan_full(site, "families", len(families)):
+    if common.family_limit_error(site, len(families)):
         # Full (the plan's family limit): refused, and the admins told.
         name = site.get("name") or "The club"
         common.send_email(common.club_staff_emails(site_id, {"admin"}), f"{name} is full: a family couldn't join",

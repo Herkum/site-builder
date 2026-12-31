@@ -46,7 +46,7 @@ def _usage(site):
 
 def _plan(site):
     stored = site.get("plan") or {}
-    base = {**common.PLAN_LIMITS, **(stored.get("limits") or {})} if stored else None
+    base = common.current_limits({**common.PLAN_LIMITS, **(stored.get("limits") or {})}) if stored else None
     return {"plan_id": stored.get("plan_id", ""), "name": stored.get("name", ""), "limits": base,
             "with_addons": common.plan_limits(site) if stored else None,
             "addons": [{k: a.get(k) for k in ("key", "addon_id", "name", "adds", "quantity", "through", "purchase_id")} for a in addons.on_club(site)]}
@@ -76,11 +76,12 @@ def _renewal(site, bundle, clubs, offered):
     """When the club comes up for renewal and what it would take; the
     screen words it (renewalText in manager.js)."""
     through, plan = site.get("paid_through") or "", site.get("plan") or {}
-    sold = next((p for p in offered if p["plan_id"] == plan.get("plan_id")), None)
+    sold = (plans.custom_now(plan.get("limits") or {}) if plan.get("plan_id") == plans.CUSTOM
+            else next((p for p in offered if p["plan_id"] == plan.get("plan_id")), None))
     count = int(bundle.get("bundle_clubs") or 1) if bundle else 1
-    lines = addons.renewal_lines(clubs)
+    lines = addons.renewal_lines(clubs, limits=sold["limits"] if sold else None)
     out = {"status": purchases._status(site), "paid_through": through, "plan": plan.get("name", ""), "plan_on_sale": bool(sold),
-           "selling": bool(offered), "payable": purchases._payable(site), "clubs": count,
+           "selling": bool(offered) or bool(purchases.custom_offer()), "payable": purchases._payable(site), "clubs": count,
            "bundle": [c["name"] for c in clubs] if bundle else [], "addons": lines,
            "plan_cents": plans.price_for(sold, count) if sold else None,
            "canceled": (site.get("subscription_canceled") or {}).get("reason", "") if site.get("subscription_canceled") else None,
@@ -119,7 +120,7 @@ def _buy(site, bundle, clubs, offered):
         return {"addons": [], "changes": [], "more": None}
     paid = site.get("plan") and common.subscription_state(site)[0] == "paid" and (purchases._days_left(site) or 0) > 0
     left = purchases._days_left(site) or 0
-    sold = [{**{k: a[k] for k in ("addon_id", "name", "description", "adds", "price_cents", "approval") if k in a},
+    sold = [{**{k: a[k] for k in ("addon_id", "name", "description", "adds", "price_cents", "approval", "domain") if k in a},
              "each_cents": addons.rest_of_year(a, 1, left)} for a in addons.offered() if paid and addons.useful(a, site)]
     view = purchases._bundle_view(bundle, offered, clubs) if bundle and bundle.get("bundle_clubs") else {}
     return {"addons": sold, "changes": purchases._change_options(site, bundle, clubs, offered, {}),
@@ -133,10 +134,12 @@ def detail(site):
     entity = entities.get(site.get("entity_id"))
     return {
         "club": {"site_id": site["site_id"], "name": site.get("name", ""), "slug": site["slug"], "logo": site.get("logo", ""),
-                 "entity": (entity or {}).get("name", ""), "created_at": site.get("created_at")},
+                 "entity": (entity or {}).get("name", ""), "entity_kind": (entity or {}).get("kind", ""), "created_at": site.get("created_at"),
+                 # Club Info's contacts: a domain bought in Add-Ons names the club as its owner.
+                 "contact": {k: (site.get("info") or {}).get(k, "") for k in ("email", "phone", "mailing_address", "street_address")}},
         "plan": _plan(site), "usage": _usage(site), "history": _history(site, bundle),
         "renewal": _renewal(site, bundle, clubs, offered), "website": _website(site), "admins": _admins(site),
-        "buy": _buy(site, bundle, clubs, offered), "addon_adds": common.ADDON_ADDS, "albums": _albums(site),
+        "buy": _buy(site, bundle, clubs, offered), "addon_adds": common.ADDON_ADDS, "addon_features": common.ADDON_FEATURES, "albums": _albums(site),
         "visits": visits.report(site["site_id"]),
     }
 
@@ -223,7 +226,7 @@ def limits_daily(scan):
             continue
         limits = common.plan_limits(site)
         storage = common.needs_storage(limits)
-        if not storage and not any(int(limits.get(k) or 0) for k in ("families", "teams")):
+        if not storage and not int(limits.get("families") or 0):
             continue
         if storage and s3 is None:
             s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"])

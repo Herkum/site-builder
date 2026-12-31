@@ -71,7 +71,7 @@ variable "sites_zone" {
 }
 
 variable "app_domain" {
-  description = "The editor's domain, a Route 53 zone in this account (dns.tf): served there and at www., with the Platform Admin sign-in at /admin/login. Empty = the CloudFront address. Published sites stay on their own distribution (a different origin, architecture.md \"Two origins\")."
+  description = "The editor's domain, a Route 53 zone in this account (dns.tf): served there and at www., with the Platform Admin sign-in at /admin. Empty = the CloudFront address. Published sites stay on their own distribution (a different origin, architecture.md \"Two origins\")."
   type        = string
   default     = "team-manager.us"
 }

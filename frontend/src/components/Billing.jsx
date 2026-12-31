@@ -187,7 +187,7 @@ function EntryModal({ siteId, data, preset, onDone, onClose }) {
     >
       <div className="field-grid">
         <label className="field half">
-          <TipLabel hint="A charge is what a family owes; a credit is a discount, scholarship or adjustment. A donation is a gift, not part of the balance. A refund gives money back, at most the family's credit.">Type</TipLabel>
+          <TipLabel hint="A charge is what a family owes; a credit is a discount, scholarship or adjustment, at most what the family owes. A donation is a gift, not part of the balance. A refund gives money back, at most what the family paid and has as credit.">Type</TipLabel>
           <select value={values.kind} onChange={(e) => set({ kind: e.target.value })}>
             <option value="charge">Charge</option>
             <option value="payment">Payment received</option>

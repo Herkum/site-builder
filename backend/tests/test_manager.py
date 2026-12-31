@@ -4,6 +4,7 @@ website sent elsewhere or on a maintenance page (publish), and role changes
 
 import json
 import unittest
+from unittest import mock
 
 import test_handlers as th
 from test_handlers import ALICE, BOB, CAROL, SNS, call, event
@@ -11,7 +12,13 @@ import test_purchases as tp
 
 PRO = tp.PRO
 
-STORAGE = {"name": "More families", "description": "25 more", "price_cents": 2000, "active": True, "adds": {"families": 25}}
+FAMILIES = "item-families"  # 25 more families, at Default prices (addons.py)
+DOMAIN = "item-register_domain"  # Purchase domain name: always listed, priced by the name
+
+
+def priced(items):
+    """Extra items but Purchase domain name (listed with no default price)."""
+    return [a for a in items if a["addon_id"] != DOMAIN]
 
 
 class ManagerTest(unittest.TestCase):
@@ -28,9 +35,13 @@ class ManagerTest(unittest.TestCase):
         result = handler.handler(e, None)
         return result["statusCode"], json.loads(result["body"])
 
-    def addon(self, method="POST", body=None, addon_id=None, user=BOB):
-        return self.route(self.sites, method, "/platform/addons" + ("/{addon_id}" if addon_id else ""), user=user, body=body,
-                          **({"addon_id": addon_id} if addon_id else {}))
+    def addon(self, user=BOB):
+        return self.route(self.sites, "GET", "/platform/addons", user=user)
+
+    def prices(self, **body):
+        """Default prices: what the extra items cost."""
+        status, saved = self.route(self.sites, "PUT", "/platform/prices", user=BOB, body=body)
+        self.assertEqual(status, 200, saved)
 
     def detail(self, sid, user=ALICE):
         return self.route(self.sites, "GET", "/manager/clubs/{site_id}", user=user, site_id=sid)
@@ -118,29 +129,30 @@ class ManagerTest(unittest.TestCase):
         self.assertIn("visits", self.route(self.sites, "GET", "/platform/clubs/{site_id}", user=BOB, site_id=sid)[1])
 
     def test_add_ons(self):
-        """A Club Manager buys an add-on for the rest of the year; it adds to
-        the plan's limits and renews with the year at the price then."""
+        """A Club Manager buys an extra item, priced from Default prices, for
+        the rest of the year; it adds to the plan's limits and renews with the
+        year at the default price then."""
         plan = self.add()  # 200 families
-        self.assertEqual(self.addon("GET", user=ALICE)[0], 404)
-        for bad in ({"name": ""}, {"price_cents": 50}, {"adds": {}}, {"adds": {"families": -1}}, {"adds": {"disk": 5}}):
-            self.assertEqual(self.addon(body={**STORAGE, **bad})[0], 400, bad)
-        status, addon = self.addon(body=STORAGE)
-        self.assertEqual((status, addon["adds"]), (201, {"families": 25}))
+        self.assertEqual(self.addon(user=ALICE)[0], 404)
+        self.assertEqual(priced(self.addon()[1]["addons"]), [])  # nothing priced: nothing sold
+        self.prices(families={"cents": 2000})
+        [addon] = priced(self.addon()[1]["addons"])
+        self.assertEqual((addon["addon_id"], addon["adds"], addon["price_cents"]), (FAMILIES, {"families": 25}, 2000))
         sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
         self.ends(sid, 73)  # a fifth of the year left
         through = self.tables["Sites"].items[(sid,)]["paid_through"]
-        [offer] = self.detail(sid)[1]["buy"]["addons"]
+        [offer] = priced(self.detail(sid)[1]["buy"]["addons"])
         self.assertEqual(offer["each_cents"], 400)
-        self.assertEqual(self.start(user=CAROL, site_id=sid, addon_id=addon["addon_id"])[0], 404)
-        self.assertEqual(self.start(site_id=sid, addon_id=addon["addon_id"], quantity=21)[0], 400)
-        status, opened = self.start(site_id=sid, addon_id=addon["addon_id"], quantity=2)
+        self.assertEqual(self.start(user=CAROL, site_id=sid, addon_id=FAMILIES)[0], 404)
+        self.assertEqual(self.start(site_id=sid, addon_id=FAMILIES, quantity=21)[0], 400)
+        status, opened = self.start(site_id=sid, addon_id=FAMILIES, quantity=2)
         self.assertEqual(status, 201, opened)
         row = self.tables["ClubPurchases"].items[(ALICE, opened["purchase_id"])]
         self.assertEqual((row["kind"], row["amount_cents"], row["through"]), ("addon", 800, through))
         self.assertEqual(self.pay(opened["purchase_id"])[0], 200)
         site = self.tables["Sites"].items[(sid,)]
         self.assertEqual(self.sites.common.plan_limits(site)["families"], 250)
-        self.assertTrue(any("More families" in m["subject"] for m in SNS.sent))
+        self.assertTrue(any("25 more families" in m["subject"] for m in SNS.sent))
         detail = self.detail(sid)[1]
         self.assertEqual((detail["plan"]["limits"]["families"], detail["plan"]["with_addons"]["families"]), (200, 250))
         self.assertEqual(sorted(h["kind"] for h in detail["history"]), ["addon", "club"])
@@ -156,7 +168,7 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(site["addons"][opened["purchase_id"]]["through"], site["paid_through"])
         self.assertEqual(self.sites.common.plan_limits(site)["families"], 250)
         # A refund takes it off.
-        e = event("PUT", user=BOB, body={"action": "refund", "email": ALICE, "reason": "test"}, purchase_id=opened["purchase_id"])
+        e = event("PUT", user=BOB, body={"action": "refund", "email": ALICE, "reason": "test", "confirm": "hoops"}, purchase_id=opened["purchase_id"])
         e["routeKey"] = "PUT /platform/purchases/{purchase_id}"
         self.assertEqual(self.sites.handler(e, None)["statusCode"], 200)
         site = self.tables["Sites"].items[(sid,)]
@@ -164,16 +176,80 @@ class ManagerTest(unittest.TestCase):
         # A plan with no limit on families: nothing to add to.
         free = self.add(name="Free", limits={**PRO["limits"], "families": 0})
         other = self.buy(name="Two", slug="two", plan_id=free["plan_id"], entity={"name": "Hoops Inc", "kind": "business"})["site_id"]
-        self.assertEqual(self.start(site_id=other, addon_id=addon["addon_id"])[0], 409)
-        self.assertEqual(self.detail(other)[1]["buy"]["addons"], [])
+        self.assertEqual(self.start(site_id=other, addon_id=FAMILIES)[0], 409)
+        self.assertEqual(priced(self.detail(other)[1]["buy"]["addons"]), [])
+
+    def test_purchase_domain_name(self):
+        """Add-Ons › Purchase domain name: the name's fee at Route 53, plus the
+        item's own price for the rest of the year; codes never touch the fee;
+        paying registers it for the club; it renews with the year, fee included."""
+        plan = self.add()
+        self.prices(register_domain=1000)
+        sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
+        self.ends(sid, 73)  # a fifth of the year left: $2 of the $10
+        [listed] = [a for a in self.detail(sid)[1]["buy"]["addons"] if a["addon_id"] == DOMAIN]
+        self.assertTrue(listed["domain"])  # the screen shows its search box
+        domain_buy = self.sites.purchases.domain_buy
+        owner = {"address": "1 Main St", "city": "Portland", "state": "OR", "zip": "97201"}  # Club Info's address, in parts
+        registered = []
+        with mock.patch.object(domain_buy, "for_sale", lambda name: (name, 1500)), \
+                mock.patch.object(domain_buy, "register", lambda site, body, actor: registered.append((site["site_id"], body["domain"], actor))):
+            self.assertEqual(self.start(site_id=sid, addon_id=DOMAIN, domain="hoops.org", contact=owner)[0], 400)  # terms not agreed
+            self.assertEqual(self.start(site_id=sid, addon_id=DOMAIN, domain="hoops.org", contact=owner, agree=True)[0], 409)  # no club email
+            self.tables["Sites"].items[(sid,)]["info"] = {"email": "club@hoops.org", "phone": "5035551234"}
+            self.tables["Staff"].items[(sid, ALICE)]["name"] = "Alice"
+            self.assertEqual(self.start(site_id=sid, addon_id=DOMAIN, domain="hoops.org", contact=owner, agree=True)[0], 400)  # no last name
+            self.tables["Staff"].items[(sid, ALICE)]["name"] = "Alice Ash"
+            self.assertEqual(self.start(site_id=sid, addon_id=DOMAIN, domain="hoops.org", contact={**owner, "zip": "x"}, agree=True)[0], 400)
+            status, opened = self.start(site_id=sid, addon_id=DOMAIN, domain="hoops.org", contact=owner, agree=True)
+            self.assertEqual(status, 201, opened)
+            row = self.tables["ClubPurchases"].items[(ALICE, opened["purchase_id"])]
+            self.assertEqual((row["amount_cents"], row["domain_name"]), (200 + 1500, "hoops.org"))
+            # Owned by the club's organization; the registrar writes to Club Info's email; the buyer is the contact.
+            contact = row["domain"]["contact"]
+            self.assertEqual((contact["type"], contact["organization"], contact["email"], contact["last_name"]),
+                             ("company", "Hoops Inc", "club@hoops.org", "Ash"))
+            self.assertEqual(self.pay(opened["purchase_id"])[0], 200)
+        self.assertEqual(registered, [(sid, "hoops.org", ALICE)])
+        site = self.tables["Sites"].items[(sid,)]
+        self.assertEqual(self.sites.common.plan_limits(site)["own_domain"], "register")
+        # Renewing takes it along: the item's $10 and the name's $15.
+        self.ends(sid, 30)
+        self.assertEqual(self.api("GET")[1]["clubs"][0]["addons_cents"], 2500)
+        # A name that's no longer free when paid: the purchase says why, Platform Admins are told.
+        other = self.buy(name="Two", slug="two", plan_id=plan["plan_id"], entity={"name": "Two Inc", "kind": "business"})["site_id"]
+        self.tables["Sites"].items[(other,)]["info"] = {"email": "club@two.org", "phone": "5035551234"}
+        self.tables["Staff"].items[(other, ALICE)]["name"] = "Alice Ash"
+
+        def taken(site, body, actor):
+            raise self.sites.common.Conflict("hoops.net was just taken. Search again.")
+
+        with mock.patch.object(domain_buy, "for_sale", lambda name: (name, 1500)), mock.patch.object(domain_buy, "register", taken):
+            opened = self.start(site_id=other, addon_id=DOMAIN, domain="hoops.net", contact=owner, agree=True)[1]
+            self.assertEqual(self.pay(opened["purchase_id"])[0], 200)
+        self.assertIn("just taken", self.tables["ClubPurchases"].items[(ALICE, opened["purchase_id"])]["domain_error"])
+        self.assertTrue(any("Couldn't register hoops.net" in m["subject"] for m in SNS.sent))
+
+    def test_add_ons_from_before(self):
+        """Add-ons bought before extra items keep their benefits (not retired
+        team ones) until their year ends, and aren't renewed."""
+        plan = self.add()
+        sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
+        self.ends(sid, 30)
+        site = self.tables["Sites"].items[(sid,)]
+        site["addons"] = {}
+        for key, adds in (("old", {"teams": 5}), ("mixed", {"teams": 1, "families": 25})):
+            site["addons"][key] = {"addon_id": key, "name": "More families", "adds": adds, "through": site["paid_through"]}
+        self.assertEqual(self.api("GET")[1]["clubs"][0]["addons_cents"], 0)  # not sold any more
+        self.assertEqual(self.detail(sid)[1]["plan"]["with_addons"]["families"], 225)
 
     def test_an_add_on_ends_with_its_year_unless_renewed(self):
         plan = self.add()
-        status, addon = self.addon(body=STORAGE)
+        self.prices(families={"cents": 2000})
         sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
-        opened = self.start(site_id=sid, addon_id=addon["addon_id"])[1]
+        opened = self.start(site_id=sid, addon_id=FAMILIES)[1]
         self.assertEqual(self.pay(opened["purchase_id"])[0], 200)
-        self.addon("PUT", {**STORAGE, "active": False}, addon_id=addon["addon_id"])  # not sold any more
+        self.prices()  # no default price: not sold any more
         self.ends(sid, 30)
         renewal = self.start(site_id=sid)[1]
         self.assertEqual(self.tables["ClubPurchases"].items[(ALICE, renewal["purchase_id"])]["amount_cents"], 90000)
@@ -181,7 +257,7 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(self.sites.common.plan_limits(self.tables["Sites"].items[(sid,)])["families"], 200)
 
     def test_the_club_page(self):
-        plan = self.add(limits={**PRO["limits"], "teams": 5})
+        plan = self.add(limits={**PRO["limits"], "families": 5})
         sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
         self.assertEqual(self.detail(sid, user=CAROL)[0], 404)
         self.add_staff(sid, CAROL, "coach")
@@ -189,7 +265,7 @@ class ManagerTest(unittest.TestCase):
         self.add_staff(sid, BOB, "admin")
         call(self.staff, "PUT", site_id=sid, email=BOB, body={"roles": ["site_builder"]})
         for name in "ABCD":
-            call(self.teams, "POST", body={"name": name}, site_id=sid)
+            self.tables["Families"].put_item(Item={"site_id": sid, "family_id": name})
         status, body = self.detail(sid)
         self.assertEqual(status, 200, body)
         self.assertEqual((body["club"]["name"], body["plan"]["name"], len(body["history"])), ("Hoops", "Pro", 1))
@@ -197,8 +273,9 @@ class ManagerTest(unittest.TestCase):
         renewal = body["renewal"]
         self.assertEqual((renewal["status"], renewal["plan_on_sale"], renewal["plan_cents"], renewal["payable"]), ("paid", True, 90000, False))
         self.assertEqual(renewal["opens"] < renewal["paid_through"] < renewal["grace_until"] < renewal["deletes_on"], True)
-        teams = next(u for u in body["usage"] if u["what"] == "teams")
-        self.assertEqual((teams["used"], teams["limit"], teams["level"]), (4, 5, "near"))
+        self.assertNotIn("teams", [u["what"] for u in body["usage"]])
+        families = next(u for u in body["usage"] if u["what"] == "families")
+        self.assertEqual((families["used"], families["limit"], families["level"]), (4, 5, "near"))
         self.assertEqual(body["website"]["url"], "https://sites.example/hoops/")
         people = {p["email"]: p["roles"] for p in body["admins"]["people"]}
         self.assertEqual(people, {ALICE: ["admin", "club_manager"]})  # BOB isn't an Admin now
@@ -206,28 +283,28 @@ class ManagerTest(unittest.TestCase):
         self.assertIn((BOB, ["admin"], ["site_builder"]), log)
         self.assertIn((BOB, [], ["admin"]), log)
         self.assertIn((ALICE, [], ["admin", "club_manager"]), log)
-        # Home's Needs you: near the team limit.
+        # Home's Needs you: near the family limit.
         near = call(self.sites, "GET", site_id=sid)[1]["plan_check"]["current"]["near"]
-        self.assertEqual([(n["what"], n["level"]) for n in near], [("teams", "near")])
+        self.assertEqual([(n["what"], n["level"]) for n in near], [("families", "near")])
         # Access turned off is logged too.
         self.route(self.staff, "PUT", "/sites/{site_id}/access/{email}", body={"disabled": True}, site_id=sid, email=BOB)
         self.assertIn("disabled", [r.get("access") for r in self.detail(sid)[1]["admins"]["log"]])
 
     def test_near_limits_emails_the_club_managers_once(self):
-        plan = self.add(limits={**PRO["limits"], "teams": 5})
+        plan = self.add(limits={**PRO["limits"], "families": 5})
         sid = self.buy(name="Hoops", slug="hoops", plan_id=plan["plan_id"])["site_id"]
         for name in "ABC":
-            call(self.teams, "POST", body={"name": name}, site_id=sid)
+            self.tables["Families"].put_item(Item={"site_id": sid, "family_id": name})
         scan = self.sites._scan
         self.assertEqual(self.sites.manager.limits_daily(scan), 0)  # 3 of 5
-        call(self.teams, "POST", body={"name": "D"}, site_id=sid)
+        self.tables["Families"].put_item(Item={"site_id": sid, "family_id": "D"})
         SNS.sent.clear()
         self.assertEqual(self.sites.manager.limits_daily(scan), 1)
         self.assertIn("near its plan's limits", SNS.sent[0]["subject"])
         self.assertEqual(self.sites.manager.limits_daily(scan), 0)  # once
-        call(self.teams, "POST", body={"name": "E"}, site_id=sid)
+        self.tables["Families"].put_item(Item={"site_id": sid, "family_id": "E"})
         self.assertEqual(self.sites.manager.limits_daily(scan), 1)  # full now
-        self.assertEqual(self.tables["Sites"].items[(sid,)]["limit_notices"], {"teams": "full"})
+        self.assertEqual(self.tables["Sites"].items[(sid,)]["limit_notices"], {"families": "full"})
 
     def test_sending_the_website_elsewhere_or_a_maintenance_page(self):
         plan = self.add()

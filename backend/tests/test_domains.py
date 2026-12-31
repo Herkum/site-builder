@@ -176,6 +176,11 @@ class FakeRoute53Domains:
     def disable_domain_auto_renew(self, DomainName):
         self.renewing.discard(DomainName)
 
+    def get_domain_suggestions(self, DomainName, SuggestionCount, OnlyAvailable):
+        label = DomainName.rpartition(".")[0]
+        names = [f"{label}.org", f"{label}club.com", f"{label}.io", f"go{label}.net", "lincolnhoops.com"]
+        return {"SuggestionsList": [{"DomainName": n, "Availability": "AVAILABLE"} for n in names if n not in self.taken][:SuggestionCount]}
+
 
 class FakeRoute53:
     def __init__(self):
@@ -188,8 +193,9 @@ class FakeRoute53:
         self.changes.append((HostedZoneId, ChangeBatch["Changes"]))
 
 
-CONTACT = {"type": "association", "organization": "Lincoln Hoops", "first_name": "Ann", "last_name": "Lee", "email": "ann@example.com",
-           "phone": "(555) 123-4567", "address": "1 Main St", "city": "Lincoln", "state": "ne", "zip": "68501"}
+# Club Info's address, in parts: the owner itself is the club's organization,
+# with Club Info's email and phone, and the person registering as contact.
+CONTACT = {"address": "1 Main St", "city": "Lincoln", "state": "ne", "zip": "68501"}
 
 
 class RegisterDomainTest(DomainsBase):
@@ -199,6 +205,10 @@ class RegisterDomainTest(DomainsBase):
         buy = self.sites.domain_buy
         buy._domains, buy._route53 = (lambda: self.r53d), (lambda: self.r53)
         self.site()["plan"] = {"plan_id": "p1", "name": "Plus", "limits": {**self.sites.common.PLAN_LIMITS, "own_domain": "either"}}
+        self.site()["info"] = {"email": "info@lincolnhoops.org", "phone": "(555) 123-4567"}
+        self.site()["entity_id"] = "e1"
+        self.tables["ClubEntities"].items[("e1",)] = {"entity_id": "e1", "name": "Lincoln Hoops", "kind": "nonprofit"}
+        self.tables["Staff"].items[(self.sid, th.ALICE)]["name"] = "Ann Lee"
 
     def register(self, name="lincolnhoops.org", **extra):
         return self.api("POST /sites/{site_id}/domain/register", {"domain": name, "contact": CONTACT, "agree": True, **extra})
@@ -208,10 +218,15 @@ class RegisterDomainTest(DomainsBase):
         self.assertEqual(status, 200)
         self.assertEqual([(r["name"], r["available"], r["price_cents"]) for r in body["results"]],
                          [("lincolnhoops.com", False, 1500), ("lincolnhoops.org", True, 1500), ("lincolnhoops.net", True, 1700)])
+        # Similar free names: our endings only, none shown twice.
+        self.assertEqual([(r["name"], r["price_cents"], r["suggested"]) for r in body["suggestions"]],
+                         [("lincolnhoopsclub.com", 1500, True), ("golincolnhoops.net", 1700, True)])
         status, body = self.register()
         self.assertEqual((status, body["domain"]["status"]), (200, "registering"))
         sent = self.r53d.registered[0]
-        self.assertEqual(sent["RegistrantContact"]["OrganizationName"], "Lincoln Hoops")  # the club owns it
+        self.assertEqual(sent["RegistrantContact"]["OrganizationName"], "Lincoln Hoops")  # the club's organization owns it
+        self.assertEqual((sent["RegistrantContact"]["ContactType"], sent["RegistrantContact"]["Email"], sent["RegistrantContact"]["LastName"]),
+                         ("ASSOCIATION", "info@lincolnhoops.org", "Lee"))  # Club Info's email; the person registering
         self.assertEqual((sent["RegistrantContact"]["PhoneNumber"], sent["RegistrantContact"]["State"]), ("+1.5551234567", "NE"))
         self.assertTrue(sent["AutoRenew"] and sent["PrivacyProtectRegistrantContact"])
         # Still registering: nothing else happens yet.
@@ -236,9 +251,15 @@ class RegisterDomainTest(DomainsBase):
         self.assertEqual(self.register("lincolnhoops.com")[1]["error"], "That name was just taken. Search again.")
         self.assertEqual(self.register("lincolnhoops.us")[0], 400)
         self.assertEqual(self.register(agree=False)[0], 400)
-        for bad in ({"email": "nope"}, {"phone": "12"}, {"state": "Nebraska"}, {"type": "alien"}, {"organization": ""}):
+        for bad in ({"state": "Nebraska"}, {"zip": "x"}, {"address": ""}):
             self.assertEqual(self.api("POST /sites/{site_id}/domain/register",
                                       {"domain": "lincolnhoops.org", "contact": {**CONTACT, **bad}, "agree": True})[0], 400, bad)
+        self.tables["Staff"].items[(self.sid, th.ALICE)]["name"] = "Ann"
+        self.assertEqual(self.register()[0], 400)  # a first and last name for the contact
+        self.tables["Staff"].items[(self.sid, th.ALICE)]["name"] = "Ann Lee"
+        self.site()["info"] = {"phone": "(555) 123-4567"}
+        self.assertEqual(self.register()[0], 409)  # Club Info's email: the registrar's confirmation goes there
+        self.site()["info"] = {"email": "info@lincolnhoops.org", "phone": "(555) 123-4567"}
         # A plan that only connects, or no plan: no registering (we'd pay).
         self.site()["plan"]["limits"]["own_domain"] = "connect"
         self.assertEqual(self.register()[0], 403)

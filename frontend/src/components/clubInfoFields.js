@@ -1,3 +1,4 @@
+import { STATES } from "../constants.js";
 // Club Info: identity (name, description, icon) and contacts, used on the
 // site via {{club.*}} tags (listed in Web Builder's Help, Help.jsx). Live data: saving refreshes the site. The sites
 // Lambda checks social links.
@@ -42,3 +43,13 @@ export const LEGAL_FIELDS = [{ name: "terms", label: "Terms", type: "textarea", 
 
 // Each Club Info setting's label, by key (also Help's Website tags).
 export const CLUB_INFO_LABELS = Object.fromEntries([["name", "Club name"], ...[...INFO_FIELDS, ...LEGAL_FIELDS].map((f) => [f.name, f.label])]);
+
+// A domain we register (Club Info › Web address; My Clubs' Add-Ons): the
+// address, when Club Info's can't be split into parts (domain_buy.owner).
+// The owner itself is the club's organization, with Club Info's email and phone.
+export const OWNER_FIELDS = [
+  { name: "address", label: "Street address", type: "text" },
+  { name: "city", label: "City", type: "text", half: true },
+  { name: "state", label: "State", type: "select", half: true, options: [["", "Choose"], ...STATES] },
+  { name: "zip", label: "ZIP code", type: "text", half: true },
+];

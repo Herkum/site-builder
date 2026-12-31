@@ -24,6 +24,10 @@ names unique within each entry point. If two modules export the same name,
 
 ## Routes and workspaces
 
+`main.jsx` serves the public marketing page at `/`. The shared club sign-in
+uses `/login` and the Platform Admin sign-in uses `/admin`. App links and
+provider callbacks load the editor bundle and current plan offers.
+
 Hash routes (`App.jsx`): `#/` (Home),
 `#/sites/<site_id>/<admin|manager|site-builder|content|team-manager|coach|scorekeeper|accounting|parent|player|sponsor>/<action>`
 (one screen per action; `parent`/`player` open `FamilyPortal`, `sponsor` `MySponsorship`,
@@ -207,7 +211,8 @@ keeps the table in its box by shortening `.clip` text and row names;
   album's Space (`GET .../storage`). **Web address**
   (admins, `WebAddress`): the usual address and the club's own domain
   (connect, the CNAME to add, Check now, Remove; or Get a new domain:
-  search, then the owner form, `RegisterOwner`), each saved at once.
+  search, then `RegisterOwner`: the club's organization owns it, with Club Info's email,
+  phone and address, `DomainOwner` in ManagedClub.jsx, as in Add-Ons), each saved at once.
 - **Cart** (parents, `Cart.jsx`, `cart.js`): fees of submitted registrations
   and store items, paid at once (`api.startCart`). Each person's cart is on
   the server; the browser keeps a copy per club and person (`cartSync.js`
@@ -221,7 +226,7 @@ keeps the table in its box by shortening `.clip` text and row names;
   for another year; **Organizations** (the entities they're Club Manager
   of) opens `EntityManagers` (`EntityManagers.jsx`, shared with Platform ›
   Entities) to add and remove its Club Managers (moving a club to another
-  organization is Platform › Clubs only). Every Club Manager of a club sees
+  organization is Platform › Management only). Every Club Manager of a club sees
   its bundles and payments (Paid by names another's); each of a bundle's
   clubs says "Renew bundle"; a club never bought says "No plan yet" and
   "Choose a plan" (one given a plan by hand with no paid year, `no_year`:
@@ -236,20 +241,24 @@ keeps the table in its box by shortening `.clip` text and row names;
   club (the club list's `stopped`) shows only a notice on Home (`StoppedClub`).
 - **Club Manager** workspace: Edit Access with `managerOnly` (the Admin role
   only) and My Staff Profile; Club Manager is never offered in Edit Access.
-- **Platform** (`Platform.jsx`, `#/platform`): Clubs (approve, take down,
-  Paid through, cancel or resume a subscription; grouped by entity, a row
-  opens its plan, purchases and codes), Entities (a row opens its Club Managers,
-  Club Manager and Admin of all its clubs, added and removed there, and its
-  clubs; no Club Managers tab; every club is in one), Plans
-  (price, needs approval, what's included; `planSummary` in buying.js; a
-  range of clubs, Fewest clubs, is priced per club: `perClub`, `clubsRange`,
-  `planTotal`, `planPrice`; My Clubs' `ClubCount` picks how many, `AddClubs`
-  adds some during the year, `ChangePlan` moves to a pricier plan for the
-  rest of the year from the club's `changes`),
-  Add-ons (`Addons`: what each adds, its yearly price), Codes (discount codes), Purchases (approve, decline, paid by check or
-  cash, refund, Free set-up). My Clubs' buy form and Renew pick a plan
-  (`PlanChoice`) and take a code (`CodeInput`); `waiting` purchases show
-  in a notice.
+- **Platform** (`Platform.jsx`, `#/platform`; a file per tab in `platform/`,
+  shared words in `platform/platform.js`): **Management** (organizations
+  with their clubs under them; a club opens to Overview, Purchases, Settings
+  and History; what takes something away is folded in there, never on the
+  list), **Purchases** (a row opens it: approve, paid by check or cash,
+  decline, refund with the club's name typed out; Free set-up), **Bundles**
+  (plans: price against default prices, how many to sell, Disable;
+  `planSummary`, `baseline` in buying.js; a range of clubs is priced per
+  club: `perClub`, `clubsRange`, `planTotal`, `planPrice`), **Default prices**
+  (which also price the extra items clubs add: addons.py), **Discount codes**.
+  `ClubSettings.jsx` changes a club by hand: edit, review with a reason and
+  the name typed out, save.
+- **Buying in My Clubs** (`BuyPage`, `#/manager/buy`, or `/buy/<site_id>`
+  to add to that club; pieces in `BuyParts.jsx`): a preset bundle
+  (`BundleCards`), pick and choose (`OptionPicker`), or add to a club.
+  Renew offers the first two. All take a code (`CodeInput`). `ClubCount`
+  picks how many clubs, `AddClubs` adds some during the year, `ChangePlan`
+  moves to a pricier bundle. `waiting` purchases show in a notice.
 - **Tasks** (`Tasks.jsx`): one table, by kind in `KINDS` order; a row opens
   its screen, a family is approved right there.
 - **My Sponsorship** (`MySponsorship.jsx`, `#/sites/<id>/sponsor/sponsorship`;

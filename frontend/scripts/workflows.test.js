@@ -1,7 +1,7 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { FAMILY_ROLES, RELATIONSHIPS, ROLE_ORDER } from "../src/constants.js";
-import { byUrgency, clubPriceCents, managerRoute, priceLabel, setOffer } from "../src/buying.js";
+import { addonHelps, againstBaseline, baseline, byUrgency, clubPriceCents, customPrice, managerRoute, offerText, planSummary, priceLabel, setOffer, startCustom } from "../src/buying.js";
 import { homeTools, mySchedule, scheduleSources, toolGroups } from "../src/home.js";
 import { relationshipField, seesFiles, seesStatement } from "../src/familyAccess.js";
 import { ACTIONS, WORKSPACES, clubRoles, openActions, workspaceBySlug, workspaceHref } from "../src/workspaces.js";
@@ -30,8 +30,9 @@ describe("Platform Admin (platform-admin.md)", () => {
     assert.equal(WORKSPACES.platform_admin.slug, "platform"); // #/platform
   });
 
-  test("06, 08 Platform › Entities: each entity's clubs and their Club Managers", () => {
-    assert.ok(WORKSPACES.platform_admin.actions.includes("entities"));
+  test("06, 08 Platform › Management: organizations, their clubs and Club Managers on one tab", () => {
+    assert.equal(ACTIONS.clubs.label, "Management");
+    assert.ok(!WORKSPACES.platform_admin.actions.includes("entities"));
     assert.ok(!WORKSPACES.platform_admin.actions.includes("club_managers"));
   });
 
@@ -48,6 +49,45 @@ describe("Club Manager (club-manager.md)", () => {
     setOffer({}); // none on sale: registering a club stays
     assert.equal(managerRoute("#/register"), null);
     assert.equal(managerRoute("#/manager/pay/p-1").purchaseId, "p-1");
+  });
+
+  const PRICES = { base: null, site_builder: 2000, store: 7500, albums: null, families: { per: 25, cents: 2500, unlimited: null }, storage_gb: { per: 10, cents: null, unlimited: null },
+    retention: {}, own_domain: null, integrations: {} };
+
+  test("A bundle against default prices", () => {
+    const only = { price_cents: 1500, limits: { site_builder: true, families: 0, retention_days: 90, clubs: 1 } };
+    const base = baseline(only, PRICES);
+    assert.equal(base.cents, 2000); // the Website alone, at $20
+    assert.deepEqual(base.missing.map((m) => m.key), ["families"]);
+    assert.equal(againstBaseline(1500, base.cents), "$5 (25%) less than default prices");
+    assert.equal(baseline({ limits: { ...only.limits, clubs: 3 } }, PRICES).cents, 6000); // one price for three clubs
+    assert.equal(baseline({ limits: { ...only.limits, clubs: 3, clubs_min: 2 } }, PRICES).cents, 2000); // priced per club
+  });
+
+  test("Pick and choose adds up its options", () => {
+    const start = startCustom(PRICES);
+    assert.equal(customPrice(start, PRICES).cents, 2500); // 25 families
+    assert.equal(customPrice({ ...start, families: 26, store: true }, PRICES).cents, 12500);
+    assert.match(customPrice({ ...start, albums: true }, PRICES).problem, /photo albums/);
+    setOffer({ plans: [], custom: { prices: PRICES }, from_cents: 2000 });
+    assert.equal(offerText(), "from $20 a year");
+    setOffer({});
+  });
+
+  test("Renewing leaves out add-ons the bundle covers", () => {
+    assert.equal(addonHelps({ store: 1 }, { store: false }), true);
+    assert.equal(addonHelps({ store: 1 }, { store: true }), false);
+    assert.equal(addonHelps({ storage_gb: 10 }, { albums: true, storage_gb: 0 }), false); // no limit already
+  });
+
+  test("Package summaries ignore legacy team limits", () => {
+    const limits = { teams: 5, families: 100, retention_days: 90 };
+    assert.doesNotMatch(planSummary(limits).join(" "), /teams/i);
+    for (const clubs_min of [0, 1]) {
+      const summary = planSummary({ ...limits, clubs: 3, clubs_min });
+      assert.ok(summary.includes("100 families"));
+      assert.doesNotMatch(summary.join(" "), /teams/i);
+    }
   });
 
   test("04 what needs paying comes first", () => {

@@ -169,7 +169,8 @@ locals {
         {
           Effect = "Allow"
           Action = ["route53domains:CheckDomainAvailability", "route53domains:ListPrices", "route53domains:RegisterDomain",
-          "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew"]
+            "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew", "route53domains:EnableDomainAutoRenew",
+          "route53domains:GetDomainSuggestions"]
           Resource = "*"
         },
         {

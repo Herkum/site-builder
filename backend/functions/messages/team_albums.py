@@ -4,8 +4,9 @@ videos; everyone on the team (and the club's admins) sees them. **Team-only,
 never on the public website**: rows live in the Messages table
 (`g#<team_id>#<album_id>`) and files in the private files bucket
 (`files/<site>/teams/<team>/albums/<album>/<item>`), shown through
-short-lived links, so they share team messaging's retention (the daily
-cleanup deletes them RETENTION_DAYS after the team's season ends).
+short-lived links. Kept until the club deletes them, whenever the team's
+season ended (decided 2026-12-30); the daily cleanup removes them only with
+a team that no longer exists.
 
 - Create: an active Team Parent of the team (`team_parent` member role).
 - Manage (title, captions, order, remove items, delete): the Team Parent who

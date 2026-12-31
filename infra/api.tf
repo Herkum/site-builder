@@ -35,12 +35,13 @@ resource "aws_apigatewayv2_stage" "default" {
 
 locals {
   throttled_routes = {
-    "POST /unsubscribe"                 = { burst = 10, rate = 2 }
-    "POST /purchases/{purchase_id}/pay" = { burst = 10, rate = 2 }
-    "POST /signin"                      = { burst = 20, rate = 5 }
-    "GET /plans"                        = { burst = 20, rate = 5 }
-    "POST /sites/{site_id}/family/join" = { burst = 10, rate = 2 }
-    "POST /uploads"                     = { burst = 20, rate = 5 }
+    "POST /unsubscribe"                  = { burst = 10, rate = 2 }
+    "POST /purchases/{purchase_id}/pay"  = { burst = 10, rate = 2 }
+    "POST /purchases/{purchase_id}/code" = { burst = 10, rate = 2 }
+    "POST /signin"                       = { burst = 20, rate = 5 }
+    "GET /plans"                         = { burst = 20, rate = 5 }
+    "POST /sites/{site_id}/family/join"  = { burst = 10, rate = 2 }
+    "POST /uploads"                      = { burst = 20, rate = 5 }
   }
 }
 
@@ -81,18 +82,19 @@ locals {
     "DELETE /entities/{entity_id}/managers/{email}"          = "sites"
     "DELETE /platform/plans/{plan_id}"                       = "sites"
     "PUT /platform/plan-order"                               = "sites"
+    "PUT /platform/prices"                                   = "sites"
     "GET /platform/codes"                                    = "sites"
     "POST /platform/codes"                                   = "sites"
     "PUT /platform/codes/{code}"                             = "sites"
     "GET /platform/addons"                                   = "sites"
-    "POST /platform/addons"                                  = "sites"
-    "PUT /platform/addons/{addon_id}"                        = "sites"
     "GET /manager/clubs/{site_id}"                           = "sites"
     "GET /sites/{site_id}/usage"                             = "sites"
+    "POST /manager/clubs/{site_id}/domain/search"            = "sites"
     "PUT /manager/clubs/{site_id}/website"                   = "sites"
     "GET /purchases"                                         = "sites"
     "POST /purchases"                                        = "sites"
     "GET /purchases/{purchase_id}"                           = "sites"
+    "POST /purchases/{purchase_id}/code"                     = "sites"
     "POST /purchases/{purchase_id}/pay"                      = "sites"
     "POST /purchases/{purchase_id}/clubs"                    = "sites"
     "GET /sites/{site_id}"                                   = "sites"

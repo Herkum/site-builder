@@ -10,14 +10,16 @@ from botocore.exceptions import ClientError
 import addons
 import codes
 import common
+import domain_buy
 import entities
 import plans
+import prices
 from common import db
 from payments import provider
 
 # Clubs paying Team Manager: buying a club, and each club's yearly
 # subscription (docs/architecture.md, "Buying a club"). On while a plan is on
-# sale (Platform › Plans, plans.py) and there's a payment provider: a mock
+# sale (Platform › Bundles, plans.py) and there's a payment provider: a mock
 # until Stripe, so no money moves. Not the clubs' own money (the billing Lambda).
 #
 # A purchase: open -> paid, then `done` once the club has what was
@@ -31,11 +33,11 @@ from payments import provider
 STUCK_MS = 60 * 1000  # a payment that never came back can be tried again
 RENEW_DAYS = 60  # a year can be paid this long before the last one ends
 DUE_DAYS = 30
-APPROVED_MS = 14 * 24 * 3600 * 1000  # an approved purchase waits this long to be paid
+APPROVED_MS = plans.APPROVED_MS
 OFFLINE_METHODS = {"check": "Check", "cash": "Cash"}
 VIEW = ("purchase_id", "kind", "club", "slug", "site_id", "amount_cents", "status", "created_at", "paid_at", "last4", "starts", "through",
         "refund", "plan", "needs_approval", "approved_at", "decline", "method", "reference", "discount", "bundle_site_ids", "entity",
-        "clubs", "add_clubs", "email", "from_plan", "provider", "addon", "quantity", "addons")
+        "clubs", "add_clubs", "email", "from_plan", "provider", "addon", "quantity", "addons", "domain_name", "domain_error", "code_on")
 
 
 def on_sale():
@@ -44,33 +46,53 @@ def on_sale():
     return plans.offered() if provider() else []
 
 
+def custom_offer():
+    """Pick and choose, while it's on: {approval, prices}, else None."""
+    p = prices.load() if provider() else None
+    return {"approval": p["custom"]["approval"], "prices": p} if p and p["custom"]["active"] else None
+
+
 def selling():
-    return bool(on_sale())
+    return bool(on_sale()) or bool(custom_offer())
 
 
-def cheapest(offered):
-    """The least a club can be bought for (a range of clubs: its fewest)."""
-    return min((plans.price_for(p, plans.clubs_range(p)[0]) for p in offered), default=0)
+def cheapest(offered, custom=None):
+    """The least a club can be bought for (a range of clubs: its fewest):
+    a preset bundle not sold out, else pick and choose, else a sold-out
+    one's price (0 would say clubs are free). 0: nothing is sold."""
+    def least(found):
+        return min((plans.price_for(p, plans.clubs_range(p)[0]) for p in found), default=0)
+    return least([p for p in offered if not plans.sold_out(p)]) or (prices.lowest(custom["prices"]) if custom else 0) or least(offered)
 
 
 def public_offer():
     """GET /plans (no sign-in): what the sign-in page and My Clubs offer."""
-    offered = on_sale()
-    return {"plans": [_public_plan(p) for p in offered], "from_cents": cheapest(offered), "entity_kinds": common.ENTITY_KINDS}
+    offered, custom = on_sale(), custom_offer()
+    if custom:  # who set the prices, and when, isn't the buyer's
+        custom = {**custom, "prices": {k: v for k, v in custom["prices"].items() if k not in ("updated_at", "updated_by", "custom")}}
+    return {"plans": [_public_plan(p) for p in offered], "custom": custom, "from_cents": cheapest(offered, custom), "entity_kinds": common.ENTITY_KINDS}
 
 
 def _plan_for(body, offered, site=None):
     """The plan a purchase is for: (plan, None), or (None, error)."""
     # Renewing: the club's own plan unless another is picked (at today's price).
-    wanted = str(body.get("plan_id") or "") or str(((site or {}).get("plan") or {}).get("plan_id") or "")
+    current = (site or {}).get("plan") or {}
+    wanted = str(body.get("plan_id") or "") or str(current.get("plan_id") or "")
+    if wanted == plans.CUSTOM:  # pick and choose: the options sent, or the club's own again
+        sent = body.get("custom") or (current.get("limits") if current.get("plan_id") == plans.CUSTOM else None)
+        return plans.custom_plan(sent), None  # or raises Bad
     plan = next((p for p in offered if p["plan_id"] == wanted), None)
-    if plan or (not wanted and len(offered) == 1):
-        return plan or offered[0], None
+    if not plan and not wanted and len(offered) == 1 and not custom_offer():
+        plan = offered[0]
+    if plan and plans.sold_out(plan) and current.get("plan_id") != plan["plan_id"]:
+        return None, common.json_response(409, {"error": f"{plan['name']} is sold out. Pick another."})
+    if plan:
+        return plan, None
     return None, common.json_response(400, {"error": "That plan isn't sold any more. Pick another." if wanted else "Pick a plan."})
 
 
 def _public_plan(plan):
-    return {k: plan[k] for k in ("plan_id", "name", "description", "price_cents", "limits", "approval") if k in plan}
+    return {k: plan[k] for k in ("plan_id", "name", "description", "price_cents", "limits", "approval", "left") if k in plan}
 
 
 def real_money():
@@ -105,7 +127,7 @@ def _status(site):
 
 def _payable(site):
     """Renewable now: from RENEW_DAYS before the year ends, and not canceled
-    by Team Manager (Platform › Clubs)."""
+    by Team Manager (Platform › Management)."""
     left = _days_left(site)
     return not site.get("subscription_canceled") and (left is None or left <= RENEW_DAYS)
 
@@ -235,6 +257,19 @@ def _bundle_clubs(bundle):
     return [s for s in found if s]
 
 
+def _sold_out_since(row):
+    """Why a new sale of a limited plan can't be paid for now, else "": the
+    last one went to someone else. Clubs already on it renew."""
+    if row["kind"] not in ("club", "year", "change"):
+        return ""
+    plan_id = (row.get("plan") or {}).get("plan_id")
+    if row["kind"] == "year":
+        site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item") or {}
+        if (site.get("plan") or {}).get("plan_id") == plan_id:
+            return ""
+    return f"{row['plan']['name']} just sold out." if plans.left(plan_id, skip=row["purchase_id"]) == 0 else ""
+
+
 def _bought_clubs(row):
     """How many clubs a purchase is for: picked (a range), else the plan's."""
     return int(row.get("clubs") or _plan_clubs(row.get("plan")))
@@ -311,18 +346,17 @@ def _finish(row, new_club):
         entities.place(site, entities.resolve(row["email"], row["entity"]), row["email"])
     if site:
         _bundle_after(row, site)
-    if row.get("discount"):
-        codes.used(row["discount"]["code"])
+    _count_code(row)
     _set(row, done=True)
     if site and site.get("stopped_at"):  # renewed after it stopped: on again, but the website needs a Publish
+        domain_buy.set_renewing(site, True)  # its registered domains renew again
         common.send_email(common.club_staff_emails(site_id, {"admin"}), f"{row['club']} is back on",
                    f"{row['club']} was renewed: everyone can sign in again. Publish the website from the Web Builder to put it back online.\n\n"
                    f"{common.app_link('#/')}", site=site)
     paid = f"${int(row['amount_cents']) / 100:,.2f}"
     test = "\n\nTest mode: no money moved." if provider() and provider().test_mode else ""
-    if row.get("discount"):
-        paid += f" (code {row['discount']['code']}: ${int(row['discount']['cents']) / 100:,.2f} off)"
-    how = f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+    paid += _code_text(row)
+    how = _how(row)
     if row.get("last4"):
         how += test
     bundle = f" (a bundle of up to {_bought_clubs(row)} clubs: set up the others in My Clubs)" if _bought_clubs(row) > 1 else ""
@@ -332,8 +366,27 @@ def _finish(row, new_club):
                f"({how}).\n\nYour clubs and payments: {common.app_link('#/manager')}")
 
 
+def _how(row):
+    """How it was paid, for a receipt."""
+    if not int(row["amount_cents"]):
+        return "nothing to pay"
+    return f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+
+
+def _count_code(row):
+    """A paid purchase's code counts a use, unless it did before paying (a
+    free one: _pay)."""
+    if row.get("discount") and not row.get("code_counted"):
+        codes.used(row["discount"]["code"])
+
+
+def _code_text(row):
+    off = row.get("discount")
+    return f" (code {off['code']}: ${int(off['cents']) / 100:,.2f} off)" if off else ""
+
+
 def club_history(site, scan):
-    """Platform › Clubs, one club: every purchase that paid for it (a
+    """Platform › Management, one club: every purchase that paid for it (a
     bundle's included) or is waiting, its free set-up, the codes used on
     them, and its bundle."""
     sid = site["site_id"]
@@ -442,15 +495,15 @@ def overview(email, new_club):
             found[ref] = (row, _bundle_clubs(row) if row else [])
         return found.get(ref, (None, []))
 
-    prices = {}  # each plan's price today, read once
+    read = {}  # each plan's price today, read once
     sold = addons.offered()
     clubs = [{**{k: s.get(k) for k in ("site_id", "name", "slug", "paid_through", "plan", "entity_id", "published_at") if k in s},
               # The address visitors use (its own domain once live), and whether it's sent elsewhere.
               "url": common.site_url(s["slug"], common.live_domain(s)), "offline": (s.get("offline") or {}).get("mode", ""),
               "status": _status(s), "payable": _payable(s),
               # What renewing adds for the clubs' add-ons (a bundle: all its clubs').
-              "addons_cents": sum(line["cents"] for line in addons.renewal_lines(bundle_of(s)[1] or [s], sold)),
-              **_bundle_size(*bundle_of(s)), "changes": _change_options(s, *bundle_of(s), offered, prices)} for s in managed]
+              **_addon_renewal(addons.renewal_lines(bundle_of(s)[1] or [s], sold)),
+              **_bundle_size(*bundle_of(s)), "changes": _change_options(s, *bundle_of(s), offered, read)} for s in managed]
     # Their own purchases, and every one of the clubs they manage (another
     # Club Manager's of the same entity too).
     seen = {r["purchase_id"] for r in rows}
@@ -477,6 +530,11 @@ def overview(email, new_club):
         "waiting": sorted((v for v in (_view(r) for r in rows if r["status"] in ("pending", "open") and (r["status"] == "pending" or r.get("approved_at")))
                            if v["status"] != "expired"), key=lambda r: -r["created_at"]),
     })
+
+
+def _addon_renewal(lines):
+    """`addon_lines`: so Renew can leave out what the plan picked already covers."""
+    return {"addons_cents": sum(line["cents"] for line in lines), "addon_lines": [{k: line[k] for k in ("name", "adds", "cents")} for line in lines]}
 
 
 def _bundle_size(bundle, clubs):
@@ -518,7 +576,7 @@ def start(email, body, check_new):
     if body.get("addon_id"):  # also for a club whose plan isn't sold any more
         return _start_addon(email, body)
     offered = on_sale()
-    if not offered:
+    if not offered and not custom_offer():
         return common.json_response(400, {"error": "Buying a club isn't turned on."})
     if body.get("add_clubs") is not None or body.get("change_plan"):
         return (_start_more if body.get("add_clubs") is not None else _start_change)(email, body, offered)
@@ -555,17 +613,22 @@ def start(email, body, check_new):
     error = _renewal_checks(site, plan, what, email) if site else None
     if error:
         return error
-    # A discount code (Platform › Codes), typed at checkout: off the whole.
+    # A discount code (Platform › Discount codes), typed at checkout: off the whole.
     price = plans.price_for(plan, what["clubs"])
     off, why = codes.discount(body.get("code"), email, plan, what["kind"], price)
     if why:
         return common.json_response(400, {"error": why})
     # Another year takes the clubs' add-ons along, at today's prices (no code on them).
-    lines = addons.renewal_lines([db.sites.get_item(Key={"site_id": i}).get("Item") or {} for i in what.get("bundle_site_ids") or [site["site_id"]]]
-                                 ) if site else []
+    lines = []
+    if site:
+        site_ids = what.get("bundle_site_ids") or [site["site_id"]]
+        renewing = [db.sites.get_item(Key={"site_id": i}).get("Item") or {} for i in site_ids]
+        lines = addons.renewal_lines(renewing, limits=plan["limits"])
     row = {"email": email, "purchase_id": str(uuid.uuid4()), "status": "open", "created_at": common.now_ms(),
            "amount_cents": price - (off["cents"] if off else 0) + sum(line["cents"] for line in lines), "provider": provider().name, **what,
-           "plan": plans.snapshot(plan), **({"discount": off} if off else {}), **({"addons": lines} if lines else {})}
+           "plan": plans.snapshot(plan), **({"discount": off} if off else {}), **({"addons": lines} if lines else {}),
+           # What a code at checkout comes off (apply_code): the plan's price, never the add-ons taken along.
+           "code_on": {"kind": what["kind"], "cents": price}}
     if plan.get("approval"):
         return _ask_approval(row)
     db.club_purchases.put_item(Item=row)
@@ -650,7 +713,7 @@ def _finish_more(row):
         _set(bundle, bundle_clubs=int(bundle.get("bundle_clubs") or 1) + int(row["add_clubs"]),
              more_paid=[*(bundle.get("more_paid") or []), row["purchase_id"]])
     _set(row, done=True)
-    how = f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+    how = _how(row)
     test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Receipt: {row['add_clubs']} more clubs for {row['club']}'s bundle",
                       f"${int(row['amount_cents']) / 100:,.2f} for {row['add_clubs']} more clubs through {row['through']} ({how}). "
@@ -671,16 +734,19 @@ def _change_counts(new, set_up, count):
     return clubs if clubs >= set_up else None
 
 
-def _change_quote(site, bundle, clubs, new, prices):
+def _change_quote(site, bundle, clubs, new, read):
     """(cents, clubs) to move to `new` now, or None (not pricier, can't hold
     the clubs, not paid now)."""
     current = (site.get("plan") or {}).get("plan_id")
     left = _days_left(site) or 0
-    if not current or current == new["plan_id"] or common.subscription_state(site)[0] != "paid" or left < 1:
+    if not current or current == new["plan_id"] or plans.sold_out(new) or common.subscription_state(site)[0] != "paid" or left < 1:
         return None
-    if current not in prices:
-        prices[current] = plans.get(current)
-    old = prices[current]
+    if current == plans.CUSTOM:  # each club's own options, at today's prices
+        old = plans.custom_now(site["plan"].get("limits") or {})
+    else:
+        if current not in read:
+            read[current] = plans.get(current)
+        old = read[current]
     if not old:
         return None
     count = int(bundle.get("bundle_clubs") or 1) if bundle else 1
@@ -691,13 +757,13 @@ def _change_quote(site, bundle, clubs, new, prices):
     return (max(codes.MIN_CENTS, round(diff * left / 365)), wanted) if diff > 0 else None
 
 
-def _change_options(site, bundle, clubs, offered, prices):
+def _change_options(site, bundle, clubs, offered, read):
     """My Clubs: the plans on sale this club could move to now, at what."""
     if site.get("subscription_canceled"):
         return []
     out = []
     for plan in offered:
-        quote = _change_quote(site, bundle, clubs, plan, prices)
+        quote = _change_quote(site, bundle, clubs, plan, read)
         if quote:
             out.append({"plan_id": plan["plan_id"], "cents": quote[0], "clubs": quote[1]})
     return out
@@ -717,6 +783,8 @@ def _start_change(email, body, offered):
         return common.json_response(409, {"error": f"{site['name']}'s year has ended: renew it on the plan you want."})
     if new["plan_id"] == (site.get("plan") or {}).get("plan_id"):
         return common.json_response(400, {"error": f"{site['name']} is already on the {new['name']} plan."})
+    if plans.sold_out(new):
+        return common.json_response(409, {"error": f"{new['name']} is sold out. Pick another."})
     bundle = _bundle_of(site)
     clubs = _bundle_clubs(bundle) if bundle else [site]
     quote = _change_quote(site, bundle, clubs, new, {})
@@ -771,7 +839,7 @@ def _finish_change(row):
         if bundle and bundle["purchase_id"] != row["purchase_id"]:
             _set(bundle, plan=row["plan"])  # what adding clubs prices from
     _set(row, done=True)
-    how = f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+    how = _how(row)
     test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Receipt: {row['club']} is on the {row['plan']['name']} plan",
                       f"${int(row['amount_cents']) / 100:,.2f} to move {row['club']} from the {row['from_plan']['name']} plan to the "
@@ -812,7 +880,7 @@ def _refund_took(row):
 
 def _start_addon(email, body):
     """An add-on for a paid club: its Club Managers, at its yearly price x
-    the days left / 365 (at least $1; no codes)."""
+    the days left / 365 (at least $1), less a discount code that works on add-ons."""
     if not provider():
         return common.json_response(400, {"error": "Buying isn't turned on."})
     site = db.sites.get_item(Key={"site_id": str(body.get("site_id") or "")}).get("Item")
@@ -826,24 +894,82 @@ def _start_addon(email, body):
     if not site.get("plan") or common.subscription_state(site)[0] != "paid" or (_days_left(site) or 0) < 1:
         return common.json_response(409, {"error": f"Add-ons go on a paid year: renew {site['name']} first."})
     if not addons.useful(addon, site):
-        return common.json_response(409, {"error": f"{site['name']}'s plan has no limit on what {addon['name']} adds."})
+        return common.json_response(409, {"error": f"{site['name']}'s plan already covers what {addon['name']} adds."})
     sent = str(body.get("quantity") if body.get("quantity") is not None else "1").strip()
     if not sent.isdigit() or not 1 <= int(sent) <= addons.MAX_QUANTITY:
         return common.json_response(400, {"error": f"Buy 1 to {addons.MAX_QUANTITY}."})
     quantity = int(sent)
+    if quantity > 1 and addons.one_is_enough(addon):
+        return common.json_response(400, {"error": f"One {addon['name']} is enough."})
+    domain = _domain_for(site, body, email) if addon.get("domain") else None
+    price = addons.rest_of_year(addon, quantity, _days_left(site))
+    # A code works on the item's own price, never on a name's fee (Route 53's).
+    off, why = codes.discount(body.get("code"), email, addon, "addon", price) if price or not str(body.get("code") or "").strip() else (
+        None, "Codes don't work on a domain name's fee.")
+    if why:
+        return common.json_response(400, {"error": why})
+    price += domain["cents"] if domain else 0
     row = {"email": email, "purchase_id": str(uuid.uuid4()), "status": "open", "created_at": common.now_ms(), "kind": "addon",
            "club": site["name"], "slug": site["slug"], "site_id": site["site_id"], "through": site["paid_through"],
            "addon": addons.snapshot(addon), "quantity": quantity, "plan": site["plan"],
-           "amount_cents": addons.rest_of_year(addon, quantity, _days_left(site)), "provider": provider().name}
+           "amount_cents": price - (off["cents"] if off else 0), "provider": provider().name, **({"discount": off} if off else {}),
+           **({"domain": domain, "domain_name": domain["name"]} if domain else {}),
+           **({"code_on": {"kind": "addon", "cents": price - (domain["cents"] if domain else 0)}} if price - (domain["cents"] if domain else 0) else {})}
     if addon.get("approval"):
         return _ask_approval(row)
     db.club_purchases.put_item(Item=row)
     return common.json_response(201, {"purchase_id": row["purchase_id"], "url": provider().club_checkout_url(row["purchase_id"])})
 
 
+def _domain_for(site, body, email):
+    """Purchase domain name: the name picked (free, within the price cap),
+    owned by the club's organization (decided 2026-12-30): its name and type,
+    Club Info's email (the registrar's confirmation goes there) and phone, the
+    address the buyer sent (Club Info's, in parts), and the buyer as contact
+    person. Checked before the card is charged. Its fee is the name's yearly
+    price at Route 53."""
+    if isinstance(site.get("domain"), dict) and site["domain"].get("name"):
+        raise common.Conflict(f"{site['name']} already has {site['domain']['name']}. Remove it in Club Info › Web address first.")
+    if body.get("agree") is not True:
+        raise common.Bad("Tick that the club agrees to the registration terms.")
+    contact = domain_buy.owner(site, email, body.get("contact"))
+    name, cents = domain_buy.for_sale(body.get("domain"))
+    return {"name": name, "cents": cents, "contact": contact}
+
+
+def _register_bought(row):
+    """Paid: register the name for the club, the club as registrant. If that
+    fails (taken meanwhile), the purchase says why and Platform Admins are
+    emailed, to refund it or register another."""
+    site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item") or {}
+    try:
+        domain_buy.register(site, {"domain": row["domain"]["name"], "contact": row["domain"]["contact"], "agree": True}, row["email"])
+    except (common.HttpError, ClientError) as error:
+        _set(row, domain_error=str(error))
+        common.send_email(sorted(common.platform_admins()), f"Couldn't register {row['domain']['name']} for {row['club']}",
+                          f"{row['email']} paid for it (purchase {row['purchase_id']}), but registering failed: {error}. "
+                          f"Refund it in Platform › Purchases, or register another name for the club.")
+
+
+def _domain_warning(site):
+    """A stopped club's email: its registered domains no longer renew."""
+    names = domain_buy.registered_names(site)
+    return (f"{', '.join(names)} will not renew at Route 53 while the club is stopped; renewing the club turns that back on "
+            f"(a domain that expires meanwhile may be lost).\n\n") if names else ""
+
+
+def _domain_text(row):
+    """A receipt's words for a registered name."""
+    if not row.get("domain_name"):
+        return ""
+    return (f": {row['domain_name']}, registered for the club (it owns it). Its owner email gets the registrar's message to confirm "
+            f"within 15 days")
+
+
 def _addon_still_ok(row):
-    """Why an add-on can't be paid for now, else "": the club's year moved
-    since it was priced."""
+    """Reject checkouts for retired benefits or a previous paid year."""
+    if not addons.benefits(row["addon"]):
+        return "This add-on is no longer available."
     site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
     if not site:
         return "This club was deleted."
@@ -854,12 +980,15 @@ def _addon_still_ok(row):
 
 def _finish_addon(row):
     addons.add_to_club(row)
+    _count_code(row)
     _set(row, done=True)
-    how = f"card ending {row['last4']}" if row.get("last4") else f"paid by {OFFLINE_METHODS.get(row.get('method'), 'check').lower()}"
+    if row.get("domain"):
+        _register_bought(row)
+    how = _how(row)
     test = "\n\nTest mode: no money moved." if row.get("last4") and provider() and provider().test_mode else ""
     common.send_email([row["email"]], f"Receipt: {row['addon']['name']} for {row['club']}",
-                      f"${int(row['amount_cents']) / 100:,.2f} for {addons.what_text(row)} through {row['through']} ({how}). "
-                      f"It renews with the club's year.\n\nYour clubs: {common.app_link('#/manager')}{test}")
+                      f"${int(row['amount_cents']) / 100:,.2f}{_code_text(row)} for {addons.what_text(row)}{_domain_text(row)}"
+                      f" through {row['through']} ({how}). It renews with the club's year.\n\nYour clubs: {common.app_link('#/manager')}{test}")
 
 
 def _ask_approval(row):
@@ -891,11 +1020,13 @@ def _pay(row, card, new_club):
             return common.json_response(409, {"error": "This checkout expired. Start again."})
         if not _lock(row):
             return common.json_response(409, {"error": "This is already being paid. Wait a minute, then reload the page."})
-        why, ok = "", False
+        why, ok, free = "", False, not int(row["amount_cents"])
         try:
             if row["kind"] == "year":
                 site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
                 why = "" if site and _payable(site) else f"{row['club']} is already paid for." if site else "This club was deleted."
+                if not why and addons.obsolete_renewal(row):
+                    why = "An add-on is no longer available. Start the renewal again."
                 too_big = _over_any(row) if not why else []
                 if too_big:  # grew since the checkout opened
                     why = common.over_text(row["plan"]["name"], too_big) + " You weren't charged."
@@ -910,16 +1041,22 @@ def _pay(row, card, new_club):
                 why = why and why + " You weren't charged."
             elif not _take_address(row):
                 why = f"Someone just took the address '{row['slug']}'. You weren't charged: start again with another one."
+            if not why:
+                why = _sold_out_since(row)
+                why = why and why + " You weren't charged: pick another bundle."
             if not why and row.get("discount") and codes.used_up(row["discount"]["code"]):
                 why = f"The code {row['discount']['code']} was used up on another purchase. You weren't charged: start again."
-            if not why:
+            if not why and free:  # 100% off: no card, but its use is taken now
+                ok, last4 = codes.used(row["discount"]["code"], only_if_left=True), ""
+                why = "" if ok else f"The code {row['discount']['code']} was used up on another purchase. Start again."
+            elif not why:
                 ok, why, last4 = provider().charge(card)
         finally:
             if not ok:
                 _unlock(row)
         if not ok:
             return common.json_response(400, {"error": why})
-        _set(row, status="paid", paid_at=common.now_ms(), last4=last4)
+        _set(row, status="paid", paid_at=common.now_ms(), last4=last4, **({"code_counted": True} if free else {}))
         print(json.dumps({"club_purchase": row["purchase_id"], "kind": row["kind"], "site_id": row["site_id"]}))
     _finish(row, new_club)
     return common.json_response(200, _view(row))
@@ -935,6 +1072,26 @@ def _own(email, purchase_id):
 def read(email, purchase_id, new_club):
     row = _own(email, purchase_id)
     _finish_stuck(row, new_club)
+    return 200, _view(row)
+
+
+def apply_code(email, purchase_id, body):
+    """A discount code typed on the checkout page (decided 2026-12-30: once,
+    on the final bill, not in each buy window); "" takes it off. Only on an
+    open checkout, off its `code_on` part (the plan's or the item's price,
+    never add-ons taken along or a domain name's fee)."""
+    row = _own(email, purchase_id)
+    if row["status"] != "open" or _expires(row) < common.now_ms():
+        raise common.Conflict("This checkout isn't open any more. Start again.")
+    base = row.get("code_on")
+    if not base:
+        raise common.Bad("Codes don't work on this purchase.")
+    item = row.get("addon") if base["kind"] == "addon" else row.get("plan")
+    off, why = codes.discount(body.get("code"), email, item or {}, base["kind"], int(base["cents"]))
+    if why:
+        raise common.Bad(why)
+    before = int((row.get("discount") or {}).get("cents") or 0)
+    _set(row, amount_cents=int(row["amount_cents"]) + before - (off["cents"] if off else 0), discount=off)
     return 200, _view(row)
 
 
@@ -988,8 +1145,10 @@ def daily(scan, unpublish, delete_club):
                 db.sites.update_item(Key={"site_id": site_id}, UpdateExpression="SET stopped_at = :t",
                                         ExpressionAttributeValues={":t": common.now_ms()})
                 unpublish(site_id)
+                domain_buy.set_renewing(site, False)  # not renewed: neither are its domains
                 common.send_email(managers, f"{name} is stopped", f"{name}'s subscription ended {through} and its {common.GRACE_DAYS}-day grace "
                            f"period is over. The website is offline and no one in the club can use it until you renew:\n{renew}\n\n"
+                           f"{_domain_warning(site)}"
                            f"Not renewed by {delete_on}, the club is deleted.", site=site)
                 counts["stopped"] += 1
             left = common.DELETE_DAYS - days
@@ -1020,7 +1179,7 @@ def platform_overview(scan):
     rows = [r for r in _scan_purchases(scan) if r.get("status") != "open" or r.get("approved_at")]
     return {"purchases": [{k: r[k] for k in PLATFORM_VIEW if k in r} for r in rows if r.get("kind") != "grant"],
             "grants": [{k: r[k] for k in PLATFORM_VIEW if k in r} for r in rows if r.get("kind") == "grant"],
-            "plans_on_sale": len(on_sale())}
+            "plans_on_sale": len(on_sale()) + bool(custom_offer())}
 
 
 def _reason(body, who):
@@ -1055,6 +1214,8 @@ def _year_still_payable(row):
         site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
         if not site or not _payable(site):
             raise common.Conflict(f"{row['club']} is already paid for." if site else "This club was deleted.")
+        if addons.obsolete_renewal(row):
+            raise common.Conflict("An add-on is no longer available. Start the renewal again.")
         too_big = _over_any(row)
         if too_big:
             raise common.Conflict(common.over_text(row["plan"]["name"], too_big) + " Its Admins must clean up first (Home shows them what).")
@@ -1063,8 +1224,10 @@ def _year_still_payable(row):
 def _too_big(site, plan):
     """Where the club is over `plan` (a snapshot) when moving to it from
     another plan, else []. Staying on the same plan is never refused, even
-    if the plan's limits shrank: no new families or teams past them."""
-    if plan["plan_id"] == (site.get("plan") or {}).get("plan_id"):
+    if the plan's limits shrank: no new families past the limit."""
+    now = site.get("plan") or {}
+    # A pick-and-choose bundle is the same one only with the same options.
+    if plan["plan_id"] == now.get("plan_id") and (plan["plan_id"] != plans.CUSTOM or plan.get("limits") == common.current_limits(now.get("limits") or {})):
         return []
     limits = common.with_addons({**common.PLAN_LIMITS, **plan.get("limits", {})}, site)
     s3 = boto3.client("s3", region_name=os.environ["AWS_REGION"]) if common.needs_storage(limits) else None
@@ -1133,6 +1296,9 @@ def paid_offline(email, purchase_id, body, actor, new_club):
         raise common.Bad("Pick check or cash.")
     reference = " ".join(str(body.get("reference") or "").split())[:100]
     _year_still_payable(row)
+    gone = _sold_out_since(row)
+    if gone:
+        raise common.Conflict(f"{gone} Decline this one, or raise how many are sold (Bundles).")
     if row["kind"] == "club" and not _take_address(row):
         raise common.Conflict(f"Someone else has the address '{row['slug']}' now: decline this one.")
     now, was = common.now_ms(), row["status"]
@@ -1156,7 +1322,9 @@ def paid_offline(email, purchase_id, body, actor, new_club):
 
 def refund(email, purchase_id, body, actor):
     """Refunds a paid purchase (recorded; with the mock provider no money
-    moves) and takes back the year it bought, when it's the club's latest."""
+    moves) and takes back the year it bought, when it's the club's latest.
+    Needs a reason and the club's name typed out (`confirm`): it can't be
+    undone, so it's never one click (decided 2026-12-30)."""
     row = _get(common.lower(email), str(purchase_id or ""))
     if not row or row.get("status") != "paid" or row.get("kind") == "grant":
         return common.json_response(404, {"error": "not found"})
@@ -1165,6 +1333,8 @@ def refund(email, purchase_id, body, actor):
     reason = " ".join(str(body.get("reason") or "").split())[:500]
     if not reason:
         return common.json_response(400, {"error": "Say why it's refunded (the buyer is told)."})
+    if not common.same_name(body.get("confirm"), row.get("club")):
+        return common.json_response(400, {"error": f"Type the club's name, {row.get('club')}, to confirm the refund."})
     _set(row, refund={"at": common.now_ms(), "by": actor, "reason": reason, "amount_cents": int(row["amount_cents"])})
     if row["kind"] == "change":  # back on the plan it left; the year stays
         _undo_change(row)

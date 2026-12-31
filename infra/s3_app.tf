@@ -23,8 +23,7 @@ resource "aws_cloudfront_origin_access_control" "app" {
 # Every request to the editor: the app's own paths. With a domain
 # (dns.tf): www. and the CloudFront address answer 301 to the domain (the
 # browser keeps the #/... part, so old links and emailed ones still work).
-# /admin/login is the Platform Admin sign-in: the app itself (index.html),
-# which shows Platform's sign-in there (App.jsx, auth.js `atAdminLogin`).
+# Serve the app for both sign-in paths and the previous admin bookmark.
 resource "aws_cloudfront_function" "app_paths" {
   name    = "${var.project_name}-app-paths"
   runtime = "cloudfront-js-2.0"
@@ -46,7 +45,7 @@ resource "aws_cloudfront_function" "app_paths" {
         var location = "https://" + DOMAIN + request.uri + (query.length ? "?" + query.join("&") : "");
         return { statusCode: 301, statusDescription: "Moved Permanently", headers: { location: { value: location } } };
       }
-      if (request.uri === "/admin/login" || request.uri === "/admin/login/") {
+      if (["/login", "/login/", "/admin", "/admin/", "/admin/login", "/admin/login/"].indexOf(request.uri) !== -1) {
         request.uri = "/index.html";
       }
       return request;
@@ -88,7 +87,7 @@ resource "aws_cloudfront_distribution" "app" {
   }
 
   # The editor uses hash routing (#/sites/...), so there is no SPA fallback
-  # to index.html: every real path is a real file, except /admin/login
+  # to index.html: every real path is a real file, except the sign-in routes
   # (app_paths, above).
 
   restrictions {
@@ -184,7 +183,7 @@ resource "null_resource" "invalidate_app_cache" {
   }
 
   provisioner "local-exec" {
-    command = "aws cloudfront create-invalidation --distribution-id ${aws_cloudfront_distribution.app.id} --paths '/index.html' '/config.js' '/' '/admin/login' --profile ${var.aws_profile}"
+    command = "aws cloudfront create-invalidation --distribution-id ${aws_cloudfront_distribution.app.id} --paths '/index.html' '/config.js' '/' '/login' '/login/' '/admin' '/admin/' '/admin/login' '/admin/login/' --profile ${var.aws_profile}"
   }
 
   depends_on = [aws_s3_object.app_files, aws_s3_object.app_config]

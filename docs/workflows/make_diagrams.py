@@ -27,7 +27,7 @@ ROLES = {
                 ("A Club Manager (or someone new) creates a club (up to 3): its Club Manager and Admin", "Home › New club"),
                 ("Platform admin approves the club so it can publish (when approval is on)", "#/platform"),
                 ("Anyone signed in buys a sponsorship: becomes the club's Sponsor", "Sponsor packages › Buy"),
-                ("Platform Admin makes someone an entity's Club Manager: Admin of all its clubs", "Platform › Entities"),
+                ("Platform Admin makes someone an entity's Club Manager: Admin of all its clubs", "Platform › Management"),
                 ("Buying a club makes you its Club Manager and Admin (once a price is set)", "Sign-in, My Clubs"),
                 ("Platform Admin lets someone set up a club free", "Platform › Purchases"),
             ]),
@@ -68,13 +68,15 @@ ROLES = {
                 ("Approve: the club can publish", "Platform"),
             ]),
             ("Club Managers", [
-                ("Make someone an entity's Club Manager (and Admin of its clubs)", "Platform › Entities"),
+                ("Make someone an entity's Club Manager (and Admin of its clubs)", "Platform › Management"),
                 ("Let someone set up a club without paying", "Platform › Purchases"),
-                ("See and manage Club Managers: their clubs; add or remove", "Platform › Entities"),
+                ("See and manage Club Managers: their clubs; add or remove", "Platform › Management"),
             ]),
             ("Purchases", [
-                ("See each club's subscription: paid through, grace, stopped", "Platform › Clubs"),
-                ("Cancel a subscription, or refund a purchase (with a reason)", "Platform"),
+                ("See each club's subscription: paid through, grace, stopped", "Platform › Management"),
+                ("Cancel a subscription, or refund a purchase (reason; name typed out)", "Platform"),
+                ("Set default prices, bundles, add-ons and discount codes", "Platform › Bundles"),
+                ("Change a club's settings by hand (reviewed and logged)", "Platform › Management"),
             ]),
             ("Keep sites safe", [
                 ("Take a site down with a reason (emailed to the club's admins)", "Platform"),

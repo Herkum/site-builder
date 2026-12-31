@@ -6,6 +6,7 @@ import {
 import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { CONTACT_FIELDS, LEGAL_FIELDS, SOCIAL_FIELDS, WEBSITE_FIELDS } from "./clubInfoFields.js";
+import { DomainOwner } from "./ManagedClub.jsx";
 import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 
 const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
@@ -556,7 +557,8 @@ function RegisterDomain({ site, action }) {
     setSearching(true);
     setSearchError("");
     try {
-      setResults((await api.searchDomain(site.site_id, name)).results);
+      const found = await api.searchDomain(site.site_id, name);
+      setResults([...found.results, ...(found.suggestions || [])]);  // the exact name, then similar free ones
     } catch (err) {
       setSearchError(err.message);
     } finally {
@@ -581,7 +583,7 @@ function RegisterDomain({ site, action }) {
             {results.map((r) => (
               <tr key={r.name}>
                 <td><strong>{r.name}</strong></td>
-                <td>{r.available ? "Available · included in your plan" : "Taken"}</td>
+                <td>{r.available ? `${r.suggested ? "Similar · " : ""}Available · included in your plan` : "Taken"}</td>
                 <td className="row-actions">{r.available ? <button type="button" className="btn btn-primary" onClick={() => setPicked(r.name)}>Register</button> : null}</td>
               </tr>
             ))}
@@ -593,27 +595,14 @@ function RegisterDomain({ site, action }) {
   );
 }
 
-const OWNER_TYPES = [["association", "Association (a club or non-profit)"], ["company", "Company"], ["person", "Person"]];
-const OWNER_FIELDS = [
-  { name: "type", label: "Owner", type: "select", half: true, options: OWNER_TYPES },
-  { name: "organization", label: "Organization", type: "text", half: true, showIf: (v) => v.type !== "person" },
-  { name: "first_name", label: "First name", type: "text", half: true },
-  { name: "last_name", label: "Last name", type: "text", half: true },
-  { name: "email", label: "Email (must be confirmed)", type: "email", half: true },
-  { name: "phone", label: "Phone", type: "tel", half: true },
-  { name: "address", label: "Street address", type: "text" },
-  { name: "city", label: "City", type: "text", half: true },
-  { name: "state", label: "State", type: "select", half: true, options: [["", "Choose"], ...STATES] },
-  { name: "zip", label: "ZIP code", type: "text", half: true },
-];
 
 // Who owns the domain: the club, prefilled from Club Info.
 function RegisterOwner({ site, name, action, onClose }) {
   const { busy, error, run } = action;
   const info = site.info || {};
   const where = splitAddress(info.mailing_address || info.street_address);
-  const [values, setValues] = useState({ type: "association", organization: site.name || "", first_name: "", last_name: "",
-    email: info.email || "", phone: info.phone || "", address: where.street, city: where.city, state: where.state, zip: where.zip });
+  const [values, setValues] = useState({ address: where.street, city: where.city, state: where.state, zip: where.zip });
+  const missing = !info.email || !info.phone;
   const [agree, setAgree] = useState(false);
   const submit = async () => {
     if (await run("register", () => api.registerDomain(site.site_id, { domain: name, contact: values, agree }))) onClose();
@@ -624,11 +613,10 @@ function RegisterOwner({ site, name, action, onClose }) {
         <>
           <FooterError error={error} />
           <button type="button" className="btn" onClick={onClose} disabled={busy === "register"}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={!!busy || !agree} onClick={submit}>{busy === "register" ? "Registering…" : "Register"}</button>
+          <button type="button" className="btn btn-primary" disabled={!!busy || !agree || missing} onClick={submit}>{busy === "register" ? "Registering…" : "Register"}</button>
         </>
       }>
-      <p className="muted">The owner is listed on the registration (kept private where the ending allows). Use the club&apos;s details: it owns the domain.</p>
-      <FieldList fields={OWNER_FIELDS} values={values} onChange={setValues} />
+      <DomainOwner name={site.entity_name} info={info} address={values} onAddress={setValues} />
       <label className="check-row">
         <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
         <span>The club agrees to the domain registration terms, and its owner email will confirm the registrar&apos;s message within 15 days.</span>

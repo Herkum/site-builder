@@ -56,6 +56,10 @@ export const CLUB_TIME_ZONES = [
   ["Pacific/Guam", "Guam and Northern Mariana Islands"],
 ];
 
+// Features an add-on can turn on (the sites Lambda's ADDON_FEATURES), kept as
+// 1 in its `adds`.
+export const ADDON_FEATURES = { site_builder: "Website", store: "Store", albums: "Photo albums", own_domain: "Migrate domain name", register_domain: "Purchase domain name" };
+
 // The hash route of My Clubs: also /buy, /pay/<purchase_id>, /paid/<purchase_id>
 export const MY_CLUBS = "#/manager";
 
@@ -69,7 +73,7 @@ export const CLUB_STATUS = {
   stopped: ["Stopped: renew to turn it back on", "pill pill-danger"],
   // Never bought (a club from before plans, or a free set-up): it works, with
   // no plan's limits; its Club Managers can put it on a plan.
-  unpaid: ["No plan yet", "pill"],
+  unpaid: ["No bundle yet", "pill"],
   // A plan put on it (a Platform Admin, not a purchase) with no year paid:
   // it works with the plan's limits; paying gives it its first year.
   no_year: ["Not paid yet", "pill pill-warn"],

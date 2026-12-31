@@ -1,96 +1,71 @@
-import uuid
-
 from botocore.exceptions import ClientError
 
 import codes
 import common
+import prices
 from common import db
 
-# Add-ons (Platform › Add-ons; decided and built 2026-12-29): fixed extras a
-# club buys on top of its plan, such as more album space. Each has a yearly
-# price and what it adds (common.ADDON_ADDS: GB of album space, families,
-# teams). A club's Club Managers buy one for the rest of its paid year
-# (purchases.py, kind "addon": the price x the days left / 365, at least $1);
-# it renews with the club's year at the price then, while it's still sold.
-# The club keeps each on its Sites row (`addons`, keyed by the purchase that
-# bought it: {addon_id, name, adds, quantity, through}); common.plan_limits
-# adds the live ones to the plan's limits. Turned off, never deleted.
+# Extra items (decided 2026-12-30; they replace Platform › Add-ons): what a
+# paid club's Club Managers buy on top of their plan, priced from Platform ›
+# Default prices (prices.py), so there's nothing to set up by hand. Each is a
+# feature the plan leaves out (common.ADDON_FEATURES: kept as 1 in `adds`) or
+# one more block of a count (common.ADDON_ADDS: 25 families, 100 GB of photo
+# album space); an option with no default price, or a free one, isn't sold.
+# Bought for the rest of the club's paid year (purchases.py, kind "addon":
+# the price x the days left / 365, at least $1); renewing takes it along at
+# the default price then. The club keeps each on its Sites row (`addons`,
+# keyed by the purchase that bought it: {addon_id, name, adds, quantity,
+# through}); common.plan_limits adds the live ones to the plan's limits.
+# Add-ons bought before (ClubAddons rows) stay on their clubs until their
+# year ends; they aren't sold or renewed any more.
 
-FIELDS = ("addon_id", "name", "description", "price_cents", "active", "approval", "adds",
-          "created_at", "created_by", "updated_at", "updated_by")
-MAX_ADDONS = 50
 MAX_QUANTITY = 20
-MAX_ADD = {"storage_gb": 10_000, "families": 100_000, "teams": 1000}
+ITEM = "item-"  # an item's addon_id: "item-<option>"
+# Purchase domain name: always listed (decided 2026-12-30). The buyer searches
+# for a name; it costs Route 53's yearly fee for that name (domain_buy.for_sale)
+# plus the default price, if any, for the rest of the year; paying registers it.
+DOMAIN = ITEM + "register_domain"
 
 
-def _count(value, what, most):
-    text = str(value if value is not None else "").strip() or "0"
-    if not text.isdigit() or int(text) > most:
-        raise common.Bad(f"{what}: a whole number from 0 to {most:,}.")
-    return int(text)
+def _items_from(p):
+    """[(option, name, description, cents, adds)] for every option sold on its own."""
+    families, space = prices.COUNTS["families"], prices.COUNTS["storage_gb"]
+    return [
+        ("site_builder", "Website", "A public website, built with Web Builder.", p["site_builder"], {"site_builder": 1}),
+        ("store", "Store", "Sell items on the website.", p["store"], {"store": 1}),
+        ("families", f"{families} more families", f"Room for {families} more families.", p["families"]["cents"], {"families": families}),
+        ("storage_gb", f"{space} GB more photo album space", f"{space} GB more for website and team photo albums.", p["storage_gb"]["cents"],
+         {"storage_gb": space, "albums": 1}),
+        ("own_domain", "Migrate domain name", "The website on a domain the club already owns.", p["own_domain"], {"own_domain": 1}),
+        ("register_domain", "Purchase domain name", "A new domain we register for the club through Route 53, its yearly fee included.",
+         p["register_domain"] or 0, {"register_domain": 1}),
+    ]
 
 
-def _clean(body):
-    name = " ".join(str(body.get("name") or "").split())[:60]
-    if not name:
-        raise common.Bad("Give the add-on a name.")
-    price = body.get("price_cents")
-    if not isinstance(price, int) or isinstance(price, bool) or not 100 <= price <= common.MAX_CENTS:
-        raise common.Bad("Price: $1 to $100,000 a year.")
-    sent = body.get("adds") if isinstance(body.get("adds"), dict) else {}
-    adds = {k: n for k, n in ((k, _count(sent.get(k), label[:1].upper() + label[1:], MAX_ADD[k])) for k, label in common.ADDON_ADDS.items()) if n}
-    if not adds:
-        raise common.Bad("Say what it adds: album space, families or teams.")
-    return {"name": name, "description": str(body.get("description") or "").strip()[:500], "price_cents": price,
-            "active": body.get("active") is True, "approval": body.get("approval") is True, "adds": adds}
+def offered(p=None):
+    """The items on sale now, at their default prices."""
+    p = prices.load() if p is None else p
+    return [{"addon_id": ITEM + key, "name": name, "description": text, "price_cents": int(cents), "active": True, "approval": False, "adds": adds,
+             **({"domain": True} if ITEM + key == DOMAIN else {})}
+            for key, name, text, cents, adds in _items_from(p) if cents or ITEM + key == DOMAIN]
 
 
-def _view(row):
-    return {k: row[k] for k in FIELDS if k in row}
-
-
-def _rows():
-    kwargs = {}
-    while True:
-        page = db.club_addons.scan(**kwargs)
-        yield from page.get("Items", [])
-        if "LastEvaluatedKey" not in page:
-            return
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-
-def all_addons():
-    return sorted((_view(r) for r in _rows()), key=lambda a: (int(a["price_cents"]), a["name"].lower()))
-
-
-def offered():
-    return [a for a in all_addons() if a.get("active")]
+def ids():
+    return {a["addon_id"] for a in offered()}
 
 
 def get(addon_id):
-    return db.club_addons.get_item(Key={"addon_id": str(addon_id or "")}).get("Item") if addon_id else None
+    return next((a for a in offered() if a["addon_id"] == str(addon_id or "")), None)
 
 
 def overview():
-    return {"addons": all_addons(), "adds": common.ADDON_ADDS}
+    """What discount codes can be for (Platform › Discount codes)."""
+    return {"addons": offered(), "adds": common.ADDON_ADDS, "features": common.ADDON_FEATURES}
 
 
-def create(body, actor):
-    if len(list(_rows())) >= MAX_ADDONS:
-        raise common.Bad(f"Up to {MAX_ADDONS} add-ons. Turn off one you don't sell instead of adding another.")
-    now = common.now_ms()
-    row = {"addon_id": uuid.uuid4().hex[:12], **_clean(body), "created_at": now, "created_by": actor, "updated_at": now, "updated_by": actor}
-    db.club_addons.put_item(Item=row)
-    return _view(row)
-
-
-def update(addon_id, body, actor):
-    row = get(addon_id)
-    if not row:
-        raise common.NotFound()
-    row.update(_clean(body), updated_at=common.now_ms(), updated_by=actor)
-    db.club_addons.put_item(Item=row)
-    return _view(row)
+def benefits(addon):
+    """Ignore retired benefits without changing receipts or stored purchases."""
+    return {k: n for k, n in (addon.get("adds") or {}).items() if (k in common.ADDON_ADDS or k in common.ADDON_FEATURES) and n}
 
 
 def snapshot(addon):
@@ -100,15 +75,36 @@ def snapshot(addon):
 # --- On a club ---
 
 
+def helps(adds, limits, given=()):
+    """Whether `adds` gives a club on `limits` anything: a feature they leave
+    out, or more of a count they limit (0 is already no limit; album space
+    needs albums, theirs or `given` by another add-on). Same as addonHelps in
+    buying.js."""
+    if any(adds.get(k) and not limits.get(k, True) for k in ("site_builder", "store", "albums")):
+        return True
+    if common.domain_with(limits.get("own_domain"), adds) != common.domain_with(limits.get("own_domain"), {}):
+        return True
+    if adds.get("families") and int(limits.get("families") or 0):
+        return True
+    if not adds.get("storage_gb"):
+        return False
+    return bool(int(limits.get("storage_gb") or 0)) if limits.get("albums", True) else "albums" in given
+
+
 def useful(addon, site):
-    """Whether it adds to something the club's plan limits (a count of 0 is
-    already no limit; album space needs albums)."""
-    limits = common.plan_limits(site)
-    return any(int(limits.get(k) or 0) and (k != "storage_gb" or limits.get("albums", True)) for k in addon["adds"])
+    """Whether it adds anything to what the club has now."""
+    return helps(addon["adds"], common.plan_limits(site))
+
+
+def one_is_enough(addon):
+    """Only features: a second one adds nothing."""
+    return not any(k in common.ADDON_ADDS for k in addon["adds"])
 
 
 def rest_of_year(addon, quantity, days_left):
     """Cents for `quantity` of it for the rest of the paid year."""
+    if not int(addon["price_cents"]):  # Purchase domain name with no default price: only the name's fee
+        return 0
     return max(codes.MIN_CENTS, round(int(addon["price_cents"]) * int(quantity) * max(days_left, 0) / 365))
 
 
@@ -117,23 +113,42 @@ def on_club(site):
     found, through = site.get("addons"), str(site.get("paid_through") or "")
     if not isinstance(found, dict) or not through:
         return []
-    return [{"key": k, **a} for k, a in sorted(found.items(), key=lambda kv: str(kv[1].get("name")))
+    live = [{"key": k, **a, "adds": benefits(a)} for k, a in found.items()
             if isinstance(a, dict) and str(a.get("through") or "") >= through]
+    return sorted((a for a in live if a["adds"]), key=lambda a: str(a.get("name")))
 
 
-def renewal_lines(clubs, sold=None):
+def renewal_lines(clubs, sold=None, limits=None):
     """What renewing these clubs takes along: each live add-on still sold, at
-    today's yearly price. [{site_id, key, addon_id, name, quantity, cents}]"""
+    today's yearly price. `limits` (the plan renewed on): leaves out those
+    that plan already covers, so nobody pays twice.
+    [{site_id, key, addon_id, name, adds, quantity, cents}]"""
     sold = {a["addon_id"]: a for a in (offered() if sold is None else sold)}
     lines = []
     for club in clubs:
-        for addon in on_club(club):
+        live = on_club(club)
+        given = {k for a in live if a.get("addon_id") in sold for k in a["adds"]}
+        for addon in live:
             now = sold.get(addon.get("addon_id"))
-            if now:
+            if now and (limits is None or helps(addon["adds"], limits, given)):
                 quantity = int(addon.get("quantity") or 1)
-                lines.append({"site_id": club["site_id"], "key": addon["key"], "addon_id": now["addon_id"], "name": now["name"],
-                              "quantity": quantity, "cents": int(now["price_cents"]) * quantity})
+                lines.append({"site_id": club["site_id"], "key": addon["key"], "addon_id": now["addon_id"], "name": now["name"], "adds": addon["adds"],
+                              # a registered name: its yearly fee too (Route 53 renews it)
+                              "quantity": quantity, "cents": int(now["price_cents"]) * quantity + int(addon.get("domain_cents") or 0)})
     return lines
+
+
+def obsolete_renewal(row):
+    """Older checkout totals may still include a retired add-on."""
+    sites = {}
+    for line in row.get("addons") or []:
+        sid = line["site_id"]
+        if sid not in sites:
+            sites[sid] = db.sites.get_item(Key={"site_id": sid}).get("Item") or {}
+        original = (sites[sid].get("addons") or {}).get(line["key"])
+        if not original or not benefits(original):
+            return True
+    return False
 
 
 def _ensure_map(site_id):
@@ -144,7 +159,8 @@ def _ensure_map(site_id):
 def add_to_club(row):
     """A paid add-on goes on the club, once (keyed by its purchase)."""
     _ensure_map(row["site_id"])
-    item = {**row["addon"], "quantity": int(row.get("quantity") or 1), "through": row["through"], "purchase_id": row["purchase_id"]}
+    item = {**row["addon"], "quantity": int(row.get("quantity") or 1), "through": row["through"], "purchase_id": row["purchase_id"],
+            **({"domain_name": row["domain_name"], "domain_cents": int(row["domain"]["cents"])} if row.get("domain_name") else {})}
     db.sites.update_item(Key={"site_id": row["site_id"]}, UpdateExpression="SET addons.#k = :a",
                          ExpressionAttributeNames={"#k": row["purchase_id"]}, ExpressionAttributeValues={":a": item})
 
@@ -173,5 +189,6 @@ def remove_from_club(row):
 
 def what_text(row):
     """"2 × More album space (+10 GB of album space)"."""
-    adds = ", ".join(f"+{int(n) * int(row.get('quantity') or 1):,} {common.ADDON_ADDS[k]}" for k, n in row["addon"]["adds"].items())
+    adds = ", ".join(common.ADDON_FEATURES.get(k) or f"+{int(n) * int(row.get('quantity') or 1):,} {common.ADDON_ADDS.get(k, k)}"
+                     for k, n in row["addon"]["adds"].items())
     return f"{int(row.get('quantity') or 1)} × {row['addon']['name']} ({adds})"
