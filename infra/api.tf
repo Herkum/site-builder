@@ -40,6 +40,7 @@ locals {
     "POST /purchases/{purchase_id}/code" = { burst = 10, rate = 2 }
     "POST /signin"                       = { burst = 20, rate = 5 }
     "GET /plans"                         = { burst = 20, rate = 5 }
+    "POST /stripe/webhook"               = { burst = 50, rate = 20 }
     "POST /sites/{site_id}/family/join"  = { burst = 10, rate = 2 }
     "POST /uploads"                      = { burst = 20, rate = 5 }
   }
@@ -268,13 +269,15 @@ resource "aws_apigatewayv2_route" "route" {
 
 # The only routes without a sign-in: signing in, an email's unsubscribe
 # link, which must work without one (CAN-SPAM; the contacts Lambda checks the
-# link's signed token), and the plans on sale, for the signed-out page's Buy a
-# club (names, prices and limits only).
+# link's signed token), the plans on sale, for the signed-out page's Buy a
+# club (names, prices and limits only), and Stripe's webhook.
 locals {
   public_routes = {
     "POST /unsubscribe" = "contacts"
     "POST /signin"      = "signin"
     "GET /plans"        = "sites"
+    # Stripe's events (checked by their signature; purchases.stripe_webhook).
+    "POST /stripe/webhook" = "sites"
   }
 }
 

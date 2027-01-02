@@ -443,9 +443,8 @@ function Figures({ figures }) {
 // Admins' and Accounting's Billing, in Home's look. It opens on what needs
 // attention. Families in lists are
 // last name first; receipts and the CSV keep the name as it's written.
-// `canChange`: Accounting. Admins read Billing; changing it is Accounting's
-// (decided 2026-12-26; the billing Lambda enforces it).
-export default function Billing({ club, canChange = true }) {
+// Admins and Accounting both change it (decided 2027-01-01).
+export default function Billing({ club }) {
   const siteId = club.site.site_id;
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -463,7 +462,7 @@ export default function Billing({ club, canChange = true }) {
 
   if (error) return <div className="empty-state"><p>{error}</p></div>;
   if (!data) return <p className="muted">Loading…</p>;
-  return <BillingScreen club={club} data={data} load={load} canChange={canChange} />;
+  return <BillingScreen club={club} data={data} load={load} />;
 }
 
 const cartLines = (cart) => [...cart.lines.map((l) => l.label), ...cart.items.map(orderLine)];
@@ -536,7 +535,7 @@ function useBillingLists(club, data, f) {
 }
 
 // The club-color band: who owes, the add buttons, the tabs, and notices.
-function billingBand({ site, data, l, view, changeView, canChange, setAdding, notice }) {
+function billingBand({ site, data, l, view, changeView, setAdding, notice }) {
   const { totals } = data;
   const figures = [
     ["Outstanding", totals.outstanding_cents],
@@ -548,9 +547,8 @@ function billingBand({ site, data, l, view, changeView, canChange, setAdding, no
   ];
   return {
     site,
-    note: (l.owe ? `${some(l.owe, "family owes", "families owe")} money.` : "Everyone is paid up.")
-      + (canChange ? "" : " Read only: Billing changes are Accounting's (add the role in Edit Access)."),
-    actions: canChange && view !== "recurring" && (
+    note: (l.owe ? `${some(l.owe, "family owes", "families owe")} money.` : "Everyone is paid up."),
+    actions: view !== "recurring" && (
       <>
         <button type="button" className="home-band-button" onClick={() => setAdding({ kind: "payment" })}>+ Payment</button>
         <button type="button" className="home-band-button solid" onClick={() => setAdding({ kind: "charge" })}>+ Bill</button>
@@ -715,7 +713,7 @@ function FamiliesView({ v, data }) {
   );
 }
 
-function ActivityView({ v, data, canChange }) {
+function ActivityView({ v, data }) {
   const [rows, pager] = v.l.entryPages;
   const { entries, written } = v.l;
   const exportCsv = () => downloadCsv(`billing-${data.today}.csv`, [CSV_HEADERS, ...entries.map((e) => csvRow(e, written))]);
@@ -746,7 +744,7 @@ function ActivityView({ v, data, canChange }) {
       rowClass={(e) => (e.voided_at ? "past" : "")}
       emptyText={v.l.all.length ? "No entries match." : "Nothing billed or paid yet."}
       columns={entryColumns(v.l.familyName)}
-      rowActions={(e) => <EntryActions entry={e} onVoid={canChange ? v.setVoiding : null} onReceipt={v.setReceipt} />}
+      rowActions={(e) => <EntryActions entry={e} onVoid={v.setVoiding} onReceipt={v.setReceipt} />}
     />
   );
 }
@@ -776,7 +774,7 @@ function useBillingFilters() {
 
 const VIEWS = { carts: CartsView, attention: AttentionView, revenue: RevenueView, families: FamiliesView, activity: ActivityView };
 
-function BillingScreen({ club, data, load, canChange }) {
+function BillingScreen({ club, data, load }) {
   const { site } = club;
   const siteId = site.site_id;
   const [view, setView] = useState("attention");
@@ -797,7 +795,7 @@ function BillingScreen({ club, data, load, canChange }) {
   const shared = {
     title: "Billing",
     intro: `Bill families, record what they pay, and see who owes. Families pay the club directly (Club Info's payment methods) and you record it here${data.online ? ", or pay online from their statement (shown as Card payments)" : ""}.`,
-    band: billingBand({ site, data, l, view, changeView, canChange, setAdding, notice }),
+    band: billingBand({ site, data, l, view, changeView, setAdding, notice }),
     compact: true,
   };
   const searchBox = <input type="search" aria-label="Search" placeholder={{ families: "Family or child", carts: "Name or email" }[view] || "Family"} value={f.search} onChange={(e) => f.setSearch(e.target.value)} />;
@@ -806,16 +804,16 @@ function BillingScreen({ club, data, load, canChange }) {
 
   return (
     <>
-      {View ? <View v={v} data={data} canChange={canChange} /> : null}
+      {View ? <View v={v} data={data} /> : null}
       {openCart ? <CartModal cart={openCart} onClose={() => setOpenCart(null)} /> : null}
-      {view === "recurring" ? <RecurringBills siteId={siteId} data={data} shared={canChange ? shared : { ...shared, ...READ_ONLY }} onChanged={load} /> : null}
+      {view === "recurring" ? <RecurringBills siteId={siteId} data={data} shared={shared} onChanged={load} /> : null}
 
       {receipt ? <ReceiptModal club={data.club} who={l.written(receipt.family_id, receipt)} entry={receipt} onClose={() => setReceipt(null)} /> : null}
       {family ? <FamilyModal
           family={family}
           entries={l.all.filter((e) => e.family_id === family.family_id)}
-          onAdd={canChange ? (k) => setAdding({ kind: k, family_id: family.family_id }) : null}
-          onVoid={canChange ? setVoiding : null}
+          onAdd={(k) => setAdding({ kind: k, family_id: family.family_id })}
+          onVoid={setVoiding}
           onReceipt={setReceipt}
           onClose={() => setOpenFamily(null)}
         /> : null}
@@ -976,33 +974,97 @@ export function OrderLines({ items, lines = [] }) {
   );
 }
 
-// The mock's card box: `onPay(card)` throws why it didn't go through.
+// How a card is typed, as real checkouts format it: the number in groups
+// (American Express 4-6-5, others 4-4-4-4), the expiry as MM / YY, the
+// security code 3 digits (4 on American Express, printed on its front) and a
+// 5-digit ZIP code.
+const digitsOf = (text, most) => String(text || "").replace(/\D/g, "").slice(0, most);
+const isAmex = (number) => /^3[47]/.test(number);
+function cardGroups(number) {
+  const sizes = isAmex(number) ? [4, 6, 5] : [4, 4, 4, 4, 3];
+  const out = [];
+  let at = 0;
+  for (const size of sizes) {
+    if (at >= number.length) break;
+    out.push(number.slice(at, at + size));
+    at += size;
+  }
+  return out.join(" ");
+}
+function expiryText(typed, before) {
+  const d = digitsOf(typed, 4);
+  const month = d.length === 1 && Number(d) > 1 ? `0${d}` : d; // "4" is April: 04
+  if (typed.length < before.length && month.length <= 2) return month; // backspacing over " / "
+  return month.length >= 2 ? `${month.slice(0, 2)} / ${month.slice(2)}` : month;
+}
+function expiryOk(text) {
+  const [mm, yy] = text.split(" / ");
+  if (!/^\d{2}$/.test(mm || "") || !/^\d{2}$/.test(yy || "") || Number(mm) < 1 || Number(mm) > 12) return false;
+  const now = new Date();
+  const year = 2000 + Number(yy);
+  return year > now.getFullYear() || (year === now.getFullYear() && Number(mm) >= now.getMonth() + 1);
+}
+
+// The mock's card form: looks and checks like a real one, but only the test
+// card number is sent (payments.py takes test numbers only; the expiry,
+// security code and ZIP code never leave the page). `onPay(card)` throws why
+// it didn't go through. Stripe will use its own fields (TODO.md).
 export function TestCardForm({ amount, online, backHash, onPay }) {
-  const [card, setCard] = useState("");
+  const [number, setNumber] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [cvc, setCvc] = useState("");
+  const [zip, setZip] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const spaced = (number) => number.replace(/(\d{4})(?=\d)/g, "$1 ");
+  const amex = isAmex(number);
+  const codeLength = amex ? 4 : 3;
+  const ready = number.length === (amex ? 15 : 16) && expiryOk(expiry) && cvc.length === codeLength && zip.length === 5;
   async function pay() {
     setBusy(true);
     setError("");
     try {
-      await onPay(card);
+      await onPay(number);
     } catch (e) {
       setError(e.message);
       setBusy(false);
     }
   }
+  // A test card: any future expiry, any code and ZIP (as Stripe's test mode).
+  const fillTest = (n) => {
+    setNumber(n);
+    setExpiry(`12 / ${String((new Date().getFullYear() + 3) % 100).padStart(2, "0")}`);
+    setCvc(isAmex(n) ? "1234" : "123");
+    setZip("12345");
+  };
   return (
     <>
-      <label className="field">
-        <span>Test card number</span>
-        <input type="text" inputMode="numeric" autoComplete="off" placeholder="4242 4242 4242 4242" value={card} onChange={(e) => setCard(e.target.value)} />
-      </label>
+      <div className="card-form">
+        <label className="field card-number">
+          <span>Card number</span>
+          <input type="text" inputMode="numeric" autoComplete="off" placeholder="1234 1234 1234 1234" value={cardGroups(number)}
+            maxLength={amex ? 17 : 19} onChange={(e) => setNumber(digitsOf(e.target.value, isAmex(digitsOf(e.target.value, 2)) ? 15 : 16))} />
+        </label>
+        <label className="field">
+          <span>Expiration (MM / YY)</span>
+          <input type="text" inputMode="numeric" autoComplete="off" placeholder="MM / YY" value={expiry} maxLength={7}
+            aria-invalid={expiry.length === 7 && !expiryOk(expiry) ? true : undefined} onChange={(e) => setExpiry(expiryText(e.target.value, expiry))} />
+        </label>
+        <label className="field">
+          <span>Security code</span>
+          <input type="password" inputMode="numeric" autoComplete="off" placeholder={amex ? "4 digits" : "3 digits"} value={cvc} maxLength={codeLength}
+            title={amex ? "The 4 digits on the front of the card" : "The 3 digits on the back of the card"} onChange={(e) => setCvc(digitsOf(e.target.value, codeLength))} />
+        </label>
+        <label className="field">
+          <span>ZIP code</span>
+          <input type="text" inputMode="numeric" autoComplete="off" placeholder="12345" value={zip} maxLength={5} onChange={(e) => setZip(digitsOf(e.target.value, 5))} />
+        </label>
+      </div>
+      {expiry.length === 7 && !expiryOk(expiry) ? <p className="error-text small">That card has expired, or the month isn't 01-12.</p> : null}
       {error ? <p className="error-text" role="alert">{error}</p> : null}
       <div className="billing-checkout-actions">
         <a className="btn" href={backHash}>Cancel</a>
-        <button type="button" className="btn btn-primary" disabled={busy || !card.trim()} onClick={pay}>
-          Pay {dollars(amount)}
+        <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={pay}>
+          {busy ? "Paying…" : `Pay ${dollars(amount)}`}
         </button>
       </div>
       {online?.test_cards ? <details className="billing-test-cards">
@@ -1010,7 +1072,7 @@ export function TestCardForm({ amount, online, backHash, onPay }) {
           <ul>
             {online.test_cards.map((c) => (
               <li key={c.number}>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCard(spaced(c.number))}>{spaced(c.number)}</button>{" "}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => fillTest(c.number)}>{cardGroups(c.number)}</button>{" "}
                 <span className="muted small">{c.result}</span>
               </li>
             ))}

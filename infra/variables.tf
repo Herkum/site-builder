@@ -22,6 +22,12 @@ variable "payment_provider" {
   default     = "mock"
 }
 
+variable "club_payment_provider" {
+  description = "Buying clubs: \"stripe\" (Stripe Checkout; keys in the stripe-keys parameter, stripe.tf), \"mock\", or \"\" (the same as payment_provider)."
+  type        = string
+  default     = ""
+}
+
 variable "email_test_to" {
   description = "Test mode for email (no SES yet): every email the Lambdas send goes to this one address through an SNS topic, whoever it was meant for. Set it in terraform.tfvars (gitignored); \"\" = emails are only logged. AWS emails it once to confirm the subscription."
   type        = string

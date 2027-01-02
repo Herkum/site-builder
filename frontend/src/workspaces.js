@@ -76,7 +76,7 @@ export const WORKSPACES = {
     describe: {
       messages: "Announce to the club, a team or a group, now or later. Read every team's messages, and remove them.",
       signups: "Post sign-ups for any team: date, time, place, and how many volunteers for what; see who's signed up.",
-      billing: "Read every family's bills and payments. Recording and changing them is Accounting's: add that role to make changes.",
+      billing: "Bill families, record payments and credits, void mistakes, and export to CSV.",
     },
     scheduleAll: true,
     teamsAll: true,

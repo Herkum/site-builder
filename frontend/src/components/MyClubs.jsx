@@ -24,6 +24,36 @@ const boughtText = (p) => `${kindText(p)}${
 const go = (hash) => { window.location.hash = hash; };
 
 // 100% off: nothing to pay, so no card.
+// Stripe Checkout: the card is typed on Stripe's page. Paying here opens
+// it (the same one again until it's paid or expires); Stripe sends the buyer
+// back to this checkout, which shows the purchase paid once Stripe says so.
+function HostedCheckout({ amount, onStart }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function start() {
+    setBusy(true);
+    setError("");
+    try {
+      const started = await onStart();
+      if (started.checkout_url) window.location.assign(started.checkout_url);
+      else setBusy(false);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <p>Pay {dollars(amount)} by credit or debit card on Stripe's secure page.</p>
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      <div className="billing-checkout-actions">
+        <a className="btn" href={MY_CLUBS}>Cancel</a>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={start}>{busy ? "Opening…" : "Continue to payment"}</button>
+      </div>
+    </>
+  );
+}
+
 function FreeCheckout({ onFinish }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -89,7 +119,11 @@ function Checkout({ purchaseId }) {
   const free = !Number(purchase.amount_cents);
   return (
     <div className="record-section billing-checkout">
-      {purchase.online?.test_mode && !free ? <p className="billing-test-banner"><strong>Test mode.</strong> This is a practice checkout: no money moves. Never enter a real card number.</p> : null}
+      {purchase.online?.test_mode && !free ? (
+        <p className="billing-test-banner"><strong>Test mode.</strong> {purchase.online.hosted
+          ? "Stripe test mode: no money moves. Use Stripe's test card 4242 4242 4242 4242."
+          : "This is a practice checkout: no money moves. Never enter a real card number."}</p>
+      ) : null}
       <h1>{pending ? "Awaiting approval" : "Pay Team Manager"}</h1>
       <p className="muted">{purchase.club} (/{purchase.slug}/) · {boughtText(purchase)}</p>
       {purchase.kind !== "addon" && purchase.plan?.limits ? <PlanTags limits={purchase.plan.limits} /> : null}
@@ -105,7 +139,14 @@ function Checkout({ purchaseId }) {
             <button type="button" className="btn btn-primary" disabled={checking} onClick={check}>{checking ? "Checking…" : "Check status"}</button>
           </div>
         </>
-      ) : purchase.status === "open" && free ? <FreeCheckout onFinish={async () => setPurchase(await api.payPurchase(purchaseId, ""))} /> : purchase.status === "open" ? (
+      ) : purchase.status === "open" && free ? <FreeCheckout onFinish={async () => setPurchase(await api.payPurchase(purchaseId, ""))} />
+        : purchase.status === "open" && purchase.online?.hosted ? (
+          <HostedCheckout amount={purchase.amount_cents} onStart={async () => {
+            const started = await api.payPurchase(purchaseId, "");
+            if (!started.checkout_url) setPurchase(started);
+            return started;
+          }} />
+        ) : purchase.status === "open" ? (
         <TestCardForm amount={purchase.amount_cents} online={purchase.online} backHash={MY_CLUBS}
           onPay={async (card) => setPurchase(await api.payPurchase(purchaseId, card))} />
       ) : (

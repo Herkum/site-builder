@@ -5,6 +5,8 @@
 Admins grant the Accounting role. Accounting staff can update Billing,
 review registrations, record decisions and notes, and manage discount
 codes. Only Admins can set fees or change programs.
+Accounting is money-only: for someone who handles the club's money without
+running the club. Admins do everything Accounting does (since 2027-01-01).
 
 **Tools** include Tasks, Registration, Billing and Messages.
 

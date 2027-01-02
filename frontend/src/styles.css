@@ -7830,6 +7830,23 @@ th[aria-sort="descending"] .th-sort-arrow {
   font-size: var(--fs-lg);
 }
 
+/* A card form (the mock's TestCardForm): number across, then expiry, code, ZIP. */
+.card-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 12px;
+  max-width: 480px;
+}
+
+.card-form .card-number {
+  grid-column: 1 / -1;
+}
+
+.card-form input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
 .bill-history {
   margin: 0 0 12px;
 }

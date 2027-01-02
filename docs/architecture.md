@@ -42,7 +42,7 @@ are optional. See the [provider setup guide](aws-and-deploy.md#sign-in-with-goog
    either Cognito tokens or tokens issued by the sign-in Lambda.
 3. Handlers use `common.caller_claims` and `common.caller_email` to read the
    authenticated identity. Three routes are public in `infra/api.tf`:
-   `POST /signin`, `POST /unsubscribe` and `GET /plans`.
+   `POST /signin`, `POST /unsubscribe`, `GET /plans` and `POST /stripe/webhook`.
 
 Club access follows the verified email address across sign-in methods.
 The app does not link provider accounts. It checks Google's `email_verified`
@@ -58,8 +58,7 @@ who can grant each role. Staff records use the club ID and verified email.
 field. See `backend/common/constants.py` for the list of staff roles.
 
 - **Admin** (`admin`) manages the club, staff, programs and fees. Admins
-  can view Billing. Changing it requires Accounting. The last Admin must
-  retain the role.
+  do everything, Billing included. The last Admin must retain the role.
 - **Club Manager** (`club_manager`) manages subscriptions, the organization's
   Club Managers and each club's Admins. Each Club Manager also holds the
   Admin role in every current and future club in the organization.
@@ -93,11 +92,10 @@ field. See `backend/common/constants.py` for the list of staff roles.
   messages Lambda adds them as `coach` + `team_manager`). Never creates
   teams, sets a team's name, season or division, or accepts, waitlists or
   declines registrations. `manages_team` in common.py.
-- **Accounting** (`accounting`): money. **Billing**, the only role that
-  changes it: **Admins read Billing** and change nothing there (the
-  billing Lambda answers 403 to any write without `accounting`; decided
-  2026-12-26), so an Admin who handles the money gives themselves
-  Accounting too. In Registration it
+- **Accounting** (`accounting`): **money only**, for someone who handles
+  the club's money without running the club. **Billing**: read and change
+  all of it, as Admins do (decided 2027-01-01; before, Admins only read
+  it). In Registration it
   **accepts, waitlists and declines** registrations and keeps notes
   (`_fees_only` in the registrations Lambda, `ACCOUNTING_FIELDS`;
   `canDecide` in RegistrationAdmin), and discount codes; it reads
@@ -544,7 +542,7 @@ moves).
   don't count. IAM has no DeleteItem except club deletion.
 - Admins and Accounting see every family, totals (outstanding, overdue,
   received this month, credit), the activity list and a CSV export;
-  **only Accounting records or changes anything** (Admins read).
+  both record and change entries (decided 2027-01-01).
   Parents (the original parent, and contacts who are its Spouse, Mother or
   Father, of open families; `sees_statement`) see their own families'
   live entries without internal notes or who entered them.
@@ -621,6 +619,28 @@ flow:
 Staff see online payments as Card payments (void a test one like any
 other); the Billing screen says when payments are in test mode. Not yet:
 refunds through the provider, autopay.
+
+**Buying clubs through Stripe Checkout** (built 2027-01-01; Terraform
+`club_payment_provider` "stripe", env `CLUB_PAYMENT_PROVIDER`,
+`payments.club_provider`; Billing keeps `payment_provider`). The checkout page
+(`#/manager/pay/<id>`: summary, code) shows **Continue to payment**: `POST
+/purchases/{id}/pay` runs the same checks as a test card, holds a new club's
+address, and opens a hosted **Checkout Session** (`_stripe_checkout`: the
+request saved first, an idempotency key `club-<purchase>-<attempt>`, so a
+retry gets the same session; paying again while it's open reuses it). Stripe
+sends the buyer back to the same page. The purchase is paid when Stripe says
+so, whichever comes first: the signed webhook (`POST /stripe/webhook`, public,
+`StripeProvider.verify` on the raw body, then the session re-read from
+Stripe) or the page reading the session on return (`read`). `_record_stripe`
+checks the purchase id and total, then moves it `open` -> `paid` (conditional,
+with `stripe_payment` {session, payment_intent} and `last4`) and `_finish`es
+it, only once (`_claim_finish`: the webhook and the buyer's return land together). The checks made before the card page opened run again first (`_why_not`: it can be open for hours). Money Stripe took that the purchase can't accept (a wrong total, a check that fails, a purchase declined or already paid) is **refunded automatically**, once per session (`_refuse_stripe`, `stripe_refused`), and the buyer told why; Platform Admins are emailed only if that refund fails.
+An expired session gives the address back. Changing the code, or marking it
+paid by check or cash, closes an open session first. **Refunds** go through
+Stripe before they're recorded (`club-refund-<purchase>-<try>`), and only one Stripe accepted (succeeded or pending) is recorded; one that fails later (`charge.refund.updated`) emails Platform Admins. Keys:
+`/site-builder/stripe-keys` (`{"secret_key", "webhook_secret"}`, infra/stripe.tf,
+written only by `backend/scripts/set_stripe_keys.py`). No SDK: payments.py
+calls the REST API with urllib.
 
 ### Giving and the store (public site)
 
@@ -771,7 +791,7 @@ page; `Platform.jsx`; `GET
   years on; never a past day, which would stop the club). Needs a reason and
   the club's name typed out, and is refused (409) if the club changed since
   it was opened (`seen`). Nothing is charged. A bundle's clubs share plan
-  and year, so those change on all of them. Its Club Managers are emailed.
+  and year, so those change on all of them, in one transaction (all or none). A later paid-through on a stopped club puts it back on as a renewal does (domains renew again, Admins emailed). Its Club Managers are emailed.
   Lasts until the club renews.
 - **What Platform Admins did to a club** (`common.log_platform`; a club ›
   History): every `PUT /platform/clubs/{site_id}`, with reason and old and
@@ -1157,8 +1177,8 @@ dismiss. Each kind only for roles that can act on it:
 | Sponsor posts to approve | a Sponsors row's `listing_pending`, `message_pending`, or an event `pending` (a Sponsor's); Approve or Reject right there | admin |
 | Registrations to review | `status` pending (flags a family not approved yet) | admin, accounting |
 | Waitlisted with room | waitlisted while the program (and division) is under capacity (or has none) | admin, accounting |
-| Refunds to decide | a payment made at registration, then declined/withdrawn, while the family has credit | accounting |
-| Overdue balances | `statement` overdue > 0 (common.py) | accounting |
+| Refunds to decide | a payment made at registration, then declined/withdrawn, while the family has credit | admin, accounting |
+| Overdue balances | `statement` overdue > 0 (common.py) | admin, accounting |
 
 A new kind: add it to `_tasks` (role-gated) and `GROUPS` in Tasks.jsx.
 
@@ -1598,6 +1618,7 @@ EventBridge invokes the media Lambda directly.
 | `GET /platform/purchases`, `PUT /platform/purchases/{purchase_id}`, `POST /platform/grants` | sites | platform admins (every purchase, refunds, free set-ups) |
 | `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | sites | platform admins (the plans clubs buy, and their order) |
 | `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
+| `POST /stripe/webhook` | sites | Stripe, no sign-in (its signature is checked): club purchases paid or expired |
 | `PUT /platform/prices` | sites | platform admins (default prices) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
 | `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | sites | platform admins (add-ons clubs buy on top of their plan) |

@@ -384,8 +384,10 @@ class ClubManagerWorkflow(WorkflowTest):
         self.year_ends(sid, -40)
         status, checkout = self.route("sites", "POST", "/purchases", user=STRANGER, body={"site_id": sid})
         self.assertEqual(status, 201, checkout)
-        self.route("sites", "POST", "/purchases/{purchase_id}/pay", user=STRANGER, body={"card_number": "4242 4242 4242 4242"},
-                   purchase_id=checkout["purchase_id"])
+        # Through self.sites: route() loads a fresh copy, without the stub.
+        status, paid = self.plat("POST", "/purchases/{purchase_id}/pay", user=STRANGER, body={"card_number": "4242 4242 4242 4242"},
+                                 purchase_id=checkout["purchase_id"])
+        self.assertEqual(status, 200, paid)
         self.assertEqual(call(self.sites, "GET", user=CAROL, site_id=sid)[0], 200)
         self.assertNotIn("stopped_at", self.tables["Sites"].items[(sid,)])
         self.assertEqual(renewing[-1], (["bought.org"], True))  # renewed: so is the domain
@@ -538,13 +540,17 @@ class AdminWorkflow(WorkflowTest):
         status, log = self.route("audit", "GET", "/sites/{site_id}/audit", site_id=sid)
         self.assertEqual(status, 200, log)
 
-    def test_billing_is_read_only_for_admins(self):
-        """Admins read Billing; Accounting changes it (decided 2026-12-26)."""
+    def test_admins_and_accounting_change_billing(self):
+        """Admins and Accounting both change Billing (decided 2027-01-01);
+        Accounting is money-only, and other staff get nothing."""
         sid, *_ = self.family_club()
-        self.assertEqual(self.bill("GET", ALICE, sid)[0], 200)
         fid = self.dan_family(sid)["family_id"]
-        self.assertEqual(self.bill("POST", ALICE, sid, body={"kind": "charge", "family_id": fid, "amount_cents": 100,
-                                                           "description": "x"})[0], 403)
+        charge = {"kind": "charge", "family_id": fid, "amount_cents": 100, "description": "x"}
+        self.assertEqual(self.bill("POST", ALICE, sid, body=charge)[0], 201)
+        self.add_staff(sid, CAROL, "accounting")
+        self.assertEqual(self.bill("POST", CAROL, sid, body=charge)[0], 201)
+        self.add_staff(sid, FRAN, "coach")
+        self.assertEqual(self.bill("GET", FRAN, sid)[0], 403)
 
     def test_only_admins_set_fees(self):
         """Only the Admin sets fees; Accounting can't (batch 1)."""

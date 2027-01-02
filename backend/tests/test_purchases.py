@@ -115,6 +115,7 @@ class PurchasesTest(unittest.TestCase):
         row = next(iter(self.tables["ClubPurchases"].items.values()))
         self.assertEqual(row["status"], "paid")
         row["paid_at"] -= 61000
+        row["finishing_at"] -= 61000  # the crashed run's claim
         self.assertEqual(len(self.api("GET")[1]["clubs"]), 1)
         self.api("GET")
         self.assertEqual(len(self.tables["Sites"].items), 1)

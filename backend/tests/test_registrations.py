@@ -702,7 +702,7 @@ class RegistrationTest(unittest.TestCase):
         sid, team, other, sam, program, u12, u14, clinic = self.club()
         tasks_h = th.load_handler("tasks")
         self.billing = th.load_handler("billing")
-        th.HandlerTest.accountant(self, sid)  # Admins read Billing; Accounting changes it and gets the money tasks
+        th.HandlerTest.accountant(self, sid)  # either role changes Billing and gets the money tasks
 
         def tasks(user=th.ALICE, summary=False):
             e = th.event("GET", user=user, site_id=sid)

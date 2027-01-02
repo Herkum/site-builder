@@ -66,8 +66,7 @@ Sign-up for every team, Disable access, delete the club.
 - Activity: who changed what, when (Activity)
 - Every team's messages and one-to-one messages (remove any; post only as a member) (Messages)
 - Everyone's email and text choices (can record written text consent)
-- Billing: statements, payments, totals, carts (Billing; changing it is
-  Accounting's: add that role to yourself to record payments)
+- Billing: statements, payments, credits, refunds, recurring bills, totals, carts (Billing)
 - Who has signed in, and when (Parents)
 - Under-13 sign-in approvals (parents decide) (Players)
 

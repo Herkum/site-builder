@@ -1139,18 +1139,11 @@ def _mock_pay(site, email, families, payment, body):
     return response if recorded is payment else _not_paid(response, payment, "stopped", ALREADY_PAID, last4)
 
 
-# --- the club's side: Admins read Billing; changing it is Accounting's
-# (decided 2026-12-26). An Admin who handles the money gives themselves
-# Accounting too.
+# --- the club's side: Admins and Accounting both read and change Billing
+# (decided 2027-01-01). Accounting is the money-only role, for someone who
+# handles the money without running the club.
 
 READERS = common.staff(*MANAGERS, error="Only Admins and Accounting can manage billing.")
-
-
-def _accounting(req):
-    site = READERS(req)
-    if "accounting" not in req.roles:
-        raise common.Forbidden("Billing changes are Accounting's. Add the Accounting role (Edit Access) to make them.")
-    return site
 
 
 @api.route("GET /sites/{site_id}/billing", who=READERS)
@@ -1158,32 +1151,32 @@ def ledger(req):
     return _manager_view(req.site)
 
 
-@api.route("POST /sites/{site_id}/billing", who=_accounting)
+@api.route("POST /sites/{site_id}/billing", who=READERS)
 def add_entry(req):
     return _create(req.site, req.email, req.body)
 
 
-@api.route("PUT /sites/{site_id}/billing/{entry_id}", who=_accounting)
+@api.route("PUT /sites/{site_id}/billing/{entry_id}", who=READERS)
 def update_entry(req):
     return _update(req.site, req.email, req.params["entry_id"], req.body)
 
 
-@api.route("PUT /sites/{site_id}/billing/settings", who=_accounting)
+@api.route("PUT /sites/{site_id}/billing/settings", who=READERS)
 def save_settings(req):
     return _save_settings(req.site, req.email, req.body)
 
 
-@api.route("POST /sites/{site_id}/billing/schedules", who=_accounting)
+@api.route("POST /sites/{site_id}/billing/schedules", who=READERS)
 def add_schedule(req):
     return _save_schedule(req.site, req.email, None, req.body)
 
 
-@api.route("PUT /sites/{site_id}/billing/schedules/{schedule_id}", who=_accounting)
+@api.route("PUT /sites/{site_id}/billing/schedules/{schedule_id}", who=READERS)
 def update_schedule(req):
     return _save_schedule(req.site, req.email, req.params["schedule_id"], req.body)
 
 
-@api.route("DELETE /sites/{site_id}/billing/schedules/{schedule_id}", who=_accounting)
+@api.route("DELETE /sites/{site_id}/billing/schedules/{schedule_id}", who=READERS)
 def delete_schedule(req):
     db.bill_schedules.delete_item(Key={"site_id": req.site_id, "schedule_id": req.params["schedule_id"]})  # posted charges stay
     return 204, {}

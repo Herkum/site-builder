@@ -184,7 +184,7 @@ keeps the table in its box by shortening `.clip` text and row names;
   asks which team when the club has any of the division, `teamsFor`); registrations filtered by program and
   status with Accept / Waitlist / Decline and a Billing column (fees post to Billing on accept). Admins edit all (`canManage`) and only they set fees (`canSetFees`), Accounting accepts, waitlists, declines and keeps notes (`canDecide`; discount codes `canCodes`); each sees the rest read-only. Fees are cents in the
   API (`registration.js`: `money`, `toCents`).
-- **Billing** (Accounting changes it; admins read it, `canChange`; `Billing.jsx`; tabs Needs attention,
+- **Billing** (Admins and Accounting; `Billing.jsx`; tabs Needs attention,
   Families (who owes, first), Carts (what each parent picked and hasn't paid for), Activity, Revenue, Recurring & terms): paged
   tables (`Pager.jsx`); `revenue.js` works out what needs attention and what
   each program brought in (payments cover the oldest bill first, as

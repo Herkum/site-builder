@@ -15,7 +15,9 @@ import entities
 import plans
 import prices
 from common import db
-from payments import provider
+from payments import StripeError
+from payments import raw_body as payments_raw_body
+from payments import club_provider as provider
 
 # Clubs paying Team Manager: buying a club, and each club's yearly
 # subscription (docs/architecture.md, "Buying a club"). On while a plan is on
@@ -321,9 +323,29 @@ def _approved(row):
     return row["purchase_id"] if row.get("approved_at") or row.get("paid_by") else None
 
 
+def _claim_finish(row):
+    """Only one caller finishes a paid purchase at a time (Stripe's webhook and
+    the buyer's return land together). A claim that never finished (a crash)
+    can be taken again after STUCK_MS, as _finish_stuck does."""
+    now = common.now_ms()
+    try:
+        db.club_purchases.update_item(
+            Key={"email": row["email"], "purchase_id": row["purchase_id"]},
+            UpdateExpression="SET finishing_at = :now",
+            ConditionExpression="#s = :paid AND attribute_not_exists(#d) AND (attribute_not_exists(finishing_at) OR finishing_at < :stuck)",
+            ExpressionAttributeNames={"#s": "status", "#d": "done"},
+            ExpressionAttributeValues={":paid": "paid", ":now": now, ":stuck": now - STUCK_MS})
+    except ClientError as e:
+        if _conflict(e):
+            return False
+        raise
+    row["finishing_at"] = now
+    return True
+
+
 def _finish(row, new_club):
     """Gives the club (every club of a bundle) what was paid for, once."""
-    if row["status"] != "paid" or row.get("done"):
+    if row["status"] != "paid" or row.get("done") or not _claim_finish(row):
         return
     during_year = {"more": _finish_more, "change": _finish_change, "addon": _finish_addon}.get(row["kind"])
     if during_year:
@@ -1024,7 +1046,42 @@ def _ask_approval(row):
     return common.json_response(201, {"purchase_id": row["purchase_id"], "pending": True})
 
 
+def _why_not(row, spent=False):
+    """Why this purchase can't be paid for now, else "": checked before a card
+    is charged, and again when Stripe says it was (`spent`: the money is
+    already taken, so it goes back). Holds a new club's address."""
+    end = " Your card payment is being refunded." if spent else " You weren't charged."
+    why = ""
+    if row["kind"] == "year":
+        site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
+        why = "" if site and _payable(site) else f"{row['club']} is already paid for." if site else "This club was deleted."
+        if not why and addons.obsolete_renewal(row):
+            why = "An add-on is no longer available. Start the renewal again."
+        too_big = _over_any(row) if not why else []
+        if too_big:  # grew since the checkout opened
+            why = common.over_text(row["plan"]["name"], too_big) + end
+        elif why and spent:
+            why += end
+    elif row["kind"] in ("more", "change", "addon"):
+        why = {"more": _more_room, "change": _change_still_ok, "addon": _addon_still_ok}[row["kind"]](row)
+        why = why and why + end
+    elif not _take_address(row):
+        why = (f"Someone just took the address '{row['slug']}'.{end} Start again with another one." if spent
+               else f"Someone just took the address '{row['slug']}'. You weren't charged: start again with another one.")
+    if not why:
+        why = _sold_out_since(row)
+        why = why and why + (end + " Pick another bundle." if spent else " You weren't charged: pick another bundle.")
+    if not why and row.get("discount") and codes.used_up(row["discount"]["code"]):
+        why = f"The code {row['discount']['code']} was used up on another purchase." + (end + " Start again." if spent else " You weren't charged: start again.")
+    return why
+
+
 def _pay(row, card, new_club):
+    hosted = getattr(provider(), "hosted", False)
+    if hosted and row["status"] == "open" and row.get("stripe_session"):
+        reused = _stripe_reuse(row, new_club)
+        if reused:
+            return reused
     if row["status"] in ("pending", "declined"):
         return common.json_response(409, {"error": "Team Manager hasn't approved this yet." if row["status"] == "pending" else "Team Manager declined this purchase."})
     if row["status"] != "paid":
@@ -1036,39 +1093,19 @@ def _pay(row, card, new_club):
             return common.json_response(409, {"error": "This checkout expired. Start again."})
         if not _lock(row):
             return common.json_response(409, {"error": "This is already being paid. Wait a minute, then reload the page."})
-        why, ok, free = "", False, not int(row["amount_cents"])
+        why, ok, free, held = "", False, not int(row["amount_cents"]), False
         try:
-            if row["kind"] == "year":
-                site = db.sites.get_item(Key={"site_id": row["site_id"]}).get("Item")
-                why = "" if site and _payable(site) else f"{row['club']} is already paid for." if site else "This club was deleted."
-                if not why and addons.obsolete_renewal(row):
-                    why = "An add-on is no longer available. Start the renewal again."
-                too_big = _over_any(row) if not why else []
-                if too_big:  # grew since the checkout opened
-                    why = common.over_text(row["plan"]["name"], too_big) + " You weren't charged."
-            elif row["kind"] == "more":
-                why = _more_room(row)
-                why = why and why + " You weren't charged."
-            elif row["kind"] == "change":
-                why = _change_still_ok(row)
-                why = why and why + " You weren't charged."
-            elif row["kind"] == "addon":
-                why = _addon_still_ok(row)
-                why = why and why + " You weren't charged."
-            elif not _take_address(row):
-                why = f"Someone just took the address '{row['slug']}'. You weren't charged: start again with another one."
-            if not why:
-                why = _sold_out_since(row)
-                why = why and why + " You weren't charged: pick another bundle."
-            if not why and row.get("discount") and codes.used_up(row["discount"]["code"]):
-                why = f"The code {row['discount']['code']} was used up on another purchase. You weren't charged: start again."
+            why = _why_not(row)
             if not why and free:  # 100% off: no card, but its use is taken now
                 ok, last4 = codes.used(row["discount"]["code"], only_if_left=True), ""
                 why = "" if ok else f"The code {row['discount']['code']} was used up on another purchase. Start again."
+            elif not why and hosted:  # Stripe's page takes the card; the webhook says it's paid
+                held = True
+                return _stripe_checkout(row)
             elif not why:
                 ok, why, last4 = provider().charge(card)
         finally:
-            if not ok:
+            if not ok and not held:
                 _unlock(row)
         if not ok:
             return common.json_response(400, {"error": why})
@@ -1076,6 +1113,270 @@ def _pay(row, card, new_club):
         print(json.dumps({"club_purchase": row["purchase_id"], "kind": row["kind"], "site_id": row["site_id"]}))
     _finish(row, new_club)
     return common.json_response(200, _view(row))
+
+
+# --- Stripe Checkout (payments.StripeProvider; decided 2027-01-01) ---------
+# Paying opens a hosted Checkout Session for the purchase, after the same
+# checks as a test card (the address is held while it's open). The buyer pays
+# on Stripe's page and comes back to #/manager/pay/<id>. The purchase is paid
+# when Stripe says so: the signed webhook (`stripe_webhook`), or reading the
+# session when the buyer comes back (`read`), whichever is first, once
+# (`_record_stripe`: open -> paid, conditional). Every POST to Stripe has an
+# idempotency key, and the request is saved before it's sent, so a retry
+# after a timeout gets the same session, not a second one.
+
+STRIPE_MIN_S = 30 * 60  # Stripe refuses a session that ends sooner than this
+SESSION_MIN_S = 35 * 60  # the shortest we ask for: a retry within a few minutes is the same request
+SESSION_MAX_S = 23 * 3600  # and under its longest (24 hours)
+
+
+def _stripe_checkout(row):
+    """A Checkout Session for this purchase; the buyer's browser goes to its
+    URL. Called with the purchase locked (_lock) and its checks passed."""
+    now_s = common.now_ms() // 1000
+    asked = row.get("stripe_request") or {}
+    if (not asked or asked.get("done")
+            or int(asked.get("expires_at") or 0) < now_s + STRIPE_MIN_S + 60
+            or int(asked.get("amount_cents") or -1) != int(row["amount_cents"])):
+        # A new request; otherwise the last one never came back: send it again, the same.
+        # (Too late to resend, Stripe would refuse its end time: a new attempt. If the
+        # old one did reach Stripe, its session is never shown; paid anyway, it's
+        # recorded or refunded like any other, by its purchase id.)
+        ends = max(now_s + SESSION_MIN_S, min(_expires(row) // 1000, now_s + SESSION_MAX_S))
+        asked = {"attempt": int(asked.get("attempt") or 0) + 1, "expires_at": ends, "amount_cents": int(row["amount_cents"])}
+        _set(row, stripe_request=asked)
+    back = common.app_link(f"#/manager/pay/{row['purchase_id']}")
+    try:
+        session = provider().start_session(
+            key=f"club-{row['purchase_id']}-{asked['attempt']}", purchase_id=row["purchase_id"], email=row["email"],
+            name=f"Team Manager: {_what(row)}", amount_cents=asked["amount_cents"], expires_at=asked["expires_at"],
+            success_url=back, cancel_url=back)
+    except StripeError as e:
+        _unlock(row)
+        return common.json_response(502, {"error": e.message})
+    _set(row, stripe_session={"id": session["id"], "attempt": asked["attempt"], "expires_at": asked["expires_at"]},
+         stripe_request={**asked, "done": True}, tried_at=0)
+    return common.json_response(200, {**_view(row), "checkout_url": session["url"]})
+
+
+def _what(row):
+    return {"club": f"{row['club']}, first year", "year": f"{row['club']}, another year", "more": f"{row.get('add_clubs')} more clubs for {row['club']}",
+            "change": f"{row['club']}, plan change", "addon": f"{row['club']}, add-on"}.get(row["kind"], row["club"])
+
+
+def _stripe_reuse(row, new_club):
+    """Paying again while a session is open: the same one, so it can't be
+    paid twice. Done or expired: recorded, or a new one."""
+    try:
+        session = provider().session(row["stripe_session"]["id"])
+    except StripeError as e:
+        return common.json_response(502, {"error": e.message})
+    if _record_stripe(row, session, new_club):
+        return common.json_response(200, _view(row))
+    if session.get("status") == "open" and int(session.get("amount_total") or -1) == int(row["amount_cents"]):
+        return common.json_response(200, {**_view(row), "checkout_url": session["url"]})
+    if session.get("status") == "complete":
+        if session.get("payment_status") == "unpaid":  # paid, not settled yet (a bank payment)
+            return common.json_response(409, {"error": "Your payment is being processed. Reload this page in a minute."})
+        if (row.get("stripe_session") or {}).get("id") == session.get("id"):  # refunded, or not this purchase's: a new one
+            _set(row, stripe_session=None)
+        return None
+    if session.get("status") == "open":
+        _close_stripe(row)
+    return None
+
+
+def _close_stripe(row):
+    """Ends the purchase's open card page (the total changed, or it was paid
+    another way). Refused if it was paid there already."""
+    ref = row.get("stripe_session")
+    if not ref or getattr(provider(), "name", "") != "stripe":
+        return
+    try:
+        session = provider().session(ref["id"])
+        if session.get("status") == "complete":
+            raise common.Conflict("This was just paid by card. Reload the page.")
+        if session.get("status") == "open":
+            provider().expire(ref["id"])
+    except StripeError as e:
+        raise common.Conflict(f"Couldn't close the card page: {e.message}") from None
+    _set(row, stripe_session=None)
+
+
+def _record_stripe(row, session, new_club):
+    """Paid, if this Stripe session for this purchase is paid in full: once,
+    however many times Stripe or the buyer's browser says so. True if it's
+    paid now (by this or before)."""
+    if (session.get("metadata") or {}).get("purchase_id") != row["purchase_id"] or session.get("client_reference_id") != row["purchase_id"]:
+        print(json.dumps({"club_purchase": row["purchase_id"], "stripe_mismatch": session.get("id")}))
+        return False
+    if session.get("payment_status") != "paid":
+        return False
+    intent = session.get("payment_intent") or {}
+    intent_id = intent.get("id", "") if isinstance(intent, dict) else str(intent)
+    if row["status"] == "paid":
+        return _paid_already(row, session, intent_id, new_club)
+    if row["status"] != "open":  # declined meanwhile
+        _refuse_stripe(row, session, intent_id, f"This purchase was {row['status']}.")
+        return False
+    if int(session.get("amount_total") or -1) != int(row["amount_cents"]) or session.get("currency") != "usd":
+        # Paid, but not this total (the code changed while the card page was open).
+        _refuse_stripe(row, session, intent_id, f"The total changed to ${int(row['amount_cents']) / 100:,.2f} while the card page was open. "
+                                                "Your card payment is being refunded. Pay the new total.")
+        return False
+    why = _why_not(row, spent=True)  # as before the card page opened: it may have been open for hours
+    if why:
+        _refuse_stripe(row, session, intent_id, why)
+        return False
+    charge = (intent.get("latest_charge") or {}) if isinstance(intent, dict) else {}
+    last4 = ((charge.get("payment_method_details") or {}).get("card") or {}).get("last4", "") if isinstance(charge, dict) else ""
+    now, paid = common.now_ms(), {"session": session["id"], "payment_intent": intent_id}
+    try:  # open -> paid only: a duplicate or late webhook changes nothing
+        db.club_purchases.update_item(
+            Key={"email": row["email"], "purchase_id": row["purchase_id"]},
+            UpdateExpression="SET #s = :paid, paid_at = :now, last4 = :l4, stripe_payment = :sp",
+            ConditionExpression="#s = :open", ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":paid": "paid", ":open": "open", ":now": now, ":l4": last4, ":sp": paid})
+    except ClientError as e:
+        if not _conflict(e):
+            raise
+        row = _get(row["email"], row["purchase_id"])
+        if row["status"] == "paid":  # the webhook and the buyer's return at once, or paid another way
+            return _paid_already(row, session, intent_id, new_club)
+        _refuse_stripe(row, session, intent_id, f"This purchase was {row['status']}.")
+        return False
+    row.update(status="paid", paid_at=now, last4=last4, stripe_payment=paid)
+    print(json.dumps({"club_purchase": row["purchase_id"], "kind": row["kind"], "site_id": row["site_id"], "stripe": session["id"]}))
+    _finish(row, new_club)  # claimed: only one caller gives it
+    return True
+
+
+def _paid_already(row, session, intent_id, new_club):
+    """The purchase is paid. By this session: finish it (claimed, so once).
+    By another (a second session, a check): this money goes back."""
+    if (row.get("stripe_payment") or {}).get("session") == session["id"]:
+        _finish(row, new_club)
+    else:
+        _refuse_stripe(row, session, intent_id, "This purchase was already paid for. This second payment is being refunded.")
+    return True
+
+
+def _refuse_stripe(row, session, intent_id, why):
+    """Stripe took money this purchase can't take: refunded in full, once per
+    session (`stripe_refused`, claimed), so nobody gets what wasn't paid for
+    and nobody pays for nothing. The buyer is told why; Platform Admins only if
+    the refund failed. A new club's address is let go, unless approved."""
+    sid, key, now = session["id"], {"email": row["email"], "purchase_id": row["purchase_id"]}, common.now_ms()
+    amount = int(session.get("amount_total") or 0)
+    db.club_purchases.update_item(Key=key, UpdateExpression="SET stripe_refused = if_not_exists(stripe_refused, :none)",
+                                  ExpressionAttributeValues={":none": {}})
+    entry = {"at": now, "why": why, "payment_intent": intent_id, "amount_cents": amount}
+    try:
+        db.club_purchases.update_item(Key=key, UpdateExpression="SET stripe_refused.#sid = :r",
+                                      ConditionExpression="attribute_not_exists(stripe_refused.#sid)",
+                                      ExpressionAttributeNames={"#sid": sid}, ExpressionAttributeValues={":r": entry})
+    except ClientError as e:
+        if _conflict(e):
+            return  # refunded already (a duplicate webhook, or the buyer's return)
+        raise
+    print(json.dumps({"club_purchase": row["purchase_id"], "stripe_refused": sid, "why": why}))
+    try:
+        back = provider().refund(intent_id, amount, f"club-refused-{sid}", {"purchase_id": row["purchase_id"], "email": row["email"]})
+        entry.update(refund=back.get("id", ""), refund_status=back.get("status", ""))
+    except StripeError as e:
+        entry.update(refund="", refund_status="error", refund_error=e.message)
+    db.club_purchases.update_item(Key=key, UpdateExpression="SET stripe_refused.#sid = :r",
+                                  ExpressionAttributeNames={"#sid": sid}, ExpressionAttributeValues={":r": entry})
+    if (row.get("stripe_session") or {}).get("id") == sid:
+        _set(row, stripe_session=None)
+    if row["status"] == "open" and not row.get("approved_at"):
+        _free_address(row)
+    _log(row, "Stripe", "card_refused", why)
+    money = f"${amount / 100:,.2f}"
+    if entry["refund_status"] in ("succeeded", "pending"):
+        common.send_email([row["email"]], f"Card payment refunded: {row['club']}",
+                          f"Your card payment of {money} for {row['club']} couldn't be accepted. {why}\n\n"
+                          f"The full {money} is refunded to your card; it can take 5 to 10 days to show.\n\n"
+                          f"Your clubs: {common.app_link('#/manager')}", about=_about(row))
+        return
+    common.send_email([row["email"]], f"Card payment to be refunded: {row['club']}",
+                      f"Your card payment of {money} for {row['club']} couldn't be accepted. {why}\n\n"
+                      f"Team Manager will refund it and email you when it's done.\n\nYour clubs: {common.app_link('#/manager')}", about=_about(row))
+    common.send_email(sorted(common.platform_admins()), f"Refund by hand: {row['club']}",
+                      f"Stripe took {money} for {row['club']} (purchase {row['purchase_id']}, {row['email']}) that couldn't be accepted: {why}\n\n"
+                      f"The automatic refund failed ({entry.get('refund_error') or entry['refund_status']}). Nothing was given for it. "
+                      f"Refund payment {intent_id} in the Stripe Dashboard.", about=_about(row))
+
+
+def _session_ended(row, session_id):
+    """A session expired unpaid: a new club's address goes back (kept while
+    it's approved), as a declined test card does."""
+    if row["status"] == "open" and (row.get("stripe_session") or {}).get("id") == session_id:
+        if not row.get("approved_at"):
+            _free_address(row)
+        _set(row, stripe_session=None)
+
+
+REFUND_EVENTS = ("charge.refund.updated", "refund.updated", "refund.failed")
+
+
+def _refund_update(row, refund):
+    """A refund Stripe accepted, then couldn't pay out (a closed card): the
+    purchase says so, and Platform Admins are told once. The purchase stays
+    refunded (its year taken back); a person settles it with the buyer."""
+    status, rid = refund.get("status", ""), refund.get("id", "")
+    if status not in ("failed", "canceled"):
+        return
+    money = f"${int(refund.get('amount') or 0) / 100:,.2f}"
+    done = row.get("refund") or {}
+    if done.get("stripe_refund") == rid:
+        if done.get("stripe_status") == status:
+            return
+        _set(row, refund={**done, "stripe_status": status, "stripe_failure": refund.get("failure_reason", "")})
+        what = "The purchase is recorded as refunded and its year was taken back."
+    else:
+        sid = next((s for s, r in (row.get("stripe_refused") or {}).items() if r.get("refund") == rid), "")
+        if not sid or row["stripe_refused"][sid].get("refund_status") == status:
+            return
+        db.club_purchases.update_item(Key={"email": row["email"], "purchase_id": row["purchase_id"]},
+                                      UpdateExpression="SET stripe_refused.#sid.refund_status = :s", ExpressionAttributeNames={"#sid": sid},
+                                      ExpressionAttributeValues={":s": status})
+        what = "It was a card payment the purchase couldn't accept; nothing was given for it."
+    print(json.dumps({"club_purchase": row["purchase_id"], "stripe_refund": rid, "status": status}))
+    common.send_email(sorted(common.platform_admins()), f"Refund failed: {row['club']}",
+                      f"Stripe couldn't refund {money} for {row['club']} (purchase {row['purchase_id']}, {row['email']}): "
+                      f"{refund.get('failure_reason') or status}. {what} Pay the buyer back another way.", about=_about(row))
+
+
+def stripe_webhook(event, new_club):
+    """POST /stripe/webhook: Stripe's signed events. Only the ones about a
+    club purchase's session; each is re-read from Stripe, never trusted as
+    sent. An error makes Stripe send it again."""
+    prov = provider()
+    if getattr(prov, "name", "") != "stripe":
+        return common.json_response(404, {"error": "not found"})
+    sent = prov.verify(payments_raw_body(event), (event.get("headers") or {}).get("stripe-signature"))
+    if sent is None:
+        return common.json_response(400, {"error": "bad signature"})
+    kind, obj = sent.get("type", ""), (sent.get("data") or {}).get("object") or {}
+    meta = obj.get("metadata") or {}
+    if not kind.startswith(("checkout.session.", *REFUND_EVENTS)) or not meta.get("purchase_id"):
+        return common.json_response(200, {"ignored": kind})
+    row = _get(common.lower(meta.get("email")), str(meta["purchase_id"]))
+    if not row:
+        print(json.dumps({"stripe_event": sent.get("id"), "no_purchase": meta.get("purchase_id")}))
+        return common.json_response(200, {"ignored": "no such purchase"})
+    if kind in REFUND_EVENTS:
+        _refund_update(row, prov.get_refund(obj["id"]))
+        return common.json_response(200, {"received": sent.get("id")})
+    session = prov.session(obj["id"])  # as it is now
+    if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        _record_stripe(row, session, new_club)
+    elif kind == "checkout.session.expired" and session.get("status") == "expired":
+        _session_ended(row, session["id"])
+    elif kind == "checkout.session.async_payment_failed":
+        _session_ended(row, session["id"])
+    return common.json_response(200, {"received": sent.get("id")})
 
 
 def _own(email, purchase_id):
@@ -1088,6 +1389,12 @@ def _own(email, purchase_id):
 def read(email, purchase_id, new_club):
     row = _own(email, purchase_id)
     _finish_stuck(row, new_club)
+    if row["status"] == "open" and row.get("stripe_session") and getattr(provider(), "hosted", False):
+        # Back from Stripe's page: the webhook may not have come yet.
+        try:
+            _record_stripe(row, provider().session(row["stripe_session"]["id"]), new_club)
+        except StripeError as e:
+            print(json.dumps({"club_purchase": row["purchase_id"], "stripe_read": e.status}))
     return 200, _view(row)
 
 
@@ -1102,6 +1409,7 @@ def apply_code(email, purchase_id, body):
     base = row.get("code_on")
     if not base:
         raise common.Bad("Codes don't work on this purchase.")
+    _close_stripe(row)  # its card page has the old total
     item = row.get("addon") if base["kind"] == "addon" else row.get("plan")
     off, why = codes.discount(body.get("code"), email, item or {}, base["kind"], int(base["cents"]))
     if why:
@@ -1338,6 +1646,8 @@ def paid_offline(email, purchase_id, body, actor, new_club):
         raise common.Conflict(f"{gone} Decline this one, or raise how many are sold (Bundles).")
     if row["kind"] == "club" and not _take_address(row):
         raise common.Conflict(f"Someone else has the address '{row['slug']}' now: decline this one.")
+    if row["status"] == "open":
+        _close_stripe(row)  # so the buyer can't pay by card as well
     now, was = common.now_ms(), row["status"]
     try:  # not while the buyer's card is being charged (_lock)
         db.club_purchases.update_item(
@@ -1373,7 +1683,24 @@ def refund(email, purchase_id, body, actor):
         return common.json_response(400, {"error": "Say why it's refunded (the buyer is told)."})
     if not common.same_name(body.get("confirm"), row.get("club")):
         return common.json_response(400, {"error": f"Type the club's name, {row.get('club')}, to confirm the refund."})
-    _set(row, refund={"at": common.now_ms(), "by": actor, "reason": reason, "amount_cents": int(row["amount_cents"])})
+    paid_by_stripe = (row.get("stripe_payment") or {}).get("payment_intent")
+    back = {}
+    if paid_by_stripe:  # the money goes back first; nothing is recorded if it doesn't
+        prov = provider()
+        if getattr(prov, "name", "") != "stripe":
+            return common.json_response(409, {"error": "Card payments are off, so this card payment can't be refunded here. Refund it in Stripe."})
+        tries = int(row.get("refund_tries") or 0)  # a refund Stripe turned down needs a new key to try again
+        try:
+            done = prov.refund(paid_by_stripe, int(row["amount_cents"]), f"club-refund-{row['purchase_id']}-{tries}",
+                               {"purchase_id": row["purchase_id"], "email": row["email"]})
+        except StripeError as e:  # no answer: the same key next time, so it's never refunded twice
+            return common.json_response(502, {"error": f"Stripe didn't refund it: {e.message}"})
+        if done.get("status") not in ("succeeded", "pending"):
+            _set(row, refund_tries=tries + 1)
+            return common.json_response(502, {"error": f"Stripe didn't refund it ({done.get('status') or 'no status'}"
+                                                       f"{': ' + done['failure_reason'] if done.get('failure_reason') else ''}). Nothing was recorded."})
+        back = {"stripe_refund": done.get("id", ""), "stripe_status": done.get("status", "")}
+    _set(row, refund={"at": common.now_ms(), "by": actor, "reason": reason, "amount_cents": int(row["amount_cents"]), **back})
     _log(row, actor, "refund", reason)
     if row["kind"] == "change":  # back on the plan it left; the year stays
         _undo_change(row)

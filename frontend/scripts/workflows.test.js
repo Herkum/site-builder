@@ -124,7 +124,7 @@ describe("Admin (admin.md)", () => {
 
   test("Home groups the tools", () => {
     const groups = toolGroups(homeTools({ site_id: "club1", roles: ["admin"] })).map((g) => g.key);
-    assert.deepEqual(groups, ["website", "teams", "money", "communication", "settings"]);
+    assert.deepEqual(groups, ["settings", "website", "money", "teams", "communication"]);
   });
 
   test("an admin who is also a parent keeps both sets", () => {
@@ -134,8 +134,8 @@ describe("Admin (admin.md)", () => {
     assert.ok(tools.some((t) => t.role === "parent" && t.label === "My billing"));
   });
 
-  test("Billing is read-only for admins", () => {
-    assert.match(WORKSPACES.admin.describe.billing, /read/i);
+  test("Admins change Billing, as Accounting does", () => {
+    assert.equal(WORKSPACES.admin.describe.billing, WORKSPACES.accounting.describe.billing);
   });
 });
 

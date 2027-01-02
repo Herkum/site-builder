@@ -16,6 +16,14 @@
   terraform.tfvars if it's there). With a plan on sale, new clubs are
   bought and Club Managers pay each year; none = free to create. While
   `payment_provider` is `mock`, a test card "buys" a club and no money moves.
+- **Stripe for buying clubs** (`club_payment_provider = "stripe"`):
+  apply once to make the `stripe-keys` parameter and the webhook route; in
+  the Stripe Dashboard add a webhook endpoint at the `stripe_webhook_url`
+  output with `checkout.session.completed`, `.async_payment_succeeded`,
+  `.async_payment_failed`, `.expired` and `charge.refund.updated`; run
+  `backend/scripts/set_stripe_keys.py --apply` (secret key and the endpoint's
+  signing secret, typed at prompts); then set the variable and apply. With
+  no keys stored, club buying is off (the provider isn't ready).
 - `platform_admins` (terraform.tfvars, list of emails): who approves new
   clubs and takes sites down at `#/platform`. Unset = new clubs publish
   without approval. `max_clubs_per_account` (default 3).

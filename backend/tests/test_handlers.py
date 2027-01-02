@@ -598,8 +598,7 @@ class HandlerTest(unittest.TestCase):
         return body["site"]["site_id"], body
 
     def accountant(self, sid, email=ALICE):
-        """The club's Admin also takes Accounting, to change Billing (Admins
-        only read it, decided 2026-12-26)."""
+        """The club's Admin also takes Accounting (either role changes Billing)."""
         status, body = call(self.staff, "PUT", site_id=sid, email=email, body={"roles": ["admin", "accounting"]})
         self.assertEqual(status, 200, body)
 
@@ -3381,7 +3380,8 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(self.bill("POST", CAROL, sid, body={"kind": "payment", "team_id": team["team_id"], "amount_cents": 1})[0], 400)
         self.assertEqual(self.bill("POST", CAROL, sid, body={"kind": "payment", "family_id": fid, "amount_cents": 100, "method": "gold"})[0], 400)
         status, paid = self.bill("POST", CAROL, sid, body={"kind": "payment", "family_id": fid, "amount_cents": 10000, "method": "check",
-                                                         "reference": "#1021", "note": "Dropped at practice", "date": "2026-12-05"})
+                                                         "reference": "#1021", "note": "Dropped at practice",
+                                                         "date": datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()})  # this month
         self.assertEqual(status, 201, paid)
         self.assertEqual(self.bill("POST", CAROL, sid, body={"kind": "credit", "family_id": fid, "amount_cents": 2000,
                                                            "description": "Sibling discount"})[0], 201)

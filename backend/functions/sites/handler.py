@@ -1162,6 +1162,13 @@ def pay_purchase(req):
     return purchases.pay(req.email, req.params["purchase_id"], req.body, _new_club)
 
 
+@api.route("POST /stripe/webhook", who=common.PUBLIC)
+def stripe_webhook(req):
+    """Stripe's events about club purchases (no sign-in: checked by their
+    signature, payments.StripeProvider.verify)."""
+    return purchases.stripe_webhook(req.event, _new_club)
+
+
 # --- one club in My Clubs (manager.py) ---
 
 

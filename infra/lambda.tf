@@ -155,6 +155,9 @@ locals {
         CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
         CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
         PAYMENT_PROVIDER          = var.payment_provider
+        # Buying clubs by card through Stripe (stripe.tf); "" = as Billing.
+        CLUB_PAYMENT_PROVIDER = var.club_payment_provider
+        STRIPE_KEYS_PARAM     = aws_ssm_parameter.stripe_keys.name
         # Clubs' own domains (domains.py, club_domains.tf).
         CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
         # Club website visits (visits.py): the sites distribution's logs.
@@ -203,6 +206,12 @@ locals {
           Action    = ["s3:ListBucket"]
           Resource  = aws_s3_bucket.player_files.arn
           Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+        },
+        # Stripe's keys (stripe.tf), for buying clubs by card.
+        {
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = aws_ssm_parameter.stripe_keys.arn
         },
         # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
         {

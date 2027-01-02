@@ -1,3 +1,4 @@
+import os
 from datetime import date, timedelta
 
 from boto3.dynamodb.conditions import Key
@@ -5,6 +6,7 @@ from botocore.exceptions import ClientError
 
 import addons
 import common
+import domain_buy
 import plans
 import purchases
 from common import db
@@ -115,24 +117,34 @@ def change(site, body, actor):
         raise common.Bad("Nothing changed.")
     bundle = purchases._bundle_of(site)
     together = [c for c in (purchases._bundle_clubs(bundle) if bundle else []) if c["site_id"] != site["site_id"]]
-    lines = _changes(now, want)
-    _save(site, want, actor)
-    common.log_platform(site["site_id"], actor, "settings", reason, lines, club=now["name"])
     shared = {k: want[k] for k in ("plan", "paid_through") if k in want}
-    told = [(site, lines)]
-    for club in together if shared else []:
-        before = current(club)
-        _save(club, shared, actor)
-        club_lines = _changes(before, shared)
-        common.log_platform(club["site_id"], actor, "settings", f"{reason} (changed with {now['name']}: one bundle)", club_lines, club=club.get("name", ""))
-        told.append((club, club_lines))
+    saves = [(site, want, now, reason)] + [(club, shared, current(club), f"{reason} (changed with {now['name']}: one bundle)")
+                                           for club in (together if shared else [])]
+    # One transaction: a bundle's clubs all change, or none do (one paid for
+    # meanwhile refuses the lot), and the bundle row with them.
+    actions = [{"Update": {"TableName": os.environ["SITES_TABLE_NAME"], **_update(club, changes, actor)}} for club, changes, _, _ in saves]
     if bundle and "plan" in shared:  # what adding clubs prices from
-        purchases._set(bundle, plan=shared["plan"])
-    for club, changed in told:
-        _tell(club, changed, reason)
+        actions.append({"Update": {"TableName": os.environ["CLUB_PURCHASES_TABLE_NAME"],
+                                   "Key": {"email": bundle["email"], "purchase_id": bundle["purchase_id"]},
+                                   "UpdateExpression": "SET #plan = :plan", "ExpressionAttributeNames": {"#plan": "plan"},
+                                   "ExpressionAttributeValues": {":plan": shared["plan"]}}})
+    try:
+        db.client.transact_write_items(TransactItems=actions)
+    except ClientError as e:
+        if e.response["Error"]["Code"] not in ("TransactionCanceledException", "ConditionalCheckFailedException"):
+            raise
+        names = site.get("name") if len(saves) == 1 else f"A club of {now['name']}'s bundle"
+        raise common.Conflict(f"{names} was just paid for. Reload the page and look again.") from None
+    for club, changes, before, why in saves:
+        lines = _changes(before, changes)
+        common.log_platform(club["site_id"], actor, "settings", why, lines, club=club.get("name", ""))
+        _after(club, changes)
+        _tell(club, lines, reason)
 
 
-def _save(site, want, actor):
+def _update(site, want, actor):
+    """The club's update, only over the paid year it had when opened (not over
+    a payment that landed meanwhile)."""
     sets, removes, at = dict(want), [], common.now_ms()
     if "name" in want:  # Club Info open in an editor sees it changed
         sets.update(info_updated_at=at, info_updated_by=actor)
@@ -142,19 +154,23 @@ def _save(site, want, actor):
         removes += ["stopped_at", "notices"]
     sets["updated_at"] = at
     was = site.get("paid_through")
-    names = {f"#{k}": k for k in sets}
-    try:  # not over a payment that landed meanwhile
-        db.sites.update_item(
-            Key={"site_id": site["site_id"]},
-            UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in sets) + (f" REMOVE {', '.join(removes)}" if removes else ""),
-            ConditionExpression="paid_through = :was" if was else "attribute_not_exists(paid_through)",
-            ExpressionAttributeNames=names, ExpressionAttributeValues={**{f":{k}": v for k, v in sets.items()}, **({":was": was} if was else {})})
-    except ClientError as e:
-        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
-            raise
-        raise common.Conflict(f"{site.get('name')} was just paid for. Reload the page and look again.") from None
+    return {"Key": {"site_id": site["site_id"]},
+            "UpdateExpression": "SET " + ", ".join(f"#{k} = :{k}" for k in sets) + (f" REMOVE {', '.join(removes)}" if removes else ""),
+            "ConditionExpression": "paid_through = :was" if was else "attribute_not_exists(paid_through)",
+            "ExpressionAttributeNames": {f"#{k}": k for k in sets},
+            "ExpressionAttributeValues": {**{f":{k}": v for k, v in sets.items()}, **({":was": was} if was else {})}}
+
+
+def _after(site, want):
+    """What follows a saved change: add-ons, a stopped club back on, the pages."""
     if "paid_through" in want:  # its add-ons run to the end of the same year
         addons.renew({"addons": [{"site_id": site["site_id"], "key": a["key"]} for a in addons.on_club(site)]}, want["paid_through"])
+        if site.get("stopped_at"):  # was stopped: on again, as a renewal does (purchases._finish)
+            domain_buy.set_renewing(site, True)  # its registered domains renew again
+            name = site.get("name") or "Your club"
+            common.send_email(common.club_staff_emails(site["site_id"], {"admin"}), f"{name} is back on",
+                              f"{name} is back on: everyone can sign in again. Publish the website from the Web Builder to put it back online.\n\n"
+                              f"{common.app_link('#/')}", site=site)
     if "name" in want or "plan" in want:
         common.refresh_site(site["site_id"])
 
