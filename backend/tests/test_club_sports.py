@@ -8,7 +8,9 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "backend", "common"))
-sys.path.insert(0, os.path.join(ROOT, "backend", "functions", "publish"))
+# The copies the app and the publish Lambda are built from (team-manager/
+# architecture.md); team-manager/tests compares them with the originals.
+sys.path.insert(0, os.path.join(ROOT, "team-manager", "web-builder", "backend", "publish"))
 
 import common  # noqa: E402
 import sport_art  # noqa: E402

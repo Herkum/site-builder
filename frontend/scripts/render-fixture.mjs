@@ -1,6 +1,6 @@
 // Reads {site, pages, ctx} JSON on stdin and prints every page rendered by
 // render.js, for test_renderer_parity.py.
-import { renderPage } from "../src/render/render.js";
+import { renderPage } from "../../team-manager/web-builder/frontend/render/render.js";
 
 let input = "";
 process.stdin.setEncoding("utf8");

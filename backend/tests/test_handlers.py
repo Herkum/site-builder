@@ -506,6 +506,12 @@ COMPONENTS = {
     "platform": (os.path.join(ROOT, "platform-admin", "backend"), [os.path.join(ROOT, "common", "backend")]),
     "club_manager": (os.path.join(ROOT, "club-manager", "backend"), [os.path.join(ROOT, "common", "backend")]),
 }
+# Team Manager: each Lambda of a part team-manager/copies.json marks
+# "switched", whole from its sub-part's folder (team-manager/architecture.md).
+with open(os.path.join(ROOT, "team-manager", "copies.json")) as _f:
+    for _part, _spec in json.load(_f)["parts"].items():
+        for _name in _spec["backend"] if _spec["switched"] else ():
+            COMPONENTS[_name] = (os.path.join(ROOT, "team-manager", _part, "backend", _name), [])
 
 
 def load_handler(name, folder=None, shared=(), reuse=None):

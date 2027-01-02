@@ -10,6 +10,11 @@ its environment and IAM permissions in `local.functions` in `infra/lambda.tf`,
 and register its routes in `infra/api.tf`. Use `local.routes` for protected
 routes and `local.public_routes` for public endpoints.
 
+**Team Manager's Lambdas are packed from copies** (since 2027-01-02):
+`team-manager/<part>/backend/<name>/` (`team-manager/copies.json`). Until
+step 6 deletes `backend/functions/<name>`, change both; `team-manager/tests`
+fails otherwise (team-manager/architecture.md).
+
 Each zip holds the function's `.py` files plus `backend/common/common.py`:
 `json_response`/`json_body`, `caller_email`, `ROLES`/`staff_roles`,
 `staff_member`, `club_for_role`, `access_blocked`, `club_stopped`/`subscription_state` (a bought club not renewed: both refuse everyone while stopped), `query_all`,

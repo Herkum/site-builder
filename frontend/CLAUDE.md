@@ -6,6 +6,12 @@ byte. See [Rendering](../docs/rendering.md). Use `npm run lint` for ESLint
 and `npm run lint:css` for Stylelint. Follow the
 [verification policy](../CLAUDE.md#verification) for tests and Biome.
 
+**The club app's screens are built from copies** (since 2027-01-02):
+`team-manager/<part>/frontend/` (communications, web-builder with `render/`,
+club-operations, family-portal; `team-manager/copies.json`). File names
+below are the same there. Until step 6 deletes the originals in `src/`,
+change both; `team-manager/tests/drift.test.js` fails otherwise.
+
 ## Shared code and imports
 
 - **`src/common.js`**: one import for shared code (`api`, `formatDate`,
