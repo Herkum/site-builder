@@ -995,10 +995,9 @@ def _family_capacity(family, original, children):
             players = _club_player_ids(sid)
             # A newly created child won't be visible until this transaction commits.
             has_child = not players.isdisjoint(linked) or any(child["player_id"] in linked for child, *_ in children)
-            if has_child and not _counts_for_plan(original, today, players):
-                if _family_count(sid, today, players) >= limit:
-                    unit = "family" if limit == 1 else "families"
-                    raise Forbidden(f"This club has reached its plan limit of {limit:,} active {unit}. Contact the Club Manager.")
+            if has_child and not _counts_for_plan(original, today, players) and _family_count(sid, today, players) >= limit:
+                unit = "family" if limit == 1 else "families"
+                raise Forbidden(f"This club has reached its plan limit of {limit:,} active {unit}. Contact the Club Manager.")
             yield
     except ClubBusy:
         raise Conflict("Another family is being saved. Please try again.") from None

@@ -144,12 +144,12 @@ class StripeProvider:
     def _call(self, method, path, params=None, idempotency_key=""):
         data = urllib.parse.urlencode(_form(params or {})).encode() if method == "POST" else None
         url = STRIPE_API + path + ("?" + urllib.parse.urlencode(_form(params or {})) if method == "GET" and params else "")
-        request = urllib.request.Request(url, data=data, method=method, headers={
+        request = urllib.request.Request(url, data=data, method=method, headers={  # noqa: S310  # always STRIPE_API, https
             "Authorization": f"Bearer {self.keys['secret_key']}",
             "Content-Type": "application/x-www-form-urlencoded",
             **({"Idempotency-Key": idempotency_key} if idempotency_key else {})})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 (a fixed https address)
+            with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310  # a fixed https address
                 return json.loads(response.read())
         except urllib.error.HTTPError as e:
             try:

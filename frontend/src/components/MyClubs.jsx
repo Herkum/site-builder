@@ -7,7 +7,7 @@ import ManagedClub, { BuyAddon, DomainItem } from "./ManagedClub.jsx";
 import { ClubForm } from "./Dashboard.jsx";
 import { EntityManagers, EntityPicker } from "./EntityManagers.jsx";
 import { entityBody, entityReady, firstEntity } from "./entities.js";
-import { PlanTags } from "./platform/Shared.jsx";
+import { PlanTags } from "../../../common/frontend/plans.jsx";
 
 const HTTPS_PREFIX_RE = /^https:\/\//;
 const TRAILING_SLASH_RE = /\/$/;

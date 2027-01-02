@@ -8,4 +8,8 @@ export default defineConfig(({ mode }) => ({
   // The preview imports ../shared/site.css (the published sites' stylesheet)
   // so the editor shows exactly what goes live.
   server: { fs: { allow: [".."] } },
+  // The refactor's component folders (platform-admin/architecture.md) sit
+  // beside frontend/, with no node_modules of their own: React always comes
+  // from frontend's, one copy for the whole app.
+  resolve: { dedupe: ["react", "react-dom"] },
 }));

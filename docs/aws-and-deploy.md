@@ -205,15 +205,20 @@ The following commands are available on explicit request.
 
 ```sh
 .venv/bin/python -m unittest discover backend/tests
-.venv/bin/ruff check backend
+.venv/bin/ruff check backend common platform-admin
 (cd frontend && npm run lint:biome)
+for d in common platform-admin; do (cd $d && ../frontend/node_modules/.bin/biome lint .); done
 ```
 
 Ruff checks E, F, W, B (bugbear), UP, C4, SIM, PERF, RET and S (security);
 no rule that needs Python 3.10+ (`UP017`, `B905`), since the tests also run
 on the local 3.9. Size limits: `C901` complexity 15 and `PLR0915` 50
 statements per function (not in tests, scripts or `renderer.py`); Ruff has no
-warning level, so a function over them fails the check. Biome's match:
+warning level, so a function over them fails the check. Ruff and Biome also cover the refactor's component folders (`common/`,
+`platform-admin/`): Ruff from `ruff.toml`, Biome from each folder's
+`biome.json`, which extends `frontend/biome.json` (its `src/` rules apply to the
+folder's `frontend/`; `noUnresolvedImports` is off there, since React comes from
+`frontend/node_modules` through Vite's `resolve.dedupe`). Biome's match:
 cognitive complexity 25 and 100 lines per function in `src/` and `dev/`
 (not `render.js`), as warnings. Biome turns on every rule in complexity, correctness,
 performance, security, suspicious and style as warnings, minus (in

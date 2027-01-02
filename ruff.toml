@@ -1,4 +1,5 @@
-# Python lint: .venv/bin/ruff check backend. Lambdas run 3.12. Long lines and
+# Python lint: .venv/bin/ruff check backend common platform-admin (the refactor's
+# component folders too). Lambdas run 3.12. Long lines and
 # named lambdas are house style, so unchecked.
 target-version = "py312"
 
@@ -17,6 +18,7 @@ ignore = ["E501", "E731", "UP017", "B905"]
 "backend/common/common.py" = ["F403", "F405"]
 # Tests and one-off scripts: asserts, fake tokens, running node.
 "backend/tests/*" = ["S101", "S105", "S106", "S603", "S607", "C901", "PLR0915"]
+"*/backend/tests/*" = ["S101", "S105", "S106", "S603", "S607", "C901", "PLR0915"]
 "backend/scripts/*" = ["S603", "S607", "C901", "PLR0915"]
 # The publishing renderer mirrors render.js line for line (rendering.md), so
 # it keeps the same shape; render.js is outside Biome's size limits too.

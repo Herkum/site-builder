@@ -312,6 +312,17 @@ class PlatformAdminWorkflow(WorkflowTest):
         self.assertEqual(self.platform("PUT", site_id=sid, body={"action": "restore"})[0], 200)
         self.assertEqual(call(self.publish, "POST", site_id=sid)[0], 200)
 
+    def test_13_the_log_shows_what_platform_admins_did_and_emailed(self):
+        sid, _ = self.create_club()
+        self.platform("PUT", site_id=sid, body={"action": "takedown", "reason": "Phishing"})
+        status, body = self.plat("GET", "/platform/log")
+        self.assertEqual(status, 200, body)
+        actions = [r["action"] for r in body["log"]]
+        self.assertIn("email", actions)  # the club's admins were told
+        takedown = next(r for r in body["log"] if r["action"] == "takedown")
+        self.assertEqual((takedown["reason"], takedown["club"], takedown["actor"]), ("Phishing", "My Club", BOB))
+        self.assertEqual(self.plat("GET", "/platform/log", user=ALICE)[0], 404)
+
 
 # --- Club Manager (club-manager.md) -------------------------------------------
 

@@ -2,7 +2,8 @@
 
 Team Manager lets youth sports clubs build and publish static websites,
 manage teams and seasons, and give families access to their club portal.
-See the [roadmap](TODO.md) for completed work and open decisions.
+See the [roadmap](TODO.md) for open work, open decisions and the
+refactor into five components.
 
 The React and Vite editor and published sites use separate CloudFront
 distributions and S3 buckets. API Gateway routes requests to Python Lambda

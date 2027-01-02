@@ -1,251 +1,86 @@
 # Team Manager roadmap
 
-Each site represents one club. Staff manage it in the editor. Families
-sign in through the club website to use the portal.
+Open work only. What's built is described in
+[docs/architecture.md](docs/architecture.md) (and Git history); legal
+follow-ups are in [docs/legal.md](docs/legal.md); ideas for later in
+[docs/future-modules.md](docs/future-modules.md).
 
 ## Product decisions
 
-- Clubs start with a site template. Saving club data refreshes published
-  blocks that use it. Page and theme changes require publication.
-- People can use the same verified email across clubs and sign-in methods.
-  Home combines the tools for all their roles in the selected club.
-- See [Access](docs/access.md) for role assignments and permissions.
+- Each site is one club. Clubs start from a template; saving club data
+  refreshes published blocks that use it; page and theme changes need
+  Publish.
+- One verified email works across clubs and sign-in methods. Home combines
+  the tools for all of a person's roles in the selected club.
+- Roles and permissions: [docs/access.md](docs/access.md). Admins do
+  everything in a club, Billing included; Accounting is the money-only role
+  (decided 2027-01-01).
 
 ## Open decisions
 
-- [ ] **Payment provider** — Stripe Connect is the proposed replacement
-      for the mock provider. Confirm the integration and compliance
-      requirements before accepting real payments.
+- [ ] **Families' payments on Stripe**: Stripe Connect (each club paid
+      directly) or the platform's account. Decides how family Billing, Cart,
+      gifts, the store and sponsorships leave the mock provider.
 - [ ] **SMS provider**: SNS/End User Messaging or Twilio. US texting needs
       10DLC registration (days to weeks): start early.
+- [ ] **Game attendance** (added 2026-12-27): parents or players 13+
+      answer going / not going / maybe per game; coaches pick the game-day
+      roster. To decide: practices and events too, reply deadline and
+      reminders, whether the roster is shared, whether Team Managers or
+      Team Parents pick it.
 
-## Implemented features
+## Refactor into five components (started 2027-01-01)
 
-- **Club operations** include teams, seasons, schedules, staff roles,
-  player profiles, family access, private files and activity logs.
-- **Website publishing** includes templates, block editing, Markdown,
-  live previews, undo, autosave, conflict detection and publish review.
-  Website Style controls typography, layout, colors, headers and menus.
-- **Public content** includes news, calendars, staff, rosters, sponsor
-  listings, photo albums and video. Club Info provides reusable
-  `{{club.*}}` tags, payment methods and terms.
-- **Website addresses** include club subdomains and [custom domains](docs/aws-and-deploy.md#custom-domains).
-  Admins can connect or register a domain when the plan allows it.
-- **Development tools** include local account impersonation and
-  [browser tests](frontend/e2e/README.md).
+Copy each component's code into its own directory, test the copy, switch
+over, then remove the old code: one component at a time. Each plan has its
+inventory and checklist.
 
-## Members and portal
+- [Common](common/README.md): code shared by the components (pieces, never whole screens)
 
-- [x] **Google, Microsoft and Amazon sign-in**. The editor sends the
-      authorization code to `POST /signin`. The sign-in Lambda exchanges
-      it with the provider and issues a session token. Cognito handles
-      email and password sign-in. Club access follows the verified email.
-      Each provider is optional. Follow the [setup guide](docs/aws-and-deploy.md#sign-in-with-google-microsoft-or-amazon)
-      to configure credentials in Parameter Store and client IDs in Terraform.
-- [x] Role changes built 2026-12-27 (batch 1): coaches get no player
-      files; alternate contacts get no files and the statement only as a
-      Spouse, Mother or Father, with a relationship pick list the original
-      parent sets (one Spouse); only the Admin sets fees and Accounting
-      accepts, waitlists and declines; Scorekeepers enter scores only;
-      a club's creator is its Club Manager and Admin.
-- [x] Team Manager role built 2026-12-27 (batch 2): granted by Admins,
-      assigned per team (`manager_emails`); on their teams sets coaches,
-      Team Parents and Scorekeepers, places accepted children and moves
-      them between their teams, reads private details and downloads player
-      files, and has a coach's message channels. Scorekeepers are tagged
-      per team (`scorekeeper_emails`) and score only those teams' games.
-- [x] Team Parent albums and team photo built 2026-12-27 (batch 3): Team
-      Albums for the team only (private files, `team_albums.py`; 10 a team
-      a season, 100 an album, 10 MB / 30 MB, MP4 or MOV played as uploaded,
-      deleted with the team's messages 90 days after the season); the team
-      photo a Team Parent uploads waits for an Admin (Tasks).
-- [x] Sponsor role built 2026-12-27 (batch 4): anyone signed in buys a
-      sponsorship (Sponsor packages' Buy); My Sponsorship sends name,
-      logo and link, a message and events, each approved in Tasks, final
-      once sent; sponsors and levels are the Admin's (not Content Editors').
-- [x] Club subscriptions and the platform built 2026-12-27 (batch 5):
-      a yearly subscription per bought club: 30 days' grace, then stopped
-      (unpublished, nobody in, no scheduled sends), Club Managers emailed
-      30 and 7 days before deletion at a year (daily `subscriptions_daily`);
-      Platform › Purchases (refunds, free set-ups) and cancel/resume a
-      subscription. Club Managers manage subscriptions and Admins.
-      Each organization’s Club Managers also hold the Admin role in every
-      club it owns. Admins can view Billing. Accounting can change it.
-- [x] Scorekeepers aren't staff (built 2026-12-27): a tag on a team
-      (`scorekeeper_emails`, any email, up to 6, emailed when tagged) by
-      Admins and the team's Team Managers; their Scores screen shows only
-      their teams' games (`GET .../scores`), scores only. Every planned
-      step from the role workflows is now built.
-- [x] Parent portal: My Family and Registration use the Players directory
-      layout; a child may register for several divisions of a program.
-- [x] Portal tiles: none "Coming soon" now (Billing shipped as records
-      only, 2026-12-24).
-- [ ] Invite emails when someone is added: staff and family sign-in
-      emails send in test mode (every email to one inbox through SNS,
-      docs/architecture.md, Email). Left: SES for real recipients, team
-      parents.
-- [x] Show admins which guardian emails have signed in (Parents: "Last
-      signed in" / "Never signed in", and a filter).
-- [x] Team Parent extras: team messaging (§Messaging), sign-up sheets.
-- [x] Staff edit their own website profile (My Staff Profile).
-- [x] Guardian extras: preferred contact method, emergency-contact flag.
-- [x] Player files retention: Club Info "Keep deleted files" (forever, 30
-      days ... 7 years); a daily run erases older deleted files (every
-      version); FileLog stays. A player whose files are all deleted can be
-      deleted.
-- [x] One player across teams/seasons: rows point to a person (People,
-      `person_id`; profile and files shared). Run
-      `backend/scripts/link_people.py --apply` after deploying (dry run:
-      nothing to link yet, 21 People records).
-- [x] SMS/email opt-in per contact (My Family; ContactPrefs).
+1. [Platform Admin](platform-admin/architecture.md): **live since 2027-01-01** (steps 1-5); step 6, removing the old code, after it has run a while
+2. [Club Manager](club-manager/architecture.md)
+3. [Team Manager (the club app)](team-manager/architecture.md)
+4. [Payment Processing](payment-processing/architecture.md)
+5. [Website Marketing and Online documentation](website-marketing/architecture.md)
 
-## Public website
+## Open work by component
 
-- [x] Club time zone (Club Info `timezone`; the hourly refresh rolls
-      date windows per zone).
-- [x] CSV import for a season's games (Schedule › Import CSV).
-- [x] Store (Transactions › Store, Store block; buyers sign in and pay
-      online; mock provider until Stripe).
-- [x] Donations and support payments on the site (Payments block "Give
-      online"; signed in, never anonymous; mock provider).
-- [ ] **Stripe (next)**: Stripe Connect (Express onboarding from Club
-      Info) replacing the mock for every checkout; monthly gifts; webhooks,
-      refunds in Stripe.
-- [ ] **Player Registration** (Parent portal action, as Jersey Watch sites
-      require an account). Done: programs with divisions, accept / waitlist
-      / decline, fees to Billing, waivers and questions, discount codes,
-      pay at registration (mock provider) with an optional donation for
-      non-profit clubs, the Registration block (docs/architecture.md,
-      Registration), new families joining online (Join form, approved in
-      Parents), invite-only programs (chosen families and teams, emailed).
-      Still open: confirmation emails (SES), Stripe instead of the mock.
-  - [x] **Registration block**: program cards (dates, price, divisions)
-        with a Register button to the club's sign-in.
-- [x] Account icon for the Sign-in link (Header: Icon).
-- [x] Site-wide alignment offers Right too.
+### Platform Admin
 
-## Site design (from comparing with builduphoops.com)
+- [ ] Terraform state to S3 (`infra/state-bootstrap` is ready;
+      docs/aws-and-deploy.md).
+- [ ] Email through SES instead of the SNS test inbox and Cognito's
+      built-in sender (~50/day), before real traffic (every component's
+      emails go through `common.send_email`).
+- [ ] The club-domains CloudFormation stack keeps offering a
+      description-only change that CloudFormation doesn't apply (harmless).
 
-- [x] Page background image (Website Style: cover/left, fade).
-- [x] Boxed sections with title bars as a site-wide option (Website Style
-      › Blocks › Boxed blocks).
-- [x] Columns: block widths (2/3, 1/2, 1/3) form a main column and
-      sidebar, stacked on phones.
-- [x] Image carousel (Image block `carousel`/`auto`, arrows or dots).
-- [x] Albums: a lightbox; album pages in the editor preview; "Make
-      previews" (CORS on the sites distribution's `uploads/*`).
-- [x] Previews for news, staff and player photos (`*_preview`; cards use
-      them); cleanup of unused uploads (`cleanup_uploads.py`).
+### Club Manager
 
-## Volunteer sign-up sheets (like SignUpGenius)
+- [ ] Limit warnings list album space in S3 for every club each day: a
+      stored count would scale better (`manager.limits_daily`).
 
-- [x] In-app (2026-12-24): Team Parents (their teams) and admins post a
-      team's sign-up (date, time, place, slots: task + how many); the
-      team's parents take a spot or drop out (docs/architecture.md,
-      Volunteer Sign-up). **Internal only, never on the public site**
-      (decided 2026-12-24): volunteers are signed-in parents of the club.
+### Team Manager (the club app)
 
-- [x] Link a sign-up to a game or event; club-wide sheets (admins).
-- [x] Confirmation email on signing up; a reminder the day before (daily
-      EventBridge run); managers email a sheet's volunteers; CSV export.
-- [x] Texts for reminders (phones with text consent; test mode).
+- [ ] Invite emails reach real recipients (needs SES); Team Parent invites.
+- [ ] Registration confirmation emails to real recipients (needs SES).
+- [ ] Bulk email via SES (out of the sandbox; bounces and complaints feed
+      `email_suppressed`).
+- [ ] Bulk SMS once a provider is chosen (STOP/HELP, opted in only, a cost
+      estimate first).
+- [ ] Per-recipient delivery status; large sends queued per batch (SQS).
+- [ ] Version history for pages beyond the session's undo/redo.
 
-## Game attendance (added 2026-12-27)
+### Payment Processing
 
-- [ ] **Player attendance for games**, to organize the roster for each
-      scheduled game of a club team. Parents (or players 13+) answer
-      going / not going / maybe per game; the team's coaches see who's
-      available and pick the game-day roster. Internal only, like
-      sign-ups. Still to decide: practices and events too, a reply
-      deadline and reminders (Reminders already run every 15 minutes),
-      whether the picked roster is shared with the team, and whether
-      Team Managers or Team Parents also pick it.
+- [x] Buying clubs through Stripe Checkout (2027-01-01; webhook live,
+      sandbox keys, browser test `stripe.spec.js`).
+- [ ] Family Billing, Cart, pay at registration, gifts, the store and
+      sponsorships on Stripe (after the Connect decision above).
+- [ ] Autopay and monthly gifts.
+- [ ] Club payouts and risk (Stripe Connect): docs/legal.md.
+- [ ] Live Stripe keys (`set_stripe_keys.py --live`) when going live.
 
-## Billing
+### Website Marketing and Online documentation
 
-- [x] Records only (2026-12-24): family ledger (charges to a family,
-      player, team or everyone; payments with method and reference;
-      credits; void, never delete), balances and overdue (oldest due date
-      paid first), dashboard totals, CSV, parent statement with the club's
-      payment methods (docs/architecture.md, Billing). Admins and
-      Accounting.
-- [x] Accepted registrations' fees post to the ledger; Registration shows
-      Billing's status (its Paid checkbox is gone).
-- [x] Monthly registration fees billed daily for each month due, from
-      2027-01 (registrations Lambda `{"monthly_fees": true}`).
-- [x] Refunds as their own entry kind (up to the family's credit).
-- [x] Online payments with a **mock provider** (test mode, test cards,
-      no money moves): parents pay all or part of their balance; a paid
-      checkout becomes a ledger Card payment once (docs/architecture.md,
-      Online payments). Next: a Stripe provider in `backend/common/payments.py`
-      (Checkout Session + signed webhook calling `record_payment`).
-
-- [x] Printable receipts, recurring bills (Recurring & reminders),
-      overdue reminders (test mode), discount codes on bills (a code's
-      "Works on").
-- [ ] Autopay (needs Stripe).
-- [ ] **Club payouts and risk** (Stripe Connect): moved to docs/legal.md.
-
-## Messaging
-
-- [x] **Team messaging, in-app** (decided 2026-12-24): Messages,
-      Announcements and the Players + Coaches group with files
-      (docs/architecture.md, Messages). Email/SMS copies go through Send
-      email/text (below); real delivery waits on SES and an SMS provider.
-      Per team, three sections:
-  - **Messages**: group conversations. Coaches and the Team Parent to
-    parents and/or coaches; parents to the group, other parents, coaches.
-  - **Announcements**: coaches or the Team Parent to everyone on the
-    team; one-way, no replies.
-  - **Players + Coaches**: all the team's players and coaches, private to
-    that group (no parents). Coaches attach PDFs and images up to 10 MB
-    (plays, strategies). **Never a coach to a single player.** Off by
-    default. Admins can enable it for eligible teams. The group is
-    unavailable for divisions aged 13U and younger.
-  - Admins read every group and conversation and can remove messages.
-  - Unread counts on Home tiles.
-  - Read-only after the team's season ends; messages and attachments
-    deleted 90 days later.
-  - Attachments in the private files bucket at
-    `files/<site_id>/teams/<team_id>/messages/<attachment_id>`,
-    a catalog row each, downloads logged, short-lived links for members
-    and admins; deletion removes every version under the team's prefix.
-- [x] **Send email/text**, now or at a set time (2026-12-24): to the
-      whole club or a team's parents, coaches, players (club: staff), from
-      its own screen or an Announcement's "also email/text" (messages
-      Lambda, outbox.py; one-minute sweep). Still test mode (no SES or
-      SMS provider).
-- [x] Distribution lists: families who owe, overdue, saved lists (Send
-      email/text › Lists).
-- [ ] Bulk email via SES (out of sandbox; unsubscribe; bounces/complaints).
-- [ ] Bulk SMS (STOP/HELP, opted-in only, cost estimate first).
-- [ ] Per-recipient delivery status (bounces, failures) once SES and an
-      SMS provider are in. Large sends: queue per batch (SQS) instead of
-      sending in the request or the sweep.
-
-## Compliance and platform
-
-Legal items (counsel, policies, agreements): docs/legal.md.
-
-- [x] Analytics: per-club GA and Meta Pixel IDs (Club Info), published
-      pages only; the cookie policy lists them. Consent banner: docs/legal.md.
-- [x] Audit log of every change (Activity; archived to S3 when a club is deleted).
-- [x] **Public uploads by club and category**
-      (`uploads/<site_id>/<category>/…`, Uploads catalog); existing files
-      moved with `move_uploads_to_clubs.py --apply` (2026-12-24).
-      Layout: "File storage" in docs/architecture.md.
-- [x] **Cleanup of unused uploads**: `backend/scripts/cleanup_uploads.py`
-      (dry run 2026-12-24: 0 unused). The old `uploads/<sub>/`, `seed/`,
-      `qa/`, `placeholder/` folders are only reported.
-- [x] Club approval (platform admins, `#/platform`), 3 clubs per
-      account, takedown; S3 state prepared (`infra/state-bootstrap`, not
-      migrated).
-- [ ] Complete the [open platform work](CLAUDE.md#open-platform-work), including SES and Terraform state migration.
-
-## Remaining dependencies
-
-- Real payments, refunds and autopay depend on the payment integration.
-- Production email and SMS delivery depend on provider setup and consent
-  handling. See the [legal checklist](docs/legal.md).
-
-See [future modules](docs/future-modules.md) for social posting and other ideas.
+- [ ] Nothing open yet: the plan's inventory comes first.
