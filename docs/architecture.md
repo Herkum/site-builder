@@ -1246,8 +1246,9 @@ are all deleted can be deleted.
 
 ## File storage (S3)
 
-Three buckets (`infra/s3_*.tf`, `site-builder-<name>-<account>`). S3 has
-no folders: the key's path is the only grouping.
+Four buckets for the whole platform, shared by every club (`infra/s3_*.tf`,
+`site-builder-<name>-<account>`); a club gets folders in them, never its own
+bucket. S3 has no folders: the key's path is the only grouping.
 
 | Bucket | Key | What | Written by |
 | --- | --- | --- | --- |
@@ -1262,6 +1263,7 @@ no folders: the key's path is the only grouping.
 | `player-files` | `files/<site_id>/families/<family_id>/<file_id>` | Family documents | files Lambda |
 | `player-files` | `files/<site_id>/teams/<team_id>/messages/<attachment_id>` | Players + Coaches message files | messages Lambda |
 | `player-files` | `files/<site_id>/teams/<team_id>/albums/<album_id>/<item_id>` | Team album photos and videos (team-only) | messages Lambda (`team_albums.py`) |
+| `logs` (private) | the sites distribution's access logs (deleted after 30 days) | Website visits, counted daily (`visits.py`) | CloudFront standard logging |
 
 Public uploads, by section (all `uploads/<site_id>/<category>/…`; the record stores only
 the URL): Club Info logo and payment QR codes; Website Style background
@@ -1611,6 +1613,9 @@ route.
 The `club_manager` Lambda (packed from `club-manager/backend` and
 `common/backend`; club-manager/architecture.md) serves buying, My Clubs,
 an organization's own Club Managers and `POST /sites`.
+Team Manager's Lambdas keep their names and routes, but each is packed
+whole from its sub-part's folder, `team-manager/<part>/backend/<name>/`
+(`team-manager/copies.json`; team-manager/architecture.md).
 EventBridge invokes the media Lambda directly.
 
 | Route | Lambda | Who |

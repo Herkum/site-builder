@@ -1,0 +1,116 @@
+{
+  "note": "Team Manager's sub-parts, in the order they were copied (team-manager/architecture.md). common/tools/copy_component.py writes and switches the copies from this list; tests/drift.test.js and tests/test_drift.py compare each with its original. \"switched\": the part's Lambdas are packed from its copies (infra/lambda.tf function_sources) and the backend tests load them (backend/tests/test_handlers.py COMPONENTS); false puts them back on backend/functions.",
+  "parts": {
+    "communications": {
+      "switched": true,
+      "frontend": [
+        "frontend/src/components/Messages.jsx",
+        "frontend/src/components/SendMessage.jsx",
+        "frontend/src/components/sendMessage.js",
+        "frontend/src/components/RecipientPicker.jsx",
+        "frontend/src/components/ContactPreferences.jsx",
+        "frontend/src/components/Signups.jsx",
+        "frontend/src/components/TeamAlbums.jsx",
+        "frontend/src/components/Unsubscribe.jsx"
+      ],
+      "backend": [
+        "messages",
+        "contacts",
+        "signups"
+      ]
+    },
+    "web-builder": {
+      "switched": true,
+      "frontend": [
+        "frontend/src/components/builder/BlockSettings.jsx",
+        "frontend/src/components/builder/EditingHeader.jsx",
+        "frontend/src/components/builder/HelpModal.jsx",
+        "frontend/src/components/builder/NewPageModal.jsx",
+        "frontend/src/components/builder/PageOutline.jsx",
+        "frontend/src/components/builder/PageSettings.jsx",
+        "frontend/src/components/builder/PublishMenu.jsx",
+        "frontend/src/components/builder/WebBuilder.jsx",
+        "frontend/src/components/builder/WebsiteStyle.jsx",
+        "frontend/src/components/builder/autosave.js",
+        "frontend/src/components/builder/blockForm.js",
+        "frontend/src/components/builder/blockKinds.js",
+        "frontend/src/components/builder/builderOps.js",
+        "frontend/src/components/builder/inlineEdit.js",
+        "frontend/src/components/builder/pageLinks.js",
+        "frontend/src/components/builder/publishStatus.js",
+        "frontend/src/components/builder/useAutosave.js",
+        "frontend/src/components/builder/useEditHistory.js",
+        "frontend/src/components/Preview.jsx",
+        "frontend/src/components/PublishReview.jsx",
+        "frontend/src/components/BlockMenu.jsx",
+        "frontend/src/components/RowMenu.jsx",
+        "frontend/src/components/WebsiteStyleSections.jsx",
+        "frontend/src/components/websiteStyle.js",
+        "frontend/src/blockTypes.js",
+        "frontend/src/pageTemplates.js",
+        "frontend/src/render/render.js",
+        "frontend/src/render/sportArt.js"
+      ],
+      "backend": [
+        "pages",
+        "publish",
+        "media",
+        "albums",
+        "uploads"
+      ]
+    },
+    "club-operations": {
+      "switched": true,
+      "frontend": [
+        "frontend/src/components/Editor.jsx",
+        "frontend/src/components/ClubSections.jsx",
+        "frontend/src/components/PlayersPage.jsx",
+        "frontend/src/components/playerFields.js",
+        "frontend/src/components/PlayerFiles.jsx",
+        "frontend/src/components/RegistrationAdmin.jsx",
+        "frontend/src/components/Billing.jsx",
+        "frontend/src/components/storeLinks.js",
+        "frontend/src/components/ClubInfo.jsx",
+        "frontend/src/components/Sponsors.jsx",
+        "frontend/src/components/Tasks.jsx",
+        "frontend/src/components/Activity.jsx",
+        "frontend/src/components/StaffProfile.jsx",
+        "frontend/src/csvGames.js",
+        "frontend/src/revenue.js"
+      ],
+      "backend": [
+        "teams",
+        "seasons",
+        "players",
+        "families",
+        "schedule",
+        "news",
+        "locations",
+        "staff",
+        "files",
+        "sponsors",
+        "tasks",
+        "audit",
+        "registrations",
+        "billing"
+      ]
+    },
+    "family-portal": {
+      "switched": true,
+      "frontend": [
+        "frontend/src/components/FamilyPortal.jsx",
+        "frontend/src/components/Registration.jsx",
+        "frontend/src/components/Cart.jsx",
+        "frontend/src/components/cartData.js",
+        "frontend/src/components/JoinClub.jsx",
+        "frontend/src/components/MySponsorship.jsx",
+        "frontend/src/components/Scores.jsx",
+        "frontend/src/components/Give.jsx",
+        "frontend/src/components/StoreOrder.jsx"
+      ],
+      "backend": [
+        "family"
+      ]
+    }
+  }
+}

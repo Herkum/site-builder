@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CLUB_STATUS, CUSTOM_PLAN, ENTITY_KINDS, MY_CLUBS, addonBought, addsText, api, byUrgency, clubsRange, customPlan, customPrice, dollars, formatDate, offerText, perClub, planTotal, priceLabel, renewalAddons, soldOut, startCustom } from "../../frontend/src/common.js";
 import { BandTabs, DateCell, IconButton, Modal, RecordSection, ScreenBar, rememberClub, some, usePages } from "../../frontend/src/components/ui.js";
-import { ReceiptModal, TestCardForm } from "../../frontend/src/components/Billing.jsx";
+import { ReceiptModal, TestCardForm } from "../../team-manager/club-operations/frontend/Billing.jsx";
 import { BundleCards, CheckoutCode, OptionPicker, WayTabs } from "./BuyParts.jsx";
 import ManagedClub, { BuyAddon, DomainItem } from "./ManagedClub.jsx";
 import { ClubForm } from "../../frontend/src/components/Dashboard.jsx";

@@ -76,7 +76,9 @@ resource "aws_cloudformation_stack" "club_domains" {
   name = "${var.project_name}-club-domains"
   template_body = jsonencode({
     AWSTemplateFormatVersion = "2010-09-09"
-    Description              = "Team Manager: club websites on their own domains (club_domains.tf)"
+    # CloudFormation ignores a change to Description alone ("No updates are
+    # to be performed"), so a rename here never applies and shows in every plan.
+    Description = "Site Builder: club websites on their own domains (club_domains.tf)"
     Resources = {
       Distribution = {
         Type = "AWS::CloudFront::Distribution"

@@ -84,6 +84,13 @@ others reach, or both; `--ignore` leaves out routes another Lambda serves.
 Both = shared, a candidate for `backend/`. Each component's inventory starts
 from it (the commands are in its architecture.md).
 
+`tools/copy_component.py MANIFEST PART copy|switch`: for a component whose
+Lambdas and screens move whole (Team Manager, `team-manager/copies.json`).
+`copy` writes each listed frontend file and Lambda folder into the part's
+folder under a two-line COPY header, word for word but for relative import
+paths; `switch` points every other frontend file's imports at the copies
+(originals untouched). Both fail on an import that doesn't resolve.
+
 ## Checks (from the repo root)
 
 ```sh
@@ -91,7 +98,7 @@ node --test */frontend/tests/*.test.js                  # in team-checks' fronte
 .venv/bin/python -m unittest discover -s common/backend/tests  # in team-checks' backend tests
 (cd common && ../frontend/node_modules/.bin/eslint .)
 (cd common && ../frontend/node_modules/.bin/biome lint .)   # Biome (biome.json extends the editor's)
-.venv/bin/ruff check backend common platform-admin club-manager        # Ruff (ruff.toml at the root)
+.venv/bin/ruff check backend common platform-admin club-manager team-manager  # Ruff (ruff.toml at the root)
 ```
 
 React comes from `frontend/node_modules` (`resolve.dedupe` in

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAutosave, guardNavigation } from "../src/components/builder/autosave.js";
+import { createAutosave, guardNavigation } from "../../team-manager/web-builder/frontend/builder/autosave.js";
 
 function setup() {
   const latest = { current: { site: {}, pages: ["a", "b"].map((page_id) => ({ page_id, title: page_id, updated_at: 1 })) } };

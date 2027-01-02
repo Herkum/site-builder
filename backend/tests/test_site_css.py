@@ -25,8 +25,10 @@ class SiteCssVariablesTest(unittest.TestCase):
         css = re.sub(r"/\*.*?\*/", "", _read("shared", "site.css"), flags=re.S)
         used = set(re.findall(r"var\(\s*(--[\w-]+)", css))
         defined = set(re.findall(r"(--[\w-]+)\s*:", css))
-        js = _read("frontend", "src", "render", "render.js")
-        py = _read("backend", "functions", "publish", "renderer.py")
+        # The copies the app and the publish Lambda are built from
+        # (team-manager/architecture.md); team-manager/tests compares them.
+        js = _read("team-manager", "web-builder", "frontend", "render", "render.js")
+        py = _read("team-manager", "web-builder", "backend", "publish", "renderer.py")
 
         def written(name, src):
             # Literally, or built from a prefix ("--sb-tag-" + kind + "-text").

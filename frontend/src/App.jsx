@@ -6,17 +6,17 @@ import {
 } from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
 import { ImpersonationBanner } from "./components/DevImpersonation.jsx";
-import Editor from "./components/Editor.jsx";
-import FamilyPortal from "./components/FamilyPortal.jsx";
-import MySponsorship from "./components/MySponsorship.jsx";
-import Scores from "./components/Scores.jsx";
+import Editor from "../../team-manager/club-operations/frontend/Editor.jsx";
+import FamilyPortal from "../../team-manager/family-portal/frontend/FamilyPortal.jsx";
+import MySponsorship from "../../team-manager/family-portal/frontend/MySponsorship.jsx";
+import Scores from "../../team-manager/family-portal/frontend/Scores.jsx";
 // Club Manager, from its own folder (club-manager/architecture.md, step 5).
 import MyClubs from "../../club-manager/frontend/MyClubs.jsx";
 // Platform Admin, from its own folder (platform-admin/architecture.md, step 5).
 import Platform from "../../platform-admin/frontend/Platform.jsx";
-import Give from "./components/Give.jsx";
-import JoinClub from "./components/JoinClub.jsx";
-import Unsubscribe from "./components/Unsubscribe.jsx";
+import Give from "../../team-manager/family-portal/frontend/Give.jsx";
+import JoinClub from "../../team-manager/family-portal/frontend/JoinClub.jsx";
+import Unsubscribe from "../../team-manager/communications/frontend/Unsubscribe.jsx";
 
 const UNSUBSCRIBE_ROUTE_RE = /^#\/unsubscribe\/([\w-]+)/;
 const GIVE_ROUTE_RE = /^#\/club\/([\w-]+)\/(give|store|sponsor)(?:\/([\w-]+))?(?:\/([\w-]+))?/;

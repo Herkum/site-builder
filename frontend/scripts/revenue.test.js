@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attention, periodDates, revenue } from "../src/revenue.js";
+import { attention, periodDates, revenue } from "../../team-manager/club-operations/frontend/revenue.js";
 
 const club = {
   programs: [{ program_id: "p1", name: "Spring" }, { program_id: "p2", name: "Camp" }],

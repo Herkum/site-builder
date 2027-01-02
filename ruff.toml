@@ -1,4 +1,4 @@
-# Python lint: .venv/bin/ruff check backend common platform-admin club-manager (the refactor's
+# Python lint: .venv/bin/ruff check backend common platform-admin club-manager team-manager (the refactor's
 # component folders too). Lambdas run 3.12. Long lines and
 # named lambdas are house style, so unchecked.
 target-version = "py312"
@@ -23,6 +23,8 @@ ignore = ["E501", "E731", "UP017", "B905"]
 # The publishing renderer mirrors render.js line for line (rendering.md), so
 # it keeps the same shape; render.js is outside Biome's size limits too.
 "backend/functions/publish/renderer.py" = ["C901", "PLR0915"]
+"team-manager/web-builder/backend/publish/renderer.py" = ["C901", "PLR0915"]
+"team-manager/tests/*" = ["S101"]
 
 [lint.mccabe]
 max-complexity = 15

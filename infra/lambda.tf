@@ -1255,11 +1255,19 @@ locals {
 # refactor's component folders (platform-admin/architecture.md), each with
 # common/backend beside it. A file name in two of them fails the plan
 # ("duplicate object key"), so one can't silently replace another.
+# Team Manager's Lambdas come whole from their sub-part's folder, for every
+# part team-manager/copies.json marks "switched" (team-manager/architecture.md).
 locals {
-  function_sources = {
-    platform     = ["platform-admin/backend", "common/backend"]
-    club_manager = ["club-manager/backend", "common/backend"]
-  }
+  team_manager = jsondecode(file("${path.module}/../team-manager/copies.json"))
+  function_sources = merge(
+    {
+      platform     = ["platform-admin/backend", "common/backend"]
+      club_manager = ["club-manager/backend", "common/backend"]
+    },
+    [for part, spec in local.team_manager.parts : {
+      for name in spec.backend : name => ["team-manager/${part}/backend/${name}"]
+    } if spec.switched]...
+  )
 }
 
 # Each zip holds the function's .py files plus backend/common's, side by side
