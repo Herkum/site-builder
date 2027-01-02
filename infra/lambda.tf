@@ -140,216 +140,225 @@ locals {
     Resource = aws_dynamodb_table.family.arn
   }
 
+  # The sites Lambda's settings, which Platform Admin's Lambda shares: the same
+  # tables, buckets, Stripe and Route 53 (platform-admin/architecture.md,
+  # step 5; narrowing its IAM to what /platform needs is later work).
+  sites_function = {
+    env = merge(local.club_tables_env, {
+      SLUGS_TABLE_NAME = aws_dynamodb_table.slugs.name
+      SITES_BUCKET     = aws_s3_bucket.sites.id
+      FILES_BUCKET     = aws_s3_bucket.player_files.id
+      # Buying clubs (purchases.py).
+      CLUB_PURCHASES_TABLE_NAME = aws_dynamodb_table.club_purchases.name
+      CLUB_PLANS_TABLE_NAME     = aws_dynamodb_table.club_plans.name
+      CLUB_ADDONS_TABLE_NAME    = aws_dynamodb_table.club_addons.name
+      CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
+      CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
+      PAYMENT_PROVIDER          = var.payment_provider
+      # Buying clubs by card through Stripe (stripe.tf); "" = as Billing.
+      CLUB_PAYMENT_PROVIDER = var.club_payment_provider
+      STRIPE_KEYS_PARAM     = aws_ssm_parameter.stripe_keys.name
+      # Clubs' own domains (domains.py, club_domains.tf).
+      CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
+      # Club website visits (visits.py): the sites distribution's logs.
+      LOGS_BUCKET           = aws_s3_bucket.logs.id
+      SITES_DISTRIBUTION_ID = aws_cloudfront_distribution.sites.id
+    })
+    statements = [
+      # Clubs' own domains (domains.py): a tenant per domain on the
+      # club-domains distribution, with a certificate CloudFront manages.
+      {
+        Effect = "Allow"
+        Action = ["cloudfront:CreateDistributionTenant", "cloudfront:GetDistributionTenant", "cloudfront:UpdateDistributionTenant",
+        "cloudfront:DeleteDistributionTenant", "cloudfront:GetManagedCertificateDetails", "cloudfront:ListConnectionGroups"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["acm:RequestCertificate", "acm:DescribeCertificate", "acm:DeleteCertificate"]
+        Resource = "*"
+      },
+      # Domains we register for clubs (domain_buy.py): Route 53 Domains
+      # charges our account; the registration makes a zone we point at the
+      # club's tenant. Clubs keep them: never DeleteDomain.
+      {
+        Effect = "Allow"
+        Action = ["route53domains:CheckDomainAvailability", "route53domains:ListPrices", "route53domains:RegisterDomain",
+          "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew", "route53domains:EnableDomainAutoRenew",
+        "route53domains:GetDomainSuggestions"]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZonesByName", "route53:ChangeResourceRecordSets"]
+        Resource = "*"
+      },
+      # Released domains waiting for their tenant to be deleted (domains.daily).
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:Scan"]
+        Resource = aws_dynamodb_table.slugs.arn
+      },
+      # Album space, for plan limits (common.album_bytes): team albums'
+      # files. (The sites bucket's listing is below, for club deletion.)
+      {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket"]
+        Resource  = aws_s3_bucket.player_files.arn
+        Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+      },
+      # Stripe's keys (stripe.tf), for buying clubs by card.
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = aws_ssm_parameter.stripe_keys.arn
+      },
+      # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:Scan"]
+        Resource = [aws_dynamodb_table.club_purchases.arn, "${aws_dynamodb_table.club_purchases.arn}/index/*"]
+      },
+      # Plans clubs are bought on (Platform › Plans; plans.py). DeleteItem:
+      # only a plan never bought (plans.delete).
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
+        Resource = aws_dynamodb_table.club_plans.arn
+      },
+      # Club website visits (visits.py): read the sites distribution's
+      # logs, write a row a club a day.
+      {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket"]
+        Resource  = aws_s3_bucket.logs.arn
+        Condition = { StringLike = { "s3:prefix" = ["sites/*"] } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.logs.arn}/sites/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:Query"]
+        Resource = aws_dynamodb_table.site_visits.arn
+      },
+      # Add-ons clubs buy on top of their plan (Platform › Add-ons; addons.py). No DeleteItem.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
+        Resource = aws_dynamodb_table.club_addons.arn
+      },
+      # Discount codes for buying a club (Platform › Codes; codes.py). No DeleteItem.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"]
+        Resource = aws_dynamodb_table.club_codes.arn
+      },
+      # Who owns clubs (Platform › Clubs; entities.py). DeleteItem: only an
+      # entity with no clubs.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
+        Resource = aws_dynamodb_table.club_entities.arn
+      },
+      # Saving Club Info refreshes the live site ({{club.*}} tags).
+      local.invoke_publish_statement,
+      # Creates and deletes clubs, so it writes every club table.
+      {
+        Effect = "Allow"
+        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
+        Resource = [
+          aws_dynamodb_table.sites.arn,
+          aws_dynamodb_table.slugs.arn,
+          aws_dynamodb_table.pages.arn,
+          aws_dynamodb_table.staff.arn,
+          aws_dynamodb_table.seasons.arn,
+          aws_dynamodb_table.teams.arn,
+          aws_dynamodb_table.news.arn,
+          aws_dynamodb_table.schedule.arn,
+          aws_dynamodb_table.published_pages.arn,
+          aws_dynamodb_table.players.arn,
+          aws_dynamodb_table.families.arn,
+          aws_dynamodb_table.locations.arn,
+          aws_dynamodb_table.albums.arn,
+          aws_dynamodb_table.sponsors.arn,
+          aws_dynamodb_table.family.arn,
+          "${aws_dynamodb_table.family.arn}/index/*",
+          aws_dynamodb_table.player_files.arn,
+          aws_dynamodb_table.file_log.arn,
+          aws_dynamodb_table.access_blocks.arn,
+          aws_dynamodb_table.programs.arn,
+          aws_dynamodb_table.registrations.arn,
+          aws_dynamodb_table.messages.arn,
+          aws_dynamodb_table.signups.arn,
+          aws_dynamodb_table.outbox.arn,
+          aws_dynamodb_table.people.arn,
+          aws_dynamodb_table.bill_schedules.arn,
+          aws_dynamodb_table.carts.arn,
+          aws_dynamodb_table.ledger.arn,
+          aws_dynamodb_table.payments.arn,
+          aws_dynamodb_table.discounts.arn,
+          aws_dynamodb_table.audit.arn,
+          aws_dynamodb_table.contact_prefs.arn,
+          aws_dynamodb_table.uploads.arn,
+        ]
+      },
+      # Club edits (Club Info, Website Style) are conditional updates of
+      # the site row, so a stale editor can't overwrite a newer save.
+      # Scan: the platform admins' list of every club.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:UpdateItem", "dynamodb:Scan"]
+        Resource = aws_dynamodb_table.sites.arn
+      },
+      # Scan: the platform admins' list of Club Managers.
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:Scan"]
+        Resource = aws_dynamodb_table.staff.arn
+      },
+      # Deleting a club also removes every version of its player files.
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucketVersions"]
+        Resource = aws_s3_bucket.player_files.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObjectVersion"]
+        Resource = "${aws_s3_bucket.player_files.arn}/files/*"
+      },
+      # Deleting a club archives its audit log first (archives/<site_id>/,
+      # outside files/, so the deletion can't remove it).
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "${aws_s3_bucket.player_files.arn}/archives/*"
+      },
+      # Deleting a club also removes its published files.
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = aws_s3_bucket.sites.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:DeleteObject"]
+        Resource = "${aws_s3_bucket.sites.arn}/*"
+      },
+    ]
+  }
+
   # One function per resource (backend/functions/<key>/). `statements` add to
   # its role beyond Logs and the Staff read.
   functions = {
-    sites = {
-      env = merge(local.club_tables_env, {
-        SLUGS_TABLE_NAME = aws_dynamodb_table.slugs.name
-        SITES_BUCKET     = aws_s3_bucket.sites.id
-        FILES_BUCKET     = aws_s3_bucket.player_files.id
-        # Buying clubs (purchases.py).
-        CLUB_PURCHASES_TABLE_NAME = aws_dynamodb_table.club_purchases.name
-        CLUB_PLANS_TABLE_NAME     = aws_dynamodb_table.club_plans.name
-        CLUB_ADDONS_TABLE_NAME    = aws_dynamodb_table.club_addons.name
-        CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
-        CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
-        PAYMENT_PROVIDER          = var.payment_provider
-        # Buying clubs by card through Stripe (stripe.tf); "" = as Billing.
-        CLUB_PAYMENT_PROVIDER = var.club_payment_provider
-        STRIPE_KEYS_PARAM     = aws_ssm_parameter.stripe_keys.name
-        # Clubs' own domains (domains.py, club_domains.tf).
-        CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
-        # Club website visits (visits.py): the sites distribution's logs.
-        LOGS_BUCKET           = aws_s3_bucket.logs.id
-        SITES_DISTRIBUTION_ID = aws_cloudfront_distribution.sites.id
-      })
-      statements = [
-        # Clubs' own domains (domains.py): a tenant per domain on the
-        # club-domains distribution, with a certificate CloudFront manages.
-        {
-          Effect = "Allow"
-          Action = ["cloudfront:CreateDistributionTenant", "cloudfront:GetDistributionTenant", "cloudfront:UpdateDistributionTenant",
-          "cloudfront:DeleteDistributionTenant", "cloudfront:GetManagedCertificateDetails", "cloudfront:ListConnectionGroups"]
-          Resource = "*"
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["acm:RequestCertificate", "acm:DescribeCertificate", "acm:DeleteCertificate"]
-          Resource = "*"
-        },
-        # Domains we register for clubs (domain_buy.py): Route 53 Domains
-        # charges our account; the registration makes a zone we point at the
-        # club's tenant. Clubs keep them: never DeleteDomain.
-        {
-          Effect = "Allow"
-          Action = ["route53domains:CheckDomainAvailability", "route53domains:ListPrices", "route53domains:RegisterDomain",
-            "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew", "route53domains:EnableDomainAutoRenew",
-          "route53domains:GetDomainSuggestions"]
-          Resource = "*"
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["route53:ListHostedZonesByName", "route53:ChangeResourceRecordSets"]
-          Resource = "*"
-        },
-        # Released domains waiting for their tenant to be deleted (domains.daily).
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:Scan"]
-          Resource = aws_dynamodb_table.slugs.arn
-        },
-        # Album space, for plan limits (common.album_bytes): team albums'
-        # files. (The sites bucket's listing is below, for club deletion.)
-        {
-          Effect    = "Allow"
-          Action    = ["s3:ListBucket"]
-          Resource  = aws_s3_bucket.player_files.arn
-          Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
-        },
-        # Stripe's keys (stripe.tf), for buying clubs by card.
-        {
-          Effect   = "Allow"
-          Action   = ["ssm:GetParameter"]
-          Resource = aws_ssm_parameter.stripe_keys.arn
-        },
-        # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:Scan"]
-          Resource = [aws_dynamodb_table.club_purchases.arn, "${aws_dynamodb_table.club_purchases.arn}/index/*"]
-        },
-        # Plans clubs are bought on (Platform › Plans; plans.py). DeleteItem:
-        # only a plan never bought (plans.delete).
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
-          Resource = aws_dynamodb_table.club_plans.arn
-        },
-        # Club website visits (visits.py): read the sites distribution's
-        # logs, write a row a club a day.
-        {
-          Effect    = "Allow"
-          Action    = ["s3:ListBucket"]
-          Resource  = aws_s3_bucket.logs.arn
-          Condition = { StringLike = { "s3:prefix" = ["sites/*"] } }
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["s3:GetObject"]
-          Resource = "${aws_s3_bucket.logs.arn}/sites/*"
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:PutItem", "dynamodb:Query"]
-          Resource = aws_dynamodb_table.site_visits.arn
-        },
-        # Add-ons clubs buy on top of their plan (Platform › Add-ons; addons.py). No DeleteItem.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"]
-          Resource = aws_dynamodb_table.club_addons.arn
-        },
-        # Discount codes for buying a club (Platform › Codes; codes.py). No DeleteItem.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"]
-          Resource = aws_dynamodb_table.club_codes.arn
-        },
-        # Who owns clubs (Platform › Clubs; entities.py). DeleteItem: only an
-        # entity with no clubs.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
-          Resource = aws_dynamodb_table.club_entities.arn
-        },
-        # Saving Club Info refreshes the live site ({{club.*}} tags).
-        local.invoke_publish_statement,
-        # Creates and deletes clubs, so it writes every club table.
-        {
-          Effect = "Allow"
-          Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
-          Resource = [
-            aws_dynamodb_table.sites.arn,
-            aws_dynamodb_table.slugs.arn,
-            aws_dynamodb_table.pages.arn,
-            aws_dynamodb_table.staff.arn,
-            aws_dynamodb_table.seasons.arn,
-            aws_dynamodb_table.teams.arn,
-            aws_dynamodb_table.news.arn,
-            aws_dynamodb_table.schedule.arn,
-            aws_dynamodb_table.published_pages.arn,
-            aws_dynamodb_table.players.arn,
-            aws_dynamodb_table.families.arn,
-            aws_dynamodb_table.locations.arn,
-            aws_dynamodb_table.albums.arn,
-            aws_dynamodb_table.sponsors.arn,
-            aws_dynamodb_table.family.arn,
-            "${aws_dynamodb_table.family.arn}/index/*",
-            aws_dynamodb_table.player_files.arn,
-            aws_dynamodb_table.file_log.arn,
-            aws_dynamodb_table.access_blocks.arn,
-            aws_dynamodb_table.programs.arn,
-            aws_dynamodb_table.registrations.arn,
-            aws_dynamodb_table.messages.arn,
-            aws_dynamodb_table.signups.arn,
-            aws_dynamodb_table.outbox.arn,
-            aws_dynamodb_table.people.arn,
-            aws_dynamodb_table.bill_schedules.arn,
-            aws_dynamodb_table.carts.arn,
-            aws_dynamodb_table.ledger.arn,
-            aws_dynamodb_table.payments.arn,
-            aws_dynamodb_table.discounts.arn,
-            aws_dynamodb_table.audit.arn,
-            aws_dynamodb_table.contact_prefs.arn,
-            aws_dynamodb_table.uploads.arn,
-          ]
-        },
-        # Club edits (Club Info, Website Style) are conditional updates of
-        # the site row, so a stale editor can't overwrite a newer save.
-        # Scan: the platform admins' list of every club.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:UpdateItem", "dynamodb:Scan"]
-          Resource = aws_dynamodb_table.sites.arn
-        },
-        # Scan: the platform admins' list of Club Managers.
-        {
-          Effect   = "Allow"
-          Action   = ["dynamodb:Scan"]
-          Resource = aws_dynamodb_table.staff.arn
-        },
-        # Deleting a club also removes every version of its player files.
-        {
-          Effect   = "Allow"
-          Action   = ["s3:ListBucketVersions"]
-          Resource = aws_s3_bucket.player_files.arn
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["s3:DeleteObjectVersion"]
-          Resource = "${aws_s3_bucket.player_files.arn}/files/*"
-        },
-        # Deleting a club archives its audit log first (archives/<site_id>/,
-        # outside files/, so the deletion can't remove it).
-        {
-          Effect   = "Allow"
-          Action   = ["s3:PutObject"]
-          Resource = "${aws_s3_bucket.player_files.arn}/archives/*"
-        },
-        # Deleting a club also removes its published files.
-        {
-          Effect   = "Allow"
-          Action   = ["s3:ListBucket"]
-          Resource = aws_s3_bucket.sites.arn
-        },
-        {
-          Effect   = "Allow"
-          Action   = ["s3:DeleteObject"]
-          Resource = "${aws_s3_bucket.sites.arn}/*"
-        },
-      ]
-    }
+    sites = local.sites_function
+
+    # Platform Admin: the /platform routes (api.tf), from platform-admin/backend
+    # and common/backend (function_sources), with the sites Lambda's settings.
+    platform = local.sites_function
 
     pages = {
       env = local.club_tables_env
@@ -1236,6 +1245,16 @@ locals {
   }
 }
 
+# Where a function's own .py files are, when not backend/functions/<key>: the
+# refactor's component folders (platform-admin/architecture.md), each with
+# common/backend beside it. A file name in two of them fails the plan
+# ("duplicate object key"), so one can't silently replace another.
+locals {
+  function_sources = {
+    platform = ["platform-admin/backend", "common/backend"]
+  }
+}
+
 # Each zip holds the function's .py files plus backend/common's, side by side
 # (handlers import `common`). Names in backend/common must not be reused in a
 # function's folder.
@@ -1247,7 +1266,11 @@ data "archive_file" "function_zip" {
   dynamic "source" {
     for_each = merge(
       { for f in fileset("${path.module}/../backend/common", "*.py") : f => "${path.module}/../backend/common/${f}" },
-      { for f in fileset("${path.module}/../backend/functions/${each.key}", "*.py") : f => "${path.module}/../backend/functions/${each.key}/${f}" },
+      { for pair in flatten([
+        for dir in lookup(local.function_sources, each.key, ["backend/functions/${each.key}"]) : [
+          for f in fileset("${path.module}/../${dir}", "*.py") : { name = f, path = "${path.module}/../${dir}/${f}" }
+        ]
+      ]) : pair.name => pair.path },
     )
     content {
       content  = file(source.value)

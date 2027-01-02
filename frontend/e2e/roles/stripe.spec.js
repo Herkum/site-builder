@@ -4,8 +4,8 @@
 // by `npm run e2e:login`).
 //
 // One payment a run: Stripe's page shows a CAPTCHA to automated browsers
-// that pay again soon after, so add-ons, plan changes and renewals (the same
-// Stripe code) are left to backend/tests (test_purchases).
+// that pay again soon after. Add-ons, plan changes and renewals use the same
+// Stripe code and have no Stripe test yet (payment-processing/architecture.md).
 //
 // Only in Stripe test mode: a purchase whose provider isn't Stripe with test
 // keys (`online.test_mode`, `online.hosted`) skips the file, so a live key

@@ -241,8 +241,10 @@ keeps the table in its box by shortening `.clip` text and row names;
   club (the club list's `stopped`) shows only a notice on Home (`StoppedClub`).
 - **Club Manager** workspace: Edit Access with `managerOnly` (the Admin role
   only) and My Staff Profile; Club Manager is never offered in Edit Access.
-- **Platform** (`Platform.jsx`, `#/platform`; a file per tab in `platform/`,
-  shared words in `platform/platform.js`): **Management** (a third of the
+- **Platform** (`platform-admin/frontend/Platform.jsx`, `#/platform`, since
+  2027-01-01; a file per tab beside it, shared words in its `platform.js`;
+  pieces other components use in `common/frontend`; the old
+  `src/components/platform/` stays, in step, until platform-admin/architecture.md's step 6): **Management** (a third of the
   width is **Pending tasks** and a **Summary**, `platform/Tasks.jsx`:
   purchases and clubs to approve, approved purchases not paid, domains not
   registered, organizations with no Club Manager, renewals due, take-downs;

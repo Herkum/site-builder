@@ -35,11 +35,11 @@ DOMAIN_WAYS = {"own_domain": ("connect", "either"), "register_domain": ("registe
 def empty():
     """No default prices configured."""
     return {
-        "base": None, **{k: None for k in FEATURES},
+        "base": None, **dict.fromkeys(FEATURES),
         **{k: {"per": per, "cents": None, "unlimited": None} for k, per in COUNTS.items()},
         "own_domain": None,
         "register_domain": None,
-        "integrations": {k: None for k in common.INTEGRATIONS},
+        "integrations": dict.fromkeys(common.INTEGRATIONS),
     }
 
 

@@ -609,30 +609,9 @@ def start(email, body, check_new):
         return common.json_response(400, {"error": "Buying a club isn't turned on."})
     if body.get("add_clubs") is not None or body.get("change_plan"):
         return (_start_more if body.get("add_clubs") is not None else _start_change)(email, body, offered)
-    if body.get("site_id"):
-        site_id = str(body["site_id"])
-        # The Staff row itself, not staff_member(): a stopped club lets no one
-        # in, but its Club Managers still renew it.
-        member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item")
-        ok = member and member.get("disabled") is not True and "club_manager" in common.staff_roles(member)
-        site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if ok else None
-        if not site:
-            return common.json_response(404, {"error": "not found"})
-        if site.get("subscription_canceled"):
-            return common.json_response(409, {"error": f"Team Manager canceled {site['name']}'s subscription. Reply to its email to ask about it."})
-        if not _payable(site):
-            return common.json_response(409, {"error": f"{site['name']} is already paid through {site['paid_through']}."})
-        what = {"kind": "year", "club": site["name"], "slug": site["slug"], "site_id": site_id}
-    else:
-        site = None
-        new, error = check_new(email, body)
-        if error:
-            return error
-        if db.slugs.get_item(Key={"slug": new["slug"]}).get("Item"):
-            return common.json_response(409, {"error": f"The address '{new['slug']}' is already taken."})
-        what = {"kind": "club", "club": new["name"], "slug": new["slug"], "timezone": new["timezone"], "site_id": str(uuid.uuid4()),
-                # Who it belongs to (an entity, made or found when it's paid).
-                "entity": entities.clean_named(body, email)}
+    site, what, error = _another_year(email, str(body["site_id"])) if body.get("site_id") else _new_club_what(email, body, check_new)
+    if error:
+        return error
     plan, error = _plan_for(body, offered, site)
     if error:
         return error
@@ -662,6 +641,35 @@ def start(email, body, check_new):
         return _ask_approval(row)
     db.club_purchases.put_item(Item=row)
     return common.json_response(201, {"purchase_id": row["purchase_id"], "url": provider().club_checkout_url(row["purchase_id"])})
+
+
+def _another_year(email, site_id):
+    """Another year of a club they're Club Manager of: (site, what, None), or
+    (None, None, error)."""
+    # The Staff row itself, not staff_member(): a stopped club lets no one
+    # in, but its Club Managers still renew it.
+    member = db.staff.get_item(Key={"site_id": site_id, "email": email}).get("Item")
+    ok = member and member.get("disabled") is not True and "club_manager" in common.staff_roles(member)
+    site = db.sites.get_item(Key={"site_id": site_id}).get("Item") if ok else None
+    if not site:
+        return None, None, common.json_response(404, {"error": "not found"})
+    if site.get("subscription_canceled"):
+        return None, None, common.json_response(409, {"error": f"Team Manager canceled {site['name']}'s subscription. Reply to its email to ask about it."})
+    if not _payable(site):
+        return None, None, common.json_response(409, {"error": f"{site['name']} is already paid through {site['paid_through']}."})
+    return site, {"kind": "year", "club": site["name"], "slug": site["slug"], "site_id": site_id}, None
+
+
+def _new_club_what(email, body, check_new):
+    """A new club: (None, what, None), or (None, None, error)."""
+    new, error = check_new(email, body)
+    if error:
+        return None, None, error
+    if db.slugs.get_item(Key={"slug": new["slug"]}).get("Item"):
+        return None, None, common.json_response(409, {"error": f"The address '{new['slug']}' is already taken."})
+    return None, {"kind": "club", "club": new["name"], "slug": new["slug"], "timezone": new["timezone"], "site_id": str(uuid.uuid4()),
+                  # Who it belongs to (an entity, made or found when it's paid).
+                  "entity": entities.clean_named(body, email)}, None
 
 
 def _clubs_wanted(body, plan):
@@ -1372,9 +1380,7 @@ def stripe_webhook(event, new_club):
     session = prov.session(obj["id"])  # as it is now
     if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         _record_stripe(row, session, new_club)
-    elif kind == "checkout.session.expired" and session.get("status") == "expired":
-        _session_ended(row, session["id"])
-    elif kind == "checkout.session.async_payment_failed":
+    elif (kind == "checkout.session.expired" and session.get("status") == "expired") or kind == "checkout.session.async_payment_failed":
         _session_ended(row, session["id"])
     return common.json_response(200, {"received": sent.get("id")})
 

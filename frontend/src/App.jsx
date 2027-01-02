@@ -11,7 +11,8 @@ import FamilyPortal from "./components/FamilyPortal.jsx";
 import MySponsorship from "./components/MySponsorship.jsx";
 import Scores from "./components/Scores.jsx";
 import MyClubs from "./components/MyClubs.jsx";
-import Platform from "./components/Platform.jsx";
+// Platform Admin, from its own folder (platform-admin/architecture.md, step 5).
+import Platform from "../../platform-admin/frontend/Platform.jsx";
 import Give from "./components/Give.jsx";
 import JoinClub from "./components/JoinClub.jsx";
 import Unsubscribe from "./components/Unsubscribe.jsx";

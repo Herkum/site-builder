@@ -10,6 +10,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 import test_handlers as th  # noqa: E402
 
 API_TF = os.path.join(os.path.dirname(__file__), "..", "..", "infra", "api.tf")
+# Routes moved to a component's Lambda whose old code is still there:
+# {old Lambda: (new Lambdas)}. Platform Admin's step 6 (platform-admin/architecture.md)
+# deletes the sites Lambda's /platform code and this entry.
+MOVED_FROM = {"sites": ("platform",)}
 
 
 def gateway_routes():
@@ -34,7 +38,9 @@ class RoutesTest(unittest.TestCase):
         self.assertGreater(len(routes), 20)
         for function, keys in routes.items():
             with self.subTest(function):
-                self.assertEqual(set(th.load_handler(function).api.routes), keys)
+                # Until they're removed (step 6), the old code keeps the routes moved away.
+                moved = set().union(*(routes.get(to, set()) for to in MOVED_FROM.get(function, ())))
+                self.assertEqual(set(th.load_handler(function).api.routes), keys | moved)
 
     def test_public_routes(self):
         """The only routes without a sign-in."""

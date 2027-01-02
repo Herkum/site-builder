@@ -500,22 +500,37 @@ def install_fakes():
     return tables, s3, lambda_client, mediaconvert
 
 
-def load_handler(name):
-    sys.path[:0] = [os.path.join(FUNCTIONS, name), COMMON]
+# Lambdas packed from the refactor's component folders (infra/lambda.tf
+# `function_sources`): their own folder, then the shared ones beside it.
+COMPONENTS = {
+    "platform": (os.path.join(ROOT, "platform-admin", "backend"), [os.path.join(ROOT, "common", "backend")]),
+}
+
+
+def load_handler(name, folder=None, shared=()):
+    """A Lambda's handler, from backend/functions/<name> (or its component
+    folder, COMPONENTS), or from `folder` with the `shared` folders beside
+    it, as its zip would hold them."""
+    if folder is None and name in COMPONENTS:
+        folder, shared = COMPONENTS[name]
+    folder = folder or os.path.join(FUNCTIONS, name)
+    paths = [folder, *shared, COMMON]
+    sys.path[:0] = paths
     # A fresh `common` for each handler, made against this test's fakes (it
     # keeps its tables once made), as each Lambda has its own.
     sys.modules.pop("common", None)
     sys.modules.pop("constants", None)
-    for extra in os.listdir(os.path.join(FUNCTIONS, name)):  # its other modules too (they import common)
-        if extra.endswith(".py") and extra != "handler.py":
-            sys.modules.pop(extra[:-3], None)
+    for where in (folder, *shared):  # its other modules too (they import common)
+        for extra in os.listdir(where):
+            if extra.endswith(".py") and extra != "handler.py":
+                sys.modules.pop(extra[:-3], None)
     try:
-        spec = importlib.util.spec_from_file_location(f"{name}_handler", os.path.join(FUNCTIONS, name, "handler.py"))
+        spec = importlib.util.spec_from_file_location(f"{name}_handler", os.path.join(folder, "handler.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
     finally:
-        del sys.path[:2]
+        del sys.path[:len(paths)]
 
 
 ALICE, BOB, CAROL = "alice@example.com", "bob@example.com", "carol@example.com"
