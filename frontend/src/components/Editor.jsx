@@ -105,7 +105,7 @@ const SCREENS = {
   profile: (p) => <StaffProfile club={p.club} setClub={p.setClub} myEmail={p.myEmail} />,
   signups: (p) => <Signups site={p.site} />,
   team_albums: (p) => <TeamAlbums site={p.site} />,
-  billing: (p) => <Billing club={p.club} canChange={has(p, "accounting")} />,
+  billing: (p) => <Billing club={p.club} />,
   tasks: (p) => <Tasks site={p.site} roles={p.roles} />,
   activity: (p) => <Activity site={p.site} />,
   parents: (p) => <ParentsSection club={p.club} setClub={p.setClub} />,

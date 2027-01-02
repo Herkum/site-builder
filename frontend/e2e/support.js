@@ -28,6 +28,7 @@ export const PEOPLE = {
   newParent: "e2e-newparent@example.com",
   teamManager: "e2e-teammanager@example.com",
   sponsor: "e2e-sponsor@example.com",
+  buyer: "e2e-buyer@example.com",  // buys a club through Stripe (stripe.spec.js)
 };
 
 // public/config.js (Local dev, frontend/CLAUDE.md): the API it talks to.
@@ -69,9 +70,13 @@ export async function tokenFor(email) {
   return token;
 }
 
-// The deployed API, as a test person. Returns { status, body }.
+// Stands for the impersonator (you, signed in by `npm run e2e:login`) in
+// api() and must(): for the Platform Admin calls a run needs.
+export const ME = "me";
+
+// The deployed API, as a test person (or ME). Returns { status, body }.
 export async function api(email, method, path, body) {
-  const { idToken } = await tokenFor(email);
+  const idToken = email === ME ? impersonatorToken() : (await tokenFor(email)).idToken;
   const response = await fetch(`${appConfig().apiBase}${path}`, {
     method,
     headers: { Authorization: `Bearer ${idToken}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },

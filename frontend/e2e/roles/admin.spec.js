@@ -96,10 +96,9 @@ test.describe("Admin", () => {
     await open("admin", "tasks");
     await expect(page).toHaveURL(/\/admin\/tasks$/);
   });
-  test("Billing is read-only for an Admin without Accounting", async ({ as, open, page }) => {
+  test("An Admin without Accounting changes Billing", async ({ as, open, page }) => {
     await as("admin");
     await open("admin", "billing");
-    await shows(page, "Read only: Billing changes are Accounting's");
-    await expect(page.getByRole("button", { name: "+ Bill" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "+ Bill" })).toBeVisible();
   });
 });

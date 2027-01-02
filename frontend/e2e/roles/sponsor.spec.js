@@ -1,6 +1,6 @@
 // Sponsor (docs/workflows/sponsor.md): buys a sponsorship, sends their
 // listing, message and events; an Admin approves each in Tasks.
-import { test, expect, homeToolLabels, shows } from "../fixtures.js";
+import { test, expect, homeToolLabels, payTestCard, shows } from "../fixtures.js";
 
 // Steps run in order: the purchase makes the Sponsor the rest use.
 test.describe.configure({ mode: "serial" });
@@ -12,8 +12,7 @@ test.describe("Sponsor", () => {
     await expect(page.getByRole("heading", { name: "Sponsor E2E Hoops" })).toBeVisible();
     await page.getByLabel("Business or family name").fill("E2E Corner Shop");
     await page.getByRole("button", { name: "Continue to payment" }).click();
-    await page.getByPlaceholder("4242 4242 4242 4242").fill("4242424242424242");
-    await page.getByRole("button", { name: /^Pay \$/ }).click();
+    await payTestCard(page);
     await expect(page.getByRole("heading", { name: "Thank you!" })).toBeVisible();
   });
 

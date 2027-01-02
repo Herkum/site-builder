@@ -19,7 +19,8 @@ and [the backend instructions](backend/CLAUDE.md) in `backend/`.
 
 ## Application URLs
 
-- [Editor](https://team-manager.us) and [Platform Admin sign-in](https://team-manager.us/admin/login)
+- [Company homepage](https://team-manager.us), [club sign-in](https://team-manager.us/login)
+  and [Platform Admin sign-in](https://team-manager.us/admin)
 - Clubs use `https://<slug>.team-manager.us/` or a [custom domain](docs/aws-and-deploy.md#custom-domains).
   The original `https://d32521faw7s6yt.cloudfront.net/<slug>/` links redirect to the club subdomain.
 - The former editor URL, `https://d3p9xzwzg80ozy.cloudfront.net`, redirects to the editor.

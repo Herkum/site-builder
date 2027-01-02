@@ -12,31 +12,33 @@ test.describe("Platform Admin", () => {
     await expect(page.getByText("E2E Hoops")).toHaveCount(0);
   });
 
-  test("02 its own sign-in, linked from the sign-in page", async ({ page }) => {
+  test("The public homepage links to a single club sign-in", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("link", { name: "Platform Admin sign-in" }).click();
-    await expect(page.getByRole("heading", { name: "Platform Admin sign-in" })).toBeVisible();
+    await page.getByRole("link", { name: "Sign-in", exact: true }).click();
+    await expect(page).toHaveURL(`${BASE}/login`);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Club Manager sign-in|Platform Admin sign-in/ })).toHaveCount(0);
   });
 
-  test("02 the Platform Admin sign-in is at /admin/login (and /admin/login/)", async ({ page }) => {
-    for (const path of ["/admin/login", "/admin/login/"]) {
+  test("02 Platform Admin bookmarks open /admin", async ({ page }) => {
+    for (const path of ["/admin", "/admin/", "/admin/login", "/admin/login/"]) {
       await page.goto(`${BASE}${path}`);
       await expect(page.getByRole("heading", { name: "Platform Admin sign-in" })).toBeVisible();
-      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      await expect(page).toHaveURL(`${BASE}/admin`);
     }
   });
 
-  test("02 www. and the old CloudFront address go to the domain, keeping #/...", async ({ page }) => {
+  test("02 www and old CloudFront links reach the right sign-in", async ({ page }) => {
     test.skip(!BASE.includes(DOMAIN), "only on the live domain");
-    await page.goto(`https://www.${DOMAIN}/admin/login`);
-    await expect(page).toHaveURL(`https://${DOMAIN}/admin/login`);
+    await page.goto(`https://www.${DOMAIN}/admin`);
+    await expect(page).toHaveURL(`https://${DOMAIN}/admin`);
     await page.goto("https://d3p9xzwzg80ozy.cloudfront.net/#/platform");
-    await expect(page).toHaveURL(`https://${DOMAIN}/#/platform`);
+    await expect(page).toHaveURL(`https://${DOMAIN}/admin`);
   });
 
-  test("02 signed in at /admin/login, someone not listed is turned away", async ({ as, page }) => {
+  test("02 signed in at /admin, someone not listed is turned away", async ({ as, page }) => {
     await as("admin");
-    await page.goto(`${BASE}/admin/login`);
+    await page.goto(`${BASE}/admin`);
     await expect(page.getByRole("heading", { name: "Not a Platform Admin" })).toBeVisible();
   });
 

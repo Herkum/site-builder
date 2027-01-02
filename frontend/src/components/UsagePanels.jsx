@@ -2,7 +2,7 @@ import { formatDate, spaceText } from "../common.js";
 
 // The club website's visits over the last 30 days (sites/visits.py, from the
 // sites distribution's logs): Club Info › Usage (Admins), the club page in My
-// Clubs (Club Managers) and Platform › Clubs (Platform Admins).
+// Clubs (Club Managers) and Platform › Management (Platform Admins).
 export function WebsiteVisits({ visits }) {
   if (!visits) return null;
   if (!visits.counted) {

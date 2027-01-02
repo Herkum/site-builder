@@ -22,6 +22,12 @@ variable "payment_provider" {
   default     = "mock"
 }
 
+variable "club_payment_provider" {
+  description = "Buying clubs: \"stripe\" (Stripe Checkout; keys in the stripe-keys parameter, stripe.tf), \"mock\", or \"\" (the same as payment_provider)."
+  type        = string
+  default     = ""
+}
+
 variable "email_test_to" {
   description = "Test mode for email (no SES yet): every email the Lambdas send goes to this one address through an SNS topic, whoever it was meant for. Set it in terraform.tfvars (gitignored); \"\" = emails are only logged. AWS emails it once to confirm the subscription."
   type        = string
@@ -71,7 +77,7 @@ variable "sites_zone" {
 }
 
 variable "app_domain" {
-  description = "The editor's domain, a Route 53 zone in this account (dns.tf): served there and at www., with the Platform Admin sign-in at /admin/login. Empty = the CloudFront address. Published sites stay on their own distribution (a different origin, architecture.md \"Two origins\")."
+  description = "The editor's domain, a Route 53 zone in this account (dns.tf): served there and at www., with the Platform Admin sign-in at /admin. Empty = the CloudFront address. Published sites stay on their own distribution (a different origin, architecture.md \"Two origins\")."
   type        = string
   default     = "team-manager.us"
 }

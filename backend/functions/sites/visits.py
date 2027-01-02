@@ -3,7 +3,7 @@ logs (CloudFront standard logging to LOGS_BUCKET, kept 30 days), counted once
 a day into SiteVisits, one row a club a UTC day: `views` (pages served),
 `visitors` (different devices: IP address and browser, never stored) and the
 most viewed `pages`. Each club's Sites row keeps its last 30 days (`visits`),
-for Platform › Clubs. Shown to Platform Admins, the club's Club Managers and
+for Platform › Management. Shown to Platform Admins, the club's Club Managers and
 its Admins. Clubs' own domains are on another distribution and not counted."""
 
 import gzip

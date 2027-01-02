@@ -5,7 +5,7 @@
 // Every staff and family invite goes to the test inbox (`email_test_to`,
 // infra/email.tf): about a dozen emails a run.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { PEOPLE as P, STATE_FILE, api, must } from "./support.js";
+import { ME, PEOPLE as P, STATE_FILE, api, must } from "./support.js";
 
 const iso = (date) => date.toISOString().slice(0, 10);
 
@@ -18,10 +18,23 @@ async function removeLeftovers() {
   }
 }
 
+// While bundles are on sale only Platform Admins and people given a free
+// set-up make clubs: you (a Platform Admin) give the test admin one, unless
+// an earlier run's is still unused. Each one emails the test inbox.
+async function freeSetUp() {
+  const { grants = [] } = await must(ME, "GET", "/platform/purchases");
+  if (!grants.some((g) => g.email === P.admin && g.status === "granted")) {
+    await must(ME, "POST", "/platform/grants", { email: P.admin });
+  }
+}
+
 export default async function globalSetup() {
   await removeLeftovers();
+  await freeSetUp();
   const slug = `e2e-${Date.now().toString(36)}`;
-  const made = await must(P.admin, "POST", "/sites", { name: "E2E Hoops", slug });
+  // Every club belongs to an organization: the same one each run (the test
+  // admin's own, found by name and type).
+  const made = await must(P.admin, "POST", "/sites", { name: "E2E Hoops", slug, entity: { name: "E2E Hoops LLC", kind: "business" } });
   const sid = made.site.site_id;
   const club = (path) => `/sites/${sid}${path}`;
 
@@ -88,7 +101,7 @@ export default async function globalSetup() {
   await must(P.admin, "PUT", club("/sponsor-tiers"), {
     levels: [{ name: "E2E Banner", price_cents: 50000, event_limit: 2, message_limit: 200 }],
   });
-  // Accounting records bills (Admins only read Billing).
+  // A bill, recorded by Accounting.
   const billing = await api(P.accounting, "POST", club("/billing"), {
     kind: "charge", family_id: lees.family_id, amount_cents: 5000, description: "Tournament", date: iso(now),
   });

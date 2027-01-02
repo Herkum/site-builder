@@ -15,9 +15,8 @@ api = common.Api(__name__)
 # - registration_review (admins, Club Managers, Accounting): pending registrations
 # - waitlist_spot (admins, Club Managers, Accounting): waitlisted while the program
 #   has room
-# - overdue (Accounting; Admins read Billing, decided 2026-12-26): families
-#   with an overdue balance
-# - refund (Accounting): paid at registration, then declined or
+# - overdue (admins, Accounting): families with an overdue balance
+# - refund (admins, Accounting): paid at registration, then declined or
 #   withdrawn, while the family still has credit on account
 # `?summary=1` returns only the count (Home's tile).
 MONEY = {"admin", "accounting"}
@@ -41,7 +40,7 @@ def _tasks(site, roles):
     # Accounting accepts, waitlists and declines too (decided 2026-12-26).
     if runs or "accounting" in roles:
         tasks += _registration_tasks(site_id, registrations, families, family_name)
-    if "accounting" in roles:  # the money tasks: Accounting acts on them
+    if money:  # the money tasks: Admins and Accounting act on them (decided 2027-01-01)
         tasks += _money_tasks(site_id, today, registrations, families, family_name)
     return sorted(tasks, key=lambda t: (ORDER[t["kind"]], t.get("at") or 0, t["title"].lower()))
 

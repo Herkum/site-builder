@@ -26,6 +26,11 @@ merge them or loosen the sandbox.
 
 ## Signing in
 
+The public homepage at `/` links to `/login` for Club Managers, staff and
+families. Platform Admins use `/admin`. Sign-in preserves club, registration
+and purchase links. Without a specific destination, club users open Home
+at `/#/` and Platform Admins signing in at `/admin` open Platform.
+
 Cognito handles email and password sign-in. Google, Microsoft and Amazon
 are optional. See the [provider setup guide](aws-and-deploy.md#sign-in-with-google-microsoft-or-amazon).
 
@@ -37,7 +42,7 @@ are optional. See the [provider setup guide](aws-and-deploy.md#sign-in-with-goog
    either Cognito tokens or tokens issued by the sign-in Lambda.
 3. Handlers use `common.caller_claims` and `common.caller_email` to read the
    authenticated identity. Three routes are public in `infra/api.tf`:
-   `POST /signin`, `POST /unsubscribe` and `GET /plans`.
+   `POST /signin`, `POST /unsubscribe`, `GET /plans` and `POST /stripe/webhook`.
 
 Club access follows the verified email address across sign-in methods.
 The app does not link provider accounts. It checks Google's `email_verified`
@@ -53,13 +58,12 @@ who can grant each role. Staff records use the club ID and verified email.
 field. See `backend/common/constants.py` for the list of staff roles.
 
 - **Admin** (`admin`) manages the club, staff, programs and fees. Admins
-  can view Billing. Changing it requires Accounting. The last Admin must
-  retain the role.
+  do everything, Billing included. The last Admin must retain the role.
 - **Club Manager** (`club_manager`) manages subscriptions, the organization's
   Club Managers and each club's Admins. Each Club Manager also holds the
   Admin role in every current and future club in the organization.
   Edit Access preserves both roles. Manage the Club Manager role through
-  My Clubs › Organizations or Platform › Entities.
+  My Clubs › Organizations or Platform › Management.
   For a record with only `club_manager`, `_manager_change` restricts staff
   changes to adding or removing Admin access or deleting an Admin-only
   record. Only `admin` belongs to `RUNS_CLUB`.
@@ -88,11 +92,10 @@ field. See `backend/common/constants.py` for the list of staff roles.
   messages Lambda adds them as `coach` + `team_manager`). Never creates
   teams, sets a team's name, season or division, or accepts, waitlists or
   declines registrations. `manages_team` in common.py.
-- **Accounting** (`accounting`): money. **Billing**, the only role that
-  changes it: **Admins read Billing** and change nothing there (the
-  billing Lambda answers 403 to any write without `accounting`; decided
-  2026-12-26), so an Admin who handles the money gives themselves
-  Accounting too. In Registration it
+- **Accounting** (`accounting`): **money only**, for someone who handles
+  the club's money without running the club. **Billing**: read and change
+  all of it, as Admins do (decided 2027-01-01; before, Admins only read
+  it). In Registration it
   **accepts, waitlists and declines** registrations and keeps notes
   (`_fees_only` in the registrations Lambda, `ACCOUNTING_FIELDS`;
   `canDecide` in RegistrationAdmin), and discount codes; it reads
@@ -443,9 +446,9 @@ GET or the publish Lambda.
   up to 10 MB, MP4/MOV up to 30 MB, played as uploaded (no conversion).
 - Uploads: presigned POST (an `a#` upload row, like message files), then
   `POST .../items/{item_id}` checks it (`head_object`) and adds it.
-- **Retention like team messages**: the daily cleanup deletes a team's
-  albums and files `RETENTION_DAYS` after its season ends, or when the team
-  is gone; uploads never added after a day.
+- **Kept until the club deletes them** (decided 2026-12-30): a team's
+  albums outlive its season (its messages don't); the daily cleanup deletes
+  them only when the team is gone, and uploads never added after a day.
 
 **Team photo**: a Team Parent uploads one in My Team (their own upload,
 `own_upload` in common.py); it waits in the team's `photo_pending` and goes
@@ -539,10 +542,16 @@ moves).
   don't count. IAM has no DeleteItem except club deletion.
 - Admins and Accounting see every family, totals (outstanding, overdue,
   received this month, credit), the activity list and a CSV export;
-  **only Accounting records or changes anything** (Admins read).
+  both record and change entries (decided 2027-01-01).
   Parents (the original parent, and contacts who are its Spouse, Mother or
   Father, of open families; `sees_statement`) see their own families'
   live entries without internal notes or who entered them.
+- **Never money given away** (decided 2026-12-30): a credit (staff, or a
+  code on bills) is at most what the family owes, so credits never make a
+  negative balance; a refund is at most the family's credit **and** what it
+  paid in (payments less refunds), so a credit is never paid out. Each
+  credit and refund takes the family's next `adj-<family>-<n>` entry id,
+  written only if new: two at once can't both use the same balance (409).
 - **Refunds** (`refund`: method, optional `registration_id`): money paid
   back, up to the family's credit; it reduces what was paid, so the
   balance goes back toward zero. Every entry has a printable **receipt**
@@ -610,6 +619,28 @@ flow:
 Staff see online payments as Card payments (void a test one like any
 other); the Billing screen says when payments are in test mode. Not yet:
 refunds through the provider, autopay.
+
+**Buying clubs through Stripe Checkout** (built 2027-01-01; Terraform
+`club_payment_provider` "stripe", env `CLUB_PAYMENT_PROVIDER`,
+`payments.club_provider`; Billing keeps `payment_provider`). The checkout page
+(`#/manager/pay/<id>`: summary, code) shows **Continue to payment**: `POST
+/purchases/{id}/pay` runs the same checks as a test card, holds a new club's
+address, and opens a hosted **Checkout Session** (`_stripe_checkout`: the
+request saved first, an idempotency key `club-<purchase>-<attempt>`, so a
+retry gets the same session; paying again while it's open reuses it). Stripe
+sends the buyer back to the same page. The purchase is paid when Stripe says
+so, whichever comes first: the signed webhook (`POST /stripe/webhook`, public,
+`StripeProvider.verify` on the raw body, then the session re-read from
+Stripe) or the page reading the session on return (`read`). `_record_stripe`
+checks the purchase id and total, then moves it `open` -> `paid` (conditional,
+with `stripe_payment` {session, payment_intent} and `last4`) and `_finish`es
+it, only once (`_claim_finish`: the webhook and the buyer's return land together). The checks made before the card page opened run again first (`_why_not`: it can be open for hours). Money Stripe took that the purchase can't accept (a wrong total, a check that fails, a purchase declined or already paid) is **refunded automatically**, once per session (`_refuse_stripe`, `stripe_refused`), and the buyer told why; Platform Admins are emailed only if that refund fails.
+An expired session gives the address back. Changing the code, or marking it
+paid by check or cash, closes an open session first. **Refunds** go through
+Stripe before they're recorded (`club-refund-<purchase>-<try>`), and only one Stripe accepted (succeeded or pending) is recorded; one that fails later (`charge.refund.updated`) emails Platform Admins. Keys:
+`/site-builder/stripe-keys` (`{"secret_key", "webhook_secret"}`, infra/stripe.tf,
+written only by `backend/scripts/set_stripe_keys.py`). No SDK: payments.py
+calls the REST API with urllib.
 
 ### Giving and the store (public site)
 
@@ -751,11 +782,40 @@ page; `Platform.jsx`; `GET
   `sync_club` makes a club's Club Managers exactly its entity's: when a club
   is made in it (buying, a bundle's club, `POST /sites`) or moved to it.
   Entities from before (no `managers`) take their clubs' Club Managers the
-  first time they're read (`ensure`; Platform › Clubs runs it for all). `GET
+  first time they're read (`ensure`; Platform › Management runs it for all). `GET
   /platform/clubs` still lists each club's `managers` from Staff.
+- **A club's settings by hand** (decided and built 2026-12-30; Platform ›
+  Management › a club › Settings; `sites/settings.py`, `PUT
+  /platform/clubs/{site_id}` `{action: "settings", changes, seen, reason,
+  confirm}`): its name, plan and limits, and `paid_through` (today to five
+  years on; never a past day, which would stop the club). Needs a reason and
+  the club's name typed out, and is refused (409) if the club changed since
+  it was opened (`seen`). Nothing is charged. A bundle's clubs share plan
+  and year, so those change on all of them, in one transaction (all or none). A later paid-through on a stopped club puts it back on as a renewal does (domains renew again, Admins emailed). Its Club Managers are emailed.
+  Lasts until the club renews.
+- **What Platform Admins did to a club** (`common.log_platform`; a club ›
+  History): every `PUT /platform/clubs/{site_id}`, with reason and old and
+  new values, in AuditLog partition `<site_id>#platform`. Printed to
+  CloudWatch first and not best effort. The club's Admins don't see it;
+  archived and deleted with the club.
+- **Platform › Log** (built 2026-12-31; `common.log_platform_wide`, `GET
+  /platform/log`, `platform/Log.jsx`): one AuditLog partition,
+  `PLATFORM_ALL` ("*#platform"), kept when a club is deleted. Every
+  `log_platform` line goes there too (with the club's name), and so do
+  decisions on purchases (`purchase_approve`, `_decline`, `_paid`,
+  `_refund`, with buyer, amount, bundle and reason; `_log` in purchases.py,
+  also in the club's History), organizations, their Club Managers,
+  bundles, default prices and discount codes. **Every email the sites
+  Lambda sends** is a line too (`common.Api(..., platform_emails=True)`:
+  `send_email` records subject, recipients (up to 50 and a count), the
+  club or purchase it's about, and who sent it: the caller, or the daily
+  job). Best effort for emails (sending never fails); not for actions.
+- **Refunds need the club's name typed out** as well as a reason
+  (`confirm`, checked by the Lambda; since 2026-12-30), and are in the
+  purchase's own window, not on its row.
 - **Entities** (built 2026-12-28; `sites/entities.py`, the ClubEntities
-  table, Platform › Entities): who owns clubs, a **business, school or
-  non-profit** by name (`ENTITY_KINDS`). Platform › Clubs is grouped by
+  table, Platform › Management): who owns clubs, a **business, school or
+  non-profit** by name (`ENTITY_KINDS`). Platform › Management is grouped by
   entity ("No entity" last); `PUT /platform/clubs/{site_id}` `{action:
   "entity", entity_id}` moves a club (**every club belongs to one**: "" is
   refused, and the entity needs a Club Manager), **its bundle's clubs with
@@ -776,7 +836,10 @@ page; `Platform.jsx`; `GET
   so the club can't be renewed and runs out (grace, stopped, deleted);
   `resume_subscription` allows renewing again.
 - **Purchases** (`GET /platform/purchases`): every club bought or renewed
-  (open checkouts left out) and the free set-ups. **Refund** (`PUT
+  (open checkouts left out) and the free set-ups. Platform › Management
+  shows them (no Purchases tab since 2026-12-31): Pending tasks, a new
+  club's unpaid purchase as a Pending row under its organization, and each
+  organization's and club's purchases. **Refund** (`PUT
   /platform/purchases/{purchase_id}` `{action: "refund", email, reason}`):
   recorded on the purchase (`refund`; with the mock provider no money
   moves), the buyer emailed, and the year it bought taken back when it's
@@ -793,14 +856,15 @@ page; `Platform.jsx`; `GET
 
 Clubs paying Team Manager (`sites/purchases.py`, `MyClubs.jsx`,
 `buying.js`), not the clubs' own money. **On while a plan is on sale**
-(Platform › Plans, below; prices live in the ClubPlans table, not
+(Platform › Bundles, below; prices live in the ClubPlans table, not
 Terraform, since 2026-12-28) and there's a payment provider. The editor
 reads what's for sale before it draws from **`GET /plans`** (sites Lambda,
 no sign-in, throttled: names, prices, limits; `loadOffer` in buying.js,
 main.jsx). With one on sale:
 
-- The sign-in page has **Buy a club** and **Club Manager sign-in**
-  (`#/manager`), instead of Register a new club. `POST /sites` answers 403,
+- The shared sign-in page offers **Buy a club** when plans are on sale.
+  Club Managers access **My Clubs** (`#/manager`) from the account menu.
+  `POST /sites` answers 403,
   except to platform admins and anyone given a free set-up. With none on sale,
   someone already on a club's staff creates one only if they're a Club
   Manager somewhere (only Club Managers create clubs).
@@ -808,11 +872,10 @@ main.jsx). With one on sale:
   when, and your payments with receipts. Anyone signed in can buy; only a
   club's Club Managers pay for another year, up to 60 days early, added to
   the end of the paid one.
-- **Plans** (Platform › Plans; `sites/plans.py`, the ClubPlans table;
+- **Plans** (Platform › Bundles; `sites/plans.py`, the ClubPlans table;
   built 2026-12-28): a name, yearly price, on sale or hidden, and what's
   included (`PLAN_LIMITS` in constants.py: `site_builder`, `families`,
-  `teams`, `store`, `albums`, `storage_gb`, `retention_days` for albums and
-  messages, `integrations`, none built yet; counts 0 = no limit; `clubs`,
+  `teams`, `store`, `albums`, `storage_gb`, `integrations`, none built yet; counts 0 = no limit; `clubs`,
   the bundle size, 1-50; `clubs_min`, its fewest when a range, 0 = fixed). Buyers see them in the order Platform Admins
   drag them into (`PUT /platform/plan-order`; new ones last). With plans
   on sale the buyer picks one (`plan_id`); renewing keeps the club's plan,
@@ -877,37 +940,81 @@ main.jsx). With one on sale:
   while a card payment is under way). **The club is made only once it's
   paid**, never at approval. `PUT /platform/purchases/{id}` `action`
   approve / decline / paid / refund. My Clubs lists `waiting` purchases.
-- **Discount codes** (Platform › Codes; `sites/codes.py`, the ClubCodes
-  table; built 2026-12-28): each is **for one email**, usable only
-  **between its first and last day** (both included, Pacific), typed at
-  checkout (`code` on `POST /purchases`, in the buy form and Renew). It
-  works on new clubs, renewals or both (`applies` both/club/year) and on
-  any plan or only some (`plan_ids`). Percent (1-99) or amount off the
-  plan's price, never below $1 (a free club is a Free set-up); `max_uses`
+- **On screen, plans are "bundles"** (since 2026-12-30): a plan is a
+  **preset bundle** (Platform › Bundles); the code, tables, routes and
+  emails still say plan.
+- **Default prices** (decided and built 2026-12-30; Platform › Default
+  prices, `sites/prices.py`, `PUT /platform/prices`; read with `GET
+  /platform/plans`): what each option costs one club for a year on its own:
+  club communications (the base every club pays), website, store, albums,
+  families and photo albums space (one price per fixed block, rounded up:
+  `COUNTS`, 25 families, 100 GB; never unlimited) and the club's own domain,
+  two yearly prices (`DOMAINS`, decided 2026-12-30): **Migrate domain name**
+  (`own_domain`: connect one the club owns; our Route 53 zone and CloudFront
+  tenant) and **Purchase domain name** (`register_domain`: one we register
+  through Route 53 Domains, its fee up to $30 included). A plan's
+  `own_domain` connect / register / either is priced from them. One
+  row in ClubPlans, `plan_id` `_prices`, never listed as a plan. Empty = no
+  price; 0 = free. **Baseline**: Bundles shows each bundle's price against
+  the sum (`baseline` in buying.js; × its clubs unless it's priced per
+  club; options with no price are named, not counted).
+- **Pick and choose** is always offered when clubs are sold. A Platform
+  Admin must approve each custom purchase or renewal before card payment
+  or recording a check or cash payment. Saved switches are ignored.
+  The buyer picks options with a default price for one
+  club (`POST /purchases` `{plan_id: "custom", custom: {options}}`). The
+  Lambda adds it up (`plans.custom_plan`, `prices.parts`; `priceParts` in
+  buying.js shows the same sum). The club's `plan` is `{plan_id: "custom",
+  name: "Custom", limits}`; renewing keeps its options at the prices then.
+  Album storage starts at 0 GB. Selecting storage enables albums and
+  charges for each 100 GB block. Unpriced families have no limit. Paid options allow sales
+  even with no preset bundle on sale.
+- **Limited bundles** (`max_sold`, 0 = no limit): each club, or group of
+  clubs bought together, takes one, once (`plans._taken`); renewing takes
+  none, a refund or an approval that ran out gives it back, and one
+  waiting for approval holds its place. Sold out: still shown to buyers,
+  and clubs on it still renew on it. Checked again before the card is
+  charged; two paying in the same second can still both get the last one.
+- **Disable / Enable** (Bundles, Discount codes): the same `PUT`
+  with only `{active}`.
+- **Discount codes** (Platform › Discount codes; `sites/codes.py`, the ClubCodes
+  table; built 2026-12-28): each is **for one email, or anyone** (no
+  `email`, since 2026-12-30: then `max_uses` can't be 0), usable only
+  **between its first and last day** (both included, Pacific), typed **once, on
+  the checkout page**, off the final bill (decided 2026-12-30; `POST
+  /purchases/{purchase_id}/code`, `apply_code`: swapped or taken off while
+  the checkout is open, off its `code_on` part, never add-ons taken along or
+  a domain name's fee; `code` on `POST /purchases` still works). It
+  works on new clubs, renewals, add-ons or all of them (`applies`
+  all/both/club/year/addon) and on any plan or add-on or only some
+  (`plan_ids`, with `custom` for pick and choose; `addon_ids`). Percent (1-100) or amount off the
+  price, never below $1 except 100% off (since 2026-12-30: no card is asked
+  for, its use is taken before it goes through, and the club gets a normal
+  plan and year, unlike a Free set-up); `max_uses`
   (default 1, 0 = no limit). The purchase keeps `discount` `{code, cents,
   list_cents}`; a use counts when it's paid (`codes.used`, in `_finish`),
   and a card isn't charged if another purchase used it up meanwhile.
   Someone else's code reads as unknown. A refund doesn't give the use back.
-- **Limits are enforced** (built 2026-12-28; `plan_has`, `plan_full`,
-  `active_teams` in common.py; `test_plan_limits.py`). Each refusal is a
+- **Limits are enforced** (built 2026-12-28; `plan_has`, `_family_capacity` in common.py; `test_plan_limits.py`). Each refusal is a
   403 naming the plan and "its Club Manager can move it to another plan in
   My Clubs":
   - `site_builder` off: no page creates or edits (pages Lambda), no
     Publish, no Website Style save (sites PUT `theme`). Club Info still
     saves.
-  - `teams`: teams POST stops at the limit, counting teams whose season
-    hasn't ended (or with no season).
-  - `families`: families POST and the **online join** stop at the limit;
-    a refused join emails the club's admins (each time; joins are already
-    throttled to 50 a club a day).
+  - All plans allow unlimited teams. Older team limits are ignored.
+  - `families` counts each approved family with current sign-in access and
+    at least one existing child once, across all teams. Pending online joins
+    are allowed at capacity. Approval, restoring access and adding a first
+    child use the same per-club lock and limit check as creating an active
+    family. Disabling access or removing the last child frees a place.
   - `store` off: `store_for_sale` is empty (nothing to buy in checkout, the
     cart or Give), published pages get no items (`_club_data`), and Club
     Info's store can't change.
   - `albums` off: no album creates or edits (albums Lambda) and no team
     albums or uploads to them; deleting still works, to clean up.
-  - `retention_days`: how long after a season ends its messages and team
-    albums are kept (messages Lambda `_keep_days`, the daily cleanup, and
-    club-wide inbox messages), else `RETENTION_DAYS` (90).
+  - Retention isn't a plan setting (taken off 2026-12-30): messages are
+    kept `RETENTION_DAYS` (90) after a season for every club, team albums
+    until the club deletes them; an older plan's `retention_days` is ignored.
   - `storage_gb`: album space, **website and team albums together**
     (decided 2026-12-28; `album_bytes` in common.py lists the club's files
     in both buckets: `uploads/<site>/albums/` and
@@ -929,7 +1036,7 @@ main.jsx). With one on sale:
 - **Moving to a smaller plan waits for a clean-up** (decided and built
   2026-12-28; `_too_big` in purchases.py, `plan_usage`/`over_plan` in
   common.py): renewing on another plan is refused (409 with `over`) while
-  the club has more **families, teams (seasons not over) or album space**
+  the club has more **families or album space**
   than it allows; a feature the plan leaves out (website, store, albums)
   just stops, since deleting still works. Re-checked before the card is
   charged (not charged), at approval and when marked paid. The refusal
@@ -981,19 +1088,41 @@ main.jsx). With one on sale:
   re-renders the club's pages. A club never published gets just its home
   page (`offline_written`). Not while taken down or stopped. Admins and Web
   Builders are emailed. Addresses S3 doesn't have still 404.
-- **Add-ons** (decided and built 2026-12-29; Platform › Add-ons,
-  `sites/addons.py`, the ClubAddons table): fixed extras on top of a plan, a
-  yearly price and what each adds (`ADDON_ADDS`: GB of album space,
-  families, teams; `approval` as for plans). A paid club's Club Managers buy
-  one (`POST /purchases` `{site_id, addon_id, quantity}`, kind `addon`, 1-20)
-  for the rest of the year (price × quantity × days left / 365, at least $1;
-  no codes; re-checked that the year hasn't moved when paid). The club keeps
-  it in Sites `addons` (keyed by the purchase: `{addon_id, name, adds,
-  quantity, through}`); `common.plan_limits` adds the live ones (`through`
-  covering `paid_through`) to the plan's limits, never to one with no limit
-  (`with_addons`; the too-big check too). **Renewing takes them along** at
-  today's price while still sold (the purchase's `addons` lines, extended
-  when paid); one not sold any more ends with its year. A refund takes it off.
+- **Extra items** (decided and built 2026-12-30; they replace Platform ›
+  Add-ons; `sites/addons.py`): a paid club's Club Managers add single items
+  on top of their plan, **priced from Default prices** (nothing to set up by
+  hand): Website, Store, 25 more families, 100 GB more photo album space
+  (brings the albums too), Migrate domain name and Purchase domain name
+  (each turns on its way; both = `own_domain` "either", `domain_with`).
+  **Purchase domain name is always listed** (decided 2026-12-30): the buyer
+  searches a name (`POST /manager/clubs/{site_id}/domain/search`,
+  `domain_buy.quote`: the name at .com, .org and .net, then up to 10 similar
+  free names from Route 53's suggestions, `_suggestions`), picks a free one, owned by the club's organization (its name and type;
+  Club Info's email, where the registrar's confirmation goes, and phone;
+  Club Info's address; the buyer, from their staff profile, as the contact
+  person Route 53 requires; `_domain_for`); it costs Route 53's yearly fee for that name
+  (`for_sale`) plus the item's default price, if any, for the rest of the year
+  (a code works only on that part). Paying registers it (`_register_bought`);
+  if that fails, the purchase keeps `domain_error` and Platform Admins are
+  emailed to refund it. Renewing takes the name's fee along (`domain_cents`).
+  **A registered domain renews only while its club does** (decided
+  2026-12-30; `domain_buy.set_renewing`): stopping the club turns Route 53's
+  auto-renew off (the stopped email says so), renewing it turns it back on,
+  and deleting the club leaves it off.
+  Each is `addon_id` `item-<option>`; an option with no default price, or a
+  free one, isn't sold; never waits for approval. Bought with `POST
+  /purchases` `{site_id, addon_id, quantity}` (kind `addon`, 1-20; features
+  once) for the rest of the year (price × quantity × days left / 365, at
+  least $1; less a code that works on extra items; re-checked that the year
+  hasn't moved when paid). The club keeps it in Sites `addons` (keyed by the
+  purchase: `{addon_id, name, adds, quantity, through}`); `common.plan_limits`
+  adds the live ones (`through` covering `paid_through`) to the plan's
+  limits, never to one with no limit (`with_addons`; the too-big check too).
+  **Renewing takes them along** at the default price then, except those the
+  plan renewed on already covers (`addons.helps`); one no longer priced ends
+  with its year, as do add-ons bought before (ClubAddons rows; their
+  benefits stay until then, retired team ones excepted). A refund takes it
+  off. `GET /platform/addons` lists the items, for discount codes.
 - **Website visits** (decided and built 2026-12-29; `sites/visits.py`): the
   sites distribution's access logs (CloudFront standard logging to the private
   logs bucket, `infra/s3_logs.tf`, deleted after 30 days: they hold visitors'
@@ -1003,7 +1132,7 @@ main.jsx). With one on sale:
   CSS or photos), `visitors` (devices: IP and browser hashed in memory, never
   stored) and the top 10 `pages`. The club's Sites row keeps its 30-day
   totals (`visits` {views, visitors, through}). Shown to **Platform Admins**
-  (Platform › Clubs' Visits column and a club's detail), the club's **Club
+  (Platform › Management' Visits column and a club's detail), the club's **Club
   Managers** (its page in My Clubs) and its **Admins** (Club Info › Usage,
   `GET .../usage`, with the album space: totals and album by album). Clubs'
   own domains (the club-domains distribution) aren't counted yet. The privacy
@@ -1016,7 +1145,7 @@ main.jsx). With one on sale:
   album space in S3 for each club with a storage limit, so it gets slower
   with many clubs (a stored count would fix that).
 - **Only Platform Admins move a club to another organization** (Platform ›
-  Clubs, `action` "entity"; decided 2026-12-29): never its Club Managers.
+  Management, `action` "entity"; decided 2026-12-29): never its Club Managers.
 - **When a year ends** (`subscription_state` in common.py; decided
   2026-12-26): for `GRACE_DAYS` (30) everything keeps working ("grace";
   Renew email once). Then the club is **stopped** (`club_stopped`):
@@ -1048,8 +1177,8 @@ dismiss. Each kind only for roles that can act on it:
 | Sponsor posts to approve | a Sponsors row's `listing_pending`, `message_pending`, or an event `pending` (a Sponsor's); Approve or Reject right there | admin |
 | Registrations to review | `status` pending (flags a family not approved yet) | admin, accounting |
 | Waitlisted with room | waitlisted while the program (and division) is under capacity (or has none) | admin, accounting |
-| Refunds to decide | a payment made at registration, then declined/withdrawn, while the family has credit | accounting |
-| Overdue balances | `statement` overdue > 0 (common.py) | accounting |
+| Refunds to decide | a payment made at registration, then declined/withdrawn, while the family has credit | admin, accounting |
+| Overdue balances | `statement` overdue > 0 (common.py) | admin, accounting |
 
 A new kind: add it to `_tasks` (role-gated) and `GROUPS` in Tasks.jsx.
 
@@ -1449,7 +1578,8 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
   website, still the club's.
 - **ClubPlans** - `plan_id` (12 hex). `name`, `description`, `starts`/`ends`, `price_cents`
   (yearly), `active`, `approval` (purchases wait for a Platform Admin), `order`, `limits`
-  (`PLAN_LIMITS` keys), created/updated at/by. Platform-wide, no club.
+  (`PLAN_LIMITS` keys), `max_sold`, created/updated at/by. Platform-wide, no club. The row
+  `_prices` is the default prices (prices.py), not a plan.
 - **ClubEntities** - `entity_id` (12 hex). `name`, `kind`
   business/school/nonprofit, `note`, `managers` (its Club Managers, up to
   20: `{email, name, added_at, added_by}`; unset = from before, filled from
@@ -1458,12 +1588,11 @@ Dates are `YYYY-MM-DD` strings (compare as strings); timestamps epoch ms.
 - **SiteVisits** - `site_id` + `day` (UTC `YYYY-MM-DD`). `views`, `visitors`,
   `pages` {path: views} (top 10), `expires` (TTL, about 13 months). Written
   by the daily `visits_daily`.
-- **ClubAddons** - `addon_id` (12 hex). `name`, `description`, `price_cents`
-  (yearly), `active`, `approval`, `adds` (`ADDON_ADDS` keys), created/updated
-  at/by. Platform-wide; turned off, never deleted. Clubs keep a copy (Sites
-  `addons`).
-- **ClubCodes** - `code` (uppercase). `email`, `kind` percent/amount,
-  `percent` or `amount_cents`, `starts`/`ends`, `applies`, `plan_ids` ([] =
+- **ClubAddons** - `addon_id` (12 hex): add-ons from before extra items
+  (2026-12-30), no longer read or sold; clubs keep their copies (Sites
+  `addons`) until their year ends.
+- **ClubCodes** - `code` (uppercase). `email` ("" = anyone), `kind` percent/amount,
+  `percent` or `amount_cents`, `starts`/`ends`, `applies`, `plan_ids` and `addon_ids` ([] =
   any), `max_uses`, `uses`, `active`, `note`, created/updated at/by.
   Platform-wide; turned off, never deleted.
 
@@ -1481,7 +1610,7 @@ EventBridge invokes the media Lambda directly.
 | Route | Lambda | Who |
 | --- | --- | --- |
 | `GET/POST /sites` | sites | signed-in users can list their clubs with `roles` and `family_roles`. Creation depends on eligibility, plans and account limits |
-| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
+| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../code`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
 | `GET /platform/clubs`, `GET/PUT /platform/clubs/{site_id}` | sites | platform admins (approve, take down, restore, cancel or resume a subscription, entity; GET one: its purchases and codes) |
 | `POST /platform/entities`, `PUT/DELETE /platform/entities/{entity_id}` | sites | platform admins (who owns clubs) |
 | `POST /platform/entities/{entity_id}/managers`, `DELETE .../managers/{email}` | sites | platform admins (an entity's Club Managers: Club Manager and Admin of all its clubs) |
@@ -1489,10 +1618,12 @@ EventBridge invokes the media Lambda directly.
 | `GET /platform/purchases`, `PUT /platform/purchases/{purchase_id}`, `POST /platform/grants` | sites | platform admins (every purchase, refunds, free set-ups) |
 | `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | sites | platform admins (the plans clubs buy, and their order) |
 | `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
+| `POST /stripe/webhook` | sites | Stripe, no sign-in (its signature is checked): club purchases paid or expired |
+| `PUT /platform/prices` | sites | platform admins (default prices) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | sites | platform admins (discount codes for buying a club) |
 | `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | sites | platform admins (add-ons clubs buy on top of their plan) |
 | `GET .../usage` | sites | admin (Club Info › Usage: the website's visits, the album space by album) |
-| `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website` | sites | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
+| `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website`, `POST /manager/clubs/{site_id}/domain/search` | sites | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
 | `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, Team Manager (look only); DELETE admin |
 | `PUT/DELETE .../domain`, `POST .../domain/check` | sites | admin (the website on a domain the club owns; domains.py) |
 | `POST .../domain/search`, `POST .../domain/register` | sites | admin (a domain we register for the club; domain_buy.py) |

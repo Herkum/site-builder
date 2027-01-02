@@ -254,14 +254,41 @@ def live_addons(site):
     return [a for a in found.values() if isinstance(a, dict) and str(a.get("through") or "") >= through]
 
 
+def current_limits(limits):
+    """Keep only supported fields from older plan snapshots."""
+    return {k: v for k, v in limits.items() if k in PLAN_LIMITS}
+
+
+def domain_with(current, adds):
+    """A plan's own_domain with an add-on's: Migrate domain name (own_domain)
+    lets it connect one, Purchase domain name (register_domain) register one;
+    both make "either"."""
+    current = current or ""
+    connect = current in ("connect", "either") or bool(adds.get("own_domain"))
+    register = current in ("register", "either") or bool(adds.get("register_domain"))
+    return "either" if connect and register else "connect" if connect else "register" if register else ""
+
+
 def with_addons(limits, site):
-    """`limits` (a plan's) plus what the club's live add-ons add. A count of
-    0 is already no limit, so nothing is added to it."""
-    out = dict(limits)
-    for addon in live_addons(site):
+    """`limits` (a plan's) plus what the club's live add-ons add: features the
+    plan leaves out (ADDON_FEATURES), then counts. A count of 0 is already no
+    limit, so nothing is added to it, except album space that starts from
+    none because an add-on brought the albums."""
+    out, live = current_limits(limits), live_addons(site)
+    from_none = set()
+    for addon in live:
+        adds = addon.get("adds") or {}
+        for what in ("site_builder", "store", "albums"):
+            if adds.get(what) and not out.get(what, True):
+                out[what] = True
+                if what == "albums":
+                    out["storage_gb"] = 0
+                    from_none.add("storage_gb")
+        out["own_domain"] = domain_with(out.get("own_domain"), adds)
+    for addon in live:
         for what, n in (addon.get("adds") or {}).items():
-            if what in ADDON_ADDS and int(out.get(what) or 0):
-                out[what] = int(out[what]) + int(n) * int(addon.get("quantity") or 1)
+            if what in ADDON_ADDS and (int(out.get(what) or 0) or what in from_none):
+                out[what] = int(out.get(what) or 0) + int(n) * int(addon.get("quantity") or 1)
     return out
 
 
@@ -270,11 +297,17 @@ def plan_limits(site):
     add-ons. No plan: no limits (clubs from before plans, free set-ups)."""
     stored = (site or {}).get("plan") or {}
     limits = stored.get("limits") if isinstance(stored, dict) else None
-    return with_addons({**PLAN_LIMITS, **{k: v for k, v in (limits or {}).items() if k in PLAN_LIMITS}}, site)
+    return with_addons({**PLAN_LIMITS, **(limits or {})}, site)
+
+
+def shown_plan(site):
+    """The club's plan as its screens read it: the limits with its add-ons
+    (planAllows in buying.js). None: no plan."""
+    plan = (site or {}).get("plan")
+    return {**plan, "limits": plan_limits(site)} if isinstance(plan, dict) else plan
 
 
 PLAN_FEATURES = {"site_builder": "a website (Web Builder)", "store": "the Store", "albums": "Photo Albums"}
-PLAN_COUNTS = {"teams": "teams", "families": "families"}
 CHANGE_PLAN = "Its Club Manager can move it to another plan in My Clubs."
 
 
@@ -285,13 +318,22 @@ def plan_has(site, feature):
         raise Forbidden(f"{site.get('name') or 'This club'}'s plan doesn't include {PLAN_FEATURES[feature]}. {CHANGE_PLAN}")
 
 
-def plan_full(site, what, count):
-    """The error when the club already has as many `what` (PLAN_COUNTS) as
-    its plan allows, else "". 0 = no limit."""
-    limit = int(plan_limits(site)[what] or 0)
-    if limit and count >= limit:
-        return f"{site.get('name') or 'This club'}'s plan allows {limit:,} {PLAN_COUNTS[what]}, and it has {count:,}. {CHANGE_PLAN}"
-    return ""
+def _club_player_ids(sid):
+    # Deleting a player can leave a stale link on the family.
+    return {p["player_id"] for p in query_all(db.players, sid, ProjectionExpression="player_id", ConsistentRead=True)}
+
+
+def _counts_for_plan(family, today, players):
+    return family_open(family, today) and not players.isdisjoint(family_players(family))
+
+
+def _family_count(sid, today, players):
+    if not players:
+        return 0
+    families = query_all(db.families, sid, ConsistentRead=True,
+                         ProjectionExpression="approval, sign_in, access_until, player_ids, #kids",
+                         ExpressionAttributeNames={"#kids": "children"})
+    return sum(_counts_for_plan(f, today, players) for f in families)
 
 
 GB = 1024 ** 3
@@ -378,7 +420,7 @@ def album_space_full(site, s3):
             "to move it to a bigger plan in My Clubs.")
 
 
-OVER_LABELS = {"families": "families", "teams": "teams (seasons not over yet)", "storage_gb": "GB of album photos and videos"}
+OVER_LABELS = {"families": "families", "storage_gb": "GB of album photos and videos"}
 
 
 def needs_storage(*limits):
@@ -387,10 +429,9 @@ def needs_storage(*limits):
 
 
 def plan_usage(site, s3=None):
-    """What the club uses of what plans count: families, teams whose season
-    isn't over, and (with `s3`) album space in GB."""
+    """Family count and, when requested, album storage usage."""
     sid = site["site_id"]
-    usage = {"families": len(query_all(db.families, sid)), "teams": len(active_teams(sid, club_today(site)))}
+    usage = {"families": _family_count(sid, club_today(site), _club_player_ids(sid))}
     if s3 is not None:
         usage["storage_bytes"] = album_bytes(sid, s3)
         usage["storage_gb"] = round(usage["storage_bytes"] / GB, 2)
@@ -402,7 +443,7 @@ def over_plan(limits, usage):
     limit}]. Only counts block a smaller plan; a feature it leaves out just
     stops (deleting still works)."""
     out = []
-    for what in ("families", "teams", "storage_gb"):
+    for what in OVER_LABELS:
         limit = int(limits.get(what) or 0)
         if what == "storage_gb" and not limits.get("albums", True):
             continue  # no albums at all: nothing to fit
@@ -416,7 +457,7 @@ def usage_levels(limits, usage):
     used, limit, level}], level "" (fine or no limit), "near" (USAGE_NEAR of
     it or more) or "full" (all of it). My Clubs and Home's Needs you."""
     out = []
-    for what in ("families", "teams", "storage_gb"):
+    for what in OVER_LABELS:
         if what not in usage or (what == "storage_gb" and not limits.get("albums", True)):
             continue
         limit, used = int(limits.get(what) or 0), usage[what]
@@ -432,13 +473,6 @@ def over_text(name, over):
     """"Too big for Basic: 40 families (it allows 25), …"."""
     parts = [f"{o['used']:,} {o['label']} (it allows {o['limit']:,})" for o in over]
     return f"The club has more than the {name} plan allows: {'; '.join(parts)}."
-
-
-def active_teams(site_id, today):
-    """Teams counted against the plan: those whose season hasn't ended
-    (or that have no season)."""
-    ended = {s["season_id"] for s in query_all(db.seasons, site_id) if valid_date(s.get("end_date") or "") and s["end_date"] < today}
-    return [t for t in query_all(db.teams, site_id) if t.get("season_id") not in ended]
 
 
 def club_stopped(site):
@@ -939,13 +973,48 @@ def sync_person(dynamodb, player, actor):
     return changed
 
 
+@contextmanager
+def _family_capacity(family, original, children):
+    """Serialize additions to a capped club through the family transaction."""
+    linked = set(family_players(family))
+    if not linked or family_pending(family) or family.get("sign_in") == "off":
+        yield
+        return
+    sid = family["site_id"]
+    site = db.sites.get_item(Key={"site_id": sid}, ConsistentRead=True).get("Item") or {}
+    today = club_today(site)
+    limit = int(plan_limits(site)["families"] or 0)
+    if not limit or not family_open(family, today):
+        yield
+        return
+    if family_open(original, today) and linked.issubset(family_players(original)):
+        yield
+        return
+    try:
+        with club_lock(db.sites, sid, "family_limit_lock"):
+            players = _club_player_ids(sid)
+            # A newly created child won't be visible until this transaction commits.
+            has_child = not players.isdisjoint(linked) or any(child["player_id"] in linked for child, *_ in children)
+            if has_child and not _counts_for_plan(original, today, players):
+                if _family_count(sid, today, players) >= limit:
+                    unit = "family" if limit == 1 else "families"
+                    raise Forbidden(f"This club has reached its plan limit of {limit:,} active {unit}. Contact the Club Manager.")
+            yield
+    except ClubBusy:
+        raise Conflict("Another family is being saved. Please try again.") from None
+
+
 def save_family(dynamodb, family, before, after, *, actor, original=None, delete=False, children=(), team_actions=()):
     """Save all edits from one family form, including links and activity, together."""
     actions = _linked_actions("FAMILIES_TABLE_NAME", "family_id", family, before, after, delete, actor, original)
     for player, old, new, prior in children:
         actions.extend(_linked_actions("PLAYERS_TABLE_NAME", "player_id", player, old, new, False, actor, prior))
     actions.extend(team_actions)
-    return _commit_links(dynamodb, actions, "Family or team assignments changed. Reload and try again.")
+    conflict = "Family or team assignments changed. Reload and try again."
+    if delete:
+        return _commit_links(dynamodb, actions, conflict)
+    with _family_capacity(family, original or {}, children):
+        return _commit_links(dynamodb, actions, conflict)
 
 
 def _linked_actions(table_env, id_field, row, before, after, delete, actor, original):
@@ -1176,12 +1245,14 @@ def _publish(subject, message):
         return False
 
 
-def send_email(to, subject, body, *, site=None, optional=False, kind="updates"):
+def send_email(to, subject, body, *, site=None, optional=False, kind="updates", about=None):
     """Sends an email to the addresses in `to` (in test mode: the test
     inbox). `optional`: not about the person's own account, so opted-out
     addresses are skipped and each copy carries an unsubscribe link; `kind`
     "chat" (conversations) and "remind" (reminders) go only to
     addresses that asked for them.
+    `about` {site_id, club, purchase_id}: what it's about, for Platform ›
+    Log when `site` isn't given (a purchase's emails carry no club footer).
     Returns how many addresses it went to."""
     recipients = sorted({str(e).strip().lower() for e in (to or []) if str(e or "").strip()})
     site_id = (site or {}).get("site_id")
@@ -1194,6 +1265,7 @@ def send_email(to, subject, body, *, site=None, optional=False, kind="updates"):
     # SNS subjects: printable ASCII, no newlines, up to 100 characters.
     clean = re.sub(r"[^\x20-\x7e]", "", " ".join(str(subject).split()))[:100] or "Team Manager"
     text = body.strip() + _footer(site)
+    _log_email(clean, recipients, site or about, optional, (about or {}).get("purchase_id", ""))
     if not optional:
         _publish(clean, f"[Test mode] Meant for: {', '.join(recipients)}\n\n{text}\n")
         return len(recipients)
@@ -1298,6 +1370,71 @@ def log_roles(site_id, email, before, after, actor, how="", access=""):
             "how": how, **({"access": access} if access else {})})
     except Exception as e:  # noqa: BLE001 - never fails the change itself
         print(f"role log failed for {site_id}: {e!r}")
+
+
+def same_name(typed, name):
+    """A name typed to confirm something: spaces and capitals don't matter."""
+    said = " ".join(str(typed or "").split()).lower()
+    return bool(said) and said == " ".join(str(name or "").split()).lower()
+
+
+def log_platform(site_id, actor, action, reason="", changes=(), club="", **about):
+    """What a Platform Admin did to a club: an AuditLog row in its
+    PLATFORM_LOG partition, with `changes` [{what, before, after}], and the
+    same line in Platform › Log (log_platform_wide; `club` its name there,
+    `about` more for that line: purchase_id, buyer, kind). Unlike the other
+    logs it isn't best effort: printed first, so CloudWatch has it even if
+    the row can't be written, and a failed write is raised."""
+    now = datetime.now(timezone.utc)
+    row = {"site_id": site_id + PLATFORM_LOG, "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
+           "at": int(now.timestamp() * 1000), "actor": actor or "", "action": action, "reason": reason, "changes": list(changes)}
+    print(json.dumps({"platform_log": row}, default=str))
+    if os.environ.get("AUDIT_TABLE_NAME"):
+        db.audit.put_item(Item=row)
+    log_platform_wide(action, actor, reason, changes, site_id=site_id, club=club, **about)
+
+
+def log_platform_wide(action, actor="", reason="", changes=(), *, site_id="", club="", **about):
+    """A line in Platform › Log (PLATFORM_ALL): a Platform Admin's action, or
+    "email" (send_email from the sites Lambda). Printed first, then written;
+    a failed write is raised, like log_platform."""
+    now = datetime.now(timezone.utc)
+    row = {"site_id": PLATFORM_ALL, "log_id": f"{now.isoformat(timespec='milliseconds')}#{uuid.uuid4().hex[:8]}",
+           "at": int(now.timestamp() * 1000), "actor": actor or "", "action": action, "reason": reason or "", "changes": list(changes),
+           "club_site_id": site_id or "", "club": club or "", **{k: v for k, v in about.items() if v not in (None, "", [], {})}}
+    print(json.dumps({"platform_log_wide": row}, default=str))
+    if os.environ.get("AUDIT_TABLE_NAME"):
+        db.audit.put_item(Item=row)
+    return row
+
+
+def platform_log(before="", limit=PLATFORM_LOG_PAGE):
+    """Platform › Log, newest first, a page at a time (`before`: the last
+    log_id of the page before). `next`: where the next page starts."""
+    kwargs = {"KeyConditionExpression": Key("site_id").eq(PLATFORM_ALL), "ScanIndexForward": False, "Limit": int(limit)}
+    if before:
+        kwargs["ExclusiveStartKey"] = {"site_id": PLATFORM_ALL, "log_id": str(before)}
+    page = db.audit.query(**kwargs)
+    rows = [{k: v for k, v in r.items() if k != "site_id"} for r in page.get("Items", [])]
+    return {"log": rows, "next": (page.get("LastEvaluatedKey") or {}).get("log_id", "")}
+
+
+# Who the running Lambda acts for, so each email it sends can say (Api sets
+# it each time it's called): the caller's email, or the scheduled job's name.
+# Only an Api made with platform_emails=True (the sites Lambda) logs emails.
+_EMAILS = {"on": False, "actor": "", "job": ""}
+
+
+def _log_email(subject, recipients, site, optional, purchase_id=""):
+    if not _EMAILS["on"]:
+        return
+    site = site or {}
+    try:
+        log_platform_wide("email", _EMAILS["actor"], site_id=site.get("site_id", ""), club=site.get("name") or site.get("club", ""),
+                          subject=subject, to=recipients[:50], count=len(recipients), job=_EMAILS["job"], optional=bool(optional),
+                          purchase_id=purchase_id)
+    except Exception as e:  # sending never fails the save; the line is printed
+        print(json.dumps({"platform_log_email_failed": str(e)}))
 
 
 def club_staff_emails(site_id, roles):
@@ -1441,8 +1578,10 @@ def staff(*roles, error=None):
 
 
 class Api:
-    def __init__(self, module):
-        self.module, self.routes, self.jobs = module, {}, {}
+    def __init__(self, module, *, platform_emails=False):
+        """`platform_emails`: every email this Lambda sends goes in
+        Platform › Log (the sites Lambda)."""
+        self.module, self.routes, self.jobs, self.platform_emails = module, {}, {}, platform_emails
 
     def route(self, key, *, who):
         def add(fn):
@@ -1459,11 +1598,14 @@ class Api:
         return add
 
     def __call__(self, event, context):
+        _EMAILS.update(on=self.platform_emails, actor="", job="")
         if "requestContext" not in event:  # a direct invoke: only IAM principals
             for name, (fn, payload) in self.jobs.items():
                 if event.get(name) is True or (payload and event.get(name) is not None):
+                    _EMAILS["job"] = name
                     return fn(event)
             return json_response(400, {"error": "unsupported request"})
+        _EMAILS["actor"] = caller_email(event) or ""
         return _logged(event, self._answer(Request(event)), self.module)
 
     def _answer(self, req):

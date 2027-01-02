@@ -18,12 +18,14 @@ from botocore.exceptions import ClientError
 
 import common
 import domains
+import entities
 from common import db
 
 # Plain, cheap endings. .us needs extra legal details (nexus); premium
 # names Route 53 won't sell. Never more than this a year, to register or renew.
 TLDS = ("com", "org", "net")
 MAX_PRICE_USD = 30
+SUGGESTIONS = 10  # similar free names offered beside the exact ones
 LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 # CloudFront's hosted zone, for an alias record (the bare domain can't be a CNAME).
 CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2"
@@ -66,7 +68,13 @@ def _label(value):
 def search(site, body):
     """Which of the name's endings are free, with their yearly price."""
     domains.can_add(site, "register")
-    label = _label(body.get("name"))
+    return quote(body.get("name"))
+
+
+def quote(name):
+    """search without the plan check: My Clubs' Add-Ons, before the club has
+    bought Purchase domain name."""
+    label = _label(name)
     client, prices = _domains(), _prices()
     found = []
     for tld in TLDS:
@@ -76,7 +84,80 @@ def search(site, body):
         cheap = register is not None and max(register, renew) <= MAX_PRICE_USD
         found.append({"name": name, "available": state == "AVAILABLE" and cheap,
                       "price_cents": round(max(register, renew) * 100) if register is not None else None})
-    return {"results": found}
+    return {"results": found, "suggestions": _suggestions(client, label, prices, {f["name"] for f in found})}
+
+
+def _suggestions(client, label, prices, shown):
+    """Similar names that are free (Route 53's suggestions; decided
+    2026-12-30), in our endings and within the price cap, up to SUGGESTIONS.
+    Best effort: none if Route 53 can't suggest."""
+    try:
+        names = client.get_domain_suggestions(DomainName=f"{label}.com", SuggestionCount=SUGGESTIONS * 3, OnlyAvailable=True)
+    except ClientError as error:
+        print(f"domain suggestions {label}: {error}")
+        return []
+    out = []
+    for item in names.get("SuggestionsList") or []:
+        name = str(item.get("DomainName") or "").lower()
+        tld = name.rpartition(".")[2]
+        register, renew = prices.get(tld, (None, None))
+        if name in shown or register is None or max(register, renew) > MAX_PRICE_USD or item.get("Availability", "AVAILABLE") != "AVAILABLE":
+            continue
+        out.append({"name": name, "available": True, "price_cents": round(max(register, renew) * 100), "suggested": True})
+        shown.add(name)
+        if len(out) == SUGGESTIONS:
+            break
+    return out
+
+
+def for_sale(name):
+    """A name a buyer picked (Add-Ons): its yearly price in cents, the higher
+    of registering and renewing, if it's free and within MAX_PRICE_USD; else
+    Bad or Conflict."""
+    name = str(name or "").strip().lower()
+    label, _, tld = name.rpartition(".")
+    if tld not in TLDS or not LABEL_RE.match(label):
+        raise common.Bad("Search for a name, then pick one that's free.")
+    register_usd, renew_usd = _prices().get(tld, (None, None))
+    if register_usd is None or max(register_usd, renew_usd) > MAX_PRICE_USD:
+        raise common.Conflict("That ending isn't sold here. Pick .com, .org or .net.")
+    if _domains().check_domain_availability(DomainName=name).get("Availability") != "AVAILABLE":
+        raise common.Conflict(f"{name} was just taken. Search again.")
+    return name, round(max(register_usd, renew_usd) * 100)
+
+
+# Who owns a domain we register: the club's organization (Sites entity_id),
+# as Route 53 calls it (decided 2026-12-30).
+OWNER_TYPES = {"business": "company", "school": "association", "nonprofit": "association"}
+
+
+def _person(site, entity, email):
+    """Whoever registers it, as (first, last), from their staff profile (else
+    their organization's Club Managers list): Route 53 needs a person to
+    contact even when an organization owns the domain."""
+    named = (db.staff.get_item(Key={"site_id": site["site_id"], "email": email}).get("Item") or {}).get("name", "")
+    named = named or next((m.get("name") for m in entity.get("managers") or [] if m.get("email") == email and m.get("name")), "")
+    parts = str(named).split()
+    if len(parts) < 2:
+        raise common.Bad("Add your first and last name in My Staff Profile: the registrar needs a contact person.")
+    return " ".join(parts[:-1]), parts[-1]
+
+def owner(site, email, sent):
+    """The registrant (Add-Ons and Club Info › Web address alike): the club's
+    organization, its name and type; Club Info's email (the registrar's
+    confirmation goes there) and phone; the address sent (Club Info's, in
+    parts); `email`'s person as contact. Raises Bad or Conflict."""
+    info = site.get("info") or {}
+    if not info.get("email") or not info.get("phone"):
+        raise common.Conflict("Add the club's email and phone in Club Info first: the registrar sends its confirmation to that email.")
+    entity = entities.get(site.get("entity_id")) or {}
+    first, last = _person(site, entity, email)
+    sent = sent if isinstance(sent, dict) else {}
+    contact = {"type": OWNER_TYPES.get(entity.get("kind"), "association"), "organization": entity.get("name") or site.get("name", ""),
+               "first_name": first, "last_name": last, "email": info["email"], "phone": info["phone"],
+               **{k: sent.get(k, "") for k in ("address", "address2", "city", "state", "zip")}}
+    _contact({"contact": contact})
+    return contact
 
 
 def _contact(body):
@@ -184,6 +265,30 @@ def advance(site, domain):
     domains.save(site["site_id"], domain)  # the tenant first: never made twice
     _point_dns(domain["name"], target)
     return domain
+
+
+def registered_names(site):
+    """Every domain we registered for the club: on its website, or kept
+    after leaving it (registered_domains)."""
+    domain = site.get("domain") if isinstance(site.get("domain"), dict) else {}
+    names = [domain["name"]] if domain.get("registered") and domain.get("name") else []
+    return names + [d["name"] for d in site.get("registered_domains") or [] if isinstance(d, dict) and d.get("name")]
+
+
+def set_renewing(site, on):
+    """Route 53 renews the club's registered domains only while the club is
+    renewed (decided 2026-12-30): off when it stops, on again when it's
+    renewed. Best effort: a failure is logged, never stops the caller."""
+    names = registered_names(site)
+    client = _domains() if names else None
+    for name in names:
+        try:
+            if on:
+                client.enable_domain_auto_renew(DomainName=name)
+            else:
+                client.disable_domain_auto_renew(DomainName=name)
+        except ClientError as error:
+            print(f"auto-renew {'on' if on else 'off'} {name}: {error}")
 
 
 def keep(site, domain, deleting):

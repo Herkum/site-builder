@@ -20,6 +20,18 @@ locals {
     Resource = aws_dynamodb_table.sites.arn
   }
 
+  # Serialize family activations across Parents, My Family and Registration.
+  family_limit_lock_statement = {
+    Effect   = "Allow"
+    Action   = ["dynamodb:UpdateItem"]
+    Resource = aws_dynamodb_table.sites.arn
+    Condition = {
+      "ForAllValues:StringEquals" = {
+        "dynamodb:Attributes" = ["site_id", "family_limit_lock", "family_limit_lock_owner"]
+      }
+    }
+  }
+
   # Built from the name: referencing aws_lambda_function.function["publish"]
   # from the same for_each would be a cycle.
   publish_function_name = "${var.project_name}-publish"
@@ -143,6 +155,9 @@ locals {
         CLUB_CODES_TABLE_NAME     = aws_dynamodb_table.club_codes.name
         CLUB_ENTITIES_TABLE_NAME  = aws_dynamodb_table.club_entities.name
         PAYMENT_PROVIDER          = var.payment_provider
+        # Buying clubs by card through Stripe (stripe.tf); "" = as Billing.
+        CLUB_PAYMENT_PROVIDER = var.club_payment_provider
+        STRIPE_KEYS_PARAM     = aws_ssm_parameter.stripe_keys.name
         # Clubs' own domains (domains.py, club_domains.tf).
         CLUB_DOMAINS_DISTRIBUTION_ID = aws_cloudformation_stack.club_domains.outputs["DistributionId"]
         # Club website visits (visits.py): the sites distribution's logs.
@@ -169,7 +184,8 @@ locals {
         {
           Effect = "Allow"
           Action = ["route53domains:CheckDomainAvailability", "route53domains:ListPrices", "route53domains:RegisterDomain",
-          "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew"]
+            "route53domains:GetOperationDetail", "route53domains:DisableDomainAutoRenew", "route53domains:EnableDomainAutoRenew",
+          "route53domains:GetDomainSuggestions"]
           Resource = "*"
         },
         {
@@ -190,6 +206,12 @@ locals {
           Action    = ["s3:ListBucket"]
           Resource  = aws_s3_bucket.player_files.arn
           Condition = { StringLike = { "s3:prefix" = ["files/*/teams/*"] } }
+        },
+        # Stripe's keys (stripe.tf), for buying clubs by card.
+        {
+          Effect   = "Allow"
+          Action   = ["ssm:GetParameter"]
+          Resource = aws_ssm_parameter.stripe_keys.arn
         },
         # What clubs paid (Scan: Platform › Purchases). No DeleteItem.
         {
@@ -603,6 +625,7 @@ locals {
     family = {
       env = merge(local.club_tables_env, { SITES_ORIGIN = local.sites_origin })
       statements = [
+        local.family_limit_lock_statement,
         local.family_seen_statement,
         local.record_activity_statement,
         local.people_write_statement,
@@ -639,6 +662,7 @@ locals {
     families = {
       env = local.club_tables_env
       statements = [
+        local.family_limit_lock_statement,
         local.record_activity_statement,
         local.people_write_statement,
         local.access_blocks_read_statement,
@@ -683,6 +707,7 @@ locals {
       # PAYMENT_PROVIDER: whether parents are offered Pay now.
       env = merge(local.club_tables_env, { PAYMENT_PROVIDER = var.payment_provider })
       statements = [
+        local.family_limit_lock_statement,
         local.record_activity_statement,
         local.access_blocks_read_statement,
         local.families_read_statement,
@@ -691,7 +716,7 @@ locals {
         {
           Effect   = "Allow"
           Action   = ["dynamodb:GetItem", "dynamodb:Query"]
-          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn]
+          Resource = [aws_dynamodb_table.sites.arn, aws_dynamodb_table.seasons.arn, aws_dynamodb_table.teams.arn, aws_dynamodb_table.players.arn]
         },
         # The daily monthly-fee run goes through every club.
         {

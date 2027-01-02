@@ -160,9 +160,10 @@ def _flag_team_parents(members, teams):
 
 
 def _keep_days(site):
-    """How long after a season ends its messages and team albums are kept:
-    the club's plan (RETENTION_DAYS without one)."""
-    return int(common.plan_limits(site).get("retention_days") or RETENTION_DAYS)
+    """How long after a season ends its messages are kept: RETENTION_DAYS for
+    every club. Plans no longer set it, and team albums are never deleted for
+    age: clubs delete their own (decided 2026-12-30)."""
+    return RETENTION_DAYS
 
 
 def _season_state(team, seasons, today, keep=RETENTION_DAYS):
@@ -798,9 +799,10 @@ def _download(club, email, team_id, channel, message_id, attachment_id):
 
 @api.job("cleanup")
 def cleanup(event):
-    """Daily: delete messages, conversations, read markers and team albums
-    (team_albums.py) of teams whose season ended more than RETENTION_DAYS
-    ago, or that no longer exist; and uploads never attached."""
+    """Daily: delete messages, conversations and read markers of teams whose
+    season ended more than RETENTION_DAYS ago; everything of teams that no
+    longer exist, their team albums (team_albums.py) included; and uploads
+    never attached. A team's albums outlive its season: clubs delete them."""
     deleted = 0
     kwargs = {}
     while True:
@@ -813,22 +815,28 @@ def cleanup(event):
             today = common.club_today(site)
             teams = {t["team_id"]: t for t in common.query_all(db.teams, site_id)}
             seasons = {s["season_id"]: s for s in common.query_all(db.seasons, site_id)}
-            gone = {tid for tid in {r.get("team_id") for r in rows} - {CLUB}
-                    if tid not in teams or _season_state(teams[tid], seasons, today, _keep_days(site))[0] == "expired"}
+            listed = {r.get("team_id") for r in rows} - {CLUB}
+            gone = {tid for tid in listed if tid not in teams}
+            expired = {tid for tid in listed - gone if _season_state(teams[tid], seasons, today, _keep_days(site))[0] == "expired"}
             stale_before = common.now_ms() - STALE_UPLOAD_MS
             old_before = common.now_ms() - _keep_days(site) * 24 * 3600 * 1000
             with db.messages.batch_writer() as batch:
                 for row in rows:
                     stale = row["msg_key"].startswith("a#") and row.get("status") == "uploading" and row.get("created_at", 0) < stale_before
                     old = row.get("team_id") == CLUB and row.get("at", old_before) < old_before
-                    if row.get("team_id") in gone or stale or old:
+                    album = row["msg_key"].startswith("g#") or bool(row.get("album_id"))
+                    ended = row.get("team_id") in expired and not album
+                    if row.get("team_id") in gone or ended or stale or old:
                         batch.delete_item(Key={"site_id": site_id, "msg_key": row["msg_key"]})
                         deleted += 1
                     if stale and row.get("team_id") not in gone:
                         _delete_versions(row["s3_key"])
-            # Every file of the gone teams' messages, every version.
+            # Every version of every file: all of a gone team's, only the
+            # message files of a team whose season ended.
             for team_id in gone:
                 _delete_versions(f"files/{site_id}/teams/{team_id}/")
+            for team_id in expired:
+                _delete_versions(f"files/{site_id}/teams/{team_id}/messages/")
         if "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]

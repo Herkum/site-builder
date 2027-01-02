@@ -94,10 +94,10 @@ function HomeTable({ t }) {
             <Fragment key={t.rowKey(item)}>
               {groupBy && (i === 0 || groupBy(items[i - 1]) !== group) ? (
                 <tr className="home-table-group">
-                  <th colSpan={columns.length + (onMove ? 2 : 1)} scope="colgroup">{group}</th>
+                  <th colSpan={columns.length + (onMove ? 2 : 1)} scope="colgroup">{t.groupHead ? t.groupHead(item) : group}</th>
                 </tr>
               ) : null}
-              <tr className={t.rowClasses(item)} {...t.rowProps(item)}>
+              {t.placeholder?.(item) ? <tr><td colSpan={columns.length + (onMove ? 2 : 1)} className="muted">{t.placeholder(item)}</td></tr> : <tr className={t.rowClasses(item)} {...t.rowProps(item)}>
                 {onMove ? dragHandle : null}
                 {columns.map((c) => (
                   <td key={c.label} className={c.lead ? "home-table-lead" : c.num ? "num" : ""} data-label={c.named === true ? c.label : c.named || undefined}>
@@ -109,7 +109,7 @@ function HomeTable({ t }) {
                     <RowButtons t={t} item={item} copy />
                   </div>
                 </td>
-              </tr>
+              </tr>}
             </Fragment>
           );
         })}
@@ -199,6 +199,7 @@ function RecordForm({ form }) {
           values={editing.values}
           onChange={(values) => setEditing((e) => ({ ...e, values: adjustValues ? adjustValues(values, e.values, e.record) : values }))}
         />
+        {form.formNote?.(editing.values)}
         {error && !tabs ? <p className="error-text">{error}</p> : null}
       </div>
     </Modal>
@@ -231,8 +232,15 @@ function RecordForm({ form }) {
 // - band {site, note, actions, notice, below}: Home's look (HomeLook.jsx): the
 //   club-color band, then a box named `listTitle` with the table. `bare`:
 //   the band is only its tabs; the tip and Add button go on the box.
+//   `hidden`: no band, only the box (a second table under another).
+//   `aside`: a column beside the box, a third of the width (960px and
+//   wider; above it on narrower screens): Platform › Management's tasks.
 //   A column of amounts is `num` (right aligned).
-//   `groupBy(record)` heads each run of its rows with the same answer
+//   `groupBy(record)` heads each run of its rows with the same answer, or
+//   with `groupHead(record)`; `placeholder(record)`: words instead of a row
+//   (a group with nothing in it yet)
+// - formNote(values): under the form's fields, whichever tab (Platform ›
+//   Bundles: the price against default prices)
 export default function RecordSection({
   title,
   intro,
@@ -266,7 +274,12 @@ export default function RecordSection({
   onMove,
   band,
   listTitle,
+  listAction, // beside the list's title, such as an icon button that adds
+  aside,
   groupBy,
+  groupHead,
+  placeholder,
+  formNote,
   addAnother,
   duplicate,
   toForm = (record) => record,
@@ -307,16 +320,28 @@ export default function RecordSection({
   };
   const rows = useRows({ items, rowKey, onOpen, rowOpens, canEdit, onMove, canMove, rowClass, run, open });
   const t = {
-    items, rowKey, columns, compact, onMove, groupBy, canEdit, canDelete, canAdd, duplicate, rowActions, sort, onSort, open, openCopy, askDelete, ...rows,
+    items, rowKey, columns, compact, onMove, groupBy, groupHead, placeholder, canEdit, canDelete, canAdd, duplicate, rowActions, sort, onSort, open, openCopy, askDelete, ...rows,
   };
-  const form = { editing, setEditing, busy, error, run, fields, formTabs, addLabel, addAnother, adjustValues, onSave, fromForm };
+  const form = { editing, setEditing, busy, error, run, fields, formTabs, formNote, addLabel, addAnother, adjustValues, onSave, fromForm };
   const addButton = (className, text) => (canAdd ? <button type="button" className={className} onClick={() => open(null)}>{text}</button> : null);
+
+  const homeList = band ? (
+    <section className="home-needs home-list">
+      <header>
+        <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
+        {listAction || null}
+        {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
+        {band.bare ? addButton("btn btn-primary", `+ ${addLabel}`) : null}
+      </header>
+      {items.length === 0 ? <p className="muted">{emptyText}</p> : <HomeTable t={t} />}
+    </section>
+  ) : null;
 
   return (
     <div className={band ? "home-look" : "record-section"}>
       {band ? (
         <>
-          <SectionBand
+          {band.hidden ? null : <SectionBand
             site={band.site}
             title={!band.bare && title}
             note={band.note}
@@ -329,16 +354,9 @@ export default function RecordSection({
             }
           >
             {band.below}
-          </SectionBand>
+          </SectionBand>}
           {band.notice}
-          <section className="home-needs home-list">
-            <header>
-              <h2>{listTitle} {band.bare && intro ? <InfoTip>{intro}</InfoTip> : null}</h2>
-              {toolbar ? <div className="home-list-tools">{toolbar}</div> : null}
-              {band.bare ? addButton("btn btn-primary", `+ ${addLabel}`) : null}
-            </header>
-            {items.length === 0 ? <p className="muted">{emptyText}</p> : <HomeTable t={t} />}
-          </section>
+          {aside ? <div className="home-split">{aside}{homeList}</div> : homeList}
         </>
       ) : (
         <>

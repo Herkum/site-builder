@@ -3,7 +3,7 @@ import uuid
 import common
 from common import db
 
-# Who owns clubs (Platform › Clubs; docs/architecture.md, "Buying a club"): a
+# Who owns clubs (Platform › Management; docs/architecture.md, "Buying a club"): a
 # business, school or non-profit, by name. A club names its entity (Sites
 # `entity_id`); Platform Admins make entities and put clubs in them. A
 # bundle's clubs move together (they're one purchase). An entity with clubs
@@ -133,7 +133,7 @@ def ensure(entity, sites=None):
 
 
 def ensure_all(sites):
-    """Platform › Entities: every entity, its Club Managers its own."""
+    """Platform › Management: every entity, its Club Managers its own."""
     sites = list(sites)
     for row in list(_raw()):
         if "managers" not in row:

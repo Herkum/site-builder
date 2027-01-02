@@ -130,11 +130,11 @@ test("a club's plan leaves out Web Builder, Team Albums and the Store", () => {
 
 test("planRows: what to clean up before a smaller plan, and when it fits", () => {
   assert.deepEqual(planRows(null), []);
-  const over = { what: "teams", label: "teams (seasons not over yet)", used: 3, limit: 2 };
+  const over = { what: "families", label: "families", used: 3, limit: 2 };
   const space = { what: "storage_gb", label: "GB of album photos and videos", used: 2.345, limit: 1 };
   const rows = planRows({ wanted: { plan_id: "s", name: "Small", over: [over, space] }, current: { plan_id: "p", name: "Pro", over: [] } });
   assert.deepEqual(rows.map((r) => [r.title, r.action]), [
-    ["3 teams (seasons not over yet): the Small plan allows 2", "teams"],
+    ["3 families: the Small plan allows 2", "parents"],
     ["2.3 GB of album photos and videos: the Small plan allows 1", "schedule"],
   ]);
   const ready = planRows({ wanted: { plan_id: "s", name: "Small", over: [] } });

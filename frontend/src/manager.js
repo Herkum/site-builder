@@ -1,7 +1,8 @@
 // One club in My Clubs (#/manager/club/<site_id>; the sites Lambda's
 // manager.py): the words for its renewal, usage and Admins history.
 import { formatDate } from "./format.js";
-import { priceLabel } from "./buying.js";
+import { priceLabel, space } from "./buying.js";
+import { ADDON_FEATURES } from "./constants.js";
 import { WORKSPACES } from "./workspaces.js";
 
 const SPACE_DIGITS = { maximumFractionDigits: 1 };
@@ -32,8 +33,8 @@ export function renewalLines(r) {
   if (r.canceled !== null && r.canceled !== undefined) {
     lines.push(`Team Manager canceled the subscription${r.canceled ? ` (${r.canceled})` : ""}, so it can't be renewed. It runs until ${through}, then stops.`);
   }
-  if (r.status === "unpaid") lines.push("No plan yet: choose one to start the club's first year.");
-  else if (r.status === "no_year") lines.push(`On the ${r.plan} plan, never paid for: pay for a year to start it.`);
+  if (r.status === "unpaid") lines.push("No bundle yet: choose one to start the club's first year.");
+  else if (r.status === "no_year") lines.push(`On ${r.plan}, never paid for: pay for a year to start it.`);
   else if (r.status === "stopped") {
     lines.push(`The year ended ${through} and the grace period ended ${formatDate(r.grace_until)}: the club is stopped. Renew to turn it back on. `
       + `Not renewed by ${formatDate(r.deletes_on)}, the club and its data are deleted.`);
@@ -44,13 +45,13 @@ export function renewalLines(r) {
   } else {
     lines.push(`Paid through ${through}. Renewing opens ${formatDate(r.opens)}, ${r.renew_days} days before the year ends, and adds a year after ${through}.`);
   }
-  if (r.plan && !r.plan_on_sale && r.selling) lines.push(`The ${r.plan} plan isn't sold any more: pick another plan when you renew.`);
-  if (r.bundle?.length > 1) lines.push(`It renews with its bundle: all ${r.bundle.length} clubs together (${r.bundle.join(", ")}).`);
-  if (r.cleanup) lines.push(`Waiting for a clean-up to move to the ${r.cleanup} plan: its Admins see what's over on Home.`);
+  if (r.plan && !r.plan_on_sale && r.selling) lines.push(`${r.plan} isn't sold any more: pick another bundle when you renew.`);
+  if (r.bundle?.length > 1) lines.push(`Its ${r.bundle.length} clubs share one bundle and renew together (${r.bundle.join(", ")}).`);
+  if (r.cleanup) lines.push(`Waiting for a clean-up to move to ${r.cleanup}: its Admins see what's over on Home.`);
   if (r.total_cents !== undefined && r.status !== "unpaid") {
     const extra = (r.addons || []).reduce((n, a) => n + a.cents, 0);
     lines.push(`Renewing costs ${priceLabel(r.total_cents)} at today's prices${r.clubs > 1 ? ` for ${r.clubs} clubs` : ""}${
-      extra ? `: ${priceLabel(r.plan_cents)} for the plan and ${priceLabel(extra)} for add-ons (${r.addons.map((a) => `${a.quantity} × ${a.name}`).join(", ")})` : ""}.`);
+      extra ? `: ${priceLabel(r.plan_cents)} for the bundle and ${priceLabel(extra)} for add-ons (${r.addons.map((a) => `${a.quantity} × ${a.name}`).join(", ")})` : ""}.`);
   }
   return lines;
 }
@@ -69,9 +70,17 @@ export function roleChange(row) {
 }
 export const touchesAdmin = (row) => [...(row.before || []), ...(row.after || [])].some((r) => r === "admin" || r === "club_manager");
 
-// "+25 families, +10 GB of album space"
+// All an add-on purchase added: "100 more families", "300 GB more album space", "Store".
+export function addonBought(p) {
+  const adds = p.addon?.adds || {};
+  const q = Number(p.quantity) || 1;
+  if (Number(adds.families)) return `${(Number(adds.families) * q).toLocaleString()} more families`;
+  if (Number(adds.storage_gb)) return `${space(Number(adds.storage_gb) * q)} more album space`;
+  return q > 1 ? `${q} × ${p.addon?.name || "add-on"}` : p.addon?.name || "The add-on";
+}
+// "Store, +25 families, +10 GB of album space"
 export const addsText = (adds, labels, quantity = 1) =>
-  Object.entries(adds || {}).map(([k, n]) => `+${(Number(n) * quantity).toLocaleString()} ${labels?.[k] || k}`).join(", ");
+  Object.entries(adds || {}).map(([k, n]) => ADDON_FEATURES[k] || `+${(Number(n) * quantity).toLocaleString()} ${labels?.[k] || k}`).join(", ");
 
 // The website's own domain, in a sentence.
 export function domainText(d) {

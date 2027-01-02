@@ -34,3 +34,12 @@ export const planned = (title, why) => test.fixme(`${title} (planned: ${why})`, 
 export async function shows(page, ...words) {
   for (const word of words) await expect(page.getByText(word, { exact: false }).first()).toBeVisible();
 }
+
+// Fill the test checkout (TestCardForm) with Stripe's 4242 test card and pay.
+export async function payTestCard(page) {
+  await page.getByLabel("Card number").fill("4242424242424242");
+  await page.getByLabel("Expiration (MM / YY)").fill("1230");
+  await page.getByLabel("Security code").fill("123");
+  await page.getByLabel("ZIP code").fill("12345");
+  await page.getByRole("button", { name: /^Pay \$/ }).click();
+}

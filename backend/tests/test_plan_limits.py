@@ -5,7 +5,7 @@ import json
 import unittest
 
 import test_handlers as th
-from test_handlers import SNS, call, event
+from test_handlers import call, event
 
 NEW = "new.parent@example.com"
 KIDS = [{"first_name": "Ava", "last_name": "New", "birth_date": "2015-04-02"}]
@@ -31,34 +31,61 @@ class PlanLimitsTest(unittest.TestCase):
             self.assertEqual(call(self.teams, "POST", body={"name": f"T{n}"}, site_id=sid)[0], 201)
         self.assertEqual(call(self.albums, "POST", body={"title": "Day"}, site_id=sid)[0], 201)
 
-    def test_teams_up_to_the_limit_counting_seasons_not_over(self):
-        sid, _ = self.create_club()
-        self.on_plan(sid, teams=2)
-        old = call(self.teams, "POST", body={"name": "Old"}, site_id=sid)[1]
-        self.assertEqual(call(self.teams, "POST", body={"name": "B"}, site_id=sid)[0], 201)
-        status, body = call(self.teams, "POST", body={"name": "C"}, site_id=sid)
-        self.assertEqual(status, 403)
-        self.assertIn("plan allows 2 teams", body["error"])
-        # A team whose season is over doesn't count.
-        self.tables["Seasons"].put_item(Item={"site_id": sid, "season_id": "s-old", "name": "2020", "start_date": "2020-01-01",
-                                              "end_date": "2020-06-01"})
-        self.tables["Teams"].items[(sid, old["team_id"])]["season_id"] = "s-old"
-        self.assertEqual(call(self.teams, "POST", body={"name": "C"}, site_id=sid)[0], 201)
+    def test_old_team_limits_are_ignored(self):
+        for clubs in (1, 4):
+            sid, _ = self.create_club(slug=f"club-{clubs}")
+            self.on_plan(sid, clubs=clubs, teams=1, families=10)
+            for name in ("A", "B"):
+                self.assertEqual(call(self.teams, "POST", body={"name": name}, site_id=sid)[0], 201)
+            site = self.tables["Sites"].items[(sid,)]
+            self.assertNotIn("teams", self.sites.common.plan_limits(site))
+            self.assertNotIn("teams", self.sites.common.plan_usage(site))
 
-    def test_families_full_refuses_joins_and_tells_the_admins(self):
+    def test_only_approved_families_with_access_and_children_count(self):
         sid, _ = self.create_club()
         self.on_plan(sid, families=1)
-        self.assertEqual(call(self.families, "POST", body={"parent": {"name": "First"}}, site_id=sid)[0], 201)
-        status, body = call(self.families, "POST", body={"parent": {"name": "Second"}}, site_id=sid)
-        self.assertEqual(status, 403)
-        self.assertIn("plan allows 1 families", body["error"])
-        SNS.sent.clear()
-        status, body = self.join(sid)
-        self.assertEqual(status, 403)
-        self.assertIn("Contact the club", body["error"])
-        self.assertTrue(any("couldn't join" in m["subject"] and NEW in m["message"] for m in SNS.sent))
-        self.on_plan(sid, families=2)
-        self.assertEqual(self.join(sid)[0], 201)
+        site = self.tables["Sites"].items[(sid,)]
+
+        def used():
+            return self.sites.common.plan_usage(site)["families"]
+
+        def create(name, **fields):
+            return call(self.families, "POST", body={"parent": {"name": name}, **fields}, site_id=sid)
+
+        def edit(row, **fields):
+            return call(self.families, "PUT", body=fields, site_id=sid, family_id=row["family_id"])[0]
+
+        status, first = create("First", children=KIDS)
+        self.assertEqual(status, 201)
+        self.assertEqual(used(), 1)
+        self.assertEqual(create("Over", children=KIDS)[0], 403)
+        status, pending = self.join(sid)
+        self.assertEqual(status, 201)
+        status, empty = create("Empty")
+        self.assertEqual(status, 201)
+        status, disabled = create("Disabled", sign_in="off", children=KIDS)
+        self.assertEqual(status, 201)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(pending, approval="approved"), 403)
+        self.assertEqual(edit(empty, children=KIDS), 403)
+        self.assertEqual(edit(disabled, sign_in="on"), 403)
+        self.assertEqual(edit(first, children=[*KIDS, {"first_name": "Sam"}]), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(first, sign_in="off"), 200)
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(pending, approval="approved"), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(pending, children=[]), 200)
+        self.assertEqual(edit(disabled, sign_in="on"), 200)
+        self.assertEqual(used(), 1)
+        self.assertEqual(edit(disabled, access_until="2000-01-01"), 200)
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(empty, children=KIDS), 200)
+        self.assertEqual(edit(disabled, access_until=""), 403)
+        linked = self.tables["Families"].items[(sid, empty["family_id"])]["player_ids"]
+        del self.tables["Players"].items[(sid, linked[0])]
+        self.assertEqual(used(), 0)
+        self.assertEqual(edit(disabled, access_until=""), 200)
 
     def test_no_albums(self):
         sid, _ = self.create_club()
@@ -90,15 +117,14 @@ class PlanLimitsTest(unittest.TestCase):
         self.assertEqual(self.publish._club_data(site)["info"]["store"], [])
         self.assertEqual(call(self.sites, "PUT", site_id=sid, body={"info": {"store": [{**item, "name": "Hat"}]}})[0], 403)
 
-    def test_retention_from_the_plan(self):
+    def test_retention_is_the_same_for_every_club(self):
         sid, _ = self.create_club()
         site = self.tables["Sites"].items[(sid,)]
         state = self.messages._season_state
         seasons = {"s": {"end_date": "2026-01-01"}}
-        self.assertEqual(self.messages._keep_days(site), 90)
         self.assertEqual(state({"season_id": "s"}, seasons, "2026-03-01", self.messages._keep_days(site))[0], "closed")
-        self.on_plan(sid, retention_days=30)
-        self.assertEqual(state({"season_id": "s"}, seasons, "2026-03-01", self.messages._keep_days(site))[0], "expired")
+        self.on_plan(sid, retention_days=30)  # an older plan's setting counts for nothing
+        self.assertEqual(self.messages._keep_days(self.tables["Sites"].items[(sid,)]), 90)
 
 
 if __name__ == "__main__":

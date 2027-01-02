@@ -1,19 +1,27 @@
 import uuid
 
 import common
+import prices
 from common import db
 
-# Plans a club is bought on (Platform › Plans; docs/architecture.md, "Buying a
-# club"): a name, a yearly price, and what the club gets (common.PLAN_LIMITS).
+# Plans a club is bought on (Platform › Bundles, "preset bundles" on screen;
+# docs/architecture.md, "Buying a club"): a name, a yearly price, and what the club gets (common.PLAN_LIMITS).
 # A purchase copies the plan as it is then; paying puts that copy on the club
 # (Sites `plan`), so changing a plan reaches its clubs when they renew, at the
 # new price. A plan is on sale while `active` and between `starts` and `ends`
 # (either may be empty; Pacific days, both included). One never bought can be
-# deleted; one that was can only be disabled (`active` false).
+# deleted; one that was can only be disabled (`active` false). `max_sold`
+# (0 = no limit) sells only so many: then it's sold out, and only clubs
+# already on it renew on it.
+#
+# A pick-and-choose bundle has no row: its buyer picks the options, priced
+# from Platform › Default prices (custom_plan; plan_id CUSTOM).
 
-FIELDS = ("plan_id", "name", "description", "price_cents", "active", "approval", "order", "limits", "starts", "ends",
+FIELDS = ("plan_id", "name", "description", "price_cents", "active", "approval", "order", "limits", "starts", "ends", "max_sold",
           "created_at", "created_by", "updated_at", "updated_by")
 MAX_COUNT = 100_000
+CUSTOM, CUSTOM_NAME = "custom", "Custom"
+APPROVED_MS = 14 * 24 * 3600 * 1000  # an approved purchase waits this long to be paid
 
 
 def _count(value, what, most=MAX_COUNT):
@@ -26,24 +34,21 @@ def _count(value, what, most=MAX_COUNT):
 
 def _limits(body):
     sent = body.get("limits") if isinstance(body.get("limits"), dict) else {}
-    retention = _count(sent.get("retention_days", common.PLAN_LIMITS["retention_days"]), "Keep albums and messages")
-    if retention not in common.RETENTION_CHOICES:
-        raise common.Bad("Keep albums and messages: pick one of the choices.")
     integrations = sent.get("integrations") or []
-    if not isinstance(integrations, list) or any(i not in common.INTEGRATIONS for i in integrations):
+    if not isinstance(integrations, list):
         raise common.Bad("Pick integrations from the list.")
+    integrations = [i for i in integrations if i in common.INTEGRATIONS]  # one taken off the list is dropped
     albums = sent.get("albums") is True
+    clubs = _clubs(sent.get("clubs"))
     return {
         "site_builder": sent.get("site_builder") is True,
         "families": _count(sent.get("families"), "Families"),
-        "teams": _count(sent.get("teams"), "Teams", 1000),
         "store": sent.get("store") is True,
         "albums": albums,
         "storage_gb": _count(sent.get("storage_gb"), "Album space (GB)", 10_000) if albums else 0,
-        "retention_days": retention,
         "integrations": sorted(set(integrations)),
-        "clubs": _clubs(sent.get("clubs")),
-        "clubs_min": _clubs_min(sent.get("clubs_min"), _clubs(sent.get("clubs"))),
+        "clubs": clubs,
+        "clubs_min": _clubs_min(sent.get("clubs_min"), clubs),
         "own_domain": _own_domain(sent.get("own_domain")),
     }
 
@@ -113,19 +118,22 @@ def _clean(body, row):
         "active": body.get("active") is True,
         "approval": body.get("approval") is True,
         "order": order if isinstance(order, int) and not isinstance(order, bool) else 0,
+        "max_sold": _count(body.get("max_sold"), "How many to sell"),
         "limits": _limits(body),
     }
 
 
 def _view(row):
-    return {k: row[k] for k in FIELDS if k in row}
+    view = {k: row[k] for k in FIELDS if k in row}
+    view["limits"] = common.current_limits(view.get("limits") or {})
+    return view
 
 
 def _rows():
     kwargs = {}
     while True:
         page = db.club_plans.scan(**kwargs)
-        yield from page.get("Items", [])
+        yield from (r for r in page.get("Items", []) if r["plan_id"] != prices.ROW)
         if "LastEvaluatedKey" not in page:
             return
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -141,27 +149,111 @@ def on_sale(plan, today):
 
 
 def offered():
-    """Plans a buyer can pick now, in `order`."""
+    """Plans a buyer can pick now, in `order`. One with `max_sold` says how
+    many are `left`; at 0 it's sold out: shown, and only clubs already on it
+    renew on it (purchases._plan_for)."""
     today = common.club_today({})
-    return [p for p in _all() if on_sale(p, today)]
+    found = [p for p in _all() if on_sale(p, today)]
+    if any(int(p.get("max_sold") or 0) for p in found):  # a scan: only when one is limited
+        taken = _taken(_purchases())
+        found = [{**p, "left": max(0, int(p["max_sold"]) - taken.get(p["plan_id"], 0))} if int(p.get("max_sold") or 0) else p for p in found]
+    return found
 
 
-def _sales():
+def sold_out(plan):
+    return plan.get("left") == 0
+
+
+def _purchases():
+    rows, kwargs = [], {"ConsistentRead": True}
+    while True:
+        page = db.club_purchases.scan(**kwargs)
+        rows += page.get("Items", [])
+        if "LastEvaluatedKey" not in page:
+            return rows
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def _live(row):
+    return row.get("status") in ("paid", "pending") or (row.get("status") == "open" and row.get("approved_at"))
+
+
+def _sales(rows=None):
     """plan_id -> how many purchases name it: paid, or waiting (approval, or
     an approved one not paid yet). Checkouts that ran out or were declined
     don't count."""
     counts = {}
-    kwargs = {}
-    while True:
-        page = db.club_purchases.scan(**kwargs)
-        for row in page.get("Items", []):
-            plan_id = (row.get("plan") or {}).get("plan_id")
-            live = row.get("status") in ("paid", "pending") or (row.get("status") == "open" and row.get("approved_at"))
-            if plan_id and live:
-                counts[plan_id] = counts.get(plan_id, 0) + 1
-        if "LastEvaluatedKey" not in page:
-            return counts
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    for row in _purchases() if rows is None else rows:
+        plan_id = (row.get("plan") or {}).get("plan_id")
+        if plan_id and _live(row):
+            counts[plan_id] = counts.get(plan_id, 0) + 1
+    return counts
+
+
+def _taken(rows, skip=""):
+    """plan_id -> how many were sold, for `max_sold`: each club (or group of
+    clubs bought together) that took the plan, once however often it renews.
+    One waiting for approval holds its place; a refunded one, or an approval
+    that ran out, gives it back. `skip`: leave out this purchase."""
+    groups, now = {}, common.now_ms()
+    for row in sorted(rows, key=lambda r: r.get("created_at") or 0):
+        plan_id = (row.get("plan") or {}).get("plan_id")
+        lapsed = row.get("status") == "open" and int(row.get("approved_at") or 0) + APPROVED_MS < now
+        if (not plan_id or not _live(row) or lapsed or row.get("refund") or row.get("purchase_id") == skip
+                or row.get("kind") not in ("club", "year", "change")):
+            continue
+        clubs = {row.get("site_id"), *(row.get("bundle_site_ids") or []), *(row.get("bundle_sites") or [])}
+        found = groups.setdefault(plan_id, [])
+        same = next((g for g in found if g & clubs), None)
+        if same is None:
+            found.append(clubs)
+        else:
+            same |= clubs
+    return {plan_id: len(found) for plan_id, found in groups.items()}
+
+
+def left(plan_id, skip=""):
+    """How many can still be sold, or None: no limit. Read again just before a
+    card is charged (two paying in the same second can still both get the last one)."""
+    most = int((get(plan_id) or {}).get("max_sold") or 0)
+    return max(0, most - _taken(_purchases(), skip).get(plan_id, 0)) if most else None
+
+
+# --- Pick and choose ---
+
+
+def custom_plan(sent, on=None):
+    """The plan a buyer put together from options with a default price
+    (`sent`: PLAN_LIMITS keys), for one club, at today's prices; or Bad."""
+    p = on or prices.load()
+    limits = {**_limits({"limits": {**(sent if isinstance(sent, dict) else {}), "integrations": []}}), "clubs": 1, "clubs_min": 0}
+    for key in prices.COUNTS:
+        if not prices.priced(p, key):
+            limits[key] = 0  # not sold by amount: no limit
+    found, missing = prices.parts(limits, p)
+    missing = [k for k in missing if k not in prices.COUNTS or prices.priced(p, k)]
+    if missing:
+        key = missing[0]
+        if key in prices.COUNTS:
+            amount = "without a limit" if not limits[key] else "by amount"
+            raise common.Bad(f"{prices.LABELS[key]} aren't sold {amount} now: pick another amount." if key == "families"
+                             else f"{prices.LABELS[key]} isn't sold {amount} now: pick another amount.")
+        raise common.Bad(f"{prices.LABELS.get(key, key)} isn't sold on its own now: leave it out or pick a preset bundle.")
+    cents = sum(line["cents"] for line in found)
+    if cents < 100:
+        raise common.Bad("Pick something: the smallest bundle is $1.")
+    if cents > common.MAX_CENTS:
+        raise common.Bad("That's over $100,000 a year. Contact Team Manager.")
+    return {"plan_id": CUSTOM, "name": CUSTOM_NAME, "description": "", "price_cents": cents, "approval": True, "limits": limits}
+
+
+def custom_now(limits):
+    """A club's own pick-and-choose bundle at today's prices, or None: not
+    sold like that any more."""
+    try:
+        return custom_plan(limits)
+    except common.Bad:
+        return None
 
 
 def delete(plan_id):
@@ -174,16 +266,28 @@ def delete(plan_id):
 
 
 def ids():
-    return {r["plan_id"] for r in _rows()}
+    """What a discount code can be limited to."""
+    return {CUSTOM, *(r["plan_id"] for r in _rows())}
 
 
 def get(plan_id):
-    return db.club_plans.get_item(Key={"plan_id": str(plan_id or "")}).get("Item") if plan_id else None
+    if not plan_id or plan_id == prices.ROW:
+        return None
+    return db.club_plans.get_item(Key={"plan_id": str(plan_id)}).get("Item")
 
 
 def overview():
-    sold, today = _sales(), common.club_today({})
-    return {"plans": [{**p, "sold": sold.get(p["plan_id"], 0), "on_sale": on_sale(p, today)} for p in _all()], "integrations": common.INTEGRATIONS, "own_domain_choices": common.OWN_DOMAIN, "retention_choices": list(common.RETENTION_CHOICES),
+    rows, today = _purchases(), common.club_today({})
+    sold, taken = _sales(rows), _taken(rows)
+
+    def shown(p):
+        most, n = int(p.get("max_sold") or 0), taken.get(p["plan_id"], 0)
+        full = bool(most) and n >= most
+        return {**p, "sold": sold.get(p["plan_id"], 0), "taken": n, "sold_out": full, "on_sale": on_sale(p, today) and not full}
+
+    defaults = prices.load()
+    return {"plans": [shown(p) for p in _all()], "prices": defaults, "has_prices": prices.has_prices(defaults),
+            "custom_sold": taken.get(CUSTOM, 0), "integrations": common.INTEGRATIONS, "own_domain_choices": common.OWN_DOMAIN,
             "defaults": common.PLAN_LIMITS}
 
 
@@ -191,7 +295,7 @@ def create(body, actor):
     if len(list(_rows())) >= common.MAX_PLANS:
         raise common.Bad(f"Up to {common.MAX_PLANS} plans. Turn off one you don't sell instead of adding another.")
     now = common.now_ms()
-    # A new plan goes last (Platform › Plans orders them by dragging).
+    # A new plan goes last (Platform › Bundles orders them by dragging).
     last = max((int(p.get("order") or 0) for p in _rows()), default=0)
     row = {"plan_id": uuid.uuid4().hex[:12], **_clean(body, {"order": last + 1}), "created_at": now, "created_by": actor, "updated_at": now, "updated_by": actor}
     db.club_plans.put_item(Item=row)
@@ -202,13 +306,19 @@ def update(plan_id, body, actor):
     row = get(plan_id)
     if not row:
         raise common.NotFound()
-    row.update(_clean(body, row), updated_at=common.now_ms(), updated_by=actor)
+    if set(body) == {"active"}:  # the Disable / Enable button: nothing else changes
+        if not isinstance(body["active"], bool):
+            raise common.Bad("Enable or disable it.")
+        row["active"] = body["active"]
+    else:
+        row.update(_clean(body, row))
+    row.update(updated_at=common.now_ms(), updated_by=actor)
     db.club_plans.put_item(Item=row)
     return _view(row)
 
 
 def reorder(body, actor):
-    """Platform › Plans, dragged: `plan_ids` in the order buyers see them
+    """Platform › Bundles, dragged: `plan_ids` in the order buyers see them
     (every plan; order = place, from 1)."""
     ids = body.get("plan_ids")
     rows = {p["plan_id"]: p for p in _rows()}
@@ -225,4 +335,4 @@ def reorder(body, actor):
 
 def snapshot(plan):
     """What a purchase (and then the club) keeps of its plan."""
-    return {"plan_id": plan["plan_id"], "name": plan["name"], "limits": plan["limits"]}
+    return {"plan_id": plan["plan_id"], "name": plan["name"], "limits": common.current_limits(plan["limits"])}

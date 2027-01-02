@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  MY_CLUBS, WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
-  isLoggedIn, logout, managerRoute, offerText, onTokenChange, signInProviders, startLogin, tokenExpiresAt,
+  WORKSPACES, api, atAdminLogin, clubPriceCents, clubRoles, currentEmail, exchangeCodeForTokens,
+  isLoggedIn, logout, managerRoute, onTokenChange, signInProviders, startLogin, tokenExpiresAt,
   workspaceBySlug, workspaceHref,
 } from "./common.js";
 import Dashboard from "./components/Dashboard.jsx";
@@ -21,12 +21,8 @@ const GIVE_ROUTE_RE = /^#\/club\/([\w-]+)\/(give|store|sponsor)(?:\/([\w-]+))?(?
 const CLUB_ROUTE_RE = /^#\/club\/([\w-]+)(\/register)?/;
 const SITE_ROUTE_RE = /^#\/sites\/([\w-]+)(?:\/([\w-]+))?(?:\/([\w-]+))?/;
 
-// #/ and #/members start member sign-in. #/register starts new-club
-// registration; with a price set (buying.js) it's #/manager/buy. #/manager
-// signs a Club Manager in: buy a club, pay for theirs. #/platform (and the
-// path /admin/login, e.g. https://team-manager.us/admin/login) signs a
-// Platform Admin in, and is where they land.
-// All use the same sign-in and need the same verified email.
+// /login is shared by all club roles. /admin opens Platform. The hash
+// preserves the intended destination through the provider callback.
 // Other hash routes: #/sites/<site_id>/<role>/<action> (workspaces.js;
 // family roles open the family portal), #/club/<site_id> (a site's Sign-in
 // link; /register from a Registration block opens Registration, or the Join
@@ -37,7 +33,7 @@ function useHashRoute() {
     // authentication. Start on the intended screen to avoid flashing Home.
     const params = new URLSearchParams(window.location.search);
     if (params.has("code") || params.has("error") || params.has("error_description")) {
-      return sessionStorage.getItem("return_hash") || window.location.hash;
+      return sessionStorage.getItem("return_hash") || window.location.hash || "#/";
     }
     return window.location.hash;
   });
@@ -49,7 +45,6 @@ function useHashRoute() {
   const manager = managerRoute(hash);
   if (manager) return manager;
   if (hash === "#/register") return { name: "register" };
-  // /admin/login (no #/...): the Platform Admin sign-in, same as #/platform.
   if (hash === "#/platform" || (!hash && atAdminLogin())) return { name: "platform" };
   const unsubscribe = hash.match(UNSUBSCRIBE_ROUTE_RE);
   if (unsubscribe) return { name: "unsubscribe", token: unsubscribe[1] };
@@ -118,72 +113,48 @@ function ClubLink({ siteId, email, register }) {
   );
 }
 
-// The sign-in page's words, by why someone is signing in (only one applies:
-// each is a different address).
-const SIGN_IN = {
-  register: {
-    heading: "Register a new club",
-    text: "Sign in or create an account to set up your club website. You’ll be the club’s first administrator.",
-    button: "Continue to registration",
-  },
-  join: { heading: "Club member sign-in", text: "Sign in, or create an account if you're new to the club, to register your children." },
-  give: { heading: "Sign in to continue", text: "Sign in, or create a free account with your email, to give or order. Your receipt goes to that email." },
-  platform: { heading: "Platform Admin sign-in", text: "For the people who run team-manager.us. Use your Platform Admin email.", button: "Sign in" },
-  manager: { heading: "Club Manager sign-in", button: "Sign in" },
-  member: { heading: "Club member sign-in", text: "Use the email your club has on file for you as a player, parent, coach or staff member." },
-};
-
-// Links to the other kinds of sign-in.
-function SignInSwitch({ kind, price }) {
-  if (kind === "register") return <a href="#/members">Already part of a club? Sign in as a member</a>;
-  if (kind === "platform" || kind === "manager") return <a href="#/members">Club member sign-in</a>;
-  const member = kind === "member";
-  return (
-    <>
-      {price ? <a href={`${MY_CLUBS}/buy`}>Buy a club</a> : <a href="#/register">Register a new club</a>}
-      {price && member ? <a className="small" href={MY_CLUBS}>Club Manager sign-in</a> : null}
-      {member ? <a className="small" href="#/platform">Platform Admin sign-in</a> : null}
-    </>
-  );
-}
-
-function SignIn({ kind, error }) {
+// A club link may set a destination, but never asks the user to pick a role.
+function SignIn({ route, error }) {
   const providers = signInProviders();
-  const price = clubPriceCents() > 0 && offerText();
-  const words = SIGN_IN[kind];
-  const text = kind === "manager" ? `Buy a club${price ? ` (${price})` : ""}, or pay for the ones you manage.` : words.text;
+  const platform = route.name === "platform";
+  const registering = route.name === "register" || (route.name === "manager" && route.step === "buy");
+  let prompt = "Club managers, staff, players and families all sign in here. Use the email associated with your club.";
+  if (platform) prompt = "Use your Platform Admin email to access Team Manager.";
+  else if (registering) prompt = "Sign in or create an account to set up your club.";
+  else if (route.name === "give") prompt = "Sign in to continue. We’ll send your receipt to this email.";
+  else if (route.name === "club") prompt = "Use the email your club has on file, or create an account to join.";
+
   return (
     <main className="centered-page">
       <div className="login-card sign-in">
-        <div className="logo-mark" aria-hidden="true" />
-        <h1>{words.heading}</h1>
-        <p>{text}</p>
+        <a className="tm-brand" href="/"><span className="logo-mark small" aria-hidden="true" />Team Manager</a>
+        <h1>{platform ? "Platform Admin sign-in" : "Sign in"}</h1>
+        <p>{prompt}</p>
         {error ? <p className="error-text" role="alert">{error}</p> : null}
         <button type="button" className="btn btn-primary btn-lg" onClick={() => startLogin()}>
-          {providers.length ? "Continue with email" : words.button || "Sign in to your club"}
+          Continue with email
         </button>
         {providers.map(({ key, name }) => (
           <button type="button" key={key} className="btn btn-lg" onClick={() => startLogin(key)}>Continue with {name}</button>
         ))}
-        <p className="small">First time here{providers.length > 0 && " with your email"}? Choose Sign up on the next screen and verify your email.</p>
-        <div className="sign-in-switch">
-          <SignInSwitch kind={kind} price={price} />
-        </div>
+        {!platform && <p className="small">New here? Continue with email, then choose Sign up and verify your address.</p>}
+        {platform || registering ? (
+          <div className="sign-in-switch"><a href="/login">Back to sign-in</a></div>
+        ) : route.name === "dashboard" && (
+          <div className="sign-in-switch">
+            <a href="#/register">{clubPriceCents() ? "Buy a club" : "Register a new club"}</a>
+          </div>
+        )}
       </div>
     </main>
   );
 }
 
-// Why someone signed out is signing in, from the address.
-function signInKind(route) {
-  if (route.name === "register") return "register";
-  if (route.name === "club" && route.register) return "join";
-  if (["give", "platform", "manager"].includes(route.name)) return route.name;
-  return "member";
-}
-
 export default function App() {
-  const [auth, setAuth] = useState(() => (isLoggedIn() ? "in" : "out"));
+  const [auth, setAuth] = useState(() => {
+    if (new URLSearchParams(window.location.search).get("code")) return "pending";
+    return isLoggedIn() ? "in" : "out";
+  });
   const [authError, setAuthError] = useState("");
   const route = useHashRoute();
 
@@ -193,14 +164,14 @@ export default function App() {
     const code = params.get("code");
     const error = params.get("error_description") || params.get("error");
     if (!code && !error) return;
-    const destination = sessionStorage.getItem("return_hash") || window.location.hash;
+    const destination = sessionStorage.getItem("return_hash") || window.location.hash || "#/";
     window.history.replaceState(null, "", window.location.pathname + destination);
     if (error) {
       sessionStorage.removeItem("return_hash");
+      setAuth("out");
       setAuthError(params.get("error") === "access_denied" ? "Sign-in was cancelled." : error);
       return;
     }
-    setAuth("pending");
     exchangeCodeForTokens(code, params.get("state"))
       .then(() => setAuth("in"))
       .catch((e) => {
@@ -208,6 +179,21 @@ export default function App() {
         setAuth("out");
       });
   }, []);
+
+  // Keep deep links through sign-in and leave /login once authenticated.
+  useEffect(() => {
+    if (route.name === "unsubscribe" || auth === "pending") return;
+    const { pathname, hash, search } = window.location;
+    if (auth === "out") {
+      const target = route.name === "platform" ? "/admin" : "/login";
+      const suffix = route.name === "platform" || route.name === "dashboard" ? "" : hash;
+      window.history.replaceState(null, "", target + search + suffix);
+    } else if (atAdminLogin() && !hash) {
+      window.history.replaceState(null, "", "/admin");
+    } else if (pathname !== "/") {
+      window.history.replaceState(null, "", "/" + (hash || "#/"));
+    }
+  }, [auth, route.name]);
 
   // Tabs share the sign-in: follow another tab's sign-in, sign-out, or
   // account switch.
@@ -237,7 +223,7 @@ export default function App() {
   if (auth === "pending") return <div className="centered-page">Signing in…</div>;
 
   if (auth === "out") {
-    return <SignIn kind={signInKind(route)} error={authError} />;
+    return <SignIn route={route} error={authError} />;
   }
 
   let screen;

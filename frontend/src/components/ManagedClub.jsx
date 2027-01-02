@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { MY_CLUBS, USAGE_LEVEL, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, roleChange, touchesAdmin, usageAmount, usageLabel, usageLimit, usagePercent } from "../common.js";
-import { IconButton, Modal } from "./ui.js";
+import { ADDON_FEATURES, MY_CLUBS, USAGE_LEVEL, addonBought, addsText, api, dollars, domainText, formatDate, planSummary, priceLabel, renewalLines, space, roleChange, splitAddress, touchesAdmin, usageAmount, usageLabel, usageLimit, usagePercent } from "../common.js";
+import { FieldList, IconButton, Modal } from "./ui.js";
+import { OWNER_FIELDS } from "./clubInfoFields.js";
 import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 
 // One club in My Clubs (#/manager/club/<site_id>; the sites Lambda's
@@ -11,11 +12,11 @@ import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
 // the same windows as the Clubs table.
 
 const when = (ms) => (ms ? new Date(Number(ms)).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—");
-const KIND = { club: "New club, first year", year: "Another year", more: "More clubs", change: "Plan change", addon: "Add-on" };
+const KIND = { club: "New club, first year", year: "Another year", more: "More clubs", change: "Bundle change", addon: "Add-on" };
 function purchaseText(p) {
   if (p.kind === "more") return `${p.add_clubs} more clubs, rest of the year`;
-  if (p.kind === "change") return `Plan change from ${p.from_plan?.name || "?"}, rest of the year`;
-  if (p.kind === "addon") return `${p.quantity || 1} × ${p.addon?.name || "add-on"}, rest of the year`;
+  if (p.kind === "change") return `Moved from ${p.from_plan?.name || "?"}, rest of the year`;
+  if (p.kind === "addon") return `${addonBought(p)}, rest of the year`;
   return `${KIND[p.kind] || p.kind}${p.addons?.length ? ` with ${p.addons.length} add-on${p.addons.length > 1 ? "s" : ""}` : ""}`;
 }
 function purchaseState(p) {
@@ -25,7 +26,7 @@ function purchaseState(p) {
   if (p.status === "declined") return <span className="pill pill-danger" title={p.decline?.reason}>Declined</span>;
   return <span className="pill pill-warn">Approved, not paid</span>;
 }
-const paidWith = (p) => (p.last4 ? `Card ···· ${p.last4}` : { check: "Check", cash: "Cash" }[p.method] || "—");
+const paidWith = (p) => (!Number(p.amount_cents) ? "Nothing to pay" : p.last4 ? `Card ···· ${p.last4}` : { check: "Check", cash: "Cash" }[p.method] || "—");
 
 function Section({ title, children, actions }) {
   return (
@@ -37,7 +38,7 @@ function Section({ title, children, actions }) {
 }
 
 function Usage({ usage }) {
-  if (!usage.length) return <p className="muted small">No counted limits on this plan.</p>;
+  if (!usage.length) return <p className="muted small">No counted limits in this bundle.</p>;
   return (
     <table className="home-table home-table-compact">
       <thead><tr><th>What</th><th className="num">Used</th><th className="num">Allowed</th><th aria-label="How full" /></tr></thead>
@@ -62,43 +63,155 @@ function Usage({ usage }) {
   );
 }
 
-function BuyAddon({ addon, club, labels, onPay, onClose }) {
+// Purchase domain name: search a name, then pick a free ending at Route 53's
+// yearly price (plus the item's own price, if Default prices has one).
+export function DomainItem({ addon, siteId, onPick }) {
+  const [name, setName] = useState("");
+  const [results, setResults] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function search(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const found = await api.searchClubDomain(siteId, name);
+      setResults({ exact: found.results, similar: found.suggestions || [] });
+    } catch (err) {
+      setError(err.message);
+      setResults(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="addon-item addon-domain">
+      <div>
+        <strong>{addon.name}</strong>
+        <div className="muted small">{addon.description}</div>
+        <form className="domain-search" onSubmit={search}>
+          <input value={name} placeholder="yourclub" maxLength={63} aria-label="Domain name" onChange={(e) => setName(e.target.value)} />
+          <button type="submit" className="btn" disabled={busy || !name.trim()}>{busy ? "Searching…" : "Search"}</button>
+        </form>
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        {results ? (
+          <ul className="domain-results">
+            {[...results.exact, ...(results.similar.length ? [{ heading: true, name: "similar" }] : []), ...results.similar].map((r) => (r.heading ? (
+              <li key="similar-heading" className="domain-results-head muted small">{results.exact.some((x) => x.available) ? "Similar names" : `${name.trim()} is taken. Similar names that are free:`}</li>
+            ) : (
+              <li key={r.name}>
+                <span>{r.name}</span>
+                {r.available ? (
+                  <>
+                    <span className="addon-price">{priceLabel(r.price_cents + Number(addon.each_cents || 0))}</span>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onPick({ name: r.name, price_cents: r.price_cents })}>Add</button>
+                  </>
+                ) : <span className="muted small">Taken</span>}
+              </li>
+            )))}
+          </ul>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+// Also My Clubs › Buy › Add to a club.
+// Club Info's address in the parts the registrar takes.
+const ownerAddress = (info) => {
+  const where = splitAddress(info.mailing_address || info.street_address);
+  return { address: where.street, city: where.city, state: where.state, zip: where.zip };
+};
+
+// Who owns a domain we register (Add-Ons, Club Info › Web address): the club's
+// organization, with Club Info's email (the registrar's confirmation goes
+// there), phone and address (domain_buy.owner). The address is asked only if
+// Club Info's can't be split into parts.
+export function DomainOwner({ name, info, address, onAddress }) {
+  const [ask] = useState(() => !(address.address && address.city && address.state && address.zip));
+  return (
+    <>
+      <dl className="domain-owner small">
+        <dt>Owner</dt><dd>{name || "The club's organization"}</dd>
+        <dt>Confirmation email</dt><dd>{info.email || <span className="error-text">Not set in Club Info</span>}</dd>
+        <dt>Phone</dt><dd>{info.phone || <span className="error-text">Not set in Club Info</span>}</dd>
+        {ask ? null : <><dt>Address</dt><dd>{[address.address, address.city, `${address.state} ${address.zip}`].join(", ")}</dd></>}
+      </dl>
+      {ask ? <FieldList fields={OWNER_FIELDS} values={address} onChange={onAddress} /> : null}
+    </>
+  );
+}
+
+export function BuyAddon({ addon, club, labels, onPay, onClose }) {
   const [count, setCount] = useState("1");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Purchase domain name: the name picked, its owner (the club) and the terms.
+  const pick = addon.pick;
+  // The club's organization owns it; Club Info gives the email (the registrar's
+  // confirmation goes there), phone and address; the buyer is the contact person
+  // (purchases.py _domain_for). The address is asked only if Club Info's can't be read.
+  const info = club.contact || {};
+  const [owner, setOwner] = useState(() => ownerAddress(info));
+  const missing = pick && (!info.email || !info.phone);
+  const [agree, setAgree] = useState(false);
+  const one = Object.keys(addon.adds).every((k) => ADDON_FEATURES[k]); // a feature: a second adds nothing
+  // A count (25 families, 100 GB) is bought in blocks of that size: picked as
+  // the amount it adds, sent as how many blocks (`quantity`, 1-20).
+  const [unitKey, per] = Object.entries(addon.adds).find(([k]) => !ADDON_FEATURES[k]) || ["", 0];
+  const amount = (k) => (unitKey === "storage_gb" ? space(k * per) : `${(k * per).toLocaleString()} ${unitKey === "families" ? "families" : labels?.[unitKey] || unitKey}`);
+  const block = unitKey === "storage_gb" ? `${space(per)} block` : `block of ${per.toLocaleString()}`;
   const n = Number(count);
-  const ok = Number.isInteger(n) && n >= 1 && n <= 20;
+  const ok = Number.isInteger(n) && n >= 1 && n <= 20 && (!pick || (agree && !missing));
+  const total = addon.each_cents * n + (pick ? pick.price_cents : 0);
   async function pay() {
     setBusy(true);
     setError("");
     try {
-      await onPay({ site_id: club.site_id, addon_id: addon.addon_id, quantity: n });
+      await onPay({ site_id: club.site_id, addon_id: addon.addon_id, quantity: n, ...(pick ? { domain: pick.name, contact: owner, agree } : {}) });
     } catch (e) {
       setError(e.message);
       setBusy(false);
     }
   }
   return (
-    <Modal title={`${addon.name} for ${club.name}`} onClose={onClose} busy={busy}
+    <Modal title={pick ? `Purchase ${pick.name} for ${club.name}` : `${addon.name} for ${club.name}`} onClose={onClose} busy={busy}
       footer={
         <>
           {error ? <span className="modal-footer-error" role="alert">{error}</span> : null}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="button" className="btn btn-primary" disabled={busy || !ok} onClick={pay}>
-            {!ok ? "Pick how many" : addon.approval ? `Ask for approval (${priceLabel(addon.each_cents * n)})` : `Continue to pay ${priceLabel(addon.each_cents * n)}`}
+            {!ok ? (pick ? (missing ? "Club Info needs an email and phone" : "Agree to the terms") : "Pick how many") : addon.approval ? `Ask for approval (${priceLabel(total)})` : `Continue to pay ${priceLabel(total)}`}
           </button>
         </>
       }>
-      {addon.description ? <p>{addon.description}</p> : null}
-      <label className="field">
-        <span>How many (1–20)</span>
-        <input type="number" min={1} max={20} value={count} onChange={(e) => setCount(e.target.value)} />
-        <small>
-          {ok ? `${addsText(addon.adds, labels, n)}. ` : ""}{priceLabel(addon.each_cents)} each for the rest of the year, through {formatDate(club.paid_through)},
-          then it renews with the club at {priceLabel(addon.price_cents)} each a year, while it's sold.
+      {addon.description && !pick ? <p>{addon.description}</p> : null}
+      {pick ? (
+        <>
+          <p className="small">
+            {pick.name}: {priceLabel(pick.price_cents)} a year (Route 53){addon.each_cents ? `, plus ${priceLabel(addon.each_cents)} through ${formatDate(club.paid_through)}` : ""}.
+            It renews with the club at {priceLabel(Number(addon.price_cents) + pick.price_cents)} a year. Registered after payment, with the club as owner.
+          </p>
+          <DomainOwner name={club.entity || club.name} info={info} address={owner} onAddress={setOwner} />
+          <label className="check-row">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+            <span>The club agrees to the domain registration terms, and its owner email will confirm the registrar&apos;s message within 15 days.</span>
+          </label>
+        </>
+      ) : null}
+      {one || pick ? null : (
+        <label className="field">
+          <span>{unitKey === "families" ? "Families to add" : unitKey === "storage_gb" ? "Album space to add" : "How much to add"} (in {unitKey === "storage_gb" ? `${space(per)} blocks` : `blocks of ${per.toLocaleString()}`})</span>
+          <select value={count} onChange={(e) => setCount(e.target.value)}>
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((k) => <option key={k} value={String(k)}>{amount(k)}</option>)}
+          </select>
+        </label>
+      )}
+      {pick ? null : <p className="small">
+          {ok ? `${addsText(addon.adds, labels, n)}. ` : ""}{priceLabel(addon.each_cents)}{one ? "" : ` a ${block}`} for the rest of the year, through {formatDate(club.paid_through)},
+          then it renews with the club at {priceLabel(addon.price_cents)}{one ? "" : ` a ${block}`} a year, while it's sold.
           {addon.approval ? " Team Manager approves it before anything is charged." : ""}
-        </small>
-      </label>
+      </p>}
     </Modal>
   );
 }
@@ -184,7 +297,7 @@ function WebAddress({ website, siteId, onSaved }) {
           {d && d.status !== "live" && d.target ? <div className="muted small">Its DNS needs a CNAME record: {d.name} → {d.target}</div> : null}
           {d?.extra ? <div className="muted small">Also {d.extra}</div> : null}
         </dd>
-        <dt>The plan allows</dt>
+        <dt>The bundle allows</dt>
         <dd>
           {[website.options?.connect && "connecting a domain the club owns", website.options?.register && "registering a new domain"].filter(Boolean).join(" and ") || "No own domain"}
           {website.options?.connect || website.options?.register ? <span className="muted small"> (its Admins set it up in Club Info › Web address)</span> : null}
@@ -260,26 +373,26 @@ function History({ history, onReceipt }) {
   );
 }
 
-const RENEW_WORDS = { unpaid: "Choose a plan", no_year: "Pay for a year" };
+const RENEW_WORDS = { unpaid: "Choose a bundle", no_year: "Pay for a year" };
 
-function BuyList({ buy, club, bundle, labels, onChange, onAdd, onAddon }) {
+function BuyList({ buy, club, bundle, labels, onChange, onAdd, onAddon, siteId }) {
   if (!buy.changes.length && !buy.more && !buy.addons.length) {
-    return <p className="muted small">Nothing to buy now: add-ons and plan changes are for a paid year, and only add to limits the plan has.</p>;
+    return <p className="muted small">Nothing to buy now: add-ons and bundle changes are for a paid year, and only ones that add something show.</p>;
   }
   return (
     <ul className="managed-buy">
       {buy.changes.length && club ? (
-        <li><button type="button" className="btn btn-sm" onClick={() => onChange(club)}>Change plan</button> A bigger plan now, paying the difference for the rest of the year (from {priceLabel(Math.min(...buy.changes.map((c) => c.cents)))}).</li>
+        <li><button type="button" className="btn btn-sm" onClick={() => onChange(club)}>Change bundle</button> A bigger bundle now, paying the difference for the rest of the year (from {priceLabel(Math.min(...buy.changes.map((c) => c.cents)))}).</li>
       ) : null}
       {buy.more && bundle ? (
-        <li><button type="button" className="btn btn-sm" onClick={() => onAdd(bundle)}>Add clubs</button> Up to {buy.more.room} more clubs for the bundle, {priceLabel(buy.more.add_each_cents)} each for the rest of the year.</li>
+        <li><button type="button" className="btn btn-sm" onClick={() => onAdd(bundle)}>Add clubs</button> Up to {buy.more.room} more clubs, {priceLabel(buy.more.add_each_cents)} each for the rest of the year.</li>
       ) : null}
-      {buy.addons.map((a) => (
+      {buy.addons.map((a) => (a.domain || a.adds?.register_domain ? <li key={a.addon_id}><DomainItem addon={a} siteId={siteId} onPick={(pick) => onAddon({ ...a, pick })} /></li> : (
         <li key={a.addon_id}>
           <button type="button" className="btn btn-sm" onClick={() => onAddon(a)}>Buy</button> <strong>{a.name}</strong>: {addsText(a.adds, labels)},{" "}
           {priceLabel(a.each_cents)} for the rest of the year, then {priceLabel(a.price_cents)} a year.
         </li>
-      ))}
+      )))}
     </ul>
   );
 }
@@ -305,9 +418,9 @@ export default function ManagedClub({ siteId, club, bundle, selling, onRenew, on
       </div>
       {error ? <p className="error-text" role="alert">{error}</p> : null}
 
-      <Section title="Plan">
+      <Section title="Bundle">
         <dl className="detail-list">
-          <dt>Plan</dt><dd>{plan.name || "None (made before plans, or set up free): no limits"}{renewal.bundle.length > 1 ? ` · bundle of ${renewal.clubs}: ${renewal.bundle.join(", ")}` : ""}</dd>
+          <dt>Bundle</dt><dd>{plan.name || "None (made before bundles, or set up free): no limits"}{renewal.bundle.length > 1 ? ` · covers ${renewal.clubs} clubs: ${renewal.bundle.join(", ")}` : ""}</dd>
           {plan.with_addons ? <><dt>Includes</dt><dd>{planSummary(plan.with_addons).join(" · ")}</dd></> : null}
           <dt>Add-ons</dt>
           <dd>{plan.addons.length ? plan.addons.map((a) => `${a.quantity} × ${a.name} (${addsText(a.adds, labels, a.quantity)}, through ${formatDate(a.through)})`).join("; ") : "None"}</dd>
@@ -322,7 +435,7 @@ export default function ManagedClub({ siteId, club, bundle, selling, onRenew, on
         <ul className="managed-lines">{renewalLines(renewal).map((line) => <li key={line}>{line}</li>)}</ul>
       </Section>
 
-      <Section title="Buy for this club"><BuyList buy={buy} club={club} bundle={bundle} labels={labels} onChange={onChange} onAdd={onAdd} onAddon={setBuying} /></Section>
+      <Section title="Buy for this club"><BuyList buy={buy} club={club} bundle={bundle} labels={labels} onChange={onChange} onAdd={onAdd} onAddon={setBuying} siteId={siteId} /></Section>
 
       <Section title="Purchases"><History history={detail.history} onReceipt={onReceipt} /></Section>
 

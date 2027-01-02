@@ -35,12 +35,14 @@ resource "aws_apigatewayv2_stage" "default" {
 
 locals {
   throttled_routes = {
-    "POST /unsubscribe"                 = { burst = 10, rate = 2 }
-    "POST /purchases/{purchase_id}/pay" = { burst = 10, rate = 2 }
-    "POST /signin"                      = { burst = 20, rate = 5 }
-    "GET /plans"                        = { burst = 20, rate = 5 }
-    "POST /sites/{site_id}/family/join" = { burst = 10, rate = 2 }
-    "POST /uploads"                     = { burst = 20, rate = 5 }
+    "POST /unsubscribe"                  = { burst = 10, rate = 2 }
+    "POST /purchases/{purchase_id}/pay"  = { burst = 10, rate = 2 }
+    "POST /purchases/{purchase_id}/code" = { burst = 10, rate = 2 }
+    "POST /signin"                       = { burst = 20, rate = 5 }
+    "GET /plans"                         = { burst = 20, rate = 5 }
+    "POST /stripe/webhook"               = { burst = 50, rate = 20 }
+    "POST /sites/{site_id}/family/join"  = { burst = 10, rate = 2 }
+    "POST /uploads"                      = { burst = 20, rate = 5 }
   }
 }
 
@@ -66,6 +68,7 @@ locals {
     "GET /platform/clubs"                                    = "sites"
     "PUT /platform/clubs/{site_id}"                          = "sites"
     "GET /platform/purchases"                                = "sites"
+    "GET /platform/log"                                      = "sites"
     "PUT /platform/purchases/{purchase_id}"                  = "sites"
     "POST /platform/grants"                                  = "sites"
     "GET /platform/plans"                                    = "sites"
@@ -81,18 +84,19 @@ locals {
     "DELETE /entities/{entity_id}/managers/{email}"          = "sites"
     "DELETE /platform/plans/{plan_id}"                       = "sites"
     "PUT /platform/plan-order"                               = "sites"
+    "PUT /platform/prices"                                   = "sites"
     "GET /platform/codes"                                    = "sites"
     "POST /platform/codes"                                   = "sites"
     "PUT /platform/codes/{code}"                             = "sites"
     "GET /platform/addons"                                   = "sites"
-    "POST /platform/addons"                                  = "sites"
-    "PUT /platform/addons/{addon_id}"                        = "sites"
     "GET /manager/clubs/{site_id}"                           = "sites"
     "GET /sites/{site_id}/usage"                             = "sites"
+    "POST /manager/clubs/{site_id}/domain/search"            = "sites"
     "PUT /manager/clubs/{site_id}/website"                   = "sites"
     "GET /purchases"                                         = "sites"
     "POST /purchases"                                        = "sites"
     "GET /purchases/{purchase_id}"                           = "sites"
+    "POST /purchases/{purchase_id}/code"                     = "sites"
     "POST /purchases/{purchase_id}/pay"                      = "sites"
     "POST /purchases/{purchase_id}/clubs"                    = "sites"
     "GET /sites/{site_id}"                                   = "sites"
@@ -265,13 +269,15 @@ resource "aws_apigatewayv2_route" "route" {
 
 # The only routes without a sign-in: signing in, an email's unsubscribe
 # link, which must work without one (CAN-SPAM; the contacts Lambda checks the
-# link's signed token), and the plans on sale, for the signed-out page's Buy a
-# club (names, prices and limits only).
+# link's signed token), the plans on sale, for the signed-out page's Buy a
+# club (names, prices and limits only), and Stripe's webhook.
 locals {
   public_routes = {
     "POST /unsubscribe" = "contacts"
     "POST /signin"      = "signin"
     "GET /plans"        = "sites"
+    # Stripe's events (checked by their signature; purchases.stripe_webhook).
+    "POST /stripe/webhook" = "sites"
   }
 }
 
