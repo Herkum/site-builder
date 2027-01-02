@@ -10,7 +10,8 @@ import Editor from "./components/Editor.jsx";
 import FamilyPortal from "./components/FamilyPortal.jsx";
 import MySponsorship from "./components/MySponsorship.jsx";
 import Scores from "./components/Scores.jsx";
-import MyClubs from "./components/MyClubs.jsx";
+// Club Manager, from its own folder (club-manager/architecture.md, step 5).
+import MyClubs from "../../club-manager/frontend/MyClubs.jsx";
 // Platform Admin, from its own folder (platform-admin/architecture.md, step 5).
 import Platform from "../../platform-admin/frontend/Platform.jsx";
 import Give from "./components/Give.jsx";

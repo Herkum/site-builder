@@ -13,8 +13,9 @@ their component; only pieces are shared.
 - **Who runs what** (2027-01-01): the app uses the frontend pieces (the
   originals in `components/platform/` are no longer bundled) and the
   `platform` Lambda packs `backend/`; the sites Lambda still runs its own
-  originals (`backend/functions/sites/`) until Club Manager and Payment
-  Processing switch over.
+  originals (`backend/functions/sites/`) for the rest: the `platform` and
+  `club_manager` Lambdas pack `backend/`; the sites Lambda (the webhook, the
+  daily jobs, Club Info) switches with Payment Processing.
 - **Components import from here**, never from each other.
 - **Pieces here may import the editor's base** (`frontend/src/common.js`,
   `frontend/src/components/ui.js`) until that moves too.
@@ -31,8 +32,18 @@ their component; only pieces are shared.
 | `confirm.jsx` | `ReasonModal`, `TypeName` | `components/platform/Shared.jsx` | Platform Admin |
 | `plans.jsx` | `PlanTags` | `components/platform/Shared.jsx` | Platform Admin, My Clubs |
 
-Club Manager's switch-over decides whether My Clubs takes `moment` for
-`when` and `purchaseWhat`'s words for `boughtText`.
+From Club Manager (2027-01-01; originals kept until its step 6), whole files
+but `domain.jsx`:
+
+| File | What | Original | Used by |
+| --- | --- | --- | --- |
+| `EntityManagers.jsx` | `EntityManagers`, `EntityPicker` | `components/EntityManagers.jsx` | My Clubs, Home (register a club), Platform |
+| `entities.js` | `entityReady`, `entityBody`, `firstEntity` | `components/entities.js` | My Clubs, Home |
+| `UsagePanels.jsx` | `WebsiteVisits`, `AlbumSpace` | `components/UsagePanels.jsx` | My Clubs, Club Info, Platform |
+| `domain.jsx` | `DomainOwner` | `components/ManagedClub.jsx` | My Clubs, Club Info |
+
+My Clubs keeps its own `when` and `boughtText` (not `moment`, `purchaseWhat`):
+the switch-over changed no behavior; merging them is a later cleanup.
 
 ## Backend (`backend/`)
 
@@ -67,9 +78,11 @@ add-ons, register a bought domain, place it in its organization.
 
 ## Tools
 
-`tools/callgraph.py`: which functions of a Lambda each part of the app
-reaches (platform routes, others, or both). Both = shared, a candidate for
-`backend/`. Each component's inventory starts from it.
+`tools/callgraph.py`: which functions of a Lambda a component's routes and
+jobs reach (a regular expression over "GET /plans" or "job <name>"), the
+others reach, or both; `--ignore` leaves out routes another Lambda serves.
+Both = shared, a candidate for `backend/`. Each component's inventory starts
+from it (the commands are in its architecture.md).
 
 ## Checks (from the repo root)
 
@@ -78,7 +91,7 @@ node --test */frontend/tests/*.test.js                  # in team-checks' fronte
 .venv/bin/python -m unittest discover -s common/backend/tests  # in team-checks' backend tests
 (cd common && ../frontend/node_modules/.bin/eslint .)
 (cd common && ../frontend/node_modules/.bin/biome lint .)   # Biome (biome.json extends the editor's)
-.venv/bin/ruff check backend common platform-admin        # Ruff (ruff.toml at the root)
+.venv/bin/ruff check backend common platform-admin club-manager        # Ruff (ruff.toml at the root)
 ```
 
 React comes from `frontend/node_modules` (`resolve.dedupe` in

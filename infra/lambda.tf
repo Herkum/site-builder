@@ -360,6 +360,12 @@ locals {
     # and common/backend (function_sources), with the sites Lambda's settings.
     platform = local.sites_function
 
+    # Club Manager: buying and paying for clubs, My Clubs, an organization's
+    # own Club Managers, creating a club (api.tf), from club-manager/backend
+    # and common/backend (function_sources), with the sites Lambda's settings
+    # (club-manager/architecture.md, step 5).
+    club_manager = local.sites_function
+
     pages = {
       env = local.club_tables_env
       statements = [
@@ -1251,7 +1257,8 @@ locals {
 # ("duplicate object key"), so one can't silently replace another.
 locals {
   function_sources = {
-    platform = ["platform-admin/backend", "common/backend"]
+    platform     = ["platform-admin/backend", "common/backend"]
+    club_manager = ["club-manager/backend", "common/backend"]
   }
 }
 

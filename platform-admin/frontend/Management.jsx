@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, formatDate, lastFirst } from "../../frontend/src/common.js";
 import { ConfirmModal, Icon, IconButton, Modal, NoteIcon, RecordSection, some, usePages } from "../../frontend/src/components/ui.js";
-import { EntityManagers } from "../../frontend/src/components/EntityManagers.jsx";
-import { WebsiteVisits } from "../../frontend/src/components/UsagePanels.jsx";
+import { EntityManagers } from "../../common/frontend/EntityManagers.jsx";
+import { WebsiteVisits } from "../../common/frontend/UsagePanels.jsx";
 import ClubSettings from "./ClubSettings.jsx";
 import { PurchaseReview, PurchaseTable } from "./Purchases.jsx";
 import { PaidThrough, PlanTags, ReasonModal } from "./Shared.jsx";

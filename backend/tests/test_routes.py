@@ -11,9 +11,9 @@ import test_handlers as th  # noqa: E402
 
 API_TF = os.path.join(os.path.dirname(__file__), "..", "..", "infra", "api.tf")
 # Routes moved to a component's Lambda whose old code is still there:
-# {old Lambda: (new Lambdas)}. Platform Admin's step 6 (platform-admin/architecture.md)
-# deletes the sites Lambda's /platform code and this entry.
-MOVED_FROM = {"sites": ("platform",)}
+# {old Lambda: (new Lambdas)}. Each component's step 6 (platform-admin/ and
+# club-manager/architecture.md) deletes the sites Lambda's old code and its entry.
+MOVED_FROM = {"sites": ("platform", "club_manager")}
 
 
 def gateway_routes():

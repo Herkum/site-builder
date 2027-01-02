@@ -16,11 +16,11 @@ Run from the repository root. Respect any narrower file or suite scope.
 - Frontend unit tests — `(cd frontend && node --test scripts/*.test.js)`
 - Component tests (the refactor's copies, e.g. `platform-admin/`) — `node --test */frontend/tests/*.test.js`;
   part of "frontend unit tests" and of any general test request
-- Component backend tests (the refactor's copies) — `for d in common platform-admin; do .venv/bin/python -m unittest discover -s $d/backend/tests || break; done`;
+- Component backend tests (the refactor's copies) — `for d in common platform-admin club-manager; do .venv/bin/python -m unittest discover -s $d/backend/tests || break; done`;
   part of "backend tests" and of any general test request
-- Ruff — `.venv/bin/ruff check backend common platform-admin`
+- Ruff — `.venv/bin/ruff check backend common platform-admin club-manager`
 - Biome — `(cd frontend && npm run lint:biome)`, then the component folders:
-  `for d in common platform-admin; do (cd $d && ../frontend/node_modules/.bin/biome lint .); done`
+  `for d in common platform-admin club-manager; do (cd $d && ../frontend/node_modules/.bin/biome lint .); done`
 
 For general test requests, use relevant local suites. Browser tests use
 the deployed API and change data. Run them only when specifically requested,

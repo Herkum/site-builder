@@ -6,8 +6,9 @@ import {
 import { BandTabs, ConfirmModal, FieldList, IconLabel, InfoTip, Modal, NoteIcon, RecordSection, SectionBand, TipLabel, some } from "./ui.js";
 import { CLUB_INFO_KEYS } from "../render/render.js";
 import { CONTACT_FIELDS, LEGAL_FIELDS, SOCIAL_FIELDS, WEBSITE_FIELDS } from "./clubInfoFields.js";
-import { DomainOwner } from "./ManagedClub.jsx";
-import { AlbumSpace, WebsiteVisits } from "./UsagePanels.jsx";
+// Shared with My Clubs (common/frontend; club-manager/architecture.md, step 5).
+import { DomainOwner } from "../../../common/frontend/domain.jsx";
+import { AlbumSpace, WebsiteVisits } from "../../../common/frontend/UsagePanels.jsx";
 
 const URL_PARTS_RE = /^(https?:\/\/([^/]+)\/)(.*)$/i;
 const SOCIAL_PREFIX_RE = /^(@|channel\/|user\/|c\/|groups\/|profile\.php\?id=)/i;
