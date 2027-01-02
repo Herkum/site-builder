@@ -27,9 +27,20 @@ const PIECES = {
   "purchases.js": ["platform.js", ["KIND", "purchaseWhat"]],
   "confirm.jsx": ["Shared.jsx", ["ReasonModal", "TypeName"]],
   "plans.jsx": ["Shared.jsx", ["PlanTags"]],
+  "domain.jsx": ["../ManagedClub.jsx", ["DomainOwner"]],
 };
 
+// Whole files (Club Manager, 2027-01-01): the same code as the original in
+// frontend/src/components, comments and imports aside.
+const WHOLE = ["EntityManagers.jsx", "entities.js", "UsagePanels.jsx"];
+const code = (lines) => lines.filter((l) => l.trim() && !l.trim().startsWith("//") && !l.startsWith("import ")).join("\n");
+
 describe("Shared pieces match their originals (until the switch-over)", () => {
+  for (const file of WHOLE) {
+    test(`${file} (whole)`, () => {
+      assert.equal(code(read(`../${file}`)), code(read(`${PLATFORM}../${file}`)));
+    });
+  }
   for (const [file, [original, names]] of Object.entries(PIECES)) {
     for (const name of names) {
       test(`${file} ${name}`, () => {

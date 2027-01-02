@@ -1,4 +1,4 @@
-# Python lint: .venv/bin/ruff check backend common platform-admin (the refactor's
+# Python lint: .venv/bin/ruff check backend common platform-admin club-manager (the refactor's
 # component folders too). Lambdas run 3.12. Long lines and
 # named lambdas are house style, so unchecked.
 target-version = "py312"

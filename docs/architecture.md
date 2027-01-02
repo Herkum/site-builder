@@ -1608,26 +1608,30 @@ data, and individual endpoints provide additional records based on access.
 The `platform` Lambda (Platform Admin, packed from `platform-admin/backend`
 and `common/backend`; platform-admin/architecture.md) serves every `/platform`
 route.
+The `club_manager` Lambda (packed from `club-manager/backend` and
+`common/backend`; club-manager/architecture.md) serves buying, My Clubs,
+an organization's own Club Managers and `POST /sites`.
 EventBridge invokes the media Lambda directly.
 
 | Route | Lambda | Who |
 | --- | --- | --- |
-| `GET/POST /sites` | sites | signed-in users can list their clubs with `roles` and `family_roles`. Creation depends on eligibility, plans and account limits |
-| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../code`, `POST .../pay`, `POST .../clubs` | sites | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
+| `GET /sites` | sites | signed-in users can list their clubs with `roles` and `family_roles` |
+| `POST /sites` | club_manager | creating a club: depends on eligibility, plans and account limits |
+| `GET /purchases`, `POST /purchases`, `GET /purchases/{purchase_id}`, `POST .../code`, `POST .../pay`, `POST .../clubs` | club_manager | anyone signed in, their own purchases; another year, more clubs, a plan change and add-ons: the club's Club Managers; `clubs`: another club of a bundle they bought or manage |
 | `GET /platform/log` | platform | platform admins (Platform › Log) |
 | `GET /platform/clubs`, `GET/PUT /platform/clubs/{site_id}` | platform | platform admins (approve, take down, restore, cancel or resume a subscription, entity; GET one: its purchases and codes) |
 | `POST /platform/entities`, `PUT/DELETE /platform/entities/{entity_id}` | platform | platform admins (who owns clubs) |
 | `POST /platform/entities/{entity_id}/managers`, `DELETE .../managers/{email}` | platform | platform admins (an entity's Club Managers: Club Manager and Admin of all its clubs) |
-| `POST /entities/{entity_id}/managers`, `DELETE .../managers/{email}` | sites | the entity's own Club Managers (My Clubs › Organizations) |
+| `POST /entities/{entity_id}/managers`, `DELETE .../managers/{email}` | club_manager | the entity's own Club Managers (My Clubs › Organizations) |
 | `GET /platform/purchases`, `PUT /platform/purchases/{purchase_id}`, `POST /platform/grants` | platform | platform admins (every purchase, refunds, free set-ups) |
 | `GET/POST /platform/plans`, `PUT/DELETE /platform/plans/{plan_id}`, `PUT /platform/plan-order` | platform | platform admins (the plans clubs buy, and their order) |
-| `GET /plans` | sites | anyone, no sign-in (the plans on sale) |
+| `GET /plans` | club_manager | anyone, no sign-in (the plans on sale) |
 | `POST /stripe/webhook` | sites | Stripe, no sign-in (its signature is checked): club purchases paid or expired |
 | `PUT /platform/prices` | platform | platform admins (default prices) |
 | `GET/POST /platform/codes`, `PUT /platform/codes/{code}` | platform | platform admins (discount codes for buying a club) |
 | `GET/POST /platform/addons`, `PUT /platform/addons/{addon_id}` | platform | platform admins (add-ons clubs buy on top of their plan) |
 | `GET .../usage` | sites | admin (Club Info › Usage: the website's visits, the album space by album) |
-| `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website`, `POST /manager/clubs/{site_id}/domain/search` | sites | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
+| `GET /manager/clubs/{site_id}`, `PUT /manager/clubs/{site_id}/website`, `POST /manager/clubs/{site_id}/domain/search` | club_manager | the club's Club Managers and platform admins (one club in My Clubs; the website sent elsewhere or on a maintenance page) |
 | `GET/PUT/DELETE /sites/{site_id}` | sites | GET staff; PUT admin, Team Manager (look only); DELETE admin |
 | `PUT/DELETE .../domain`, `POST .../domain/check` | sites | admin (the website on a domain the club owns; domains.py) |
 | `POST .../domain/search`, `POST .../domain/register` | sites | admin (a domain we register for the club; domain_buy.py) |

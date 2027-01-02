@@ -222,7 +222,10 @@ keeps the table in its box by shortening `.clip` text and row names;
 - **Store** (parents, `StoreSection`; the public page `Give.jsx` too): both use
   `StoreOrder.jsx` (pick a size and color, one line each). On a parent's Home
   only while something is for sale.
-- **My Clubs** (`MyClubs.jsx`, `#/manager`): Club Managers buy clubs and pay
+- **My Clubs** (`club-manager/frontend/MyClubs.jsx`, `#/manager`, since 2027-01-01;
+  the originals in `src/components/` stay, in step, until club-manager/architecture.md's
+  step 6; `EntityManagers.jsx`, `entities.js`, `UsagePanels.jsx` and `DomainOwner`
+  are in `common/frontend`): Club Managers buy clubs and pay
   for another year; **Organizations** (the entities they're Club Manager
   of) opens `EntityManagers` (`EntityManagers.jsx`, shared with Platform ›
   Entities) to add and remove its Club Managers (moving a club to another

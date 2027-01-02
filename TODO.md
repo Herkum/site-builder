@@ -38,7 +38,7 @@ inventory and checklist.
 - [Common](common/README.md): code shared by the components (pieces, never whole screens)
 
 1. [Platform Admin](platform-admin/architecture.md): **live since 2027-01-01** (steps 1-5); step 6, removing the old code, after it has run a while
-2. [Club Manager](club-manager/architecture.md)
+2. [Club Manager](club-manager/architecture.md): **live since 2027-01-01** (steps 1-5); step 6, removing the old code, after it has run a while
 3. [Team Manager (the club app)](team-manager/architecture.md)
 4. [Payment Processing](payment-processing/architecture.md)
 5. [Website Marketing and Online documentation](website-marketing/architecture.md)

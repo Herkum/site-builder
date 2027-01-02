@@ -3,8 +3,9 @@ import { CLUB_TIME_ZONES, MY_CLUBS, PACIFIC, api, clubPriceCents, setClubZone, w
 import { Modal, TopBar, lastClub, rememberClub } from "./ui.js";
 import { ImpersonationPanel } from "./DevImpersonation.jsx";
 import ClubHome from "./ClubHome.jsx";
-import { EntityPicker } from "./EntityManagers.jsx";
-import { entityBody, entityReady, firstEntity } from "./entities.js";
+// Shared with My Clubs and Platform (common/frontend; club-manager/architecture.md, step 5).
+import { EntityPicker } from "../../../common/frontend/EntityManagers.jsx";
+import { entityBody, entityReady, firstEntity } from "../../../common/frontend/entities.js";
 
 const TRAILING_DASHES_RE = /-+$/;
 const HTTPS_PREFIX_RE = /^https:\/\//;

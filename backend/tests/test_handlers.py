@@ -504,13 +504,17 @@ def install_fakes():
 # `function_sources`): their own folder, then the shared ones beside it.
 COMPONENTS = {
     "platform": (os.path.join(ROOT, "platform-admin", "backend"), [os.path.join(ROOT, "common", "backend")]),
+    "club_manager": (os.path.join(ROOT, "club-manager", "backend"), [os.path.join(ROOT, "common", "backend")]),
 }
 
 
-def load_handler(name, folder=None, shared=()):
+def load_handler(name, folder=None, shared=(), reuse=None):
     """A Lambda's handler, from backend/functions/<name> (or its component
     folder, COMPONENTS), or from `folder` with the `shared` folders beside
-    it, as its zip would hold them."""
+    it, as its zip would hold them. `reuse` ({name: module}): modules it
+    shares with another handler instead of fresh ones (a component's copy
+    with the handler it stands in for: the same `common`, so the same errors
+    and patches)."""
     if folder is None and name in COMPONENTS:
         folder, shared = COMPONENTS[name]
     folder = folder or os.path.join(FUNCTIONS, name)
@@ -520,6 +524,7 @@ def load_handler(name, folder=None, shared=()):
     # keeps its tables once made), as each Lambda has its own.
     sys.modules.pop("common", None)
     sys.modules.pop("constants", None)
+    sys.modules.update(reuse or {})
     for where in (folder, *shared):  # its other modules too (they import common)
         for extra in os.listdir(where):
             if extra.endswith(".py") and extra != "handler.py":

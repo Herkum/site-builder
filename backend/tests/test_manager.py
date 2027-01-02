@@ -49,6 +49,22 @@ class ManagerTest(unittest.TestCase):
     def website(self, sid, body, user=ALICE):
         return self.route(self.sites, "PUT", "/manager/clubs/{site_id}/website", user=user, body=body, site_id=sid)
 
+    def test_domain_search_for_club_managers(self):
+        """Add-Ons › Purchase domain name searches for the club's Club
+        Managers (and Platform Admins); anyone else gets 404."""
+        import test_domains
+        sid = self.buy(name="Hoops", slug="hoops", plan_id=self.add()["plan_id"])["site_id"]
+        self.sites.domain_buy._domains = lambda: test_domains.FakeRoute53Domains()
+        status, body = self.route(self.sites, "POST", "/manager/clubs/{site_id}/domain/search", body={"name": "Lincoln Hoops"},
+                                  site_id=sid)
+        self.assertEqual(status, 200, body)
+        self.assertEqual([(r["name"], r["available"], r["price_cents"]) for r in body["results"]],
+                         [("lincolnhoops.com", False, 1500), ("lincolnhoops.org", True, 1500), ("lincolnhoops.net", True, 1700)])
+        self.assertEqual(self.route(self.sites, "POST", "/manager/clubs/{site_id}/domain/search", user=BOB, body={"name": "Hoops"},
+                                    site_id=sid)[0], 200)
+        self.assertEqual(self.route(self.sites, "POST", "/manager/clubs/{site_id}/domain/search", user=CAROL, body={"name": "Hoops"},
+                                    site_id=sid)[0], 404)
+
     def test_album_space_by_album(self):
         """The club page lists album space album by album (website albums by
         their photos' uploads, team albums by folder) and says MB under 1 GB."""
